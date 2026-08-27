@@ -1,0 +1,126 @@
+{
+  "intents": [
+    "what do i have to do tonight",
+    "what else do i still need to do tonight",
+    "what homework do i have tonight",
+    "what do i need to work on",
+    "am i done for tonight",
+    "anything else i need to do",
+    "what's due tomorrow",
+    "what should i work on next",
+    "what's coming up"
+  ],
+  "physics_2026_08_25": {
+    "source_context": [
+      {
+        "section_id": "physics",
+        "course_name": "AP Physics 1",
+        "date": "2026-08-25",
+        "source_title": "AP Physics 1 Daily Schedule",
+        "source_url": "https://docs.google.com/document/d/physics/edit",
+        "text": "Constant Motion Lab\n1-D Kinematics Practice 1\nStudent Survey\n1-D Kinematics Practice 1",
+        "last_success_at": "2026-08-25T20:00:00Z"
+      }
+    ],
+    "source_health": [
+      {
+        "section_id": "physics",
+        "course_name": "AP Physics 1",
+        "status": "FRESH",
+        "warning_code": ""
+      }
+    ],
+    "schoology_assignments": [
+      {
+        "id": "survey",
+        "grade_item_id": "survey-grade",
+        "title": "Student Survey",
+        "due": "2026-08-25 23:59:00",
+        "allow_dropbox": "0"
+      },
+      {
+        "id": "phet",
+        "grade_item_id": "phet-grade",
+        "title": "Motion Man PhET",
+        "due": "2026-08-26 23:59:00",
+        "allow_dropbox": "0"
+      }
+    ],
+    "manual_done": [
+      {
+        "item_key": "section:physics:assignment:survey",
+        "done": true,
+        "marked_at": "2026-08-25T22:00:00Z",
+        "course_name": "AP Physics 1",
+        "title": "Student Survey"
+      }
+    ],
+    "expected_coverage": [
+      {
+        "title": "Student Survey",
+        "classification": "complete",
+        "unique_mentions": 1
+      },
+      {
+        "title": "1-D Kinematics Practice 1",
+        "classification": "possibly classwork or homework — unclear from teacher wording",
+        "unique_mentions": 1
+      },
+      {
+        "title": "Constant Motion Lab",
+        "classification": "possibly classwork or homework — unclear from teacher wording",
+        "unique_mentions": 1
+      },
+      {
+        "title": "Motion Man PhET",
+        "classification": "upcoming — due tomorrow",
+        "unique_mentions": 1
+      }
+    ]
+  },
+  "scenarios": [
+    {
+      "name": "multiple actions in one teacher row",
+      "source_text": "Read chapter 1; finish questions 2–4; bring lab notebook tomorrow.",
+      "expected": ["Read chapter 1", "finish questions 2–4", "bring lab notebook tomorrow"]
+    },
+    {
+      "name": "ambiguous classwork or homework",
+      "source_text": "Practice 1",
+      "expected": ["Practice 1 — possibly classwork or homework; unclear from teacher wording"]
+    },
+    {
+      "name": "explicit homework",
+      "source_text": "HW: Complete problems 1–20",
+      "expected": ["Complete problems 1–20 — definitely assigned"]
+    },
+    {
+      "name": "bring or material task",
+      "source_text": "Bring notebook tomorrow",
+      "expected": ["Bring notebook tomorrow — bring/prepare"]
+    },
+    {
+      "name": "future deadline",
+      "source_text": "Decorate cover by 8/27",
+      "expected": ["Decorate cover — upcoming, due 2026-08-27"]
+    },
+    {
+      "name": "completed source work",
+      "source_text": "Finish lab calculations",
+      "manual_done": true,
+      "expected": ["Finish lab calculations — complete, not unfinished"]
+    },
+    {
+      "name": "no authoritative teacher source",
+      "source_text": "",
+      "source_health": "NO_SOURCE",
+      "expected": ["Teacher-source coverage is incomplete; do not claim there is no work"]
+    },
+    {
+      "name": "stale refresh-failed source",
+      "source_text": "Vocabulary summary",
+      "source_health": "REFRESH_FAILED",
+      "expected": ["Vocabulary summary — interpret last-known-good evidence and disclose staleness"]
+    }
+  ]
+}

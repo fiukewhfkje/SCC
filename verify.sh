@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+project_dir=$(cd "$(dirname "$0")" && pwd)
+cd "$project_dir"
+
+./benchmark --self-test
+node tests/scc_lite_pure_tests.js
+node --check < SCC_Lite_Main.gs
+node --check < SCC_Lite_Bridge.gs
+
+cd mcp-worker
+npm test
+npm run type-check
+npx --no-install oxlint .
+npx --no-install wrangler deploy --dry-run

@@ -1,0 +1,2206 @@
+/**
+ * SCC Lite — HOME-account Apps Script.
+ *
+ * This project owns source discovery and HomeSourceCache. Schoology is
+ * read-only. Apps Script keeps teacher evidence raw; ChatGPT interprets it.
+ *
+ * Required Script Properties:
+ *   SCHOOLOGY_CONSUMER_KEY
+ *   SCHOOLOGY_CONSUMER_SECRET
+ *   SCC_MCP_SHARED_SECRET
+ */
+
+var SCC_LITE = Object.freeze({
+  SPREADSHEET_ID: '1tVBfoxVF-E8_EyyHeJdhFIbkjHeZ7AE8W0DA4seLS9Q',
+  TIMEZONE: 'America/New_York',
+  API_BASE: 'https://api.schoology.com/v1',
+  PAGE_SIZE: 100,
+  LOCK_WAIT_MS: 5000,
+  MAX_RUNTIME_MS: 315000,
+  COMMIT_RESERVE_MS: 45000,
+  MATERIAL_LIMIT: 1500,
+  MAX_CONTENT_CHARS: 49000,
+  MAX_CONTEXT_ROWS: 2500,
+  MAX_MANUAL_ROWS: 500,
+  MAX_WINDOW_DAYS: 62,
+  HEALTH_ROW_MARKER: '__SCC_SOURCE_HEALTH_V1__',
+  SOURCE_SCORE_MINIMUM: 42,
+  SOURCE_SWITCH_MARGIN: 18,
+  ACTIVE_SHEETS: [
+    'Courses', 'SourceTargets', 'ManualDone', 'HomeSourceCache',
+    'SchoolSourceCache', '_System'
+  ],
+  HEADERS: {
+    Courses: [
+      'enabled', 'course_name', 'section_id', 'course_id', 'section_title',
+      'notes'
+    ],
+    SourceTargets: [
+      'enabled', 'section_id', 'course_name', 'owner', 'source_type',
+      'source_title', 'source_url'
+    ],
+    ManualDone: ['item_key', 'done', 'marked_at', 'note', 'course_name', 'title'],
+    HomeSourceCache: [
+      'section_id', 'course_name', 'date', 'source_title', 'source_url',
+      'text', 'last_success_at'
+    ],
+    SchoolSourceCache: [
+      'section_id', 'course_name', 'date', 'source_title', 'source_url',
+      'text', 'last_success_at'
+    ]
+  },
+  DEFAULT_COURSES: [
+    [true, 'AP Physics 1', '1000000001', '2000000001', 'Room A Period 1', ''],
+    [true, 'AP Computer Science A', '1000000002', '2000000002', 'Period 2', ''],
+    [true, 'AP Calculus BC', '1000000003', '2000000003', 'Room B Period 3', ''],
+    [true, 'AP Statistics', '1000000004', '2000000004', 'Room C Period 4', ''],
+    [true, 'AP Biology', '1000000005', '2000000005', 'Room D Period 5', '']
+  ]
+});
+
+
+/** Creates the active schema and exactly one hourly HOME refresh trigger. */
+function setupSccLite() {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(SCC_LITE.LOCK_WAIT_MS)) {
+    throw new Error('SCC Lite setup is already running.');
+  }
+  try {
+    var spreadsheet = sccOpenSpreadsheet_();
+    spreadsheet.setSpreadsheetTimeZone(SCC_LITE.TIMEZONE);
+    sccEnsureWorkbook_(spreadsheet, true);
+    sccEnsureSystemDefaults_(spreadsheet);
+    sccEnsureSingleTrigger_('refreshSccLite');
+  } finally {
+    lock.releaseLock();
+  }
+  refreshSccLite();
+}
+
+
+/**
+ * Hourly/manual HOME refresh. A course is committed only after discovery,
+ * source reading, and dated-unit extraction have all succeeded. Existing
+ * cache rows are never changed before a complete replacement is validated.
+ */
+function refreshSccLite() {
+  var startedAtMs = Date.now();
+  var attemptAt = new Date();
+  var spreadsheet = sccOpenSpreadsheet_();
+  sccEnsureWorkbook_(spreadsheet, false);
+
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(SCC_LITE.LOCK_WAIT_MS)) {
+    sccSetSystemValues_(spreadsheet, {
+      source_discovery_status: 'SKIPPED_BUSY',
+      source_discovery_last_error: 'Another SCC Lite refresh is running.'
+    });
+    return;
+  }
+
+  try {
+    sccSetSystemValues_(spreadsheet, {
+      source_discovery_last_attempt: sccIso_(attemptAt),
+      source_discovery_status: 'RUNNING',
+      source_discovery_last_error: '',
+      home_cache_last_attempt: sccIso_(attemptAt),
+      home_cache_status: 'RUNNING',
+      home_cache_last_error: ''
+    });
+
+    var auth = sccReadSchoologyAuth_();
+    if (!auth) {
+      var notConfigured = {
+        source_discovery_last_attempt: sccIso_(attemptAt),
+        source_discovery_status: 'NOT_CONFIGURED',
+        source_discovery_last_error: 'Missing Schoology Script Properties.',
+        home_cache_last_attempt: sccIso_(attemptAt),
+        home_cache_status: 'NOT_CONFIGURED',
+        home_cache_last_error: 'Missing Schoology Script Properties.'
+      };
+      sccSetSystemValues_(spreadsheet, notConfigured);
+      sccPersistHomeHealthState_(spreadsheet, notConfigured);
+      return;
+    }
+
+    var courses = sccReadEnabledCourses_(spreadsheet);
+    if (!courses.length) {
+      var noCourses = {
+        source_discovery_last_attempt: sccIso_(attemptAt),
+        source_discovery_status: 'ERROR',
+        source_discovery_last_error: 'No enabled Courses rows were found.',
+        home_cache_last_attempt: sccIso_(attemptAt),
+        home_cache_status: 'ERROR',
+        home_cache_last_error: 'No enabled Courses rows were found.'
+      };
+      sccSetSystemValues_(spreadsheet, noCourses);
+      sccPersistHomeHealthState_(spreadsheet, noCourses);
+      return;
+    }
+
+    sccEnsureSourceTargetRows_(spreadsheet, courses);
+    var targetsBySection = sccRowsByKey_(
+      sccReadObjects_(spreadsheet, 'SourceTargets', SCC_LITE.HEADERS.SourceTargets),
+      'section_id'
+    );
+    var client = new SccSchoologyClient_(auth.consumerKey, auth.consumerSecret);
+    var now = new Date();
+    var discoverySuccesses = 0;
+    var homeCacheSuccesses = 0;
+    var schoolTargets = 0;
+    var errors = [];
+    var warnings = [];
+
+    courses.forEach(function(course) {
+      if (!sccHasRuntime_(startedAtMs, SCC_LITE.COMMIT_RESERVE_MS)) {
+        errors.push(course.course_name + ': runtime cutoff');
+        return;
+      }
+      var previous = targetsBySection[String(course.section_id)] || null;
+      if (previous && !sccTruthy_(previous.enabled)) {
+        warnings.push(course.course_name + ': SourceTarget is disabled; skipped.');
+        return;
+      }
+      try {
+        var result = sccRefreshCourse_(
+          spreadsheet, client, course, previous, now, startedAtMs
+        );
+        discoverySuccesses += result.discoveryOk ? 1 : 0;
+        homeCacheSuccesses += result.cacheUpdated ? 1 : 0;
+        schoolTargets += result.owner === 'SCHOOL' ? 1 : 0;
+        if (result.warning) warnings.push(course.course_name + ': ' + result.warning);
+      } catch (error) {
+        errors.push(course.course_name + ': ' + sccSanitizeError_(error));
+      }
+    });
+
+    var discoveryStatus = errors.length ?
+      (discoverySuccesses ? 'PARTIAL' : 'ERROR') : 'OK';
+    var cacheStatus = errors.length ? (homeCacheSuccesses ? 'PARTIAL' : 'ERROR') :
+      (homeCacheSuccesses ? 'OK' : 'NO_HOME_SOURCES');
+    var errorText = errors.concat(warnings).slice(0, 8).join(' | ').slice(0, 700);
+    var updates = {
+      source_discovery_last_attempt: sccIso_(attemptAt),
+      source_discovery_status: discoveryStatus,
+      source_discovery_last_error: errorText,
+      home_cache_last_attempt: sccIso_(attemptAt),
+      home_cache_status: cacheStatus,
+      home_cache_last_error: errorText,
+      home_cache_source_count: homeCacheSuccesses,
+      school_owned_source_count: schoolTargets
+    };
+    if (discoverySuccesses > 0) {
+      updates.source_discovery_last_success = sccIso_(new Date());
+    }
+    if (homeCacheSuccesses > 0) {
+      updates.home_cache_last_success = sccIso_(new Date());
+    }
+    sccSetSystemValues_(spreadsheet, updates);
+    sccPersistHomeHealthState_(spreadsheet, updates);
+  } catch (error) {
+    var failed = {
+      source_discovery_last_attempt: sccIso_(attemptAt),
+      source_discovery_status: 'ERROR',
+      source_discovery_last_error: sccSanitizeError_(error),
+      home_cache_last_attempt: sccIso_(attemptAt),
+      home_cache_status: 'ERROR',
+      home_cache_last_error: sccSanitizeError_(error)
+    };
+    sccSetSystemValues_(spreadsheet, failed);
+    try { sccPersistHomeHealthState_(spreadsheet, failed); } catch (ignored) {}
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
+/** Authenticated read/write API used by the production MCP Worker. */
+function doGet(e) {
+  return sccHandlePrivateApi_('GET', e, '');
+}
+
+
+function doPost(e) {
+  var body = e && e.postData && e.postData.contents ? e.postData.contents : '';
+  return sccHandlePrivateApi_('POST', e, body);
+}
+
+
+function sccHandlePrivateApi_(method, event, body) {
+  try {
+    var operationStartedAtMs = Date.now();
+    var parameters = event && event.parameter ? event.parameter : {};
+    var operation = String(parameters.op || '').trim();
+    if (!sccVerifyApiRequest_(method, operation, parameters, body)) {
+      return sccJsonResponse_({ok: false, error: 'Unauthorized.'});
+    }
+
+    var spreadsheet = sccOpenSpreadsheet_();
+    if (operation === 'context') {
+      var context = sccBuildContext_(
+        spreadsheet, String(parameters.from || ''), String(parameters.to || '')
+      );
+      return sccJsonResponse_({ok: true, context: context});
+    }
+    if (operation === 'courses') {
+      var coursesReadStartedAtMs = Date.now();
+      var courses = sccReadEnabledCourses_(spreadsheet).map(function(course) {
+        return {
+          course_name: course.course_name,
+          section_id: course.section_id,
+          course_id: course.course_id
+        };
+      });
+      return sccJsonResponse_({
+        ok: true,
+        courses: courses,
+        timing_ms: {
+          courses_read: Date.now() - coursesReadStartedAtMs,
+          backend_total: Date.now() - operationStartedAtMs
+        }
+      });
+    }
+    if (operation === 'mark_done' || operation === 'unmark_done') {
+      if (method !== 'POST') return sccJsonResponse_({ok: false, error: 'POST required.'});
+      var request = sccParseApiBody_(body);
+      request.done = operation === 'mark_done';
+      var result = sccUpsertManualDone_(spreadsheet, request);
+      return sccJsonResponse_({ok: true, result: result});
+    }
+    return sccJsonResponse_({ok: false, error: 'Unknown operation.'});
+  } catch (error) {
+    return sccJsonResponse_({ok: false, error: sccSanitizeError_(error)});
+  }
+}
+
+
+function sccVerifyApiRequest_(method, operation, parameters, body) {
+  var secret = PropertiesService.getScriptProperties()
+    .getProperty('SCC_MCP_SHARED_SECRET');
+  var timestamp = String(parameters.ts || '');
+  var nonce = String(parameters.nonce || '');
+  var signature = String(parameters.sig || '');
+  if (!secret || !operation || !timestamp || !nonce || !signature) return false;
+  if (!/^\d{10,}$/.test(timestamp) || !/^[A-Za-z0-9_-]{12,160}$/.test(nonce)) return false;
+  if (Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp)) > 300) return false;
+  var canonical = [
+    String(method).toUpperCase(), operation, String(parameters.from || ''),
+    String(parameters.to || ''), timestamp, nonce, String(body || '')
+  ].join('\n');
+  var expected = sccHmacBase64_(canonical, secret);
+  if (!sccConstantTimeEqual_(expected, signature)) return false;
+  var cache = CacheService.getScriptCache();
+  var replayKey = 'scc-mcp-nonce-' + nonce;
+  if (cache.get(replayKey)) return false;
+  cache.put(replayKey, '1', 300);
+  return true;
+}
+
+
+function sccHmacBase64_(value, secret) {
+  return Utilities.base64Encode(
+    Utilities.computeHmacSha256Signature(String(value), String(secret))
+  ).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+
+function sccConstantTimeEqual_(left, right) {
+  left = String(left || '');
+  right = String(right || '');
+  if (left.length !== right.length) return false;
+  var difference = 0;
+  for (var index = 0; index < left.length; index += 1) {
+    difference |= left.charCodeAt(index) ^ right.charCodeAt(index);
+  }
+  return difference === 0;
+}
+
+
+function sccParseApiBody_(body) {
+  var parsed;
+  try {
+    parsed = JSON.parse(String(body || '{}'));
+  } catch (error) {
+    throw new Error('Request body was not valid JSON.');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Request body was not an object.');
+  }
+  return parsed;
+}
+
+
+function sccBuildContext_(spreadsheet, requestedFrom, requestedTo) {
+  var startedAtMs = Date.now();
+  var today = sccTodayKey_();
+  var from = requestedFrom || sccAddDaysKey_(today, -7);
+  var to = requestedTo || sccAddDaysKey_(today, 7);
+  if (!sccIsDateKey_(from) || !sccIsDateKey_(to) || from > to) {
+    throw new Error('Context range must use YYYY-MM-DD dates.');
+  }
+  if (sccDaySpan_(from, to) > SCC_LITE.MAX_WINDOW_DAYS) {
+    throw new Error('Context range is too large.');
+  }
+
+  var readStartedAtMs = Date.now();
+  var homeSourceRows = sccReadObjects_(
+    spreadsheet, 'HomeSourceCache', SCC_LITE.HEADERS.HomeSourceCache
+  );
+  var homeSourceReadMs = Date.now() - readStartedAtMs;
+  readStartedAtMs = Date.now();
+  var schoolSourceRows = sccReadObjects_(
+    spreadsheet, 'SchoolSourceCache', SCC_LITE.HEADERS.SchoolSourceCache
+  );
+  var schoolSourceReadMs = Date.now() - readStartedAtMs;
+  var sourceProcessingStartedAtMs = Date.now();
+  var sourceRows = sccSelectCurrentSourceRows_(homeSourceRows, schoolSourceRows);
+  var sourceSelectionMs = Date.now() - sourceProcessingStartedAtMs;
+  var cachedHealthState = sccCombineCachedHealthState_(homeSourceRows, schoolSourceRows);
+  var sourceTargets = cachedHealthState.targets;
+  var sourceSystem = cachedHealthState.system;
+  // Preserve health during the first deployment window before both background
+  // jobs have materialized their compact state. Steady-state requests never
+  // enter these compatibility reads.
+  if (!cachedHealthState.hasHomeState) {
+    sourceTargets = sccReadObjects_(
+      spreadsheet, 'SourceTargets', SCC_LITE.HEADERS.SourceTargets
+    );
+  }
+  if (!cachedHealthState.hasHomeState || !cachedHealthState.hasSchoolState) {
+    sourceSystem = sccReadSystemMap_(spreadsheet);
+  }
+  var sourceHealthStartedAtMs = Date.now();
+  var sourceHealth = sccBuildSourceHealth_(
+    sourceTargets, sourceRows, sourceSystem, today, new Date()
+  );
+  var sourceHealthBuildMs = Date.now() - sourceHealthStartedAtMs;
+  var sourceContextStartedAtMs = Date.now();
+  var sourceContext = sourceRows.filter(function(row) {
+    var dateKey = sccDateKeyFromValue_(row.date);
+    return dateKey && dateKey >= from && dateKey <= to;
+  }).map(sccSourceContextRow_).sort(function(left, right) {
+    return left.date.localeCompare(right.date) || left.course_name.localeCompare(right.course_name);
+  }).slice(0, SCC_LITE.MAX_CONTEXT_ROWS);
+  var sourceContextBuildMs = Date.now() - sourceContextStartedAtMs;
+  var sourceProcessingMs = sourceSelectionMs + sourceHealthBuildMs + sourceContextBuildMs;
+
+  readStartedAtMs = Date.now();
+  var manualDoneRows = sccReadObjects_(
+    spreadsheet, 'ManualDone', SCC_LITE.HEADERS.ManualDone
+  );
+  var manualDoneReadMs = Date.now() - readStartedAtMs;
+  var manualDoneProcessingStartedAtMs = Date.now();
+  var manualDone = sccSelectManualDoneRows_(manualDoneRows)
+    .slice(-SCC_LITE.MAX_MANUAL_ROWS)
+    .map(function(row) {
+      return {
+        item_key: String(row.item_key || ''),
+        done: sccTruthy_(row.done),
+        marked_at: sccApiValue_(row.marked_at),
+        note: String(row.note || ''),
+        course_name: String(row.course_name || ''),
+        title: String(row.title || '')
+      };
+    });
+  var manualDoneProcessingMs = Date.now() - manualDoneProcessingStartedAtMs;
+  return {
+    target: {today: today, requested_range: {from: from, to: to}},
+    source_context: sourceContext,
+    source_health: sourceHealth,
+    source_system: sccSourceSystemContext_(sourceSystem),
+    manual_done: manualDone,
+    timing_ms: {
+      home_source_read: homeSourceReadMs,
+      school_source_read: schoolSourceReadMs,
+      source_processing: sourceProcessingMs,
+      source_selection: sourceSelectionMs,
+      source_health_build: sourceHealthBuildMs,
+      source_context_build: sourceContextBuildMs,
+      manual_done_read: manualDoneReadMs,
+      manual_done_processing: manualDoneProcessingMs,
+      backend_total: Date.now() - startedAtMs
+    }
+  };
+}
+
+
+function sccSelectManualDoneRows_(rows) {
+  var byKey = {};
+  (rows || []).forEach(function(row, index) {
+    var itemKey = String(row.item_key || '').trim();
+    var done = sccManualDoneValue_(row.done);
+    if (!itemKey || itemKey.length > 240 || done === null) return;
+    var candidate = {row: sccCopyObject_(row), time: sccStoredTime_(row.marked_at), index: index};
+    candidate.row.item_key = itemKey;
+    candidate.row.done = done;
+    var current = byKey[itemKey];
+    if (!current || candidate.time > current.time ||
+        (candidate.time === current.time && candidate.index > current.index)) byKey[itemKey] = candidate;
+  });
+  return Object.keys(byKey).map(function(itemKey) { return byKey[itemKey]; })
+    .sort(function(left, right) { return left.time - right.time || left.index - right.index; })
+    .map(function(candidate) { return candidate.row; });
+}
+
+
+function sccManualDoneValue_(value) {
+  if (value === true || value === 1) return true;
+  if (value === false || value === 0) return false;
+  if (value === '' || value === null || value === undefined) return null;
+  var text = String(value).trim().toLowerCase();
+  if (['true', '1', 'yes', 'y', 'enabled'].indexOf(text) !== -1) return true;
+  if (['false', '0', 'no', 'n', 'disabled'].indexOf(text) !== -1) return false;
+  return null;
+}
+
+
+function sccStoredTime_(value) {
+  if (Object.prototype.toString.call(value) === '[object Date]') {
+    return isNaN(value.getTime()) ? 0 : value.getTime();
+  }
+  var parsed = Date.parse(String(value || ''));
+  return isNaN(parsed) ? 0 : parsed;
+}
+
+
+function sccSourceContextRow_(row) {
+  return {
+    section_id: String(row.section_id || ''),
+    course_name: String(row.course_name || ''),
+    date: sccDateKeyFromValue_(row.date),
+    source_title: String(row.source_title || ''),
+    source_url: String(row.source_url || ''),
+    text: String(row.text || ''),
+    last_success_at: sccApiValue_(row.last_success_at)
+  };
+}
+
+
+function sccIsHealthStateRow_(row) {
+  return !String(row && row.section_id || '').trim() &&
+    String(row && row.course_name || '') === SCC_LITE.HEALTH_ROW_MARKER;
+}
+
+
+function sccReadCachedHealthState_(rows) {
+  var state = {found: false, hasTargets: false, hasSystem: false, targets: [], system: {}};
+  (rows || []).some(function(row) {
+    if (!sccIsHealthStateRow_(row)) return false;
+    try {
+      var parsed = JSON.parse(String(row.text || ''));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || parsed.version !== 1) return true;
+      if (Array.isArray(parsed.targets)) {
+        state.hasTargets = true;
+        state.targets = parsed.targets;
+      }
+      if (parsed.system && typeof parsed.system === 'object' && !Array.isArray(parsed.system)) {
+        state.hasSystem = true;
+        state.system = parsed.system;
+      }
+      state.found = state.hasTargets || state.hasSystem;
+    } catch (ignored) {}
+    return true;
+  });
+  return state;
+}
+
+
+function sccCombineCachedHealthState_(homeRows, schoolRows) {
+  var home = sccReadCachedHealthState_(homeRows);
+  var school = sccReadCachedHealthState_(schoolRows);
+  var system = sccCopyObject_(home.system);
+  Object.keys(school.system || {}).forEach(function(key) { system[key] = school.system[key]; });
+  return {
+    hasHomeState: home.hasTargets && home.hasSystem,
+    hasSchoolState: school.hasSystem,
+    targets: home.targets,
+    system: system
+  };
+}
+
+
+function sccHealthStateRow_(state, recordedAt) {
+  return {
+    section_id: '', course_name: SCC_LITE.HEALTH_ROW_MARKER, date: '',
+    source_title: '', source_url: '', text: JSON.stringify(state || {}),
+    last_success_at: recordedAt || new Date()
+  };
+}
+
+
+function sccReplaceHealthStateRow_(rows, state, recordedAt) {
+  return (rows || []).filter(function(row) { return !sccIsHealthStateRow_(row); })
+    .concat([sccHealthStateRow_(state, recordedAt)]);
+}
+
+
+/** Builds compact per-course health from already-persisted refresh state. */
+function sccBuildSourceHealth_(targets, sourceRows, system, today, now) {
+  var rowsBySection = {};
+  (sourceRows || []).forEach(function(row) {
+    var sectionId = String(row.section_id || '').trim();
+    if (!sectionId) return;
+    if (!rowsBySection[sectionId]) rowsBySection[sectionId] = [];
+    rowsBySection[sectionId].push(row);
+  });
+  var refreshMinutes = Number(system && system.refresh_interval_minutes);
+  if (!isFinite(refreshMinutes) || refreshMinutes <= 0) refreshMinutes = 60;
+  var freshnessMs = Math.max(180, refreshMinutes * 3) * 60000;
+  var health = [];
+
+  (targets || []).forEach(function(target) {
+    var sectionId = String(target.section_id || '').trim();
+    if (!sectionId) return;
+    var cachedRows = rowsBySection[sectionId] || [];
+    var cached = cachedRows.reduce(function(latest, row) {
+      return !latest || sccSourceRowTime_(row) > sccSourceRowTime_(latest) ? row : latest;
+    }, null);
+    var targetUrl = String(target.source_url || '');
+    var cachedUrl = String(cached && cached.source_url || '');
+    var lastSuccessAt = cached ? sccApiValue_(cached.last_success_at) : '';
+    var lastSuccessMs = cached ? sccSourceRowTime_(cached) : 0;
+    var stale = Boolean(cached && (!lastSuccessMs || now.getTime() - lastSuccessMs > freshnessMs));
+    var targetChanged = Boolean(targetUrl && cachedUrl && targetUrl !== cachedUrl);
+    var courseName = String(target.course_name || cached && cached.course_name || '');
+    var error = sccSourceCourseError_(system, courseName);
+    var targetTitle = String(target.source_title || '');
+    var period = sccParsePeriod_(targetTitle || String(cached && cached.source_title || ''), now);
+    var expired = period.kind === 'DATE_RANGE' && sccPeriodExpired_(period, now);
+    var enabled = sccTruthy_(target.enabled);
+    var status = 'FRESH';
+    var warningCode = '';
+    var warningDetail = '';
+
+    if (!enabled) status = 'DISABLED';
+    else if (!targetUrl && !cached) status = 'NO_SOURCE';
+    else if (error && (targetChanged || !cached || stale || expired)) {
+      status = 'REFRESH_FAILED';
+      warningCode = 'SOURCE_REFRESH_FAILED';
+      warningDetail = error;
+    } else if (targetChanged) {
+      status = 'ROLLOVER_PENDING';
+      warningCode = 'SOURCE_ROLLOVER_PENDING';
+      warningDetail = 'The selected target has not produced a successful cache snapshot yet.';
+    } else if (!cached) {
+      status = 'SOURCE_UNAVAILABLE';
+      warningCode = 'SOURCE_UNAVAILABLE';
+      warningDetail = 'A source is selected but has not been read successfully.';
+    } else if (expired) {
+      status = 'ROLLOVER_SUSPECTED';
+      warningCode = 'SOURCE_ROLLOVER_SUSPECTED';
+      warningDetail = 'The selected source period ended before today.';
+    } else if (stale) {
+      status = 'STALE';
+      warningCode = 'SOURCE_STALE';
+      warningDetail = 'The cached source is older than the expected refresh interval.';
+    }
+
+    var owner = String(target.owner || '').toUpperCase();
+    var lastAttemptAt = owner === 'SCHOOL' ? system.school_cache_last_attempt :
+      (owner === 'HOME' ? system.home_cache_last_attempt : system.source_discovery_last_attempt);
+    health.push({
+      section_id: sectionId,
+      course_name: courseName,
+      status: status,
+      warning_code: warningCode,
+      warning_detail: warningDetail,
+      current_target: {
+        owner: owner,
+        source_title: targetTitle,
+        source_url: targetUrl
+      },
+      cached_source: {
+        source_title: String(cached && cached.source_title || ''),
+        source_url: cachedUrl
+      },
+      last_attempt_at: sccApiValue_(lastAttemptAt),
+      last_success_at: lastSuccessAt
+    });
+  });
+  return health;
+}
+
+
+function sccSourceCourseError_(system, courseName) {
+  if (!courseName) return '';
+  var prefix = courseName + ':';
+  var messages = [
+    system && system.source_discovery_last_error,
+    system && system.home_cache_last_error,
+    system && system.school_cache_last_error
+  ];
+  for (var index = 0; index < messages.length; index += 1) {
+    var parts = String(messages[index] || '').split(' | ');
+    for (var partIndex = 0; partIndex < parts.length; partIndex += 1) {
+      var part = parts[partIndex].trim();
+      if (part.indexOf(prefix) === 0) return part.slice(prefix.length).trim();
+    }
+  }
+  return '';
+}
+
+
+function sccSourceSystemContext_(system) {
+  var keys = [
+    'source_discovery_last_attempt', 'source_discovery_status',
+    'source_discovery_last_error', 'home_cache_last_attempt',
+    'home_cache_status', 'home_cache_last_error', 'school_cache_last_attempt',
+    'school_cache_status', 'school_cache_last_error'
+  ];
+  var output = {};
+  keys.forEach(function(key) { output[key] = sccApiValue_(system && system[key]); });
+  return output;
+}
+
+
+/** Chooses one complete cache snapshot per section so ownership transitions cannot duplicate stale evidence. */
+function sccSelectCurrentSourceRows_(homeRows, schoolRows) {
+  var bySection = {};
+  function addRows(rows, owner) {
+    (rows || []).forEach(function(row) {
+      var sectionId = String(row.section_id || '').trim();
+      if (!sectionId) return;
+      if (!bySection[sectionId]) {
+        bySection[sectionId] = {
+          HOME: {rows: [], invalid: false},
+          SCHOOL: {rows: [], invalid: false}
+        };
+      }
+      var snapshot = bySection[sectionId][owner];
+      var dateKey = sccDateKeyFromValue_(row.date);
+      if (!dateKey || !String(row.text || '').trim()) {
+        snapshot.invalid = true;
+        return;
+      }
+      if (row.date === dateKey) {
+        snapshot.rows.push(row);
+      } else {
+        var normalizedRow = sccCopyObject_(row);
+        normalizedRow.date = dateKey;
+        snapshot.rows.push(normalizedRow);
+      }
+    });
+  }
+  addRows(homeRows, 'HOME');
+  addRows(schoolRows, 'SCHOOL');
+
+  var selected = [];
+  Object.keys(bySection).forEach(function(sectionId) {
+    var snapshots = bySection[sectionId];
+    var home = snapshots.HOME;
+    var school = snapshots.SCHOOL;
+    var rows = home.rows;
+    var homeComplete = Boolean(home.rows.length && !home.invalid);
+    var schoolComplete = Boolean(school.rows.length && !school.invalid);
+    if (homeComplete !== schoolComplete) {
+      rows = schoolComplete ? school.rows : home.rows;
+    } else if (!rows.length || (school.rows.length &&
+        sccSourceSnapshotTime_(school.rows) > sccSourceSnapshotTime_(rows))) {
+      rows = school.rows;
+    }
+    var byDate = {};
+    rows.forEach(function(row) {
+      var dateKey = row.date;
+      var current = byDate[dateKey];
+      if (!current || sccSourceRowTime_(row) >= sccSourceRowTime_(current)) byDate[dateKey] = row;
+    });
+    Object.keys(byDate).sort().forEach(function(dateKey) { selected.push(byDate[dateKey]); });
+  });
+  return selected;
+}
+
+
+function sccSourceSnapshotTime_(rows) {
+  return (rows || []).reduce(function(latest, row) {
+    return Math.max(latest, sccSourceRowTime_(row));
+  }, 0);
+}
+
+
+function sccSourceRowTime_(row) {
+  return sccStoredTime_(row && row.last_success_at);
+}
+
+
+function sccUpsertManualDone_(spreadsheet, request) {
+  // The web app executes as the single HOME account. A user lock serializes
+  // completion writes without blocking on the long-running refresh script lock.
+  var lock = LockService.getUserLock();
+  if (!lock.tryLock(SCC_LITE.LOCK_WAIT_MS)) {
+    throw new Error('Another SCC Lite completion update is running.');
+  }
+  try {
+    return sccUpsertManualDoneUnlocked_(spreadsheet, request);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
+function sccUpsertManualDoneUnlocked_(spreadsheet, request) {
+  var itemKey = String(request.item_key || '').trim();
+  if (!itemKey || itemKey.length > 240) throw new Error('item_key is required.');
+  var rows = sccSelectManualDoneRows_(
+    sccReadObjects_(spreadsheet, 'ManualDone', SCC_LITE.HEADERS.ManualDone)
+  );
+  var markedAt = new Date();
+  var existingMatch = null;
+  rows.some(function(row) {
+    if (String(row.item_key || '').trim() !== itemKey) return false;
+    existingMatch = row;
+    return true;
+  });
+  var replacement = {
+    item_key: itemKey,
+    done: Boolean(request.done),
+    marked_at: markedAt,
+    note: sccOptionalManualValue_(request, 'note', existingMatch, 1000),
+    course_name: sccOptionalManualValue_(request, 'course_name', existingMatch, 240),
+    title: sccOptionalManualValue_(request, 'title', existingMatch, 500)
+  };
+  var output = sccMergeManualDoneRows_(rows, replacement);
+  sccWriteRows_(spreadsheet.getSheetByName('ManualDone'), SCC_LITE.HEADERS.ManualDone,
+    output.map(function(row) { return sccObjectToRow_(row, SCC_LITE.HEADERS.ManualDone); }));
+  return {item_key: itemKey, done: replacement.done, marked_at: sccIso_(markedAt)};
+}
+
+
+function sccMergeManualDoneRows_(rows, replacement) {
+  var itemKey = String(replacement && replacement.item_key || '').trim();
+  if (!itemKey) throw new Error('A replacement item_key is required.');
+  return (rows || []).filter(function(row) {
+    var currentKey = String(row.item_key || '').trim();
+    return currentKey && currentKey !== itemKey;
+  }).concat([replacement]);
+}
+
+
+function sccOptionalManualValue_(request, key, existing, limit) {
+  if (Object.prototype.hasOwnProperty.call(request, key)) {
+    return String(request[key] === null || request[key] === undefined ? '' : request[key]).slice(0, limit);
+  }
+  return String(existing && existing[key] !== undefined ? existing[key] : '').slice(0, limit);
+}
+
+
+/** Refreshes one course without touching any legacy generated-data tab. */
+function sccRefreshCourse_(spreadsheet, client, course, previous, now, startedAtMs) {
+  var candidates;
+  var discoveryWarning = '';
+  try {
+    candidates = sccDiscoverGoogleCandidates_(client, course, startedAtMs);
+  } catch (error) {
+    discoveryWarning = 'Discovery failed; retained the existing target.';
+    if (!previous || !previous.source_url) throw error;
+    candidates = [];
+  }
+
+  var selection = sccSelectSource_(candidates, previous, now);
+  var candidate = selection.candidate;
+  if (!candidate && previous && previous.source_url) {
+    candidate = sccSourceTargetCandidate_(previous, now);
+    selection.reason = 'Retained the existing authoritative source.';
+  }
+  if (!candidate) {
+    sccEnsureBlankSourceTarget_(spreadsheet, course);
+    return {
+      discoveryOk: !discoveryWarning,
+      cacheUpdated: false,
+      owner: '',
+      warning: discoveryWarning || selection.reason
+    };
+  }
+
+  var sameAsPrevious = previous &&
+    String(previous.source_url || '') === String(candidate.google_url || '');
+  var access = sccResolveGoogleAccess_(candidate, previous, sameAsPrevious);
+  candidate.google_type = access.sourceType || candidate.google_type || 'UNKNOWN';
+
+  if (access.owner === 'HOME') {
+    if (!sccHasRuntime_(startedAtMs, SCC_LITE.COMMIT_RESERVE_MS)) {
+      throw new Error('Runtime cutoff before HOME source read.');
+    }
+    try {
+      var extracted = sccExtractGoogleSource_(candidate);
+      var units = sccExtractStructuralUnits_(extracted, now);
+      if (!units.length) throw new Error('HOME source contained no dated source units.');
+      candidate.title = extracted.title || candidate.title;
+      sccUpsertCacheRows_(spreadsheet, 'HomeSourceCache', SCC_LITE.HEADERS.HomeSourceCache,
+        course, candidate, units, now);
+      sccUpsertSourceTarget_(spreadsheet, course, candidate, 'HOME');
+      return {discoveryOk: !discoveryWarning, cacheUpdated: true, owner: 'HOME', warning: discoveryWarning};
+    } catch (error) {
+      if (!sccIsGoogleAccessDenied_(error)) throw error;
+      access.owner = 'SCHOOL';
+    }
+  }
+
+  // HOME discovery can identify a source that only the SCHOOL account can open.
+  // The bridge will read it later; HOME never writes SchoolSourceCache.
+  sccUpsertSourceTarget_(spreadsheet, course, candidate, 'SCHOOL');
+  return {
+    discoveryOk: !discoveryWarning,
+    cacheUpdated: false,
+    owner: 'SCHOOL',
+    warning: discoveryWarning || selection.reason
+  };
+}
+
+
+/** OAuth 1.0 two-legged PLAINTEXT Schoology client. GET only. */
+function SccSchoologyClient_(consumerKey, consumerSecret) {
+  this.consumerKey = consumerKey;
+  this.consumerSecret = consumerSecret;
+}
+
+
+SccSchoologyClient_.prototype.makeAuthorizationHeader = function() {
+  var values = [
+    ['oauth_consumer_key', this.consumerKey],
+    ['oauth_token', ''],
+    ['oauth_nonce', Utilities.getUuid().replace(/-/g, '')],
+    ['oauth_timestamp', String(Math.floor(Date.now() / 1000))],
+    ['oauth_signature_method', 'PLAINTEXT'],
+    ['oauth_signature', this.consumerSecret + '&'],
+    ['oauth_version', '1.0']
+  ];
+  return 'OAuth ' + values.map(function(pair) {
+    return sccOAuthEncode_(pair[0]) + '="' + sccOAuthEncode_(pair[1]) + '"';
+  }).join(', ');
+};
+
+
+SccSchoologyClient_.prototype.getJson = function(url) {
+  var currentUrl = sccResolveSchoologyUrl_(url, SCC_LITE.API_BASE + '/');
+  var redirects = 0;
+  while (true) {
+    if (redirects > 5) throw new Error('Too many Schoology redirects.');
+    var response;
+    try {
+      response = UrlFetchApp.fetch(currentUrl, {
+        method: 'get',
+        headers: {
+          Authorization: this.makeAuthorizationHeader(),
+          Accept: 'application/json'
+        },
+        followRedirects: false,
+        muteHttpExceptions: true
+      });
+    } catch (error) {
+      throw new Error('Schoology network request failed.');
+    }
+    var code = response.getResponseCode();
+    if ([301, 302, 303, 307, 308].indexOf(code) !== -1) {
+      var headers = response.getAllHeaders ? response.getAllHeaders() : response.getHeaders();
+      var location = headers.Location || headers.location;
+      if (!location) throw new Error('Schoology redirect had no Location header.');
+      currentUrl = sccResolveSchoologyUrl_(String(location), currentUrl);
+      redirects += 1;
+      // The next loop creates a completely new nonce and timestamp.
+      continue;
+    }
+    if (code < 200 || code >= 300) {
+      var httpError = new Error('Schoology HTTP ' + code + '.');
+      httpError.httpCode = code;
+      throw httpError;
+    }
+    var payload;
+    try {
+      payload = JSON.parse(response.getContentText());
+    } catch (error) {
+      throw new Error('Malformed Schoology JSON.');
+    }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new Error('Unexpected Schoology response schema.');
+    }
+    return payload;
+  }
+};
+
+
+SccSchoologyClient_.prototype.getAll = function(url, collectionKey) {
+  var all = [];
+  var nextUrl = sccWithQuery_(sccWithQuery_(url, 'limit', SCC_LITE.PAGE_SIZE), 'start', 0);
+  var visited = {};
+  while (nextUrl) {
+    nextUrl = sccResolveSchoologyUrl_(nextUrl, SCC_LITE.API_BASE + '/');
+    if (visited[nextUrl]) throw new Error('Schoology pagination loop detected.');
+    visited[nextUrl] = true;
+    var payload = this.getJson(nextUrl);
+    var page = payload[collectionKey] === undefined ? [] : sccNormalizeArray_(payload[collectionKey]);
+    page.forEach(function(item) { all.push(item); });
+    var total = Number(payload.total);
+    if (!isFinite(total) || total < 0) total = all.length;
+    var links = payload.links || {};
+    var linkedNext = links.next || links.next_page || '';
+    if (linkedNext) nextUrl = linkedNext;
+    else if (all.length < total) {
+      if (!page.length) throw new Error('Schoology pagination ended early.');
+      nextUrl = sccWithQuery_(nextUrl, 'start', all.length);
+    } else nextUrl = '';
+  }
+  return all;
+};
+
+
+/** Recursively traverses all folders/materials and collects Google links. */
+function sccDiscoverGoogleCandidates_(client, course, startedAtMs) {
+  var state = {
+    candidates: [], folderPaths: {'0': []}, visitedFolders: {},
+    materialCount: 0, order: 0
+  };
+  var rootUrl = SCC_LITE.API_BASE + '/courses/' + encodeURIComponent(course.section_id) + '/folder/0';
+  sccWalkFolder_(client, rootUrl, [], state, startedAtMs);
+  var sectionBase = SCC_LITE.API_BASE + '/sections/' + encodeURIComponent(course.section_id);
+  ['documents', 'pages'].forEach(function(collection) {
+    var values = client.getAll(sectionBase + '/' + collection, collection.slice(0, -1));
+    values.forEach(function(material) { sccCollectFromDetailedMaterial_(material, state, collection); });
+  });
+  return sccDedupeCandidates_(state.candidates);
+}
+
+
+function sccWalkFolder_(client, folderUrl, parentPath, state, startedAtMs) {
+  if (!sccHasRuntime_(startedAtMs, SCC_LITE.COMMIT_RESERVE_MS)) throw new Error('Runtime cutoff during material scan.');
+  var resolvedUrl = sccResolveSchoologyUrl_(folderUrl, SCC_LITE.API_BASE + '/');
+  if (state.visitedFolders[resolvedUrl]) return;
+  state.visitedFolders[resolvedUrl] = true;
+  var payload = client.getJson(resolvedUrl);
+  var folderItems = payload['folder-item'] === undefined ? [] : sccNormalizeArray_(payload['folder-item']);
+  if (payload.self) {
+    sccCollectGoogleUrls_(payload.self, {
+      title: String(payload.self.title || ''), materialId: String(payload.self.id || ''),
+      path: parentPath.join(' / '), order: state.order++
+    }, state.candidates);
+  }
+  folderItems.forEach(function(item) {
+    state.materialCount += 1;
+    if (state.materialCount > SCC_LITE.MATERIAL_LIMIT) throw new Error('Schoology material safety limit exceeded.');
+    var title = String(item.title || '');
+    var itemPathParts = parentPath.concat(title ? [title] : []);
+    var materialId = String(item.id || '');
+    sccCollectGoogleUrls_(item, {
+      title: title, materialId: materialId, path: itemPathParts.join(' / '), order: state.order++
+    }, state.candidates);
+    if (String(item.type || '').toLowerCase() === 'folder') {
+      state.folderPaths[materialId] = itemPathParts;
+      if (!item.location) throw new Error('Schoology folder had no API location.');
+      sccWalkFolder_(client, item.location, itemPathParts, state, startedAtMs);
+    }
+  });
+}
+
+
+function sccCollectFromDetailedMaterial_(material, state, materialType) {
+  var folderId = String(material.folder_id || material.course_fid || '0');
+  var parent = state.folderPaths[folderId] || [];
+  var title = String(material.title || '');
+  sccCollectGoogleUrls_(material, {
+    title: title, materialId: String(material.id || ''),
+    path: parent.concat(title ? [title] : []).join(' / '),
+    materialType: materialType, order: state.order++
+  }, state.candidates);
+}
+
+
+function sccCollectGoogleUrls_(value, context, output) {
+  sccWalkScalars_(value, function(scalar) {
+    if (typeof scalar !== 'string') return;
+    sccExtractGoogleUrls_(scalar).forEach(function(url) {
+      var normalized = sccNormalizeGoogleUrl_(url);
+      if (!normalized) return;
+      output.push({
+        google_url: normalized.googleUrl,
+        google_file_id: normalized.fileId,
+        google_type: normalized.googleType,
+        title: context.title || '',
+        schoology_material_id: context.materialId || '',
+        schoology_path: context.path || context.title || '',
+        order: context.order || 0
+      });
+    });
+  });
+}
+
+
+function sccWalkScalars_(value, callback) {
+  if (value === null || value === undefined) return;
+  if (typeof value === 'string') return callback(value);
+  if (Array.isArray(value)) {
+    value.forEach(function(item) { sccWalkScalars_(item, callback); });
+    return;
+  }
+  if (typeof value === 'object') Object.keys(value).forEach(function(key) { sccWalkScalars_(value[key], callback); });
+}
+
+
+function sccExtractGoogleUrls_(text) {
+  var decoded = String(text)
+    .replace(/\\\//g, '/')
+    .replace(/&amp;/gi, '&')
+    .replace(/&#x2f;/gi, '/')
+    .replace(/&#47;/gi, '/')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'");
+  try {
+    if (/%(?:2f|3a)/i.test(decoded)) decoded += ' ' + decodeURIComponent(decoded);
+  } catch (ignored) {}
+  var matches = decoded.match(/https?:\/\/(?:docs|drive)\.google\.com\/[^\s"'<>\)]+/gi) || [];
+  return matches.map(function(url) { return url.replace(/[.,;:]+$/, ''); });
+}
+
+
+function sccNormalizeGoogleUrl_(url) {
+  var clean = String(url || '').replace(/&amp;/gi, '&');
+  var match = clean.match(/^https?:\/\/docs\.google\.com\/(document|spreadsheets|presentation)\/d\/([A-Za-z0-9_-]+)/i);
+  if (match) {
+    var typeByPath = {document: 'DOC', spreadsheets: 'SHEET', presentation: 'SLIDES'};
+    var type = typeByPath[match[1].toLowerCase()];
+    var segment = type === 'DOC' ? 'document' : (type === 'SHEET' ? 'spreadsheets' : 'presentation');
+    return {fileId: match[2], googleType: type, googleUrl: 'https://docs.google.com/' + segment + '/d/' + match[2] + '/edit'};
+  }
+  match = clean.match(/^https?:\/\/drive\.google\.com\/file\/d\/([A-Za-z0-9_-]+)/i) ||
+    clean.match(/^https?:\/\/drive\.google\.com\/(?:open|uc)\?(?:[^#&]*&)*id=([A-Za-z0-9_-]+)/i);
+  if (match) return {fileId: match[1], googleType: 'UNKNOWN', googleUrl: 'https://drive.google.com/open?id=' + match[1]};
+  return null;
+}
+
+
+function sccDedupeCandidates_(candidates) {
+  var byId = {};
+  candidates.forEach(function(candidate) {
+    var current = byId[candidate.google_file_id];
+    if (!current || sccContextSignal_(candidate) > sccContextSignal_(current)) byId[candidate.google_file_id] = candidate;
+  });
+  return Object.keys(byId).map(function(id) { return byId[id]; });
+}
+
+
+function sccContextSignal_(candidate) {
+  var text = (candidate.title + ' ' + candidate.schoology_path).toLowerCase();
+  var score = 0;
+  ['syllabus', 'calendar', 'schedule', 'agenda', 'daily', 'weekly', 'week', 'quarter', 'plan', 'outline']
+    .forEach(function(word) { if (text.indexOf(word) !== -1) score += 3; });
+  return score + Math.min(5, (candidate.schoology_path || '').split('/').length);
+}
+
+
+function sccSelectSource_(candidates, previous, now) {
+  var prepared = (candidates || []).map(function(candidate) {
+    var copy = sccCopyObject_(candidate);
+    copy.period = sccParsePeriod_((candidate.title || '') + ' ' + (candidate.schoology_path || ''), now);
+    copy.score = sccScoreSource_(copy, previous, now);
+    return copy;
+  }).sort(function(left, right) { return right.score - left.score || (left.order || 0) - (right.order || 0); });
+  var best = prepared.length ? prepared[0] : null;
+  var previousCandidate = null;
+  var previousWasDiscovered = false;
+  if (previous && previous.source_url) {
+    var previousNormalized = sccNormalizeGoogleUrl_(previous.source_url);
+    if (previousNormalized) {
+      prepared.some(function(candidate) {
+        if (candidate.google_file_id === previousNormalized.fileId) {
+          previousCandidate = candidate;
+          previousWasDiscovered = true;
+          return true;
+        }
+        return false;
+      });
+      if (!previousCandidate) {
+        previousCandidate = sccSourceTargetCandidate_(previous, now);
+        if (previousCandidate) previousCandidate.score = sccScoreSource_(previousCandidate, previous, now);
+      }
+    }
+  }
+  if (previousCandidate) {
+    if (!previousWasDiscovered && best &&
+        best.google_file_id !== previousCandidate.google_file_id &&
+        sccSameSourceTitle_(best.title, previousCandidate.title) &&
+        best.score >= SCC_LITE.SOURCE_SCORE_MINIMUM) {
+      return {candidate: best, reason: 'Selected the replacement document for the same authoritative source.'};
+    }
+    var nextRotationCandidate = null;
+    prepared.some(function(candidate) {
+      if (candidate.google_file_id === previousCandidate.google_file_id ||
+          !sccIsNextPeriodRotation_(previousCandidate.period, candidate.period, now) ||
+          candidate.score < SCC_LITE.SOURCE_SCORE_MINIMUM) return false;
+      nextRotationCandidate = candidate;
+      return true;
+    });
+    if (nextRotationCandidate) {
+      return {candidate: nextRotationCandidate, reason: 'Selected the clear next authoritative period after the previous period expired.'};
+    }
+    if (!best || best.google_file_id === previousCandidate.google_file_id) return {candidate: previousCandidate, reason: 'Previous source remains current.'};
+    if (sccPeriodContains_(previousCandidate.period, now) && !sccPeriodContains_(best.period, now)) return {candidate: previousCandidate, reason: 'Kept the source whose period contains today.'};
+    var confidentRotation = (sccPeriodContains_(best.period, now) && sccPeriodExpired_(previousCandidate.period, now)) ||
+      sccIsNextPeriodRotation_(previousCandidate.period, best.period, now);
+    if (!confidentRotation && best.score < previousCandidate.score + SCC_LITE.SOURCE_SWITCH_MARGIN) return {candidate: previousCandidate, reason: 'Kept the known-good source because the replacement was ambiguous.'};
+  }
+  if (best && best.score >= SCC_LITE.SOURCE_SCORE_MINIMUM) {
+    return {candidate: best, reason: previousCandidate ? 'Selected a confidently better current source.' : 'Selected the highest-confidence current source.'};
+  }
+  return {candidate: null, reason: prepared.length ? 'Google links were found, but no source was confidently authoritative.' : 'No Google source was found in Schoology materials.'};
+}
+
+
+function sccSameSourceTitle_(left, right) {
+  var normalize = function(value) {
+    return String(value || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  };
+  var leftTitle = normalize(left);
+  return Boolean(leftTitle && leftTitle === normalize(right));
+}
+
+
+function sccIsNextPeriodRotation_(previousPeriod, nextPeriod, now) {
+  if (!previousPeriod || !nextPeriod || previousPeriod.kind !== 'DATE_RANGE' || nextPeriod.kind !== 'DATE_RANGE') return false;
+  if (!sccPeriodExpired_(previousPeriod, now) || !nextPeriod.start || nextPeriod.start <= now) return false;
+  return sccDayDistance_(now, nextPeriod.start) <= 2 &&
+    sccDayDistance_(previousPeriod.end, nextPeriod.start) <= 3;
+}
+
+
+function sccScoreSource_(candidate, previous, now) {
+  var text = ((candidate.title || '') + ' ' + (candidate.schoology_path || '')).toLowerCase();
+  var weights = {syllabus: 58, calendar: 56, schedule: 54, agenda: 42, daily: 22, weekly: 20, week: 14, quarter: 20, plan: 12, outline: 10};
+  var score = 0;
+  Object.keys(weights).forEach(function(word) { if (text.indexOf(word) !== -1) score += weights[word]; });
+  if (candidate.google_type === 'UNKNOWN') score -= 8;
+  if (previous && String(previous.source_url || '').indexOf(candidate.google_file_id || candidate.fileId || '') !== -1) score += 28;
+  if (candidate.period && candidate.period.kind === 'DATE_RANGE') {
+    if (sccPeriodContains_(candidate.period, now)) score += 105;
+    else if (candidate.period.start > now) score -= 25 + Math.min(60, sccDayDistance_(now, candidate.period.start) * 3);
+    else score -= 18 + Math.min(70, sccDayDistance_(candidate.period.end, now) * 3);
+  } else if (candidate.period && candidate.period.kind === 'QUARTER') score += candidate.period.quarter === sccCurrentQuarter_(now) ? 55 : -22;
+  else if (candidate.period && candidate.period.kind === 'ACADEMIC_YEAR') score += sccPeriodContains_(candidate.period, now) ? 45 : -30;
+  score += Math.max(0, 4 - Math.min(4, Math.floor((candidate.order || 0) / 20)));
+  return score;
+}
+
+
+function sccSourceTargetCandidate_(target, now) {
+  var normalized = sccNormalizeGoogleUrl_(target.source_url);
+  if (!normalized) return null;
+  return {
+    google_url: normalized.googleUrl, google_file_id: normalized.fileId,
+    google_type: String(target.source_type || normalized.googleType || 'UNKNOWN'),
+    title: String(target.source_title || ''), schoology_material_id: '',
+    schoology_path: '', order: 0, period: sccParsePeriod_(String(target.source_title || ''), now)
+  };
+}
+
+
+function sccParsePeriod_(text, now) {
+  var range = String(text).match(/\b(1[0-2]|0?[1-9])\s*\/\s*([0-3]?\d)\s*(?:-|–|—|to|through)\s*(1[0-2]|0?[1-9])\s*\/\s*([0-3]?\d)\b/i);
+  if (range) {
+    var best = null;
+    [now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1].forEach(function(year) {
+      var start = sccDateAtNoon_(year, Number(range[1]), Number(range[2]));
+      var endYear = Number(range[3]) < Number(range[1]) ? year + 1 : year;
+      var end = sccDateAtNoon_(endYear, Number(range[3]), Number(range[4]));
+      if (!sccValidCalendarDate_(start, year, Number(range[1]), Number(range[2])) || !sccValidCalendarDate_(end, endYear, Number(range[3]), Number(range[4]))) return;
+      var distance = now < start ? start - now : (now > end ? now - end : 0);
+      if (!best || distance < best.distance) best = {start: start, end: end, distance: distance};
+    });
+    if (best) return {kind: 'DATE_RANGE', label: range[0], start: best.start, end: best.end};
+  }
+  var quarter = String(text).match(/\bquarter\s*#?\s*([1-4])\b/i);
+  if (quarter) return {kind: 'QUARTER', label: 'Quarter #' + quarter[1], quarter: Number(quarter[1])};
+  var academic = String(text).match(/\b(20\d{2})\s*[-–_]\s*(?:20)?(\d{2,4})\b/);
+  if (academic) {
+    var startYear = Number(academic[1]);
+    var rawEnd = String(academic[2]);
+    var endYear = rawEnd.length === 2 ? Number(String(startYear).slice(0, 2) + rawEnd) : Number(rawEnd);
+    if (endYear === startYear + 1) return {kind: 'ACADEMIC_YEAR', label: startYear + '-' + endYear, start: sccDateAtNoon_(startYear, 7, 1), end: sccDateAtNoon_(endYear, 6, 30)};
+  }
+  return {kind: 'NONE', label: '', start: null, end: null};
+}
+
+
+function sccClassifyGoogleAccess_(candidate) {
+  var id = candidate.google_file_id;
+  var type = String(candidate.google_type || 'UNKNOWN').toUpperCase();
+  try {
+    if (type === 'DOC') DocumentApp.openById(id).getName();
+    else if (type === 'SHEET') SpreadsheetApp.openById(id).getName();
+    else if (type === 'SLIDES') SlidesApp.openById(id).getName();
+    else {
+      var mime = DriveApp.getFileById(id).getMimeType();
+      if (mime === MimeType.GOOGLE_DOCS) { DocumentApp.openById(id).getName(); type = 'DOC'; }
+      else if (mime === MimeType.GOOGLE_SHEETS) { SpreadsheetApp.openById(id).getName(); type = 'SHEET'; }
+      else if (mime === MimeType.GOOGLE_SLIDES) { SlidesApp.openById(id).getName(); type = 'SLIDES'; }
+      else throw new Error('Unsupported Google Workspace source type.');
+    }
+    return {owner: 'HOME', sourceType: type};
+  } catch (error) {
+    if (sccIsGoogleAccessDenied_(error)) return {owner: 'SCHOOL', sourceType: type};
+    throw error;
+  }
+}
+
+
+/** Rotating replacements for an established SCHOOL source stay on the SCHOOL bridge. */
+function sccResolveGoogleAccess_(candidate, previous, sameAsPrevious) {
+  if (previous && String(previous.owner || '').toUpperCase() === 'SCHOOL') {
+    return {
+      owner: 'SCHOOL',
+      sourceType: String(
+        sameAsPrevious ? previous.source_type || candidate.google_type || 'UNKNOWN' :
+          candidate.google_type || 'UNKNOWN'
+      ).toUpperCase()
+    };
+  }
+  return sccClassifyGoogleAccess_(candidate);
+}
+
+
+function sccIsGoogleAccessDenied_(error) {
+  var message = error && error.message ? error.message : String(error || '');
+  return /(?:do not|does not|don't) have permission|permission denied|access denied|not authorized|authorization is required|insufficient permissions|action not allowed/i.test(message);
+}
+
+
+function sccExtractGoogleSource_(candidate) {
+  var type = String(candidate.google_type || 'UNKNOWN').toUpperCase();
+  if (type === 'DOC') return sccExtractDocumentSource_(candidate.google_file_id);
+  if (type === 'SHEET') return sccExtractSheetSource_(candidate.google_file_id);
+  if (type === 'SLIDES') return sccExtractSlidesSource_(candidate.google_file_id);
+  throw new Error('HOME source type was unknown.');
+}
+
+
+function sccExtractDocumentSource_(fileId) {
+  var document = DocumentApp.openById(fileId);
+  var blocks = [];
+  var tabs = document.getTabs && document.getTabs();
+  if (tabs && tabs.length) tabs.forEach(function(tab) { sccReadDocumentTab_(tab, [], blocks); });
+  else sccReadDocumentContainer_(document.getBody(), blocks);
+  return {googleType: 'DOC', title: document.getName(), blocks: blocks};
+}
+
+
+function sccReadDocumentTab_(tab, parentTitles, output) {
+  var path = parentTitles.concat([tab.getTitle()]);
+  sccReadDocumentContainer_(tab.asDocumentTab().getBody(), output, path.join(' / '));
+  tab.getChildTabs().forEach(function(child) { sccReadDocumentTab_(child, path, output); });
+}
+
+
+function sccReadDocumentContainer_(container, output, tabLabel) {
+  for (var index = 0; index < container.getNumChildren(); index += 1) {
+    var child = container.getChild(index);
+    var type = child.getType();
+    if (type === DocumentApp.ElementType.TABLE) {
+      var table = child.asTable();
+      var tableId = String(tabLabel || 'root') + '|table|' + index + '|' + output.length;
+      for (var rowIndex = 0; rowIndex < table.getNumRows(); rowIndex += 1) {
+        var row = table.getRow(rowIndex);
+        var cells = [];
+        for (var cellIndex = 0; cellIndex < row.getNumCells(); cellIndex += 1) cells.push(row.getCell(cellIndex).getText());
+        var rowText = cells.join('\t').trim();
+        output.push({
+          kind: 'DOC_TABLE_ROW', tableId: tableId, rowIndex: rowIndex,
+          cells: cells, anchor: '', text: rowText
+        });
+      }
+    } else if (type === DocumentApp.ElementType.PARAGRAPH || type === DocumentApp.ElementType.LIST_ITEM) {
+      var paragraphText = child.asText ? child.asText().getText() : child.getText();
+      if (paragraphText && paragraphText.trim()) output.push({
+        kind: 'DOC_PARAGRAPH', anchor: paragraphText, text: paragraphText
+      });
+    }
+  }
+}
+
+
+function sccExtractSheetSource_(fileId) {
+  var spreadsheet = SpreadsheetApp.openById(fileId);
+  var blocks = [];
+  spreadsheet.getSheets().forEach(function(sheet) {
+    var lastRow = sheet.getLastRow();
+    var lastColumn = sheet.getLastColumn();
+    if (!lastRow || !lastColumn) return;
+    var values = sheet.getRange(1, 1, lastRow, lastColumn).getValues();
+    var display = sheet.getRange(1, 1, lastRow, lastColumn).getDisplayValues();
+    for (var rowIndex = 0; rowIndex < display.length; rowIndex += 1) {
+      var cells = display[rowIndex].slice();
+      while (cells.length && cells[cells.length - 1] === '') cells.pop();
+      if (!cells.length) continue;
+      var anchor = '';
+      for (var cellIndex = 0; cellIndex < Math.min(3, cells.length); cellIndex += 1) {
+        var valueDate = sccDateKeyFromValue_(values[rowIndex][cellIndex]);
+        if (valueDate) { anchor = valueDate; break; }
+        if (!anchor && cells[cellIndex]) anchor = cells[cellIndex];
+      }
+      blocks.push({
+        kind: 'SHEET_ROW', sheetName: sheet.getName(), cells: cells,
+        valueDates: values[rowIndex].map(sccDateKeyFromValue_), anchor: anchor,
+        text: '[Sheet: ' + sheet.getName() + ']\n' + cells.join('\t')
+      });
+    }
+  });
+  return {googleType: 'SHEET', title: spreadsheet.getName(), blocks: blocks};
+}
+
+
+function sccExtractSlidesSource_(fileId) {
+  var presentation = SlidesApp.openById(fileId);
+  var blocks = [];
+  presentation.getSlides().forEach(function(slide, index) {
+    var text = [];
+    slide.getPageElements().forEach(function(element) { sccReadSlideElement_(element, text); });
+    var combined = text.join('\n').trim();
+    if (combined) blocks.push({kind: 'SLIDE', anchor: text[0] || '', text: '[Slide ' + (index + 1) + ']\n' + combined});
+  });
+  return {googleType: 'SLIDES', title: presentation.getName(), blocks: blocks};
+}
+
+
+function sccReadSlideElement_(element, output) {
+  var type = element.getPageElementType();
+  if (type === SlidesApp.PageElementType.SHAPE) {
+    var shapeText = element.asShape().getText().asString();
+    if (shapeText) output.push(shapeText);
+  } else if (type === SlidesApp.PageElementType.TABLE) {
+    var table = element.asTable();
+    for (var row = 0; row < table.getNumRows(); row += 1) {
+      var cells = [];
+      for (var column = 0; column < table.getNumColumns(); column += 1) cells.push(table.getCell(row, column).getText().asString());
+      output.push(cells.join('\t'));
+    }
+  } else if (type === SlidesApp.PageElementType.GROUP) {
+    element.asGroup().getChildren().forEach(function(child) { sccReadSlideElement_(child, output); });
+  }
+}
+
+
+/** Selects a parser from detected layout, never from course identity. */
+function sccExtractStructuralUnits_(extracted, now) {
+  var type = String(extracted && extracted.googleType || '').toUpperCase();
+  var blocks = extracted && extracted.blocks || [];
+  if (type === 'SHEET') return sccRequireStructuralUnits_(sccExtractSpreadsheetUnits_(blocks, now), 'spreadsheet rows');
+  if (type === 'DOC') {
+    var calendar = sccExtractCalendarGridUnits_(blocks, now);
+    if (calendar.recognized) return sccRequireStructuralUnits_(calendar.units, 'calendar grid');
+    var table = sccExtractRowTableUnits_(blocks, now);
+    if (table.recognized) return sccRequireStructuralUnits_(table.units, 'row-per-date table');
+    var standalone = sccExtractDatedUnits_(blocks, now);
+    return sccRequireStructuralUnits_(standalone, 'explicitly dated document units');
+  }
+  if (type === 'SLIDES') return sccRequireStructuralUnits_(sccExtractDatedUnits_(blocks, now), 'dated slides');
+  throw new Error('Unsupported source structure or Google source type.');
+}
+
+
+function sccRequireStructuralUnits_(units, label) {
+  if (!units || !units.length) throw new Error('Unsupported or ambiguous ' + label + '; retained the previous snapshot.');
+  return units;
+}
+
+
+/** Explicit anchors apply only to their own block; dates never carry forward. */
+function sccExtractDatedUnits_(blocks, now) {
+  var units = [];
+  (blocks || []).forEach(function(block) {
+    var dateKey = sccParseAnchorDate_(block.anchor, now);
+    var text = sccStructuralText_(block.text);
+    if (dateKey && text) units.push({date: dateKey, text: text});
+  });
+  return sccCombineDatedUnits_(units);
+}
+
+
+function sccExtractSpreadsheetUnits_(blocks, now) {
+  var units = [];
+  var groups = {};
+  (blocks || []).forEach(function(block) {
+    if (block.kind && block.kind !== 'SHEET_ROW') return;
+    var key = String(block.sheetName || 'sheet');
+    if (!groups[key]) groups[key] = [];
+    groups[key].push(block);
+  });
+  Object.keys(groups).forEach(function(key) {
+    var rows = groups[key];
+    var column = sccDetectSpreadsheetDateColumn_(rows, now);
+    if (column === null) return;
+    rows.forEach(function(row) {
+      var dateKey = sccSpreadsheetCellDate_(row, column, now);
+      var text = sccStructuralText_(row.text);
+      if (dateKey && text) units.push({date: dateKey, text: text});
+    });
+  });
+  return sccCombineDatedUnits_(units);
+}
+
+
+function sccDetectSpreadsheetDateColumn_(rows, now) {
+  var width = (rows || []).reduce(function(maximum, row) {
+    return Math.max(maximum, (row.cells || []).length, (row.valueDates || []).length);
+  }, 0);
+  for (var rowIndex = 0; rowIndex < Math.min(8, rows.length); rowIndex += 1) {
+    for (var column = 0; column < width; column += 1) {
+      if (!/^date(?:\b|\s|\/|$)/i.test(String((rows[rowIndex].cells || [])[column] || '').trim())) continue;
+      if (rows.slice(rowIndex + 1).some(function(row) { return sccSpreadsheetCellDate_(row, column, now); })) return column;
+    }
+  }
+  var best = null;
+  for (var candidate = 0; candidate < width; candidate += 1) {
+    var nonempty = 0;
+    var dates = 0;
+    rows.forEach(function(row) {
+      var display = String((row.cells || [])[candidate] || '').trim();
+      var typed = String((row.valueDates || [])[candidate] || '').trim();
+      if (!display && !typed) return;
+      nonempty += 1;
+      if (sccSpreadsheetCellDate_(row, candidate, now)) dates += 1;
+    });
+    if (dates >= 2 && dates / nonempty >= 0.6 && (!best || dates > best.dates)) best = {column: candidate, dates: dates};
+  }
+  return best ? best.column : null;
+}
+
+
+function sccSpreadsheetCellDate_(row, column, now) {
+  return String((row.valueDates || [])[column] || '') ||
+    sccParseAnchorDate_((row.cells || [])[column], now);
+}
+
+
+function sccDocumentTables_(blocks) {
+  var tables = [];
+  var byId = {};
+  var monthContext = null;
+  (blocks || []).forEach(function(block) {
+    var heading = sccMonthHeadingFromBlock_(block);
+    if (heading) monthContext = heading;
+    if (block.kind !== 'DOC_TABLE_ROW' || !block.tableId) return;
+    if (!byId[block.tableId]) {
+      byId[block.tableId] = {rows: []};
+      tables.push(byId[block.tableId]);
+    }
+    byId[block.tableId].rows.push({
+      cells: (block.cells || []).map(String),
+      text: String(block.text || ''),
+      monthContext: monthContext ? {month: monthContext.month, year: monthContext.year} : null,
+      isMonthHeading: Boolean(heading)
+    });
+  });
+  return tables;
+}
+
+
+function sccMonthHeadingFromBlock_(block) {
+  var values = block && block.cells ? block.cells : [block && block.text];
+  var result = null;
+  (values || []).some(function(value) {
+    var match = String(value || '').trim().match(/^(January|February|March|April|May|June|July|August|September|October|November|December)\s+(20\d{2})$/i);
+    if (!match) return false;
+    result = {month: sccMonthNumber_(match[1]), year: Number(match[2])};
+    return true;
+  });
+  return result;
+}
+
+
+function sccExtractCalendarGridUnits_(blocks, now) {
+  var tables = sccDocumentTables_(blocks);
+  var recognized = tables.some(function(table) { return sccCalendarHeaderIndex_(table.rows) >= 0; });
+  if (!recognized) return {recognized: false, units: []};
+  var units = [];
+  var seenMonth = {};
+  tables.forEach(function(table) {
+    var headerIndex = sccCalendarHeaderIndex_(table.rows);
+    if (headerIndex < 0 && !table.rows.some(function(row) { return row.monthContext; })) return;
+    for (var rowIndex = headerIndex >= 0 ? headerIndex + 1 : 0; rowIndex < table.rows.length; rowIndex += 1) {
+      var row = table.rows[rowIndex];
+      if (!row.monthContext || row.isMonthHeading || sccIsCalendarHeaderRow_(row)) continue;
+      var monthKey = row.monthContext.year + '-' + row.monthContext.month;
+      var parsedCells = sccParseCalendarDateRow_(row.cells, row.monthContext, now, !seenMonth[monthKey]);
+      if (!parsedCells) continue;
+      var nextRow = rowIndex + 1 < table.rows.length ? table.rows[rowIndex + 1] : null;
+      var hasContentRow = nextRow && !nextRow.isMonthHeading && !sccIsCalendarHeaderRow_(nextRow);
+      parsedCells.forEach(function(parsed, column) {
+        if (!parsed) return;
+        var pieces = [String(row.cells[column] || '').trim()];
+        if (hasContentRow) pieces.push(String(nextRow.cells[column] || '').trim());
+        var text = sccStructuralText_(pieces.filter(Boolean).join('\n'));
+        if (text) units.push({date: parsed.date, text: text});
+      });
+      seenMonth[monthKey] = true;
+      if (hasContentRow) rowIndex += 1;
+    }
+  });
+  return {recognized: recognized, units: sccCombineDatedUnits_(units)};
+}
+
+
+function sccCalendarHeaderIndex_(rows) {
+  var found = -1;
+  (rows || []).some(function(row, index) {
+    if (!sccIsCalendarHeaderRow_(row)) return false;
+    found = index;
+    return true;
+  });
+  return found;
+}
+
+
+function sccIsCalendarHeaderRow_(row) {
+  return Boolean(row && row.cells && row.cells.filter(function(cell) {
+    return /^(?:mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)$/i.test(String(cell || '').trim());
+  }).length >= 3);
+}
+
+
+function sccParseCalendarDateRow_(cells, context, now, firstRowForMonth) {
+  var tokens = (cells || []).map(sccCalendarCellToken_);
+  var present = tokens.filter(Boolean);
+  if (!context || present.length < 2) return null;
+  var rollover = -1;
+  for (var index = 1; index < present.length; index += 1) {
+    if (present[index].day < present[index - 1].day) {
+      if (rollover !== -1 || present[index - 1].day < 27 || present[index].day > 7) return null;
+      rollover = index;
+    }
+  }
+  var previousMonth = sccShiftCalendarMonth_(context.month, context.year, -1);
+  var nextMonth = sccShiftCalendarMonth_(context.month, context.year, 1);
+  var firstSpill = firstRowForMonth;
+  if (rollover !== -1) present.forEach(function(token, tokenIndex) {
+    if (!token.month) return;
+    if (tokenIndex < rollover && token.month === context.month) firstSpill = false;
+    if (tokenIndex < rollover && token.month === previousMonth.month) firstSpill = true;
+    if (tokenIndex >= rollover && token.month === context.month) firstSpill = true;
+    if (tokenIndex >= rollover && token.month === nextMonth.month) firstSpill = false;
+  });
+  var resolved = [];
+  present.forEach(function(token, tokenIndex) {
+    var assigned = {month: context.month, year: context.year};
+    if (rollover !== -1) {
+      if (firstSpill && tokenIndex < rollover) assigned = previousMonth;
+      if (!firstSpill && tokenIndex >= rollover) assigned = nextMonth;
+    }
+    if (token.month) {
+      assigned = {month: token.month, year: token.year || sccRelativeCalendarYear_(token.month, context.month, context.year, now)};
+    } else if (tokenIndex && rollover === -1 &&
+        (resolved[tokenIndex - 1].month !== context.month || resolved[tokenIndex - 1].year !== context.year)) {
+      assigned = {month: resolved[tokenIndex - 1].month, year: resolved[tokenIndex - 1].year};
+    }
+    var date = sccAnchorDateKey_(assigned.year, assigned.month, token.day);
+    if (!date) return;
+    resolved.push({date: date, month: assigned.month, year: assigned.year, explicitMonth: Boolean(token.month)});
+  });
+  if (resolved.length !== present.length) return null;
+  for (var dateIndex = 1; dateIndex < resolved.length; dateIndex += 1) {
+    if (sccDaySpan_(resolved[dateIndex - 1].date, resolved[dateIndex].date) !== 1) return null;
+  }
+  var resolvedIndex = 0;
+  return tokens.map(function(token) { return token ? resolved[resolvedIndex++] : null; });
+}
+
+
+function sccCalendarCellToken_(value) {
+  var text = String(value || '').trim();
+  if (!text) return null;
+  var named = text.match(/^(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(\d{1,2})(?:,?\s+(20\d{2}))?(?:\s*[-–—]\s*.*)?$/i);
+  if (named) {
+    return Number(named[2]) <= 31 ? {day: Number(named[2]), month: sccMonthNumber_(named[1]), year: named[3] ? Number(named[3]) : null} : null;
+  }
+  var numeric = text.match(/^(\d{1,2})[\/-](\d{1,2})(?:[\/-](20\d{2}|\d{2}))?(?:\s*[-–—]\s*.*)?$/);
+  if (numeric) {
+    var numericYear = numeric[3] ? Number(numeric[3]) : null;
+    if (numericYear && numericYear < 100) numericYear += 2000;
+    return Number(numeric[2]) <= 31 ? {day: Number(numeric[2]), month: Number(numeric[1]), year: numericYear} : null;
+  }
+  var plain = text.match(/^(\d{1,2})(?:\s*[-–—]\s*.*)?$/);
+  return plain && Number(plain[1]) <= 31 ? {day: Number(plain[1]), month: null, year: null} : null;
+}
+
+
+function sccShiftCalendarMonth_(month, year, delta) {
+  var shifted = new Date(Date.UTC(Number(year), Number(month) - 1 + Number(delta), 1, 17, 0, 0));
+  return {month: shifted.getUTCMonth() + 1, year: shifted.getUTCFullYear()};
+}
+
+
+function sccRelativeCalendarYear_(month, contextMonth, contextYear, now) {
+  if (!contextMonth || !contextYear) return sccAnchorYear_(month, now);
+  if (month <= 3 && contextMonth >= 10) return Number(contextYear) + 1;
+  if (month >= 10 && contextMonth <= 3) return Number(contextYear) - 1;
+  return Number(contextYear);
+}
+
+
+function sccExtractRowTableUnits_(blocks, now) {
+  var recognized = false;
+  var units = [];
+  sccDocumentTables_(blocks).forEach(function(table) {
+    var dateColumn = sccDetectDateColumn_(table.rows, now);
+    if (!dateColumn) return;
+    recognized = true;
+    table.rows.slice(dateColumn.startRow).forEach(function(row) {
+      var dateKey = sccParseAnchorDate_(row.cells[dateColumn.column], now);
+      var text = sccStructuralText_(row.text || row.cells.join('\t'));
+      if (dateKey && text) units.push({date: dateKey, text: text});
+    });
+  });
+  return {recognized: recognized, units: sccCombineDatedUnits_(units)};
+}
+
+
+function sccDetectDateColumn_(rows, now) {
+  if (!rows || !rows.length) return null;
+  for (var rowIndex = 0; rowIndex < Math.min(5, rows.length); rowIndex += 1) {
+    for (var column = 0; column < rows[rowIndex].cells.length; column += 1) {
+      if (!/^date(?:\b|\s|\/|$)/i.test(String(rows[rowIndex].cells[column] || '').trim())) continue;
+      var explicitCount = rows.slice(rowIndex + 1).filter(function(row) {
+        return sccParseAnchorDate_(row.cells[column], now);
+      }).length;
+      if (explicitCount) return {column: column, startRow: rowIndex + 1};
+    }
+  }
+  var width = rows.reduce(function(maximum, row) { return Math.max(maximum, row.cells.length); }, 0);
+  var best = null;
+  for (var candidate = 0; candidate < width; candidate += 1) {
+    var nonempty = 0;
+    var dates = 0;
+    rows.forEach(function(row) {
+      var value = String(row.cells[candidate] || '').trim();
+      if (!value) return;
+      nonempty += 1;
+      if (sccParseAnchorDate_(value, now)) dates += 1;
+    });
+    if (dates >= 2 && dates / nonempty >= 0.6 && (!best || dates > best.dates)) {
+      best = {column: candidate, startRow: 0, dates: dates};
+    }
+  }
+  return best;
+}
+
+
+function sccCombineDatedUnits_(units) {
+  var byDate = {};
+  (units || []).forEach(function(unit) {
+    if (!unit.date || !unit.text) return;
+    if (!byDate[unit.date]) byDate[unit.date] = [];
+    if (byDate[unit.date].indexOf(unit.text) === -1) byDate[unit.date].push(unit.text);
+  });
+  return Object.keys(byDate).sort().map(function(dateKey) {
+    return {date: dateKey, text: sccCapContent_(byDate[dateKey].join('\n'))};
+  });
+}
+
+
+function sccStructuralText_(value) {
+  return String(value || '').replace(/[ \t]+/g, ' ').trim();
+}
+
+
+function sccMonthNumber_(value) {
+  var prefix = String(value || '').trim().slice(0, 3).toLowerCase();
+  return ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(prefix) + 1;
+}
+
+
+function sccParseAnchorDate_(value, now) {
+  if (Object.prototype.toString.call(value) === '[object Date]') return isNaN(value.getTime()) ? '' : sccDateKeyFromValue_(value);
+  var text = String(value || '').trim();
+  if (!text) return '';
+  var iso = text.match(/^(20\d{2})[-\/](\d{1,2})[-\/](\d{1,2})(?:\b|\D)/);
+  if (iso) return sccAnchorDateKey_(Number(iso[1]), Number(iso[2]), Number(iso[3]));
+  var monthNames = 'January|February|March|April|May|June|July|August|September|October|November|December';
+  var weekday = '(?:Monday|Mon|Tuesday|Tue|Tues|Tu|Wednesday|Wed|W|Thursday|Thu|Thur|Th|Friday|Fri|F|Saturday|Sat|Sunday|Sun)';
+  var month = text.match(new RegExp('^(?:' + weekday + ',?\\s+)?(' + monthNames + ')\\s+(\\d{1,2})(?!\\d)(?:,?\\s+(20\\d{2}))?', 'i'));
+  if (month) {
+    var monthNumber = 'january february march april may june july august september october november december'.split(' ').indexOf(month[1].toLowerCase()) + 1;
+    return sccAnchorDateKey_(month[3] ? Number(month[3]) : sccAnchorYear_(monthNumber, now), monthNumber, Number(month[2]));
+  }
+  var numeric = text.match(new RegExp('^(?:' + weekday + ',?\\s+)?(\\d{1,2})[\\/-](\\d{1,2})(?:[\\/-](20\\d{2}|\\d{2}))?(?=\\D|$)', 'i'));
+  if (numeric) {
+    var numericYear = numeric[3] ? Number(numeric[3]) : sccAnchorYear_(Number(numeric[1]), now);
+    if (numericYear < 100) numericYear += 2000;
+    return sccAnchorDateKey_(numericYear, Number(numeric[1]), Number(numeric[2]));
+  }
+  return '';
+}
+
+
+function sccAnchorYear_(month, now) {
+  var currentYear = Number(Utilities.formatDate(now, SCC_LITE.TIMEZONE, 'yyyy'));
+  var currentMonth = Number(Utilities.formatDate(now, SCC_LITE.TIMEZONE, 'M'));
+  if (currentMonth >= 8 && month <= 6) return currentYear + 1;
+  if (currentMonth <= 6 && month >= 8) return currentYear - 1;
+  return currentYear;
+}
+
+
+function sccAnchorDateKey_(year, month, day) {
+  var date = sccDateAtNoon_(year, month, day);
+  return sccValidCalendarDate_(date, year, month, day) ? Utilities.formatDate(date, SCC_LITE.TIMEZONE, 'yyyy-MM-dd') : '';
+}
+
+
+function sccUpsertCacheRows_(spreadsheet, sheetName, header, course, candidate, units, successAt) {
+  var existing = sccReadObjects_(spreadsheet, sheetName, header);
+  var replacement = [];
+  units.forEach(function(unit) {
+    if (!sccIsDateKey_(unit.date) || !String(unit.text || '').trim()) throw new Error('Invalid dated source unit.');
+    replacement.push({
+      section_id: String(course.section_id), course_name: String(course.course_name), date: String(unit.date),
+      source_title: String(candidate.title || ''), source_url: String(candidate.google_url || ''),
+      text: sccCapContent_(unit.text), last_success_at: successAt
+    });
+  });
+  var rows = sccBuildSectionSnapshot_(existing, course.section_id, replacement).sort(function(left, right) {
+    return String(left.section_id).localeCompare(String(right.section_id)) || String(left.date).localeCompare(String(right.date));
+  });
+  sccWriteRows_(spreadsheet.getSheetByName(sheetName), header,
+    rows.map(function(row) { return sccObjectToRow_(row, header); }));
+}
+
+
+/** Materializes request-time health inputs into the cache sheet during refresh. */
+function sccPersistHomeHealthState_(spreadsheet, system) {
+  var targets = sccReadObjects_(
+    spreadsheet, 'SourceTargets', SCC_LITE.HEADERS.SourceTargets
+  ).map(function(target) {
+    return {
+      enabled: sccTruthy_(target.enabled),
+      section_id: String(target.section_id || ''),
+      course_name: String(target.course_name || ''),
+      owner: String(target.owner || '').toUpperCase(),
+      source_type: String(target.source_type || '').toUpperCase(),
+      source_title: String(target.source_title || ''),
+      source_url: String(target.source_url || '')
+    };
+  });
+  var persistedSystem = sccReadSystemMap_(spreadsheet);
+  Object.keys(system || {}).forEach(function(key) { persistedSystem[key] = system[key]; });
+  var state = {
+    version: 1,
+    targets: targets,
+    system: persistedSystem
+  };
+  sccUpsertHealthStateRow_(
+    spreadsheet.getSheetByName('HomeSourceCache'), SCC_LITE.HEADERS.HomeSourceCache, state
+  );
+}
+
+
+function sccUpsertHealthStateRow_(sheet, header, state) {
+  sccAssertHeader_(sheet, header);
+  var rowNumber = 0;
+  var bodyRows = Math.max(0, sheet.getLastRow() - 1);
+  if (bodyRows) {
+    var courseNames = sheet.getRange(2, 2, bodyRows, 1).getValues();
+    courseNames.some(function(row, index) {
+      if (String(row[0] || '') !== SCC_LITE.HEALTH_ROW_MARKER) return false;
+      rowNumber = index + 2;
+      return true;
+    });
+  }
+  var values = sccObjectToRow_(
+    sccHealthStateRow_(state, new Date()), header
+  ).map(sccSheetInputValue_);
+  if (rowNumber) sheet.getRange(rowNumber, 1, 1, header.length).setValues([values]);
+  else sheet.appendRow(values);
+  SpreadsheetApp.flush();
+}
+
+
+function sccBuildSectionSnapshot_(existing, sectionId, replacement) {
+  var section = String(sectionId || '').trim();
+  if (!section || !replacement || !replacement.length) throw new Error('A complete non-empty section snapshot is required.');
+  var seen = {};
+  replacement.forEach(function(row) {
+    var key = sccCacheKey_(row.section_id, row.date);
+    if (!key || String(row.section_id || '').trim() !== section || !String(row.text || '').trim()) {
+      throw new Error('Invalid replacement cache row.');
+    }
+    if (seen[key]) throw new Error('Duplicate date in replacement section snapshot.');
+    seen[key] = true;
+  });
+  return (existing || []).filter(function(row) {
+    return String(row.section_id || '').trim() !== section;
+  }).concat(replacement.map(sccCopyObject_));
+}
+
+
+function sccCacheKey_(sectionId, date) {
+  var section = String(sectionId || '').trim();
+  var dateKey = sccDateKeyFromValue_(date);
+  return section && dateKey ? section + '|' + dateKey : '';
+}
+
+
+function sccUpsertSourceTarget_(spreadsheet, course, candidate, owner) {
+  var header = SCC_LITE.HEADERS.SourceTargets;
+  var rows = sccReadObjects_(spreadsheet, 'SourceTargets', header);
+  var sectionId = String(course.section_id);
+  var output = [];
+  var replaced = false;
+  rows.forEach(function(row) {
+    if (String(row.section_id || '') !== sectionId) { output.push(row); return; }
+    if (replaced) return;
+    replaced = true;
+    output.push({enabled: row.enabled, section_id: sectionId, course_name: String(course.course_name), owner: owner,
+      source_type: String(candidate.google_type || 'UNKNOWN').toUpperCase(), source_title: String(candidate.title || ''),
+      source_url: String(candidate.google_url || '')});
+  });
+  if (!replaced) output.push({enabled: true, section_id: sectionId, course_name: String(course.course_name), owner: owner,
+    source_type: String(candidate.google_type || 'UNKNOWN').toUpperCase(), source_title: String(candidate.title || ''), source_url: String(candidate.google_url || '')});
+  sccWriteRows_(spreadsheet.getSheetByName('SourceTargets'), header, output.map(function(row) { return sccObjectToRow_(row, header); }));
+}
+
+
+function sccEnsureSourceTargetRows_(spreadsheet, courses) {
+  var header = SCC_LITE.HEADERS.SourceTargets;
+  var rows = sccReadObjects_(spreadsheet, 'SourceTargets', header);
+  var existing = {};
+  rows.forEach(function(row) { existing[String(row.section_id || '')] = true; });
+  var changed = false;
+  courses.forEach(function(course) {
+    if (existing[String(course.section_id)]) return;
+    changed = true;
+    rows.push({enabled: true, section_id: String(course.section_id), course_name: String(course.course_name), owner: '', source_type: '', source_title: '', source_url: ''});
+  });
+  if (changed) sccWriteRows_(spreadsheet.getSheetByName('SourceTargets'), header, rows.map(function(row) { return sccObjectToRow_(row, header); }));
+}
+
+
+function sccEnsureBlankSourceTarget_(spreadsheet, course) {
+  var rows = sccReadObjects_(spreadsheet, 'SourceTargets', SCC_LITE.HEADERS.SourceTargets);
+  var found = rows.some(function(row) { return String(row.section_id || '') === String(course.section_id); });
+  if (!found) {
+    rows.push({enabled: true, section_id: String(course.section_id), course_name: String(course.course_name), owner: '', source_type: '', source_title: '', source_url: ''});
+    sccWriteRows_(spreadsheet.getSheetByName('SourceTargets'), SCC_LITE.HEADERS.SourceTargets, rows.map(function(row) { return sccObjectToRow_(row, SCC_LITE.HEADERS.SourceTargets); }));
+  }
+}
+
+
+function sccReadEnabledCourses_(spreadsheet) {
+  var seen = {};
+  return sccReadObjects_(spreadsheet, 'Courses', SCC_LITE.HEADERS.Courses).filter(function(row) { return sccTruthy_(row.enabled); }).map(function(row) {
+    if (!row.section_id || !row.course_name) throw new Error('An enabled Courses row is missing course_name or section_id.');
+    return {enabled: true, course_name: String(row.course_name), section_id: String(row.section_id), course_id: String(row.course_id || ''), section_title: String(row.section_title || ''), notes: String(row.notes || '')};
+  }).filter(function(course) {
+    if (seen[course.section_id]) return false;
+    seen[course.section_id] = true;
+    return true;
+  });
+}
+
+
+function sccReadSchoologyAuth_() {
+  var properties = PropertiesService.getScriptProperties();
+  var consumerKey = properties.getProperty('SCHOOLOGY_CONSUMER_KEY');
+  var consumerSecret = properties.getProperty('SCHOOLOGY_CONSUMER_SECRET');
+  if (!consumerKey || !consumerSecret) return null;
+  return {consumerKey: consumerKey, consumerSecret: consumerSecret};
+}
+
+
+function sccOpenSpreadsheet_() { return SpreadsheetApp.openById(SCC_LITE.SPREADSHEET_ID); }
+
+
+function sccEnsureWorkbook_(spreadsheet, initializeCourses) {
+  Object.keys(SCC_LITE.HEADERS).forEach(function(name) {
+    var sheet = spreadsheet.getSheetByName(name);
+    var protectedSheet = name === 'Courses' || name === 'ManualDone';
+    if (!sheet && protectedSheet && !initializeCourses) throw new Error('Missing protected sheet: ' + name + '. Run setupSccLite().');
+    if (!sheet) sheet = spreadsheet.insertSheet(name);
+    var header = SCC_LITE.HEADERS[name];
+    if (sheet.getLastRow() === 0) {
+      if (protectedSheet && !initializeCourses) throw new Error('Protected sheet is empty: ' + name + '. Run setupSccLite().');
+      sheet.getRange(1, 1, 1, header.length).setValues([header]);
+      if (name === 'Courses' && initializeCourses) sheet.getRange(2, 1, SCC_LITE.DEFAULT_COURSES.length, header.length).setValues(SCC_LITE.DEFAULT_COURSES);
+    } else sccAssertHeader_(sheet, header);
+  });
+  var system = spreadsheet.getSheetByName('_System');
+  if (!system) system = spreadsheet.insertSheet('_System');
+  if (system.getLastRow() === 0) system.getRange(1, 1, 1, 2).setValues([['key', 'value']]);
+}
+
+
+function sccEnsureSystemDefaults_(spreadsheet) {
+  var current = sccReadSystemMap_(spreadsheet);
+  var defaults = {schema_version: 3, timezone: SCC_LITE.TIMEZONE, refresh_interval_minutes: 60, source_discovery_status: 'NOT_RUN', home_cache_status: 'NOT_RUN', school_cache_status: 'NOT_RUN'};
+  var missing = {};
+  Object.keys(defaults).forEach(function(key) { if (current[key] === undefined || current[key] === '') missing[key] = defaults[key]; });
+  sccSetSystemValues_(spreadsheet, missing);
+}
+
+
+function sccEnsureSingleTrigger_(functionName) {
+  ScriptApp.getProjectTriggers().forEach(function(trigger) { if (trigger.getHandlerFunction() === functionName) ScriptApp.deleteTrigger(trigger); });
+  ScriptApp.newTrigger(functionName).timeBased().everyHours(1).create();
+}
+
+
+function sccReadObjects_(spreadsheet, sheetName, expectedHeader) {
+  var sheet = spreadsheet.getSheetByName(sheetName);
+  if (!sheet) throw new Error('Missing required sheet: ' + sheetName + '.');
+  var lastRow = sheet.getLastRow();
+  var values = sheet.getRange(1, 1, Math.max(1, lastRow), expectedHeader.length).getValues();
+  sccAssertHeaderValues_(values[0], expectedHeader, sheet.getName());
+  if (lastRow < 2) return [];
+  return values.slice(1).filter(sccMeaningfulSheetRow_).map(function(row) {
+    var object = {};
+    expectedHeader.forEach(function(key, index) { object[key] = row[index]; });
+    return object;
+  });
+}
+
+
+function sccMeaningfulSheetRow_(row) {
+  return (row || []).some(function(value) {
+    return value !== '' && value !== null && value !== false;
+  });
+}
+
+
+/** Writes complete new rows before clearing only surplus old rows. */
+function sccWriteRows_(sheet, header, rows) {
+  sccAssertHeader_(sheet, header);
+  var oldRows = Math.max(0, sheet.getLastRow() - 1);
+  if (rows.length) {
+    var safeRows = rows.map(function(row) { return row.map(sccSheetInputValue_); });
+    sheet.getRange(2, 1, safeRows.length, header.length).setValues(safeRows);
+    SpreadsheetApp.flush();
+  }
+  if (oldRows > rows.length) sheet.getRange(2 + rows.length, 1, oldRows - rows.length, header.length).clearContent();
+  SpreadsheetApp.flush();
+}
+
+
+function sccAssertHeader_(sheet, expected) {
+  var actual = sheet.getRange(1, 1, 1, expected.length).getDisplayValues()[0];
+  sccAssertHeaderValues_(actual, expected, sheet.getName());
+}
+
+
+function sccAssertHeaderValues_(actual, expected, sheetName) {
+  for (var index = 0; index < expected.length; index += 1) {
+    if (String(actual[index]).trim() !== expected[index]) {
+      throw new Error('Unexpected header in ' + sheetName + '.');
+    }
+  }
+}
+
+
+function sccReadSystemMap_(spreadsheet) {
+  var sheet = spreadsheet.getSheetByName('_System');
+  if (!sheet || !sheet.getLastRow()) return {};
+  var startRow = sccSystemStartRow_(sheet);
+  if (sheet.getLastRow() < startRow) return {};
+  var values = sheet.getRange(startRow, 1, sheet.getLastRow() - startRow + 1, 2).getValues();
+  var map = {};
+  values.forEach(function(row) { var key = String(row[0] || '').trim(); if (key) map[key] = row[1]; });
+  return map;
+}
+
+
+function sccSetSystemValues_(spreadsheet, updates) {
+  if (!updates || !Object.keys(updates).length) return;
+  var sheet = spreadsheet.getSheetByName('_System');
+  if (!sheet) { sheet = spreadsheet.insertSheet('_System'); sheet.getRange(1, 1, 1, 2).setValues([['key', 'value']]); }
+  var startRow = sccSystemStartRow_(sheet);
+  var values = sheet.getLastRow() >= startRow ? sheet.getRange(startRow, 1, sheet.getLastRow() - startRow + 1, 2).getValues() : [];
+  var rowByKey = {};
+  values.forEach(function(row, index) { if (row[0] !== '') rowByKey[String(row[0])] = index + startRow; });
+  Object.keys(updates).forEach(function(key) {
+    var safeValue = sccSheetInputValue_(updates[key]);
+    if (rowByKey[key]) sheet.getRange(rowByKey[key], 2).setValue(safeValue); else sheet.appendRow([key, safeValue]);
+  });
+}
+
+
+function sccSystemStartRow_(sheet) {
+  if (sheet.getLastRow() < 1) return 2;
+  var first = String(sheet.getRange(1, 1, 1, 1).getDisplayValues()[0][0] || '').trim().toLowerCase();
+  return first === 'key' ? 2 : 1;
+}
+
+
+/** Protects generated strings from accidental formula interpretation. */
+function sccSheetInputValue_(value) {
+  if (typeof value !== 'string') return value;
+  if (value.charAt(0) === '=' || value.charAt(0) === "'") return "'" + value;
+  return value;
+}
+
+
+function sccObjectToRow_(object, header) {
+  return header.map(function(key) { var value = object[key]; return value === undefined || value === null ? '' : value; });
+}
+
+
+function sccRowsByKey_(rows, key) {
+  var result = {};
+  rows.forEach(function(row) { result[String(row[key] || '')] = row; });
+  return result;
+}
+
+
+function sccJsonResponse_(value) {
+  return ContentService.createTextOutput(JSON.stringify(value)).setMimeType(ContentService.MimeType.JSON);
+}
+
+
+function sccApiValue_(value) {
+  if (Object.prototype.toString.call(value) === '[object Date]') return isNaN(value.getTime()) ? '' : sccIso_(value);
+  return value === null || value === undefined ? '' : value;
+}
+
+
+function sccDateKeyFromValue_(value) {
+  if (Object.prototype.toString.call(value) === '[object Date]') return isNaN(value.getTime()) ? '' : Utilities.formatDate(value, SCC_LITE.TIMEZONE, 'yyyy-MM-dd');
+  var text = String(value || '').trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : '';
+}
+
+
+function sccTodayKey_() { return Utilities.formatDate(new Date(), SCC_LITE.TIMEZONE, 'yyyy-MM-dd'); }
+
+
+function sccAddDaysKey_(dateKey, days) {
+  var parts = String(dateKey).split('-').map(Number);
+  var date = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + Number(days), 17, 0, 0));
+  return Utilities.formatDate(date, 'UTC', 'yyyy-MM-dd');
+}
+
+
+function sccDaySpan_(from, to) { return Math.floor((new Date(to + 'T12:00:00Z').getTime() - new Date(from + 'T12:00:00Z').getTime()) / 86400000); }
+
+
+function sccIsDateKey_(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return false;
+  var parts = String(value).split('-').map(Number);
+  return sccValidCalendarDate_(sccDateAtNoon_(parts[0], parts[1], parts[2]), parts[0], parts[1], parts[2]);
+}
+
+
+function sccDateAtNoon_(year, month, day) { return new Date(Date.UTC(year, month - 1, day, 17, 0, 0)); }
+
+
+function sccValidCalendarDate_(date, year, month, day) { return date.getUTCFullYear() === year && date.getUTCMonth() + 1 === month && date.getUTCDate() === day; }
+
+
+function sccPeriodContains_(period, now) {
+  if (!period || !period.start || !period.end) return false;
+  return sccDateKeyFromValue_(period.start) <= sccDateKeyFromValue_(now) && sccDateKeyFromValue_(period.end) >= sccDateKeyFromValue_(now);
+}
+
+
+function sccPeriodExpired_(period, now) { return Boolean(period && period.end && sccDateKeyFromValue_(period.end) < sccDateKeyFromValue_(now)); }
+
+
+function sccDayDistance_(earlier, later) { return Math.max(0, Math.floor((later.getTime() - earlier.getTime()) / 86400000)); }
+
+
+function sccCurrentQuarter_(date) {
+  var month = Number(Utilities.formatDate(date, SCC_LITE.TIMEZONE, 'M'));
+  if (month >= 8 && month <= 10) return 1;
+  if (month === 11 || month === 12 || month === 1) return 2;
+  if (month === 2 || month === 3) return 3;
+  return 4;
+}
+
+
+function sccNormalizeArray_(value) { if (Array.isArray(value)) return value; if (value === null || value === undefined) return []; return [value]; }
+
+
+function sccTruthy_(value) {
+  if (value === true || value === 1) return true;
+  var text = String(value === null || value === undefined ? '' : value).trim().toLowerCase();
+  return ['true', '1', 'yes', 'y', 'enabled'].indexOf(text) !== -1;
+}
+
+
+function sccOAuthEncode_(value) {
+  return encodeURIComponent(String(value)).replace(/[!'()*]/g, function(character) { return '%' + character.charCodeAt(0).toString(16).toUpperCase(); });
+}
+
+
+function sccWithQuery_(url, key, value) {
+  var encodedKey = encodeURIComponent(String(key));
+  var encodedValue = encodeURIComponent(String(value));
+  var pattern = new RegExp('([?&])' + encodedKey + '=[^&]*');
+  if (pattern.test(url)) return String(url).replace(pattern, '$1' + encodedKey + '=' + encodedValue);
+  return String(url) + (String(url).indexOf('?') === -1 ? '?' : '&') + encodedKey + '=' + encodedValue;
+}
+
+
+function sccResolveSchoologyUrl_(url, baseUrl) {
+  var value = String(url || '').trim();
+  if (value.indexOf('//') === 0) value = 'https:' + value;
+  if (value.charAt(0) === '/') value = 'https://api.schoology.com' + value;
+  if (!/^https?:\/\//i.test(value)) {
+    var base = String(baseUrl || SCC_LITE.API_BASE + '/').replace(/[?#].*$/, '');
+    value = value.charAt(0) === '?' ? base + value : base.replace(/\/[^/]*$/, '/') + value;
+  }
+  value = value.replace(/^http:\/\/api\.schoology\.com\//i, 'https://api.schoology.com/');
+  if (!/^https:\/\/api\.schoology\.com\/v1(?:\/|\?|$)/i.test(value)) throw new Error('Unsafe Schoology redirect or pagination URL.');
+  return value;
+}
+
+
+function sccHasRuntime_(startedAtMs, reserveMs) { return Date.now() - startedAtMs < SCC_LITE.MAX_RUNTIME_MS - reserveMs; }
+
+
+function sccCopyObject_(object) { var copy = {}; Object.keys(object || {}).forEach(function(key) { copy[key] = object[key]; }); return copy; }
+
+
+function sccIso_(date) { return Utilities.formatDate(date, 'UTC', "yyyy-MM-dd'T'HH:mm:ss'Z'"); }
+
+
+function sccCapContent_(content) {
+  var text = String(content || '');
+  if (text.length <= SCC_LITE.MAX_CONTENT_CHARS) return text;
+  var suffix = '\n\n[Content truncated at 49,000 characters.]';
+  var truncated = text.slice(0, SCC_LITE.MAX_CONTENT_CHARS - suffix.length);
+  if (/[\uD800-\uDBFF]$/.test(truncated)) truncated = truncated.slice(0, -1);
+  return truncated + suffix;
+}
+
+
+function sccSanitizeError_(error) {
+  var message = error && error.message ? error.message : String(error || 'Unknown error');
+  return message.replace(/https?:\/\/\S+/gi, '[URL]').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').slice(0, 180);
+}
+
+
+// Pure-function hooks for small local checks; no credentials or Sheet data.
+var SCC_LITE_TEST_HOOKS = {
+  buildContext: sccBuildContext_,
+  extractGoogleUrls: sccExtractGoogleUrls_,
+  normalizeGoogleUrl: sccNormalizeGoogleUrl_,
+  parseAnchorDate: sccParseAnchorDate_,
+  extractDatedUnits: sccExtractDatedUnits_,
+  extractStructuralUnits: sccExtractStructuralUnits_,
+  extractCalendarGridUnits: sccExtractCalendarGridUnits_,
+  extractRowTableUnits: sccExtractRowTableUnits_,
+  extractSpreadsheetUnits: sccExtractSpreadsheetUnits_,
+  combineDatedUnits: sccCombineDatedUnits_,
+  buildSectionSnapshot: sccBuildSectionSnapshot_,
+  selectCurrentSourceRows: sccSelectCurrentSourceRows_,
+  sourceContextRow: sccSourceContextRow_,
+  buildSourceHealth: sccBuildSourceHealth_,
+  readCachedHealthState: sccReadCachedHealthState_,
+  combineCachedHealthState: sccCombineCachedHealthState_,
+  replaceHealthStateRow: sccReplaceHealthStateRow_,
+  mergeManualDoneRows: sccMergeManualDoneRows_,
+  selectManualDoneRows: sccSelectManualDoneRows_,
+  upsertManualDone: sccUpsertManualDone_,
+  readObjects: sccReadObjects_,
+  meaningfulSheetRow: sccMeaningfulSheetRow_,
+  optionalManualValue: sccOptionalManualValue_,
+  isGoogleAccessDenied: sccIsGoogleAccessDenied_,
+  classifyGoogleAccess: sccClassifyGoogleAccess_,
+  resolveGoogleAccess: sccResolveGoogleAccess_,
+  dedupeCandidates: sccDedupeCandidates_,
+  selectSource: sccSelectSource_,
+  sheetInputValue: sccSheetInputValue_,
+  cacheKey: sccCacheKey_,
+  capContent: sccCapContent_
+};

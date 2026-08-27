@@ -1,0 +1,1596 @@
+import { McpServer } from "@modelcontextprotocol/server";
+import { createMcpHandler } from "agents/mcp/server";
+import { z } from "zod";
+import { prepareManualDoneRequest } from "./manual-done.ts";
+
+type SccEnv = Env & {
+	SCHOOLOGY_CONSUMER_KEY: string;
+	SCHOOLOGY_CONSUMER_SECRET: string;
+	SCC_APPS_SCRIPT_URL: string;
+	SCC_APPS_SCRIPT_SHARED_SECRET: string;
+	SCC_OAUTH_SIGNING_SECRET: string;
+	SCC_MCP_LOGIN_SECRET: string;
+	SCC_MCP_RESOURCE_URL?: string;
+	SCC_AUTH_STATE: DurableObjectNamespace;
+};
+
+type SccCourse = {
+	name: string;
+	sectionId: string;
+	courseId?: string;
+};
+
+type SccPrincipal = {
+	sub: string;
+	scope: string;
+};
+
+type AppsScriptContext = {
+	target: {
+		today: string;
+		requested_range: { from: string; to: string };
+	};
+	source_context: unknown[];
+	source_health: unknown[];
+	source_system?: Record<string, unknown>;
+	manual_done: unknown[];
+	timing_ms?: Record<string, unknown>;
+};
+
+type AppsScriptContextResult = {
+	context: AppsScriptContext;
+	validationError: string | null;
+};
+
+type ConfiguredCoursesResult = {
+	courses: SccCourse[];
+	timing: Record<string, unknown> | null;
+};
+
+const FALLBACK_COURSES: SccCourse[] = [
+	{ name: "AP Physics 1", sectionId: "1000000001", courseId: "2000000001" },
+	{ name: "AP Computer Science A", sectionId: "1000000002", courseId: "2000000002" },
+	{ name: "AP Calculus BC", sectionId: "1000000003", courseId: "2000000003" },
+	{ name: "AP Statistics", sectionId: "1000000004", courseId: "2000000004" },
+	{ name: "AP Biology", sectionId: "1000000005", courseId: "2000000005" },
+];
+
+const READ_SCOPE = "scc:read";
+const WRITE_SCOPE = "scc:write";
+const ACCESS_TOKEN_SECONDS = 60 * 60;
+const REFRESH_TOKEN_SECONDS = 30 * 24 * 60 * 60;
+const CODE_SECONDS = 10 * 60;
+const SCHOOLOGY_API_BASE = "https://api.schoology.com/v1/";
+const SCHOOLOGY_PAGE_SIZE = 100;
+const SCHOOLOGY_MAX_PAGES = 100;
+const MAX_CONTEXT_WINDOW_DAYS = 62;
+const SCHOOLOGY_TIMEOUT_MS = 15_000;
+const APPS_SCRIPT_TIMEOUT_MS = 30_000;
+
+export const GET_CONTEXT_TOOL_DESCRIPTION =
+	"Primary SCC Lite read tool for ordinary schoolwork questions such as what do I have to do tonight, what else do I still need to do, what homework do I have, what do I need to work on, am I done for tonight, what's due tomorrow, what should I work on next, or what's coming up. Returns live formal Schoology assignment facts, Schoology section events as agenda evidence (not automatically homework), dated raw teacher-source rows, machine-readable source health/warnings, and ManualDone. Schoology is not the sole source of work: teacher-source rows are first-class evidence. For every broad current-schoolwork answer, inspect the relevant teacher-source rows for every course, including courses with no Schoology assignment, and account for every distinct plausibly actionable item. Split rows containing multiple actions and semantically deduplicate repeated mentions. A source item does not need a due date, an HW/homework label, or a matching Schoology assignment. Surface ambiguous plausible work with a clear qualification instead of silently discarding it; explicitly classify genuinely non-actionable items. Distinguish facts from interpretation and tonight/tomorrow/upcoming timing. Reconcile ManualDone and confirmed Schoology submissions so completed items are not presented as unfinished, without letting one completed item hide other source work. Treat stale, failed, pending-rollover, unavailable, or missing teacher sources as incomplete evidence rather than proof that no work exists. The source row date is only an anchor date and teacher text must be interpreted by ChatGPT. For broad current-work questions, make one get_context call spanning 7 days before today through 7 days after today. Do not split that window across multiple calls unless the user specifically asks about a date outside it.";
+
+export const CONTEXT_SEMANTICS = Object.freeze({
+	source_date_is_anchor_date: true,
+	teacher_text_should_be_interpreted_by_model: true,
+	source_health_is_machine_readable: true,
+	schoology_is_not_the_only_source_of_work: true,
+	teacher_source_rows_are_first_class_evidence: true,
+	broad_current_work_requires_every_course_source_coverage: true,
+	plausibly_actionable_source_items_must_be_accounted_for: true,
+	ambiguous_plausible_actions_must_be_surfaced_with_uncertainty: true,
+	source_actions_do_not_require_due_dates_or_homework_labels: true,
+	multi_action_source_rows_must_be_split_into_distinct_actions: true,
+	repeated_source_mentions_should_be_semantically_deduplicated: true,
+	classify_action_timing_as_tonight_tomorrow_or_upcoming: true,
+	distinguish_source_fact_from_assistant_interpretation: true,
+	schoology_events_are_agenda_evidence: true,
+	schoology_events_are_not_assignments_or_completion_tracked: true,
+	manual_true_can_mark_done: true,
+	manual_false_never_overrides_schoology_submitted: true,
+	completed_items_must_not_hide_other_plausible_work: true,
+	missing_or_unhealthy_sources_mean_incomplete_coverage_not_no_work: true,
+	schoology_is_read_only: true,
+});
+
+type PaginationError = Error & { partialItems?: any[] };
+
+function oauthEncode(value: string): string {
+	return encodeURIComponent(value).replace(
+		/[!'()*]/g,
+		(character) => "%" + character.charCodeAt(0).toString(16).toUpperCase(),
+	);
+}
+
+function makeSchoologyAuthHeader(consumerKey: string, consumerSecret: string): string {
+	const params: Record<string, string> = {
+		oauth_consumer_key: consumerKey,
+		oauth_token: "",
+		oauth_nonce: crypto.randomUUID().replace(/-/g, ""),
+		oauth_timestamp: String(Math.floor(Date.now() / 1000)),
+		oauth_signature_method: "PLAINTEXT",
+		oauth_signature: consumerSecret + "&",
+		oauth_version: "1.0",
+	};
+
+	return (
+		"OAuth " +
+		Object.entries(params)
+			.map(([key, value]) => `${oauthEncode(key)}="${oauthEncode(value)}"`)
+			.join(", ")
+	);
+}
+
+export async function schoologyGet(
+	url: string,
+	consumerKey: string,
+	consumerSecret: string,
+	signal = AbortSignal.timeout(SCHOOLOGY_TIMEOUT_MS),
+): Promise<Response> {
+	let currentUrl = resolveSchoologyUrl(url, SCHOOLOGY_API_BASE);
+
+	for (let redirectCount = 0; redirectCount < 6; redirectCount += 1) {
+		const response = await fetch(currentUrl, {
+			method: "GET",
+			headers: {
+				// A new header is generated on every loop, including redirects.
+				Authorization: makeSchoologyAuthHeader(consumerKey, consumerSecret),
+				Accept: "application/json",
+			},
+			redirect: "manual",
+			signal,
+		});
+
+		if ([301, 302, 303, 307, 308].includes(response.status)) {
+			const location = response.headers.get("location");
+			if (!location) throw new Error(`HTTP ${response.status} redirect had no location`);
+			currentUrl = resolveSchoologyUrl(location, currentUrl);
+			continue;
+		}
+
+		return response;
+	}
+
+	throw new Error("Too many Schoology redirects");
+}
+
+function resolveSchoologyUrl(url: string, baseUrl: string): string {
+	let resolved: URL;
+	try {
+		resolved = new URL(url, baseUrl);
+	} catch (error) {
+		const unsafe = new Error("Unsafe Schoology URL") as Error & { cause?: unknown };
+		unsafe.cause = error;
+		throw unsafe;
+	}
+	if (
+		resolved.protocol !== "https:" ||
+		resolved.hostname.toLowerCase() !== "api.schoology.com" ||
+		Boolean(resolved.port && resolved.port !== "443") ||
+		!/^\/v1(?:\/|$)/i.test(resolved.pathname)
+	) {
+		throw new Error("Unsafe Schoology URL");
+	}
+	return resolved.toString();
+}
+
+function withQuery(url: string, key: string, value: string | number): string {
+	const parsed = new URL(resolveSchoologyUrl(url, SCHOOLOGY_API_BASE));
+	parsed.searchParams.set(key, String(value));
+	return parsed.toString();
+}
+
+export async function schoologyJson(url: string, env: SccEnv, signal?: AbortSignal): Promise<any> {
+	const response = await schoologyGet(
+		url,
+		env.SCHOOLOGY_CONSUMER_KEY,
+		env.SCHOOLOGY_CONSUMER_SECRET,
+		signal,
+	);
+	if (!response.ok) throw new Error(`Schoology HTTP ${response.status}`);
+	const payload = await response.json();
+	if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+		throw new Error("Unexpected Schoology response schema");
+	}
+	return payload;
+}
+
+export async function schoologyAll(
+	url: string,
+	collectionKey: string,
+	env: SccEnv,
+): Promise<any[]> {
+	const all: any[] = [];
+	const visited = new Set<string>();
+	const signal = AbortSignal.timeout(SCHOOLOGY_TIMEOUT_MS);
+	let nextUrl = withQuery(withQuery(url, "limit", SCHOOLOGY_PAGE_SIZE), "start", 0);
+
+	for (let pageCount = 0; nextUrl; pageCount += 1) {
+		if (pageCount >= SCHOOLOGY_MAX_PAGES) {
+			throwPaginationFailure(new Error("Schoology pagination safety limit exceeded"), all);
+		}
+		nextUrl = resolveSchoologyUrl(nextUrl, SCHOOLOGY_API_BASE);
+		if (visited.has(nextUrl)) {
+			throwPaginationFailure(new Error("Schoology pagination loop detected"), all);
+		}
+		visited.add(nextUrl);
+
+		let payload: any;
+		try {
+			payload = await schoologyJson(nextUrl, env, signal);
+		} catch (error) {
+			throwPaginationFailure(error, all);
+		}
+		const page = normalizeArray(payload[collectionKey]);
+		all.push(...page);
+		const total = Number(payload.total);
+		const linkedNext = payload?.links?.next ?? payload?.links?.next_page ?? "";
+		if (linkedNext) {
+			try {
+				nextUrl = resolveSchoologyUrl(String(linkedNext), nextUrl);
+			} catch (error) {
+				throwPaginationFailure(error, all);
+			}
+		} else if (Number.isFinite(total) && total >= 0 && all.length < total) {
+			if (!page.length) {
+				throwPaginationFailure(new Error("Schoology pagination ended early"), all);
+			}
+			nextUrl = withQuery(nextUrl, "start", all.length);
+		} else if (!Number.isFinite(total) && page.length >= SCHOOLOGY_PAGE_SIZE) {
+			throwPaginationFailure(new Error("Schoology pagination metadata was missing"), all);
+		} else {
+			nextUrl = "";
+		}
+	}
+	return all;
+}
+
+function throwPaginationFailure(error: unknown, partialItems: any[]): never {
+	const failure = (
+		error instanceof Error ? error : new Error("Schoology pagination failed")
+	) as PaginationError;
+	if (partialItems.length) failure.partialItems = partialItems.slice();
+	throw failure;
+}
+
+export function dateInNewYork(at = new Date()): string {
+	const parts = new Intl.DateTimeFormat("en-US", {
+		timeZone: "America/New_York",
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+	}).formatToParts(at);
+	const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+	return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+export function addDays(isoDate: string, days: number): string {
+	const date = new Date(`${isoDate}T12:00:00Z`);
+	date.setUTCDate(date.getUTCDate() + days);
+	return date.toISOString().slice(0, 10);
+}
+
+export function isIsoDateKey(value: string): boolean {
+	if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+	const date = new Date(`${value}T12:00:00Z`);
+	return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+export function validateContextRange(from: string, to: string): void {
+	if (!isIsoDateKey(from) || !isIsoDateKey(to) || from > to) {
+		throw new Error("Context range must use valid ordered YYYY-MM-DD dates");
+	}
+	const span = Math.floor(
+		(new Date(`${to}T12:00:00Z`).getTime() - new Date(`${from}T12:00:00Z`).getTime()) /
+			86_400_000,
+	);
+	if (span > MAX_CONTEXT_WINDOW_DAYS) throw new Error("Context range is too large");
+}
+
+function normalizeArray(value: any): any[] {
+	if (Array.isArray(value)) return value;
+	if (value == null) return [];
+	return [value];
+}
+
+function primitiveId(value: unknown): string {
+	if (typeof value === "string") return value.trim();
+	if (typeof value === "number" && Number.isFinite(value)) return String(value);
+	return "";
+}
+
+export async function getSubmissionState(
+	sectionId: string,
+	gradeItemId: string | number | undefined,
+	userId: string,
+	allowDropbox: any,
+	env: SccEnv,
+) {
+	const gradeId = primitiveId(gradeItemId);
+	if (!["1", "true"].includes(String(allowDropbox).toLowerCase()) || !gradeId) {
+		return { submission_state: "NOT_TRACKABLE", submitted_at: null, late: null };
+	}
+
+	try {
+		const data = await schoologyJson(
+			`https://api.schoology.com/v1/sections/${encodeURIComponent(sectionId)}/submissions/${encodeURIComponent(gradeId)}/${encodeURIComponent(userId)}`,
+			env,
+		);
+		const revisions = normalizeArray(data?.revision);
+		if (revisions.length === 0) {
+			return { submission_state: "NONE", submitted_at: null, late: null };
+		}
+
+		const validRevisions = revisions.filter(
+			(revision: any) =>
+				revision &&
+				typeof revision === "object" &&
+				!Array.isArray(revision) &&
+				["0", "1"].includes(String(revision.draft)),
+		);
+		const malformedRevisions = validRevisions.length !== revisions.length;
+		if (!validRevisions.length)
+			throw new Error("Unexpected Schoology submission revision schema");
+
+		const submitted = validRevisions.filter((revision: any) => String(revision.draft) === "0");
+		if (!submitted.length) {
+			if (malformedRevisions)
+				throw new Error("Unexpected Schoology submission revision schema");
+			return { submission_state: "DRAFT", submitted_at: null, late: null };
+		}
+
+		const timestamped = submitted.filter((revision: any) => {
+			const created = Number(revision.created);
+			return Number.isFinite(created) && created > 0;
+		});
+		const newest = timestamped.length
+			? timestamped.reduce((left: any, right: any) =>
+					Number(right.created) > Number(left.created) ? right : left,
+				)
+			: submitted[0];
+		const created = Number(newest.created);
+		return {
+			submission_state: "SUBMITTED",
+			submitted_at:
+				Number.isFinite(created) && created > 0
+					? new Date(created * 1000).toISOString()
+					: null,
+			late:
+				newest.late == null || !["0", "1"].includes(String(newest.late))
+					? null
+					: String(newest.late) === "1",
+		};
+	} catch (error) {
+		return {
+			submission_state: "ERROR",
+			submitted_at: null,
+			late: null,
+			submission_error: safeErrorMessage(error),
+		};
+	}
+}
+
+function normalizeAssignmentRecords(records: any[], fromDate: string, toDate: string) {
+	const byId = new Map<string, { assignment: Record<string, unknown>; completeness: number }>();
+	let duplicateRecords = 0;
+	let malformedRecords = 0;
+	records.forEach((assignment: any) => {
+		if (!assignment || typeof assignment !== "object" || Array.isArray(assignment)) {
+			malformedRecords += 1;
+			return;
+		}
+		const id = primitiveId(assignment.id);
+		const title = typeof assignment.title === "string" ? assignment.title.trim() : "";
+		if (!id || !title) {
+			malformedRecords += 1;
+			return;
+		}
+		if (typeof assignment.due !== "string" || !assignment.due) return;
+		const dueDate = assignment.due.slice(0, 10);
+		if (!isIsoDateKey(dueDate)) {
+			malformedRecords += 1;
+			return;
+		}
+		if (dueDate < fromDate || dueDate > toDate) return;
+		const normalized = {
+			id,
+			gradeItemId: primitiveId(assignment.grade_item_id) || id,
+			title,
+			due: assignment.due,
+			published: assignment.published ?? null,
+			available: assignment.available ?? null,
+			allowDropbox: assignment.allow_dropbox ?? null,
+		};
+		const completeness =
+			Number(Boolean(primitiveId(assignment.grade_item_id))) +
+			Number(assignment.published != null) +
+			Number(assignment.available != null) +
+			Number(assignment.allow_dropbox != null);
+		const current = byId.get(id);
+		if (current) duplicateRecords += 1;
+		if (!current || completeness > current.completeness) {
+			byId.set(id, { assignment: normalized, completeness });
+		}
+	});
+	const assignments = Array.from(byId.values(), (candidate) => candidate.assignment);
+	const warnings: string[] = [];
+	if (malformedRecords)
+		warnings.push(`Ignored ${malformedRecords} malformed assignment record(s)`);
+	if (duplicateRecords)
+		warnings.push(`Ignored ${duplicateRecords} duplicate assignment record(s)`);
+	return { assignments, warnings };
+}
+
+function schoologyEventDateKey(value: string): string | null {
+	const trimmed = value.trim();
+	const local = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?$/.exec(
+		trimmed,
+	);
+	if (local) {
+		const [, dateKey, hours, minutes, seconds] = local;
+		if (
+			isIsoDateKey(dateKey) &&
+			(hours == null ||
+				(Number(hours) <= 23 &&
+					Number(minutes) <= 59 &&
+					(seconds == null || Number(seconds) <= 59)))
+		)
+			return dateKey;
+		return null;
+	}
+
+	const instant = new Date(trimmed);
+	return Number.isNaN(instant.getTime()) ? null : dateInNewYork(instant);
+}
+
+function normalizeEventRecords(records: any[], fromDate: string, toDate: string) {
+	const byId = new Map<string, { event: Record<string, unknown>; completeness: number }>();
+	let duplicateRecords = 0;
+	let malformedRecords = 0;
+	let optionalMetadataRecords = 0;
+	records.forEach((event: any) => {
+		if (!event || typeof event !== "object" || Array.isArray(event)) {
+			malformedRecords += 1;
+			return;
+		}
+		const type = typeof event.type === "string" ? event.type.trim() : "";
+		if (type && type !== "event") return;
+		const id = primitiveId(event.id);
+		const title = typeof event.title === "string" ? event.title.trim() : "";
+		const start = typeof event.start === "string" ? event.start.trim() : "";
+		const startDate = start ? schoologyEventDateKey(start) : null;
+		if (type !== "event" || !id || !title || !startDate) {
+			malformedRecords += 1;
+			return;
+		}
+		if (startDate < fromDate || startDate > toDate) return;
+
+		let optionalMetadataMalformed = false;
+		const description = typeof event.description === "string" ? event.description.trim() : "";
+		if (event.description != null && typeof event.description !== "string") {
+			optionalMetadataMalformed = true;
+		}
+		const end = typeof event.end === "string" ? event.end.trim() : "";
+		const validEnd = end && schoologyEventDateKey(end) ? end : "";
+		if ((event.end != null && typeof event.end !== "string") || (end && !validEnd)) {
+			optionalMetadataMalformed = true;
+		}
+		let allDay: boolean | null = null;
+		if (event.all_day != null && event.all_day !== "") {
+			if ([true, 1, "1", "true"].includes(event.all_day)) allDay = true;
+			else if ([false, 0, "0", "false"].includes(event.all_day)) allDay = false;
+			else optionalMetadataMalformed = true;
+		}
+		if (optionalMetadataMalformed) optionalMetadataRecords += 1;
+
+		const normalized = {
+			event_id: id,
+			title,
+			start,
+			...(validEnd ? { end: validEnd } : {}),
+			...(description ? { description } : {}),
+			...(allDay == null ? {} : { all_day: allDay }),
+			type: "event",
+		};
+		const completeness =
+			Number(Boolean(validEnd)) + Number(Boolean(description)) + Number(allDay != null);
+		const current = byId.get(id);
+		if (current) duplicateRecords += 1;
+		if (!current || completeness > current.completeness) {
+			byId.set(id, { event: normalized, completeness });
+		}
+	});
+	const events = Array.from(byId.values(), (candidate) => candidate.event);
+	events.sort(
+		(left, right) =>
+			String(left.start).localeCompare(String(right.start)) ||
+			String(left.title).localeCompare(String(right.title)) ||
+			String(left.event_id).localeCompare(String(right.event_id)),
+	);
+	const warnings: string[] = [];
+	if (malformedRecords) warnings.push(`Ignored ${malformedRecords} malformed event record(s)`);
+	if (optionalMetadataRecords)
+		warnings.push(
+			`Ignored malformed optional metadata on ${optionalMetadataRecords} event record(s)`,
+		);
+	if (duplicateRecords) warnings.push(`Ignored ${duplicateRecords} duplicate event record(s)`);
+	return { events, warnings };
+}
+
+async function getCourseEvents(
+	course: SccCourse,
+	env: SccEnv,
+	requestedFrom: string,
+	requestedTo: string,
+) {
+	let records: any[] = [];
+	let eventError: string | null = null;
+	try {
+		const url = new URL(
+			`https://api.schoology.com/v1/sections/${encodeURIComponent(course.sectionId)}/events`,
+		);
+		url.searchParams.set("start_date", requestedFrom);
+		url.searchParams.set("end_date", requestedTo);
+		records = await schoologyAll(url.toString(), "event", env);
+	} catch (error) {
+		const paginationError = error as PaginationError;
+		if (!paginationError.partialItems?.length) {
+			return {
+				events: [],
+				event_error: safeErrorMessage(error),
+				event_warnings: ["Agenda events are unavailable for this course"],
+			};
+		}
+		records = paginationError.partialItems;
+		eventError = safeErrorMessage(error);
+	}
+	const normalized = normalizeEventRecords(records, requestedFrom, requestedTo);
+	if (eventError)
+		normalized.warnings.push("Event list is incomplete because later pagination failed");
+	return {
+		events: normalized.events,
+		event_error: eventError,
+		event_warnings: normalized.warnings,
+	};
+}
+
+export async function getSchoologyContext(
+	env: SccEnv,
+	courses: SccCourse[],
+	requestedFrom: string,
+	requestedTo: string,
+) {
+	const started = Date.now();
+	if (!env.SCHOOLOGY_CONSUMER_KEY || !env.SCHOOLOGY_CONSUMER_SECRET) {
+		throw new Error("Schoology Worker secrets are missing");
+	}
+
+	const today = dateInNewYork();
+	const fromDate = [addDays(today, -14), requestedFrom].sort()[0];
+	const toDate = [addDays(today, 30), requestedTo].sort().slice(-1)[0];
+	const mePromise = schoologyJson("https://api.schoology.com/v1/users/me", env);
+
+	const assignmentListsStarted = Date.now();
+	const assignmentListsPromise = Promise.all(
+		courses.map(async (course) => {
+			let records: any[] = [];
+			let listError: string | null = null;
+			try {
+				records = await schoologyAll(
+					`https://api.schoology.com/v1/sections/${encodeURIComponent(course.sectionId)}/assignments`,
+					"assignment",
+					env,
+				);
+			} catch (error) {
+				const paginationError = error as PaginationError;
+				if (!paginationError.partialItems?.length) {
+					return {
+						...course,
+						assignments: [],
+						error: safeErrorMessage(error),
+						warnings: [],
+					};
+				}
+				records = paginationError.partialItems;
+				listError = safeErrorMessage(error);
+			}
+			const normalized = normalizeAssignmentRecords(records, fromDate, toDate);
+			if (listError)
+				normalized.warnings.push(
+					"Assignment list is incomplete because later pagination failed",
+				);
+			return { ...course, ...normalized, error: listError };
+		}),
+	).then((results) => ({ results, elapsed: Date.now() - assignmentListsStarted }));
+
+	const eventListsStarted = Date.now();
+	const eventListsPromise = Promise.all(
+		courses.map((course) => getCourseEvents(course, env, requestedFrom, requestedTo)),
+	).then((results) => ({ results, elapsed: Date.now() - eventListsStarted }));
+
+	const submissionsPromise = Promise.all([mePromise, assignmentListsPromise]).then(
+		async ([me, assignmentLists]) => {
+			const userId = primitiveId(me?.uid ?? me?.id);
+			if (!userId) throw new Error("Could not determine Schoology user ID");
+			const submissionsStarted = Date.now();
+			const results = await Promise.all(
+				assignmentLists.results.map(async (course) => {
+					const assignments = await Promise.all(
+						course.assignments.map(async (assignment: any) => ({
+							item_key: `section:${course.sectionId}:assignment:${assignment.id}`,
+							assignment_id: assignment.id,
+							grade_item_id: String(assignment.gradeItemId ?? ""),
+							title: assignment.title,
+							due: assignment.due,
+							published: assignment.published,
+							available: assignment.available,
+							...(await getSubmissionState(
+								course.sectionId,
+								assignment.gradeItemId,
+								userId,
+								assignment.allowDropbox,
+								env,
+							)),
+						})),
+					);
+					assignments.sort((left, right) =>
+						String(left.due ?? "").localeCompare(String(right.due ?? "")),
+					);
+					return {
+						course_name: course.name,
+						section_id: course.sectionId,
+						error: course.error,
+						warnings: course.warnings,
+						assignments,
+					};
+				}),
+			);
+			return {
+				results,
+				assignmentListsMs: assignmentLists.elapsed,
+				submissionChecksMs: Date.now() - submissionsStarted,
+			};
+		},
+	);
+
+	const [coursesWithSubmissions, eventLists] = await Promise.all([
+		submissionsPromise,
+		eventListsPromise,
+	]);
+	const courseOutput = coursesWithSubmissions.results.map((course, index) => ({
+		...course,
+		...eventLists.results[index],
+	}));
+
+	return {
+		window: { today, from: fromDate, to: toDate },
+		event_window: { from: requestedFrom, to: requestedTo },
+		courses: courseOutput,
+		timing_ms: {
+			assignment_lists: coursesWithSubmissions.assignmentListsMs,
+			event_lists: eventLists.elapsed,
+			submission_checks: coursesWithSubmissions.submissionChecksMs,
+			branch_total: Date.now() - started,
+		},
+	};
+}
+
+function canonicalAppsScriptRequest(
+	method: string,
+	operation: string,
+	from: string,
+	to: string,
+	timestamp: string,
+	nonce: string,
+	body: string,
+): string {
+	return [method.toUpperCase(), operation, from, to, timestamp, nonce, body].join("\n");
+}
+
+async function hmacBase64Url(secret: string, value: string): Promise<string> {
+	const key = await crypto.subtle.importKey(
+		"raw",
+		new TextEncoder().encode(secret),
+		{ name: "HMAC", hash: "SHA-256" },
+		false,
+		["sign"],
+	);
+	const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(value));
+	return bytesToBase64Url(new Uint8Array(signature));
+}
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+	let binary = "";
+	for (const byte of bytes) binary += String.fromCharCode(byte);
+	return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function base64UrlToBytes(value: string): Uint8Array {
+	const padded =
+		value.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((value.length + 3) % 4);
+	const binary = atob(padded);
+	const bytes = new Uint8Array(binary.length);
+	for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+	return bytes;
+}
+
+async function signedAppsScriptRequest(
+	env: SccEnv,
+	operation: string,
+	options: {
+		from?: string;
+		to?: string;
+		method?: "GET" | "POST";
+		body?: unknown;
+	} = {},
+): Promise<any> {
+	if (!env.SCC_APPS_SCRIPT_URL || !env.SCC_APPS_SCRIPT_SHARED_SECRET) {
+		throw new Error("Apps Script production bridge is not configured");
+	}
+	const method = options.method ?? "GET";
+	const from = options.from ?? "";
+	const to = options.to ?? "";
+	const body = options.body === undefined ? "" : JSON.stringify(options.body);
+	const timestamp = String(Math.floor(Date.now() / 1000));
+	const nonce = crypto.randomUUID().replace(/-/g, "");
+	const canonical = canonicalAppsScriptRequest(
+		method,
+		operation,
+		from,
+		to,
+		timestamp,
+		nonce,
+		body,
+	);
+	const signature = await hmacBase64Url(env.SCC_APPS_SCRIPT_SHARED_SECRET, canonical);
+	const url = new URL(env.SCC_APPS_SCRIPT_URL);
+	if (
+		url.protocol !== "https:" ||
+		url.hostname.toLowerCase() !== "script.google.com" ||
+		Boolean(url.port && url.port !== "443") ||
+		!/^\/macros\/s\/[A-Za-z0-9_-]+\/exec$/i.test(url.pathname)
+	) {
+		throw new Error("Apps Script production bridge URL is unsafe");
+	}
+	url.searchParams.set("op", operation);
+	url.searchParams.set("from", from);
+	url.searchParams.set("to", to);
+	url.searchParams.set("ts", timestamp);
+	url.searchParams.set("nonce", nonce);
+	url.searchParams.set("sig", signature);
+
+	const response = await fetch(url.toString(), {
+		method,
+		headers: method === "POST" ? { "content-type": "application/json" } : undefined,
+		body: method === "POST" ? body : undefined,
+		signal: AbortSignal.timeout(APPS_SCRIPT_TIMEOUT_MS),
+	});
+	const raw = await response.text();
+	let payload: any;
+	try {
+		payload = JSON.parse(raw);
+	} catch {
+		throw new Error(`Apps Script bridge returned HTTP ${response.status}`);
+	}
+	if (!response.ok || payload?.ok !== true) {
+		throw new Error(
+			String(payload?.error || `Apps Script bridge returned HTTP ${response.status}`),
+		);
+	}
+	return payload;
+}
+
+async function getAppsScriptContext(
+	env: SccEnv,
+	from: string,
+	to: string,
+): Promise<AppsScriptContextResult> {
+	const response = await signedAppsScriptRequest(env, "context", { from, to });
+	if (
+		!response.context ||
+		typeof response.context !== "object" ||
+		Array.isArray(response.context)
+	) {
+		throw new Error("Apps Script context response was malformed");
+	}
+	const malformed = [];
+	if (!Array.isArray(response.context.source_context)) malformed.push("source_context");
+	if (
+		response.context.source_health !== undefined &&
+		!Array.isArray(response.context.source_health)
+	) {
+		malformed.push("source_health");
+	}
+	if (!Array.isArray(response.context.manual_done)) malformed.push("manual_done");
+	return {
+		context: {
+			...response.context,
+			source_context: Array.isArray(response.context.source_context)
+				? response.context.source_context
+				: [],
+			source_health: Array.isArray(response.context.source_health)
+				? response.context.source_health
+				: [],
+			source_system:
+				response.context.source_system &&
+				typeof response.context.source_system === "object" &&
+				!Array.isArray(response.context.source_system)
+					? response.context.source_system
+					: {},
+			manual_done: Array.isArray(response.context.manual_done)
+				? response.context.manual_done
+				: [],
+		} as AppsScriptContext,
+		validationError: malformed.length
+			? `Apps Script context ${malformed.join(" and ")} array was malformed`
+			: null,
+	};
+}
+
+function normalizeConfiguredCourses(value: unknown): SccCourse[] {
+	const seen = new Set<string>();
+	return normalizeArray(value)
+		.map((course: any) => {
+			const name = typeof course?.course_name === "string" ? course.course_name.trim() : "";
+			const sectionId = primitiveId(course?.section_id);
+			if (
+				!course ||
+				typeof course !== "object" ||
+				Array.isArray(course) ||
+				!name ||
+				!sectionId
+			) {
+				throw new Error("Apps Script returned a malformed configured course");
+			}
+			return { name, sectionId, courseId: primitiveId(course.course_id) };
+		})
+		.filter((course) => {
+			if (seen.has(course.sectionId)) return false;
+			seen.add(course.sectionId);
+			return true;
+		});
+}
+
+async function getConfiguredCourses(env: SccEnv): Promise<ConfiguredCoursesResult> {
+	const response = await signedAppsScriptRequest(env, "courses");
+	const courses = normalizeConfiguredCourses(response.courses);
+	if (!courses.length) throw new Error("Apps Script returned no configured courses");
+	return {
+		courses,
+		timing:
+			response.timing_ms &&
+			typeof response.timing_ms === "object" &&
+			!Array.isArray(response.timing_ms)
+				? response.timing_ms
+				: null,
+	};
+}
+
+export async function getProductionContext(env: SccEnv, from?: string, to?: string) {
+	const started = Date.now();
+	const today = dateInNewYork();
+	const requestedFrom = from ?? addDays(today, -7);
+	const requestedTo = to ?? addDays(today, 7);
+	validateContextRange(requestedFrom, requestedTo);
+
+	const appsScriptPromise = (async () => {
+		const branchStarted = Date.now();
+		try {
+			const result = await getAppsScriptContext(env, requestedFrom, requestedTo);
+			return {
+				context: result.context,
+				error: result.validationError,
+				roundTripMs: Date.now() - branchStarted,
+			};
+		} catch (error) {
+			return {
+				context: null,
+				error: safeErrorMessage(error),
+				roundTripMs: Date.now() - branchStarted,
+			};
+		}
+	})();
+	const coursesPromise = (async () => {
+		const branchStarted = Date.now();
+		try {
+			const result = await getConfiguredCourses(env);
+			return {
+				courses: result.courses,
+				backendTiming: result.timing,
+				error: null,
+				roundTripMs: Date.now() - branchStarted,
+			};
+		} catch (error) {
+			return {
+				courses: FALLBACK_COURSES,
+				backendTiming: null,
+				error: safeErrorMessage(error),
+				roundTripMs: Date.now() - branchStarted,
+			};
+		}
+	})();
+	const schoologyPromise = coursesPromise.then(async (coursesResult) => {
+		const branchStarted = Date.now();
+		try {
+			return {
+				context: await getSchoologyContext(
+					env,
+					coursesResult.courses,
+					requestedFrom,
+					requestedTo,
+				),
+				error: null,
+			};
+		} catch (error) {
+			return {
+				context: {
+					window: { today, from: requestedFrom, to: requestedTo },
+					courses: [],
+					error: safeErrorMessage(error),
+					timing_ms: { branch_total: Date.now() - branchStarted },
+				},
+				error: safeErrorMessage(error),
+			};
+		}
+	});
+	const [appsScript, coursesResult, schoology] = await Promise.all([
+		appsScriptPromise,
+		coursesPromise,
+		schoologyPromise,
+	]);
+	const upstreamErrors: Record<string, string> = {};
+	if (appsScript.error) upstreamErrors.apps_script = appsScript.error;
+	if (coursesResult.error) upstreamErrors.course_config = coursesResult.error;
+	if (schoology.error) upstreamErrors.schoology = schoology.error;
+	const cachedSourceContext = normalizeArray(appsScript.context?.source_context);
+	const cachedSourceHealth = normalizeArray(appsScript.context?.source_health);
+	const enabledSections = new Set(coursesResult.courses.map((course) => course.sectionId));
+	const sourceContext = coursesResult.error
+		? cachedSourceContext
+		: cachedSourceContext.filter(
+				(row) =>
+					row &&
+					typeof row === "object" &&
+					!Array.isArray(row) &&
+					enabledSections.has(primitiveId((row as Record<string, unknown>).section_id)),
+			);
+	const sourceHealth = coursesResult.error
+		? cachedSourceHealth
+		: cachedSourceHealth.filter(
+				(row) =>
+					row &&
+					typeof row === "object" &&
+					!Array.isArray(row) &&
+					enabledSections.has(primitiveId((row as Record<string, unknown>).section_id)),
+			);
+
+	return {
+		target: {
+			today,
+			requested_range: { from: requestedFrom, to: requestedTo },
+		},
+		semantics: CONTEXT_SEMANTICS,
+		schoology: schoology.context,
+		source_context: sourceContext,
+		source_health: sourceHealth,
+		source_system: appsScript.context?.source_system ?? {},
+		manual_done: normalizeArray(appsScript.context?.manual_done),
+		upstream_errors: upstreamErrors,
+		timing_ms: {
+			apps_script_round_trip: appsScript.roundTripMs,
+			apps_script_backend: appsScript.context?.timing_ms ?? null,
+			course_config_round_trip: coursesResult.roundTripMs,
+			course_config_backend: coursesResult.backendTiming,
+			total_worker: Date.now() - started,
+		},
+	};
+}
+
+export function safeErrorMessage(error: unknown): string {
+	const message = error instanceof Error ? error.message : "unknown error";
+	return message
+		.replace(/https?:\/\/\S+/gi, "[URL]")
+		.replace(/[\r\n\t]+/g, " ")
+		.slice(0, 240);
+}
+
+function oauthOrigin(request: Request): string {
+	return new URL(request.url).origin;
+}
+
+function resourceUrl(request: Request, env: SccEnv): string {
+	return env.SCC_MCP_RESOURCE_URL || `${oauthOrigin(request)}/mcp`;
+}
+
+function jsonResponse(
+	value: unknown,
+	status = 200,
+	extraHeaders: Record<string, string> = {},
+): Response {
+	return new Response(JSON.stringify(value), {
+		status,
+		headers: {
+			"content-type": "application/json; charset=utf-8",
+			"cache-control": "no-store",
+			...extraHeaders,
+		},
+	});
+}
+
+function authChallenge(request: Request): Response {
+	const metadata = `${oauthOrigin(request)}/.well-known/oauth-protected-resource`;
+	return jsonResponse(
+		{ error: "unauthorized", error_description: "OAuth access token required" },
+		401,
+		{
+			"www-authenticate": `Bearer resource_metadata="${metadata}", scope="${READ_SCOPE} ${WRITE_SCOPE}"`,
+		},
+	);
+}
+
+function protectedResourceMetadata(request: Request, env: SccEnv): Response {
+	return jsonResponse({
+		resource: resourceUrl(request, env),
+		authorization_servers: [oauthOrigin(request)],
+		scopes_supported: [READ_SCOPE, WRITE_SCOPE],
+		resource_documentation: `${oauthOrigin(request)}/mcp`,
+	});
+}
+
+function authorizationServerMetadata(request: Request): Response {
+	const origin = oauthOrigin(request);
+	return jsonResponse({
+		issuer: origin,
+		authorization_endpoint: `${origin}/oauth/authorize`,
+		token_endpoint: `${origin}/oauth/token`,
+		response_types_supported: ["code"],
+		grant_types_supported: ["authorization_code", "refresh_token"],
+		code_challenge_methods_supported: ["S256"],
+		token_endpoint_auth_methods_supported: ["none"],
+		client_id_metadata_document_supported: true,
+		scopes_supported: [READ_SCOPE, WRITE_SCOPE],
+	});
+}
+
+function isAllowedClientId(clientId: string): boolean {
+	try {
+		const url = new URL(clientId);
+		return (
+			url.protocol === "https:" &&
+			(url.hostname === "chatgpt.com" ||
+				url.hostname.endsWith(".chatgpt.com") ||
+				url.hostname === "chat.openai.com")
+		);
+	} catch (_error) {
+		return false;
+	}
+}
+
+function isAllowedRedirectUri(redirectUri: string): boolean {
+	try {
+		const url = new URL(redirectUri);
+		if (url.protocol !== "https:") return false;
+		const chatHost =
+			url.hostname === "chatgpt.com" ||
+			url.hostname.endsWith(".chatgpt.com") ||
+			url.hostname === "chat.openai.com";
+		if (!chatHost) return false;
+		return (
+			url.pathname === "/connector_platform_oauth_redirect" ||
+			url.pathname.startsWith("/connector/oauth/")
+		);
+	} catch (_error) {
+		return false;
+	}
+}
+
+function htmlEscape(value: string): string {
+	return value
+		.replace(/&/g, "&amp;")
+		.replace(/</g, "&lt;")
+		.replace(/>/g, "&gt;")
+		.replace(/"/g, "&quot;")
+		.replace(/'/g, "&#39;");
+}
+
+function renderAuthorizationForm(parameters: URLSearchParams): Response {
+	const hidden = [
+		"client_id",
+		"redirect_uri",
+		"response_type",
+		"state",
+		"scope",
+		"resource",
+		"code_challenge",
+		"code_challenge_method",
+	]
+		.map(
+			(key) =>
+				`<input type="hidden" name="${key}" value="${htmlEscape(parameters.get(key) || "")}">`,
+		)
+		.join("");
+	return new Response(
+		`<!doctype html><html><head><meta charset="utf-8"><title>SCC Lite sign in</title></head><body><main><h1>SCC Lite</h1><p>Authorize ChatGPT to read your school context and update your completion overlay.</p><form method="post" action="/oauth/authorize">${hidden}<label>Sign-in secret <input type="password" name="login_secret" autocomplete="current-password" required></label><button type="submit">Authorize</button></form></main></body></html>`,
+		{ headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } },
+	);
+}
+
+function badOAuthRequest(message: string): Response {
+	return jsonResponse({ error: "invalid_request", error_description: message }, 400);
+}
+
+export function validateAuthorizeParameters(
+	parameters: URLSearchParams,
+	resource: string,
+): string | null {
+	const clientId = parameters.get("client_id") || "";
+	const redirectUri = parameters.get("redirect_uri") || "";
+	if (!isAllowedClientId(clientId)) return "Unsupported OAuth client.";
+	if (!isAllowedRedirectUri(redirectUri)) return "Unsupported redirect URI.";
+	if (parameters.get("response_type") !== "code") return "response_type=code is required.";
+	if (parameters.get("code_challenge_method") !== "S256" || !parameters.get("code_challenge"))
+		return "PKCE S256 is required.";
+	if (parameters.get("resource") !== resource)
+		return "The resource parameter must match this MCP server.";
+	return null;
+}
+
+export async function signOAuthPayload(
+	payload: Record<string, unknown>,
+	secret: string,
+): Promise<string> {
+	const encoded = bytesToBase64Url(new TextEncoder().encode(JSON.stringify(payload)));
+	const signature = await hmacBase64Url(secret, encoded);
+	return `${encoded}.${signature}`;
+}
+
+export async function verifyOAuthPayload(
+	token: string,
+	secret: string,
+): Promise<Record<string, any> | null> {
+	const parts = token.split(".");
+	if (parts.length !== 2) return null;
+	const expected = await hmacBase64Url(secret, parts[0]);
+	if (!(await constantTimeStringEqual(expected, parts[1]))) return null;
+	try {
+		return JSON.parse(new TextDecoder().decode(base64UrlToBytes(parts[0])));
+	} catch (_error) {
+		return null;
+	}
+}
+
+async function constantTimeStringEqual(left: string, right: string): Promise<boolean> {
+	const [leftDigest, rightDigest] = await Promise.all([
+		crypto.subtle.digest("SHA-256", new TextEncoder().encode(left)),
+		crypto.subtle.digest("SHA-256", new TextEncoder().encode(right)),
+	]);
+	const leftBytes = new Uint8Array(leftDigest);
+	const rightBytes = new Uint8Array(rightDigest);
+	let difference = 0;
+	for (let index = 0; index < leftBytes.length; index += 1)
+		difference |= leftBytes[index] ^ rightBytes[index];
+	return difference === 0 && left === right;
+}
+
+async function consumeAuthorizationCode(env: SccEnv, code: string): Promise<boolean> {
+	const id = env.SCC_AUTH_STATE.idFromName("scc-oauth");
+	const stub = env.SCC_AUTH_STATE.get(id);
+	const response = await stub.fetch("https://scc-auth/consume", {
+		method: "POST",
+		body: JSON.stringify({ code }),
+		headers: { "content-type": "application/json" },
+	});
+	return response.ok;
+}
+
+async function handleAuthorize(request: Request, env: SccEnv): Promise<Response> {
+	const url = new URL(request.url);
+	const parameters =
+		request.method === "POST" ? new URLSearchParams(await request.text()) : url.searchParams;
+	const error = validateAuthorizeParameters(parameters, resourceUrl(request, env));
+	if (error) return badOAuthRequest(error);
+	if (request.method === "GET") return renderAuthorizationForm(parameters);
+
+	if (
+		!(await constantTimeStringEqual(
+			parameters.get("login_secret") || "",
+			env.SCC_MCP_LOGIN_SECRET,
+		))
+	) {
+		return new Response("SCC Lite authorization failed.", {
+			status: 401,
+			headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+		});
+	}
+
+	const now = Math.floor(Date.now() / 1000);
+	const code = await signOAuthPayload(
+		{
+			typ: "code",
+			client_id: parameters.get("client_id"),
+			redirect_uri: parameters.get("redirect_uri"),
+			resource: resourceUrl(request, env),
+			code_challenge: parameters.get("code_challenge"),
+			scope: parameters.get("scope") || `${READ_SCOPE} ${WRITE_SCOPE}`,
+			exp: now + CODE_SECONDS,
+			jti: crypto.randomUUID(),
+		},
+		env.SCC_OAUTH_SIGNING_SECRET,
+	);
+	const redirect = new URL(parameters.get("redirect_uri") || "");
+	redirect.searchParams.set("code", code);
+	if (parameters.get("state")) redirect.searchParams.set("state", parameters.get("state") || "");
+	return new Response(null, {
+		status: 302,
+		headers: { location: redirect.toString(), "cache-control": "no-store" },
+	});
+}
+
+async function handleToken(request: Request, env: SccEnv): Promise<Response> {
+	if (request.method !== "POST") return badOAuthRequest("POST required.");
+	const parameters = new URLSearchParams(await request.text());
+	const grantType = parameters.get("grant_type") || "";
+	const resource = resourceUrl(request, env);
+	if (parameters.get("resource") && parameters.get("resource") !== resource) {
+		return jsonResponse({ error: "invalid_target" }, 400);
+	}
+	if (grantType === "refresh_token") {
+		const payload = await verifyOAuthPayload(
+			parameters.get("refresh_token") || "",
+			env.SCC_OAUTH_SIGNING_SECRET,
+		);
+		if (
+			!payload ||
+			payload.typ !== "refresh" ||
+			Number(payload.exp) <= Math.floor(Date.now() / 1000) ||
+			payload.aud !== resource
+		) {
+			return jsonResponse({ error: "invalid_grant" }, 400);
+		}
+		return issueTokens(env, resource, String(payload.scope || `${READ_SCOPE} ${WRITE_SCOPE}`));
+	}
+
+	if (grantType !== "authorization_code") return badOAuthRequest("Unsupported grant_type.");
+	const code = parameters.get("code") || "";
+	const payload = await verifyOAuthPayload(code, env.SCC_OAUTH_SIGNING_SECRET);
+	if (!payload || payload.typ !== "code" || Number(payload.exp) <= Math.floor(Date.now() / 1000))
+		return jsonResponse({ error: "invalid_grant" }, 400);
+	if (
+		payload.client_id !== parameters.get("client_id") ||
+		payload.redirect_uri !== parameters.get("redirect_uri") ||
+		payload.resource !== resource
+	)
+		return jsonResponse({ error: "invalid_grant" }, 400);
+	const verifier = parameters.get("code_verifier") || "";
+	const challenge = await sha256Base64Url(verifier);
+	if (!(await constantTimeStringEqual(challenge, String(payload.code_challenge || ""))))
+		return jsonResponse({ error: "invalid_grant" }, 400);
+	if (!(await consumeAuthorizationCode(env, code)))
+		return jsonResponse({ error: "invalid_grant" }, 400);
+	return issueTokens(env, resource, String(payload.scope || `${READ_SCOPE} ${WRITE_SCOPE}`));
+}
+
+async function issueTokens(env: SccEnv, resource: string, scope: string): Promise<Response> {
+	const now = Math.floor(Date.now() / 1000);
+	const accessToken = await signOAuthPayload(
+		{
+			typ: "access",
+			sub: "scc-user",
+			aud: resource,
+			scope,
+			exp: now + ACCESS_TOKEN_SECONDS,
+			jti: crypto.randomUUID(),
+		},
+		env.SCC_OAUTH_SIGNING_SECRET,
+	);
+	const refreshToken = await signOAuthPayload(
+		{
+			typ: "refresh",
+			sub: "scc-user",
+			aud: resource,
+			scope,
+			exp: now + REFRESH_TOKEN_SECONDS,
+			jti: crypto.randomUUID(),
+		},
+		env.SCC_OAUTH_SIGNING_SECRET,
+	);
+	return jsonResponse({
+		access_token: accessToken,
+		token_type: "Bearer",
+		expires_in: ACCESS_TOKEN_SECONDS,
+		refresh_token: refreshToken,
+		scope,
+	});
+}
+
+export async function authenticateRequest(
+	request: Request,
+	env: SccEnv,
+): Promise<SccPrincipal | null> {
+	const authorization = request.headers.get("authorization") || "";
+	if (!authorization.startsWith("Bearer ")) return null;
+	const token = authorization.slice("Bearer ".length).trim();
+	const payload = await verifyOAuthPayload(token, env.SCC_OAUTH_SIGNING_SECRET);
+	if (
+		!payload ||
+		payload.typ !== "access" ||
+		Number(payload.exp) <= Math.floor(Date.now() / 1000) ||
+		payload.aud !== resourceUrl(request, env)
+	)
+		return null;
+	return { sub: String(payload.sub || ""), scope: String(payload.scope || "") };
+}
+
+function hasScope(principal: SccPrincipal, scope: string): boolean {
+	return principal.scope.split(/\s+/).includes(scope);
+}
+
+const toolAuthRead = {
+	_meta: { securitySchemes: [{ type: "oauth2", scopes: [READ_SCOPE] }] },
+};
+
+const toolAuthWrite = {
+	_meta: { securitySchemes: [{ type: "oauth2", scopes: [WRITE_SCOPE] }] },
+};
+
+function createServer(env: SccEnv, principal: SccPrincipal) {
+	const server = new McpServer({ name: "SCC Lite MCP", version: "2.0.0" });
+
+	server.registerTool(
+		"get_context",
+		{
+			description: GET_CONTEXT_TOOL_DESCRIPTION,
+			inputSchema: z.object({
+				from: z
+					.string()
+					.regex(/^\d{4}-\d{2}-\d{2}$/)
+					.optional()
+					.describe("Optional YYYY-MM-DD start of the nearby source-anchor window."),
+				to: z
+					.string()
+					.regex(/^\d{4}-\d{2}-\d{2}$/)
+					.optional()
+					.describe("Optional YYYY-MM-DD end of the nearby source-anchor window."),
+			}),
+			annotations: {
+				title: "SCC Lite Context",
+				readOnlyHint: true,
+				destructiveHint: false,
+				idempotentHint: true,
+				openWorldHint: true,
+			},
+			...toolAuthRead,
+		},
+		async ({ from, to }) => {
+			if (!hasScope(principal, READ_SCOPE))
+				return {
+					content: [{ type: "text", text: "SCC Lite read permission is missing." }],
+					isError: true,
+				};
+			try {
+				return {
+					content: [
+						{
+							type: "text",
+							text: JSON.stringify(await getProductionContext(env, from, to)),
+						},
+					],
+				};
+			} catch (error) {
+				return {
+					content: [
+						{
+							type: "text",
+							text: `SCC Lite context failed: ${safeErrorMessage(error)}`,
+						},
+					],
+					isError: true,
+				};
+			}
+		},
+	);
+
+	server.registerTool(
+		"mark_done",
+		{
+			description:
+				"Mark one explicitly identified school item complete in the authenticated ManualDone overlay. Use only after the user says they finished it. For a Schoology assignment, pass its exact item_key from get_context. For a task found only in source_context, omit item_key and pass source_task using the row's exact section_id, a concise task-specific title interpreted from the teacher text, and the ISO due_date when the teacher gives one. Do not use an entire source row as the title because one row may contain multiple tasks. This never writes to Schoology and cannot erase a real Schoology submission.",
+			inputSchema: z
+				.object({
+					item_key: z
+						.string()
+						.min(1)
+						.max(240)
+						.optional()
+						.describe(
+							"For a Schoology item, the exact item_key returned by get_context.",
+						),
+					source_task: z
+						.object({
+							section_id: z
+								.string()
+								.min(1)
+								.max(80)
+								.describe("The exact section_id on the source_context row."),
+							title: z
+								.string()
+								.min(1)
+								.max(500)
+								.describe(
+									"Only the individual task title interpreted from the teacher text, without other tasks or due-date wording.",
+								),
+							due_date: z
+								.string()
+								.regex(/^\d{4}-\d{2}-\d{2}$/)
+								.optional()
+								.describe(
+									"The task's YYYY-MM-DD due date when the teacher text gives one.",
+								),
+						})
+						.optional()
+						.describe(
+							"Use only when the task exists in source_context but has no Schoology item_key.",
+						),
+					course_name: z.string().max(240).optional(),
+					title: z.string().max(500).optional(),
+					note: z.string().max(1000).optional(),
+				})
+				.refine((input) => Boolean(input.item_key) !== Boolean(input.source_task), {
+					message: "pass exactly one of item_key or source_task",
+				}),
+			annotations: {
+				title: "Mark SCC Item Done",
+				readOnlyHint: false,
+				destructiveHint: false,
+				idempotentHint: true,
+				openWorldHint: false,
+			},
+			...toolAuthWrite,
+		},
+		async (input) => {
+			if (!hasScope(principal, WRITE_SCOPE))
+				return {
+					content: [{ type: "text", text: "SCC Lite write permission is missing." }],
+					isError: true,
+				};
+			try {
+				const request = await prepareManualDoneRequest(input);
+				const response = await signedAppsScriptRequest(env, "mark_done", {
+					method: "POST",
+					body: request,
+				});
+				return { content: [{ type: "text", text: JSON.stringify(response.result) }] };
+			} catch (error) {
+				return {
+					content: [
+						{
+							type: "text",
+							text: `SCC Lite mark_done failed: ${safeErrorMessage(error)}`,
+						},
+					],
+					isError: true,
+				};
+			}
+		},
+	);
+
+	server.registerTool(
+		"unmark_done",
+		{
+			description:
+				"Remove an SCC Lite manual completion overlay by setting ManualDone false. Use only when the user explicitly says the item should no longer be treated as manually complete. This does not undo a Schoology submission.",
+			inputSchema: z.object({
+				item_key: z
+					.string()
+					.min(1)
+					.max(240)
+					.describe("The exact item_key returned by get_context."),
+				course_name: z.string().max(240).optional(),
+				title: z.string().max(500).optional(),
+				note: z.string().max(1000).optional(),
+			}),
+			annotations: {
+				title: "Unmark SCC Item Done",
+				readOnlyHint: false,
+				destructiveHint: false,
+				idempotentHint: true,
+				openWorldHint: false,
+			},
+			...toolAuthWrite,
+		},
+		async (input) => {
+			if (!hasScope(principal, WRITE_SCOPE))
+				return {
+					content: [{ type: "text", text: "SCC Lite write permission is missing." }],
+					isError: true,
+				};
+			try {
+				const response = await signedAppsScriptRequest(env, "unmark_done", {
+					method: "POST",
+					body: input,
+				});
+				return { content: [{ type: "text", text: JSON.stringify(response.result) }] };
+			} catch (error) {
+				return {
+					content: [
+						{
+							type: "text",
+							text: `SCC Lite unmark_done failed: ${safeErrorMessage(error)}`,
+						},
+					],
+					isError: true,
+				};
+			}
+		},
+	);
+
+	return server;
+}
+
+async function sha256Base64Url(value: string): Promise<string> {
+	return bytesToBase64Url(
+		new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))),
+	);
+}
+
+export class SccAuthState {
+	private readonly state: DurableObjectState;
+
+	constructor(state: DurableObjectState) {
+		this.state = state;
+	}
+
+	async fetch(request: Request): Promise<Response> {
+		if (new URL(request.url).pathname !== "/consume" || request.method !== "POST")
+			return new Response("Not found", { status: 404 });
+		const body = await request.json<{ code?: string }>();
+		const code = String(body.code || "");
+		if (!code) return new Response("Bad request", { status: 400 });
+		const key = `used:${await sha256Base64Url(code)}`;
+		const alreadyUsed = await this.state.storage.get<boolean>(key);
+		if (alreadyUsed) return new Response("Already used", { status: 409 });
+		await this.state.storage.put(key, Date.now());
+		await this.state.storage.setAlarm(Date.now() + CODE_SECONDS * 1000);
+		return new Response(null, { status: 204 });
+	}
+
+	async alarm(): Promise<void> {
+		const cutoff = Date.now() - CODE_SECONDS * 1000;
+		const entries = await this.state.storage.list<number>({ prefix: "used:" });
+		let nextAlarm: number | null = null;
+		for (const [key, usedAt] of entries) {
+			if (usedAt <= cutoff) await this.state.storage.delete(key);
+			else
+				nextAlarm =
+					nextAlarm === null
+						? usedAt + CODE_SECONDS * 1000
+						: Math.min(nextAlarm, usedAt + CODE_SECONDS * 1000);
+		}
+		if (nextAlarm !== null) await this.state.storage.setAlarm(nextAlarm);
+	}
+}
+
+export default {
+	async fetch(request: Request, env: SccEnv, ctx: ExecutionContext) {
+		const path = new URL(request.url).pathname;
+		if (
+			path === "/.well-known/oauth-protected-resource" ||
+			path === "/mcp/.well-known/oauth-protected-resource"
+		)
+			return protectedResourceMetadata(request, env);
+		if (
+			path === "/.well-known/oauth-authorization-server" ||
+			path === "/mcp/.well-known/oauth-authorization-server"
+		)
+			return authorizationServerMetadata(request);
+		if (path === "/oauth/authorize" && (request.method === "GET" || request.method === "POST"))
+			return handleAuthorize(request, env);
+		if (path === "/oauth/token" && request.method === "POST") return handleToken(request, env);
+		if (path !== "/mcp") return new Response("Not found", { status: 404 });
+
+		const principal = await authenticateRequest(request, env);
+		if (!principal) return authChallenge(request);
+		const handler = createMcpHandler(() => createServer(env, principal));
+		return handler(request, env, ctx);
+	},
+} satisfies ExportedHandler<SccEnv>;

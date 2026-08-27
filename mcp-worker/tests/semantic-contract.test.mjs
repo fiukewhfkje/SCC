@@ -1,0 +1,164 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import {
+	CONTEXT_SEMANTICS,
+	GET_CONTEXT_TOOL_DESCRIPTION,
+	getProductionContext,
+} from "../src/index.ts";
+
+const fixture = JSON.parse(
+	readFileSync(new URL("./fixtures/broad-schoolwork.json", import.meta.url), "utf8"),
+);
+
+const workerEnv = {
+	SCHOOLOGY_CONSUMER_KEY: "consumer-key",
+	SCHOOLOGY_CONSUMER_SECRET: "consumer-secret",
+	SCC_APPS_SCRIPT_URL: "https://script.google.com/macros/s/test/exec",
+	SCC_APPS_SCRIPT_SHARED_SECRET: "shared-secret",
+};
+
+function json(value, status = 200) {
+	return new Response(JSON.stringify(value), {
+		status,
+		headers: { "content-type": "application/json" },
+	});
+}
+
+async function withFetch(mock, callback) {
+	const original = globalThis.fetch;
+	globalThis.fetch = mock;
+	try {
+		return await callback();
+	} finally {
+		globalThis.fetch = original;
+	}
+}
+
+const coverageFlags = [
+	"schoology_is_not_the_only_source_of_work",
+	"teacher_source_rows_are_first_class_evidence",
+	"broad_current_work_requires_every_course_source_coverage",
+	"plausibly_actionable_source_items_must_be_accounted_for",
+	"ambiguous_plausible_actions_must_be_surfaced_with_uncertainty",
+	"source_actions_do_not_require_due_dates_or_homework_labels",
+	"multi_action_source_rows_must_be_split_into_distinct_actions",
+	"repeated_source_mentions_should_be_semantically_deduplicated",
+	"completed_items_must_not_hide_other_plausible_work",
+	"missing_or_unhealthy_sources_mean_incomplete_coverage_not_no_work",
+];
+
+test("the exact get_context contract makes teacher-source coverage mandatory", () => {
+	for (const phrase of [
+		"Schoology is not the sole source of work",
+		"teacher-source rows are first-class evidence",
+		"every course",
+		"every distinct plausibly actionable item",
+		"does not need a due date",
+		"HW/homework label",
+		"Surface ambiguous plausible work",
+		"instead of silently discarding it",
+		"Split rows containing multiple actions",
+		"semantically deduplicate repeated mentions",
+		"ManualDone and confirmed Schoology submissions",
+	]) {
+		assert.match(GET_CONTEXT_TOOL_DESCRIPTION, new RegExp(phrase, "i"));
+	}
+	for (const flag of coverageFlags) assert.equal(CONTEXT_SEMANTICS[flag], true, flag);
+});
+
+test("basic-English schoolwork intents all carry the same coverage invariant", () => {
+	assert.equal(fixture.intents.length, 9);
+	assert.equal(new Set(fixture.intents).size, fixture.intents.length);
+	for (const prompt of fixture.intents) {
+		assert.ok(prompt.split(/\s+/).length >= 3, prompt);
+		for (const flag of coverageFlags)
+			assert.equal(CONTEXT_SEMANTICS[flag], true, `${prompt}: ${flag}`);
+	}
+});
+
+test("the Physics regression fixture reaches the exact response with coverage semantics and no extra I/O", async () => {
+	const physics = fixture.physics_2026_08_25;
+	const requests = [];
+	await withFetch(
+		async (value) => {
+			const url = new URL(String(value));
+			requests.push(`${url.hostname}${url.pathname}:${url.searchParams.get("op") || ""}`);
+			if (url.hostname === "script.google.com") {
+				if (url.searchParams.get("op") === "courses") {
+					return json({
+						ok: true,
+						courses: [{ course_name: "AP Physics 1", section_id: "physics" }],
+					});
+				}
+				return json({
+					ok: true,
+					context: {
+						source_context: physics.source_context,
+						source_health: physics.source_health,
+						source_system: {},
+						manual_done: physics.manual_done,
+					},
+				});
+			}
+			if (url.pathname === "/v1/users/me") return json({ uid: "student" });
+			if (url.pathname.endsWith("/assignments")) {
+				return json({
+					total: physics.schoology_assignments.length,
+					assignment: physics.schoology_assignments,
+				});
+			}
+			if (url.pathname.endsWith("/events")) return json({ total: 0, event: [] });
+			throw new Error(`Unexpected request: ${url.pathname}`);
+		},
+		async () => {
+			const response = await getProductionContext(workerEnv, "2026-08-18", "2026-09-01");
+			assert.deepEqual(response.semantics, CONTEXT_SEMANTICS);
+			assert.equal(response.source_context.length, 1);
+			assert.equal(
+				response.source_context[0].text.match(/1-D Kinematics Practice 1/g)?.length,
+				2,
+				"raw repeated evidence remains available for semantic deduplication",
+			);
+			assert.deepEqual(
+				response.schoology.courses[0].assignments.map((item) => item.title),
+				["Student Survey", "Motion Man PhET"],
+			);
+			assert.equal(response.manual_done[0].done, true);
+		},
+	);
+	assert.equal(requests.length, 5, "contract hardening must not add upstream requests");
+});
+
+test("the Physics golden coverage plan cannot omit Kinematics or duplicate it", () => {
+	const coverage = fixture.physics_2026_08_25.expected_coverage;
+	const byTitle = new Map(coverage.map((item) => [item.title, item]));
+	assert.equal(byTitle.size, 4);
+	assert.match(byTitle.get("1-D Kinematics Practice 1").classification, /unclear/i);
+	assert.equal(byTitle.get("1-D Kinematics Practice 1").unique_mentions, 1);
+	assert.match(byTitle.get("Constant Motion Lab").classification, /unclear/i);
+	assert.equal(byTitle.get("Student Survey").classification, "complete");
+	assert.match(byTitle.get("Motion Man PhET").classification, /due tomorrow/i);
+});
+
+test("coverage fixtures exercise multi-action, ambiguity, explicit work, preparation, timing, completion, and source health", () => {
+	const names = new Set(fixture.scenarios.map((scenario) => scenario.name));
+	for (const required of [
+		"multiple actions in one teacher row",
+		"ambiguous classwork or homework",
+		"explicit homework",
+		"bring or material task",
+		"future deadline",
+		"completed source work",
+		"no authoritative teacher source",
+		"stale refresh-failed source",
+	]) {
+		assert.ok(names.has(required), required);
+	}
+	const multiple = fixture.scenarios.find(
+		(scenario) => scenario.name === "multiple actions in one teacher row",
+	);
+	assert.equal(multiple.expected.length, 3);
+	for (const scenario of fixture.scenarios) assert.ok(scenario.expected.length, scenario.name);
+});

@@ -1,0 +1,384 @@
+#!/usr/bin/env node
+
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const DEFAULT_ENDPOINT = "https://scc-mcp.example.workers.dev/mcp";
+const DEFAULT_SAMPLES = 7;
+const REQUEST_TIMEOUT_MS = 120_000;
+const DEFAULT_CREDENTIALS_PATH = path.join(os.homedir(), ".scc-lite", "credentials.json");
+
+function localCredentials(credentialsPath = DEFAULT_CREDENTIALS_PATH) {
+	let metadata;
+	try {
+		metadata = fs.lstatSync(credentialsPath);
+	} catch (error) {
+		if (error?.code === "ENOENT") return {};
+		throw new Error("Could not inspect the existing SCC Lite credential store");
+	}
+	if (!metadata.isFile() || metadata.isSymbolicLink()) {
+		throw new Error("The existing SCC Lite credential store must be a regular file");
+	}
+	if (process.platform !== "win32" && (metadata.mode & 0o077) !== 0) {
+		throw new Error("The existing SCC Lite credential store must not be accessible by group or other users");
+	}
+	let parsed;
+	try {
+		parsed = JSON.parse(fs.readFileSync(credentialsPath, "utf8"));
+	} catch {
+		throw new Error("The existing SCC Lite credential store is not valid JSON");
+	}
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+		throw new Error("The existing SCC Lite credential store must contain a JSON object");
+	}
+	return parsed;
+}
+
+function benchmarkCredentials(environment, local) {
+	const benchmarkToken = environment.SCC_BENCHMARK_TOKEN?.trim() || "";
+	const loginSecret = environment.SCC_MCP_LOGIN_SECRET || "";
+	if (benchmarkToken || loginSecret) return { benchmarkToken, loginSecret };
+	const stored = local ?? localCredentials();
+	return {
+		benchmarkToken: "",
+		loginSecret: typeof stored.mcp_login_secret === "string" ? stored.mcp_login_secret : "",
+	};
+}
+
+function percentile(values, percentileValue) {
+	const sorted = [...values].sort((left, right) => left - right);
+	if (!sorted.length) return null;
+	return sorted[Math.max(0, Math.ceil(percentileValue * sorted.length) - 1)];
+}
+
+function statistics(values) {
+	const sorted = [...values].sort((left, right) => left - right);
+	if (!sorted.length) return null;
+	const middle = Math.floor(sorted.length / 2);
+	const median = sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
+	return {
+		count: sorted.length,
+		median,
+		p95: percentile(sorted, 0.95),
+		min: sorted[0],
+		max: sorted.at(-1),
+		mean: sorted.reduce((sum, value) => sum + value, 0) / sorted.length,
+	};
+}
+
+function formatDuration(milliseconds) {
+	if (milliseconds == null || !Number.isFinite(milliseconds)) return "n/a";
+	return milliseconds >= 1000 ? `${(milliseconds / 1000).toFixed(2)} s` : `${Math.round(milliseconds)} ms`;
+}
+
+function dateInNewYork() {
+	const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+		timeZone: "America/New_York",
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+	}).formatToParts(new Date()).map((part) => [part.type, part.value]));
+	return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+function addDays(dateKey, days) {
+	const date = new Date(`${dateKey}T12:00:00Z`);
+	date.setUTCDate(date.getUTCDate() + days);
+	return date.toISOString().slice(0, 10);
+}
+
+function base64Url(bytes) {
+	return Buffer.from(bytes).toString("base64url");
+}
+
+function parseMcpResponse(text, contentType, expectedId) {
+	if (!text.trim()) return null;
+	if (!contentType.includes("text/event-stream")) return JSON.parse(text);
+	for (const event of text.split(/\r?\n\r?\n/)) {
+		const data = event.split(/\r?\n/)
+			.filter((line) => line.startsWith("data:"))
+			.map((line) => line.slice(5).trimStart())
+			.join("\n");
+		if (!data) continue;
+		const message = JSON.parse(data);
+		if (expectedId == null || message.id === expectedId) return message;
+	}
+	throw new Error("MCP response did not contain the expected message");
+}
+
+async function accessToken(endpoint) {
+	const credentials = benchmarkCredentials(process.env);
+	const suppliedToken = credentials.benchmarkToken;
+	if (suppliedToken) return suppliedToken.replace(/^Bearer\s+/i, "");
+
+	const loginSecret = credentials.loginSecret;
+	if (!loginSecret) {
+		throw new Error(
+			"Set SCC_MCP_LOGIN_SECRET or add mcp_login_secret to the existing ~/.scc-lite/credentials.json store.",
+		);
+	}
+
+	const origin = new URL(endpoint).origin;
+	const clientId = "https://chatgpt.com";
+	const redirectUri = "https://chatgpt.com/connector_platform_oauth_redirect";
+	const verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)));
+	const challenge = base64Url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
+	const state = crypto.randomUUID();
+	const authorize = new URLSearchParams({
+		client_id: clientId,
+		redirect_uri: redirectUri,
+		response_type: "code",
+		state,
+		scope: "scc:read",
+		resource: endpoint,
+		code_challenge: challenge,
+		code_challenge_method: "S256",
+		login_secret: loginSecret,
+	});
+	const authorization = await fetch(`${origin}/oauth/authorize`, {
+		method: "POST",
+		headers: { "content-type": "application/x-www-form-urlencoded" },
+		body: authorize,
+		redirect: "manual",
+		signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+	});
+	if (authorization.status !== 302) {
+		throw new Error(`OAuth authorization failed (HTTP ${authorization.status})`);
+	}
+	const redirect = new URL(authorization.headers.get("location") || "", redirectUri);
+	if (redirect.origin !== new URL(redirectUri).origin || redirect.searchParams.get("state") !== state) {
+		throw new Error("OAuth authorization returned an unexpected redirect");
+	}
+	const code = redirect.searchParams.get("code");
+	if (!code) throw new Error("OAuth authorization returned no code");
+
+	const tokenResponse = await fetch(`${origin}/oauth/token`, {
+		method: "POST",
+		headers: { "content-type": "application/x-www-form-urlencoded" },
+		body: new URLSearchParams({
+			grant_type: "authorization_code",
+			code,
+			client_id: clientId,
+			redirect_uri: redirectUri,
+			resource: endpoint,
+			code_verifier: verifier,
+		}),
+		signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+	});
+	if (!tokenResponse.ok) throw new Error(`OAuth token exchange failed (HTTP ${tokenResponse.status})`);
+	const tokenPayload = await tokenResponse.json();
+	if (typeof tokenPayload.access_token !== "string" || !tokenPayload.access_token) {
+		throw new Error("OAuth token response was malformed");
+	}
+	return tokenPayload.access_token;
+}
+
+function createMcpClient(endpoint, token) {
+	let requestId = 0;
+	let sessionId = "";
+	async function post(method, params, notification = false) {
+		const id = notification ? undefined : ++requestId;
+		const headers = {
+			authorization: `Bearer ${token}`,
+			accept: "application/json, text/event-stream",
+			"content-type": "application/json",
+			"mcp-protocol-version": "2025-06-18",
+		};
+		if (sessionId) headers["mcp-session-id"] = sessionId;
+		const response = await fetch(endpoint, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({ jsonrpc: "2.0", ...(id === undefined ? {} : { id }), method, params }),
+			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+		});
+		sessionId = response.headers.get("mcp-session-id") || sessionId;
+		const text = await response.text();
+		if (!response.ok) throw new Error(`MCP request failed (HTTP ${response.status})`);
+		const message = parseMcpResponse(text, response.headers.get("content-type") || "", id);
+		if (message?.error) throw new Error(`MCP error ${message.error.code}: ${message.error.message}`);
+		return message?.result ?? null;
+	}
+	return {
+		async initialize() {
+			const result = await post("initialize", {
+				protocolVersion: "2025-06-18",
+				capabilities: {},
+				clientInfo: { name: "scc-lite-benchmark", version: "1.0.0" },
+			});
+			await post("notifications/initialized", {}, true);
+			return result;
+		},
+		callGetContext(from, to) {
+			return post("tools/call", { name: "get_context", arguments: { from, to } });
+		},
+	};
+}
+
+function getNumber(value, path) {
+	let current = value;
+	for (const key of path) current = current?.[key];
+	return typeof current === "number" && Number.isFinite(current) ? current : null;
+}
+
+function contextFromToolResult(result) {
+	if (result?.isError) throw new Error("get_context returned an MCP tool error");
+	const text = result?.content?.find((item) => item?.type === "text")?.text;
+	if (typeof text !== "string") throw new Error("get_context returned no text result");
+	return JSON.parse(text);
+}
+
+const METRICS = [
+	["end_to_end", "Client end-to-end"],
+	["worker_total", "Worker total"],
+	["schoology_total", "Schoology total"],
+	["assignment_lists", "Schoology assignment lists"],
+	["event_lists", "Schoology event lists"],
+	["submission_checks", "Schoology submission checks"],
+	["apps_round_trip", "Apps Script round trip"],
+	["course_round_trip", "Course config round trip"],
+	["apps_backend", "Apps Script backend total"],
+	["courses_read", "Apps Script Courses read"],
+	["course_backend", "Apps Script course backend"],
+	["manual_read", "ManualDone Sheet read"],
+	["manual_processing", "ManualDone processing"],
+	["home_source_read", "Home source-cache read"],
+	["school_source_read", "School source-cache read"],
+	["source_processing", "Source/context processing"],
+	["source_selection", "Source snapshot selection"],
+	["source_targets_read", "SourceTargets Sheet read"],
+	["source_system_read", "Source health system read"],
+	["source_health_build", "Source health build"],
+	["source_context_build", "Source window/map/sort"],
+	["client_residual", "Client network/other residual"],
+];
+
+function measuredTimings(context, endToEnd) {
+	const worker = getNumber(context, ["timing_ms", "total_worker"]);
+	return {
+		end_to_end: endToEnd,
+		worker_total: worker,
+		schoology_total: getNumber(context, ["schoology", "timing_ms", "branch_total"]),
+		assignment_lists: getNumber(context, ["schoology", "timing_ms", "assignment_lists"]),
+		event_lists: getNumber(context, ["schoology", "timing_ms", "event_lists"]),
+		submission_checks: getNumber(context, ["schoology", "timing_ms", "submission_checks"]),
+		apps_round_trip: getNumber(context, ["timing_ms", "apps_script_round_trip"]),
+		course_round_trip: getNumber(context, ["timing_ms", "course_config_round_trip"]),
+		apps_backend: getNumber(context, ["timing_ms", "apps_script_backend", "backend_total"]),
+		courses_read: getNumber(context, ["timing_ms", "course_config_backend", "courses_read"]),
+		course_backend: getNumber(context, ["timing_ms", "course_config_backend", "backend_total"]),
+		manual_read: getNumber(context, ["timing_ms", "apps_script_backend", "manual_done_read"]),
+		manual_processing: getNumber(context, ["timing_ms", "apps_script_backend", "manual_done_processing"]),
+		home_source_read: getNumber(context, ["timing_ms", "apps_script_backend", "home_source_read"]),
+		school_source_read: getNumber(context, ["timing_ms", "apps_script_backend", "school_source_read"]),
+		source_processing: getNumber(context, ["timing_ms", "apps_script_backend", "source_processing"]),
+		source_selection: getNumber(context, ["timing_ms", "apps_script_backend", "source_selection"]),
+		source_targets_read: getNumber(context, ["timing_ms", "apps_script_backend", "source_targets_read"]),
+		source_system_read: getNumber(context, ["timing_ms", "apps_script_backend", "source_system_read"]),
+		source_health_build: getNumber(context, ["timing_ms", "apps_script_backend", "source_health_build"]),
+		source_context_build: getNumber(context, ["timing_ms", "apps_script_backend", "source_context_build"]),
+		client_residual: worker == null ? null : Math.max(0, endToEnd - worker),
+	};
+}
+
+function printSummary(samples) {
+	console.log("\nTiming summary");
+	for (const [key, label] of METRICS) {
+		const values = samples.map((sample) => sample.timings?.[key]).filter((value) => value != null);
+		const stats = statistics(values);
+		if (!stats) continue;
+		console.log(`\n${label} (n=${stats.count})`);
+		console.log(`  median  ${formatDuration(stats.median)}`);
+		console.log(`  p95     ${formatDuration(stats.p95)}`);
+		console.log(`  min     ${formatDuration(stats.min)}`);
+		console.log(`  max     ${formatDuration(stats.max)}`);
+		console.log(`  mean    ${formatDuration(stats.mean)}`);
+	}
+}
+
+function selfTest() {
+	const odd = statistics([7, 1, 5, 3, 2, 6, 4]);
+	const even = statistics([4, 1, 3, 2]);
+	if (odd.median !== 4 || odd.p95 !== 7 || odd.min !== 1 || odd.max !== 7 || odd.mean !== 4) {
+		throw new Error("odd-sample statistics self-test failed");
+	}
+	if (even.median !== 2.5 || percentile(Array.from({ length: 20 }, (_, index) => index + 1), 0.95) !== 19) {
+		throw new Error("median/p95 self-test failed");
+	}
+	const parsed = parseMcpResponse("event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"ok\":true}}\n\n", "text/event-stream", 2);
+	if (parsed?.result?.ok !== true) throw new Error("MCP parsing self-test failed");
+	const localOnly = benchmarkCredentials({}, { mcp_login_secret: "local-login" });
+	if (localOnly.loginSecret !== "local-login" || localOnly.benchmarkToken !== "") {
+		throw new Error("local credential resolution self-test failed");
+	}
+	const environmentFirst = benchmarkCredentials(
+		{ SCC_MCP_LOGIN_SECRET: "environment-login", SCC_BENCHMARK_TOKEN: " token " },
+		{ mcp_login_secret: "local-login" },
+	);
+	if (environmentFirst.loginSecret !== "environment-login" || environmentFirst.benchmarkToken !== "token") {
+		throw new Error("environment credential precedence self-test failed");
+	}
+	console.log("SCC Lite benchmark self-test: PASS");
+}
+
+async function main() {
+	const args = process.argv.slice(2);
+	if (args.includes("--self-test")) return selfTest();
+	const sampleArgument = args[0] === "--samples" ? args[1] : args[0];
+	const sampleCount = sampleArgument === undefined ? DEFAULT_SAMPLES : Number(sampleArgument);
+	if (!Number.isInteger(sampleCount) || sampleCount < 1 || sampleCount > 100) {
+		throw new Error("Sample count must be an integer from 1 to 100");
+	}
+	const endpoint = process.env.SCC_BENCHMARK_URL?.trim() || DEFAULT_ENDPOINT;
+	const parsedEndpoint = new URL(endpoint);
+	if (parsedEndpoint.protocol !== "https:" || parsedEndpoint.pathname !== "/mcp") {
+		throw new Error("SCC_BENCHMARK_URL must be an HTTPS /mcp endpoint");
+	}
+	const today = dateInNewYork();
+	const from = addDays(today, -7);
+	const to = addDays(today, 7);
+	const token = await accessToken(endpoint);
+	const client = createMcpClient(endpoint, token);
+	const initialized = await client.initialize();
+
+	console.log("SCC Lite Benchmark");
+	console.log(`Timestamp: ${new Date().toISOString()}`);
+	console.log(`Worker: ${initialized?.serverInfo?.name || "unknown"} ${initialized?.serverInfo?.version || "unknown"}`);
+	console.log(`Endpoint: ${parsedEndpoint.origin}${parsedEndpoint.pathname}`);
+	console.log(`Window: ${from} -> ${to}`);
+	console.log(`Measured samples: ${sampleCount}`);
+	console.log("Warm-up: none (every request is measured)");
+
+	const samples = [];
+	for (let index = 1; index <= sampleCount; index += 1) {
+		const started = performance.now();
+		try {
+			const result = await client.callGetContext(from, to);
+			const endToEnd = performance.now() - started;
+			const context = contextFromToolResult(result);
+			const timings = measuredTimings(context, endToEnd);
+			const partial = Object.keys(context.upstream_errors || {});
+			samples.push({ timings, partial });
+			console.log(
+				`Sample ${index}: ${formatDuration(endToEnd)} | worker ${formatDuration(timings.worker_total)}` +
+				` | Schoology ${formatDuration(timings.schoology_total)} | Apps ${formatDuration(timings.apps_round_trip)}` +
+				(partial.length ? ` | PARTIAL: ${partial.join(", ")}` : ""),
+			);
+		} catch (error) {
+			const elapsed = performance.now() - started;
+			samples.push({ failure: true, elapsed });
+			console.log(`Sample ${index}: FAILED after ${formatDuration(elapsed)} - ${error instanceof Error ? error.message : "unknown error"}`);
+		}
+	}
+
+	const failures = samples.filter((sample) => sample.failure).length;
+	const partials = samples.filter((sample) => sample.partial?.length).length;
+	console.log(`\nAttempts: ${sampleCount}; successful: ${sampleCount - failures}; failed: ${failures}; partial: ${partials}`);
+	printSummary(samples);
+	if (failures) process.exitCode = 1;
+}
+
+main().catch((error) => {
+	console.error(`Benchmark failed: ${error instanceof Error ? error.message : "unknown error"}`);
+	process.exitCode = 1;
+});
