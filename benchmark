@@ -130,7 +130,7 @@ async function accessToken(endpoint) {
 		redirect_uri: redirectUri,
 		response_type: "code",
 		state,
-		scope: "scc:read",
+		scope: "scc:read scc:write",
 		resource: endpoint,
 		code_challenge: challenge,
 		code_challenge_method: "S256",
@@ -209,8 +209,11 @@ function createMcpClient(endpoint, token) {
 			await post("notifications/initialized", {}, true);
 			return result;
 		},
-		callGetContext(from, to) {
-			return post("tools/call", { name: "get_context", arguments: { from, to } });
+		callTool(name, arguments_) {
+			return post("tools/call", { name, arguments: arguments_ });
+		},
+		listTools() {
+			return post("tools/list", {});
 		},
 	};
 }
@@ -228,6 +231,16 @@ function contextFromToolResult(result) {
 	return JSON.parse(text);
 }
 
+function mutationFromToolResult(result, toolName) {
+	if (result?.isError) {
+		const message = result?.content?.find((item) => item?.type === "text")?.text;
+		throw new Error(typeof message === "string" ? message : `${toolName} returned an MCP tool error`);
+	}
+	const text = result?.content?.find((item) => item?.type === "text")?.text;
+	if (typeof text !== "string") throw new Error(`${toolName} returned no text result`);
+	return JSON.parse(text);
+}
+
 const METRICS = [
 	["end_to_end", "Client end-to-end"],
 	["worker_total", "Worker total"],
@@ -238,6 +251,12 @@ const METRICS = [
 	["apps_round_trip", "Apps Script round trip"],
 	["course_round_trip", "Course config round trip"],
 	["apps_backend", "Apps Script backend total"],
+	["spreadsheet_open", "Spreadsheet open"],
+	["header_check", "Schema/header check"],
+	["lookup_read", "Row lookup/read"],
+	["sheet_write", "Sheets write"],
+	["confirmation", "Confirmation read"],
+	["explicit_flush", "Explicit SpreadsheetApp.flush"],
 	["courses_read", "Apps Script Courses read"],
 	["course_backend", "Apps Script course backend"],
 	["manual_read", "ManualDone Sheet read"],
@@ -324,7 +343,16 @@ function selfTest() {
 async function main() {
 	const args = process.argv.slice(2);
 	if (args.includes("--self-test")) return selfTest();
-	const sampleArgument = args[0] === "--samples" ? args[1] : args[0];
+	const operationIndex = args.indexOf("--operation");
+	const operation = operationIndex === -1 ? "context" : args[operationIndex + 1];
+	if (!["context", "mark_done", "unmark_done", "set_manual_note", "tools", "verify"].includes(operation)) {
+		throw new Error("Operation must be context, mark_done, unmark_done, set_manual_note, tools, or verify");
+	}
+	const samplesIndex = args.indexOf("--samples");
+	const positionalSample = args.find((value, index) =>
+		!value.startsWith("--") && index !== operationIndex + 1 && index !== samplesIndex + 1,
+	);
+	const sampleArgument = samplesIndex === -1 ? positionalSample : args[samplesIndex + 1];
 	const sampleCount = sampleArgument === undefined ? DEFAULT_SAMPLES : Number(sampleArgument);
 	if (!Number.isInteger(sampleCount) || sampleCount < 1 || sampleCount > 100) {
 		throw new Error("Sample count must be an integer from 1 to 100");
@@ -340,12 +368,83 @@ async function main() {
 	const token = await accessToken(endpoint);
 	const client = createMcpClient(endpoint, token);
 	const initialized = await client.initialize();
+	if (operation === "tools") {
+		const tools = await client.listTools();
+		console.log((tools?.tools ?? []).map((tool) => tool.name).sort().join("\n"));
+		return;
+	}
+	if (operation === "verify") {
+		const tools = await client.listTools();
+		const toolNames = new Set((tools?.tools ?? []).map((tool) => tool.name));
+		for (const expected of ["get_context", "mark_done", "unmark_done", "set_manual_note"]) {
+			if (!toolNames.has(expected)) throw new Error(`Missing production tool: ${expected}`);
+		}
+		const firstContext = contextFromToolResult(await client.callTool("get_context", { from, to }));
+		if (Object.keys(firstContext.upstream_errors ?? {}).length) throw new Error("Production context is partial");
+		if (!(firstContext.schoology?.courses?.length > 0)) throw new Error("Schoology context is empty");
+		if (!(firstContext.source_context?.length > 0) ||
+			!firstContext.source_context.every((row) => typeof row?.source_ref === "string" && row.source_ref)) {
+			throw new Error("Production source_context is missing stable source refs");
+		}
+		const benchmarkItem = {
+			item_key: "benchmark:scc-lite-targeted-write",
+			course_name: "SCC Lite Benchmark",
+			title: "Disposable targeted-write benchmark",
+			note: "Safe disposable benchmark record.",
+		};
+		const marked = mutationFromToolResult(await client.callTool("mark_done", benchmarkItem), "mark_done");
+		const unmarked = mutationFromToolResult(await client.callTool("unmark_done", benchmarkItem), "unmark_done");
+		if (marked.done !== true || unmarked.done !== false) throw new Error("ManualDone verification failed");
+		const noteRow = firstContext.source_context.find(
+			(row) => typeof row?.manual_note === "string" && row.manual_note.trim(),
+		);
+		if (!noteRow) throw new Error("No existing ManualNote is available for state-neutral verification");
+		const noteLine = noteRow.manual_note.split(/\r?\n/).map((line) => line.trim()).find(Boolean);
+		const noteResult = mutationFromToolResult(await client.callTool("set_manual_note", {
+			source_ref: noteRow.source_ref,
+			note: noteLine,
+		}), "set_manual_note");
+		if (noteResult.changed !== false || !noteResult.manual_note.includes(noteLine)) {
+			throw new Error("ManualNote idempotent confirmation failed");
+		}
+		const secondContext = contextFromToolResult(await client.callTool("get_context", { from, to }));
+		const readback = secondContext.source_context.find((row) => row.source_ref === noteRow.source_ref);
+		if (!readback?.manual_note?.includes(noteLine)) throw new Error("ManualNote context readback failed");
+		console.log("SCC Lite production verification: PASS");
+		console.log(`Tools: ${toolNames.size}; source rows with stable refs: ${firstContext.source_context.length}; Schoology courses: ${firstContext.schoology.courses.length}`);
+		console.log("Verified: get_context, mark_done, unmark_done, set_manual_note, ManualNote readback, Schoology retrieval");
+		return;
+	}
+	let manualNoteArguments = null;
+	if (operation === "set_manual_note") {
+		const suppliedSourceRef = process.env.SCC_BENCHMARK_SOURCE_REF?.trim();
+		const suppliedNote = process.env.SCC_BENCHMARK_NOTE?.trim();
+		if (suppliedSourceRef && suppliedNote) {
+			manualNoteArguments = { source_ref: suppliedSourceRef, note: suppliedNote };
+		} else {
+			const setupContext = contextFromToolResult(
+				await client.callTool("get_context", { from, to }),
+			);
+			const existingNoteRow = (setupContext.source_context ?? []).find(
+				(row) => typeof row?.source_ref === "string" && typeof row?.manual_note === "string" && row.manual_note.trim(),
+			);
+			const existingLine = existingNoteRow?.manual_note
+				?.split(/\r?\n/)
+				.map((line) => line.trim())
+				.find(Boolean);
+			if (!existingNoteRow || !existingLine) {
+				throw new Error("No existing ManualNote is available for a state-neutral retry benchmark");
+			}
+			manualNoteArguments = { source_ref: existingNoteRow.source_ref, note: existingLine };
+		}
+	}
 
 	console.log("SCC Lite Benchmark");
 	console.log(`Timestamp: ${new Date().toISOString()}`);
 	console.log(`Worker: ${initialized?.serverInfo?.name || "unknown"} ${initialized?.serverInfo?.version || "unknown"}`);
 	console.log(`Endpoint: ${parsedEndpoint.origin}${parsedEndpoint.pathname}`);
 	console.log(`Window: ${from} -> ${to}`);
+	console.log(`Operation: ${operation}`);
 	console.log(`Measured samples: ${sampleCount}`);
 	console.log("Warm-up: none (every request is measured)");
 
@@ -353,17 +452,44 @@ async function main() {
 	for (let index = 1; index <= sampleCount; index += 1) {
 		const started = performance.now();
 		try {
-			const result = await client.callGetContext(from, to);
+			let result;
+			if (operation === "context") {
+				result = await client.callTool("get_context", { from, to });
+			} else if (operation === "set_manual_note") {
+				result = await client.callTool(operation, manualNoteArguments);
+			} else {
+				result = await client.callTool(operation, {
+					item_key: "benchmark:scc-lite-targeted-write",
+					course_name: "SCC Lite Benchmark",
+					title: "Disposable targeted-write benchmark",
+					note: "Safe disposable benchmark record.",
+				});
+			}
 			const endToEnd = performance.now() - started;
-			const context = contextFromToolResult(result);
-			const timings = measuredTimings(context, endToEnd);
-			const partial = Object.keys(context.upstream_errors || {});
+			const payload = operation === "context"
+				? contextFromToolResult(result)
+				: mutationFromToolResult(result, operation);
+			const timings = operation === "context"
+				? measuredTimings(payload, endToEnd)
+				: {
+					end_to_end: endToEnd,
+					worker_total: getNumber(payload, ["timing_ms", "worker_total"]),
+					apps_round_trip: getNumber(payload, ["timing_ms", "apps_script_round_trip"]),
+					apps_backend: getNumber(payload, ["timing_ms", "apps_script_backend", "backend_total"]),
+					spreadsheet_open: getNumber(payload, ["timing_ms", "apps_script_backend", "spreadsheet_open"]),
+					header_check: getNumber(payload, ["timing_ms", "apps_script_backend", "header_check"]),
+					lookup_read: getNumber(payload, ["timing_ms", "apps_script_backend", "lookup_read"]),
+					sheet_write: getNumber(payload, ["timing_ms", "apps_script_backend", "write"]),
+					confirmation: getNumber(payload, ["timing_ms", "apps_script_backend", "confirmation"]),
+					explicit_flush: getNumber(payload, ["timing_ms", "apps_script_backend", "flush"]),
+				};
+			const partial = operation === "context" ? Object.keys(payload.upstream_errors || {}) : [];
 			samples.push({ timings, partial });
-			console.log(
-				`Sample ${index}: ${formatDuration(endToEnd)} | worker ${formatDuration(timings.worker_total)}` +
-				` | Schoology ${formatDuration(timings.schoology_total)} | Apps ${formatDuration(timings.apps_round_trip)}` +
-				(partial.length ? ` | PARTIAL: ${partial.join(", ")}` : ""),
-			);
+			const stages = operation === "context"
+				? ` | Schoology ${formatDuration(timings.schoology_total)} | Apps ${formatDuration(timings.apps_round_trip)}`
+				: ` | Apps ${formatDuration(timings.apps_round_trip)}`;
+			console.log(`Sample ${index}: ${formatDuration(endToEnd)} | worker ${formatDuration(timings.worker_total)}` +
+				stages + (partial.length ? ` | PARTIAL: ${partial.join(", ")}` : ""));
 		} catch (error) {
 			const elapsed = performance.now() - started;
 			samples.push({ failure: true, elapsed });
