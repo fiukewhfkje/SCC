@@ -42,11 +42,11 @@ var SCC_LITE = Object.freeze({
     ManualDone: ['item_key', 'done', 'marked_at', 'note', 'course_name', 'title'],
     HomeSourceCache: [
       'section_id', 'course_name', 'date', 'source_title', 'source_url',
-      'text', 'last_success_at'
+      'text', 'last_success_at', 'ManualNote'
     ],
     SchoolSourceCache: [
       'section_id', 'course_name', 'date', 'source_title', 'source_url',
-      'text', 'last_success_at'
+      'text', 'last_success_at', 'ManualNote'
     ]
   },
   DEFAULT_COURSES: [
@@ -471,6 +471,7 @@ function sccSourceContextRow_(row) {
     source_title: String(row.source_title || ''),
     source_url: String(row.source_url || ''),
     text: String(row.text || ''),
+    manual_note: String(row.ManualNote || ''),
     last_success_at: sccApiValue_(row.last_success_at)
   };
 }
@@ -1812,6 +1813,11 @@ function sccBuildSectionSnapshot_(existing, sectionId, replacement) {
   var section = String(sectionId || '').trim();
   if (!section || !replacement || !replacement.length) throw new Error('A complete non-empty section snapshot is required.');
   var seen = {};
+  var existingByKey = {};
+  (existing || []).forEach(function(row) {
+    var existingKey = sccCacheKey_(row.section_id, row.date);
+    if (existingKey) existingByKey[existingKey] = row;
+  });
   replacement.forEach(function(row) {
     var key = sccCacheKey_(row.section_id, row.date);
     if (!key || String(row.section_id || '').trim() !== section || !String(row.text || '').trim()) {
@@ -1820,9 +1826,17 @@ function sccBuildSectionSnapshot_(existing, sectionId, replacement) {
     if (seen[key]) throw new Error('Duplicate date in replacement section snapshot.');
     seen[key] = true;
   });
+  var nextRows = replacement.map(function(row) {
+    var copy = sccCopyObject_(row);
+    var existingRow = existingByKey[sccCacheKey_(copy.section_id, copy.date)];
+    if (existingRow && Object.prototype.hasOwnProperty.call(existingRow, 'ManualNote')) {
+      copy.ManualNote = existingRow.ManualNote;
+    }
+    return copy;
+  });
   return (existing || []).filter(function(row) {
     return String(row.section_id || '').trim() !== section;
-  }).concat(replacement.map(sccCopyObject_));
+  }).concat(nextRows);
 }
 
 

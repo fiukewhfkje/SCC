@@ -146,11 +146,16 @@ assert.deepStrictEqual(Object.keys(physics), ['2026-08-20', '2026-08-21', '2026-
 assert.doesNotMatch(physics['2026-08-24'], /2nd Quarter|Quiz\/Test/);
 
 // Successful section refresh fully replaces that section; invalid input is non-mutating.
-const oldRows = ['2026-08-20', '2026-08-21', '2026-08-24'].map((date) => ({ section_id: 'A', date, text: `old ${date}` }))
+const preservedManualNote = 'Teacher note stays raw.\nSecond line stays attached.';
+const oldRows = ['2026-08-20', '2026-08-21', '2026-08-24'].map((date) => ({
+  section_id: 'A', date, text: `old ${date}`,
+  ...(date === '2026-08-21' ? { ManualNote: preservedManualNote } : {}),
+}))
   .concat([{ section_id: 'B', date: '2026-08-20', text: 'other section' }]);
 const newRows = ['2026-08-21', '2026-08-25'].map((date) => ({ section_id: 'A', date, text: `new ${date}` }));
 const snapshot = home.buildSectionSnapshot(oldRows, 'A', newRows);
 assert.deepStrictEqual(snapshot.filter((row) => row.section_id === 'A').map((row) => row.date), ['2026-08-21', '2026-08-25']);
+assert.strictEqual(snapshot.find((row) => row.date === '2026-08-21').ManualNote, preservedManualNote);
 assert.strictEqual(snapshot.filter((row) => row.section_id === 'B').length, 1);
 const beforeFailure = JSON.stringify(oldRows);
 assert.throws(() => home.buildSectionSnapshot(oldRows, 'A', [{ section_id: 'A', date: 'bad', text: 'partial' }]));
@@ -175,6 +180,10 @@ assert.deepStrictEqual(
 assert.deepStrictEqual(
   bridge.buildSectionSnapshot(oldRows, 'A', newRows).filter((row) => row.section_id === 'A').map((row) => row.date),
   ['2026-08-21', '2026-08-25']
+);
+assert.strictEqual(
+  bridge.buildSectionSnapshot(oldRows, 'A', newRows).find((row) => row.date === '2026-08-21').ManualNote,
+  preservedManualNote
 );
 
 // A weekly bridge table without an explicit Date header is recognized by its date-bearing column.
@@ -336,7 +345,7 @@ const homeCache = [
   { section_id: 'B', date: '2026-08-23', text: 'home only', last_success_at: '2026-08-23T10:00:00Z' },
 ];
 const schoolCache = [
-  { section_id: 'A', date: '2026-08-22', text: 'new school 22', last_success_at: '2026-08-23T11:00:00Z' },
+  { section_id: 'A', date: '2026-08-22', text: 'new school 22', last_success_at: '2026-08-23T11:00:00Z', ManualNote: preservedManualNote },
   { section_id: 'A', date: '2026-08-23', text: 'new school 23', last_success_at: '2026-08-23T11:00:00Z' },
 ];
 const selectedCache = home.selectCurrentSourceRows(homeCache, schoolCache);
@@ -366,6 +375,7 @@ assert.strictEqual(
   home.sourceContextRow(schoolCache[0]).last_success_at,
   '2026-08-23T11:00:00Z'
 );
+assert.strictEqual(home.sourceContextRow(schoolCache[0]).manual_note, preservedManualNote);
 assert.strictEqual(
   home.sourceContextRow(Object.assign({}, schoolCache[0], {
     last_success_at: new Date('2026-08-23T11:00:00Z'),
@@ -420,7 +430,7 @@ assert.strictEqual(combinedHealthState.system.school_cache_status, 'OK');
 assert.strictEqual(home.readCachedHealthState([{ section_id: '', course_name: '__SCC_SOURCE_HEALTH_V1__', text: '{bad' }]).found, false);
 assert.strictEqual(home.selectCurrentSourceRows(homeHealthRows, schoolHealthRows).length, 0);
 
-const cacheHeader = ['section_id', 'course_name', 'date', 'source_title', 'source_url', 'text', 'last_success_at'];
+const cacheHeader = ['section_id', 'course_name', 'date', 'source_title', 'source_url', 'text', 'last_success_at', 'ManualNote'];
 const manualHeader = ['item_key', 'done', 'marked_at', 'note', 'course_name', 'title'];
 function tableSheet(name, header, rows) {
   const values = [header].concat(rows.map((row) => header.map((key) => row[key] ?? '')));
@@ -441,7 +451,7 @@ const todayForHotPath = formatDate(recordedAt, 'America/New_York', 'yyyy-MM-dd')
 const schoolCacheWithHealth = schoolHealthRows.concat([{
   section_id: 'calc', course_name: 'Calculus', date: todayForHotPath,
   source_title: healthCalcTarget.source_title, source_url: healthCalcTarget.source_url,
-  text: 'Limits and homework', last_success_at: recordedAt,
+  text: 'Limits and homework', last_success_at: recordedAt, ManualNote: preservedManualNote,
 }]);
 const contextSheetReads = [];
 const hotPathSheets = {
@@ -461,6 +471,7 @@ const hotPathContext = home.buildContext({
 assert.deepStrictEqual(contextSheetReads, ['HomeSourceCache', 'SchoolSourceCache', 'ManualDone']);
 assert.strictEqual(hotPathContext.source_context.length, 1);
 assert.match(hotPathContext.source_context[0].text, /Limits and homework/);
+assert.strictEqual(hotPathContext.source_context[0].manual_note, preservedManualNote);
 assert.strictEqual(hotPathContext.source_health.find((row) => row.section_id === 'calc').status, 'FRESH');
 assert.strictEqual(hotPathContext.source_health.find((row) => row.section_id === 'stats').status, 'NO_SOURCE');
 assert.strictEqual(hotPathContext.source_system.school_cache_status, 'OK');

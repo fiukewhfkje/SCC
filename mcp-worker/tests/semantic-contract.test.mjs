@@ -39,6 +39,9 @@ async function withFetch(mock, callback) {
 const coverageFlags = [
 	"schoology_is_not_the_only_source_of_work",
 	"teacher_source_rows_are_first_class_evidence",
+	"manual_note_is_first_class_evidence",
+	"manual_note_is_opaque_unstructured_context",
+	"manual_note_should_be_interpreted_by_model",
 	"broad_current_work_requires_every_course_source_coverage",
 	"plausibly_actionable_source_items_must_be_accounted_for",
 	"ambiguous_plausible_actions_must_be_surfaced_with_uncertainty",
@@ -53,6 +56,9 @@ test("the exact get_context contract makes teacher-source coverage mandatory", (
 	for (const phrase of [
 		"Schoology is not the sole source of work",
 		"teacher-source rows are first-class evidence",
+		"manual_note",
+		"opaque, unstructured natural-language context",
+		"ChatGPT interprets it itself",
 		"every course",
 		"every distinct plausibly actionable item",
 		"does not need a due date",
@@ -120,6 +126,11 @@ test("the Physics regression fixture reaches the exact response with coverage se
 				response.source_context[0].text.match(/1-D Kinematics Practice 1/g)?.length,
 				2,
 				"raw repeated evidence remains available for semantic deduplication",
+			);
+			assert.equal(
+				response.source_context[0].manual_note,
+				physics.source_context[0].manual_note,
+				"manual_note remains raw and multiline",
 			);
 			assert.deepEqual(
 				response.schoology.courses[0].assignments.map((item) => item.title),

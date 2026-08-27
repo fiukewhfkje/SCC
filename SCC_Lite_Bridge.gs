@@ -21,7 +21,7 @@ var SCC_LITE_BRIDGE = Object.freeze({
     ],
     SchoolSourceCache: [
       'section_id', 'course_name', 'date', 'source_title', 'source_url',
-      'text', 'last_success_at'
+      'text', 'last_success_at', 'ManualNote'
     ]
   }
 });
@@ -743,6 +743,11 @@ function bridgeBuildSectionSnapshot_(existing, sectionId, replacement) {
   var section = String(sectionId || '').trim();
   if (!section || !replacement || !replacement.length) throw new Error('A complete non-empty section snapshot is required.');
   var seen = {};
+  var existingByKey = {};
+  (existing || []).forEach(function(row) {
+    var existingKey = bridgeCacheKey_(row.section_id, row.date);
+    if (existingKey) existingByKey[existingKey] = row;
+  });
   replacement.forEach(function(row) {
     var key = bridgeCacheKey_(row.section_id, row.date);
     if (!key || String(row.section_id || '').trim() !== section || !String(row.text || '').trim()) {
@@ -751,9 +756,17 @@ function bridgeBuildSectionSnapshot_(existing, sectionId, replacement) {
     if (seen[key]) throw new Error('Duplicate date in replacement section snapshot.');
     seen[key] = true;
   });
+  var nextRows = replacement.map(function(row) {
+    var copy = bridgeCopyObject_(row);
+    var existingRow = existingByKey[bridgeCacheKey_(copy.section_id, copy.date)];
+    if (existingRow && Object.prototype.hasOwnProperty.call(existingRow, 'ManualNote')) {
+      copy.ManualNote = existingRow.ManualNote;
+    }
+    return copy;
+  });
   return (existing || []).filter(function(row) {
     return String(row.section_id || '').trim() !== section;
-  }).concat(replacement.map(bridgeCopyObject_));
+  }).concat(nextRows);
 }
 
 
