@@ -334,7 +334,7 @@ function sccHandlePrivateApi_(method, event, body) {
       noteResult.timing_ms.backend_total = Date.now() - operationStartedAtMs;
       return sccJsonResponse_({ok: true, result: noteResult});
     }
-    if (operation === 'import_course_plan' || operation === 'set_work_status' || operation === 'sync_ics' || operation === 'record_ics_health') {
+    if (operation === 'import_course_plan' || operation === 'set_work_status' || operation === 'resolve_blackboard_due_conflict' || operation === 'sync_ics' || operation === 'record_ics_health') {
       if (method !== 'POST') return sccJsonResponse_({ok: false, error: 'POST required.'});
       var lmsLock = LockService.getScriptLock();
       if (!lmsLock.tryLock(SCC_LITE.LOCK_WAIT_MS)) return sccJsonResponse_({ok: false, error: 'LMS mutation is busy.'});
@@ -344,6 +344,7 @@ function sccHandlePrivateApi_(method, event, body) {
         var lmsResult;
         if (operation === 'import_course_plan') lmsResult = sccImportCoursePlan_(spreadsheet, lmsRequest);
         else if (operation === 'set_work_status') lmsResult = sccSetWorkStatus_(spreadsheet, lmsRequest);
+        else if (operation === 'resolve_blackboard_due_conflict') lmsResult = sccLmsResolveBlackboardDueConflict_(spreadsheet, lmsRequest);
         else if (operation === 'sync_ics') lmsResult = sccSyncIcs_(spreadsheet, lmsRequest);
         else lmsResult = sccRecordIcsHealth_(spreadsheet, lmsRequest);
         lmsResult.timing_ms = lmsResult.timing_ms || {};
@@ -2523,6 +2524,7 @@ var SCC_LITE_TEST_HOOKS = {
   ensureLmsWorkbook: sccEnsureLmsWorkbook_,
   importCoursePlan: sccImportCoursePlan_,
   setWorkStatus: sccLmsSetWorkStatus_,
+  resolveBlackboardDueConflict: sccLmsResolveBlackboardDueConflict_,
   syncIcs: sccSyncIcs_,
   readLmsStatus: sccReadLmsStatus_,
   checkIntegrity: sccCheckIntegrity_
@@ -3051,15 +3053,49 @@ function sccLmsResolveIcsIssue_(issueTable, courseId, workId, sourceId, sourceIt
 }
 
 
-function sccLmsRecordWorkConflict_(issueTable, courseId, workId, evidenceRows, sourceRows) {
-  var active = sccLmsEvidenceForWork_(evidenceRows, workId).filter(function(row) { return row.data.observed_due_at; });
-  var dates = {};
-  active.forEach(function(row) { dates[sccLmsDateKey_(row.data.observed_due_at)] = true; });
-  if (Object.keys(dates).length <= 1) return {changed: sccLmsResolveIssue_(issueTable, courseId, workId, '', '', 'CONFLICTING_DUE_DATE')};
-  var claims = active.map(function(row) {
+function sccLmsDueConflictState_(evidenceRows, workId, sourceRows) {
+  var claims = sccLmsEvidenceForWork_(evidenceRows, workId).filter(function(row) {
+    return row.data.observed_due_at;
+  }).map(function(row) {
     var source = sccLmsSourceById_(sourceRows || [], row.data.source_id);
-    return String(source && source.source_type || 'SOURCE') + ' claims ' + String(row.data.observed_due_at);
-  }).sort();
+    return {
+      source_id: String(row.data.source_id || ''),
+      source_type: String(source && source.source_type || 'SOURCE').toUpperCase(),
+      due_at: sccLmsNormalizeDateTime_(row.data.observed_due_at, 'observed_due_at', false)
+    };
+  }).sort(function(left, right) {
+    return left.source_type.localeCompare(right.source_type) || left.source_id.localeCompare(right.source_id) || left.due_at.localeCompare(right.due_at);
+  });
+  var dates = {};
+  claims.forEach(function(claim) { dates[sccLmsDateKey_(claim.due_at)] = true; });
+  return {
+    claims: claims,
+    conflicting: Object.keys(dates).length > 1,
+    fingerprint: claims.length ? sccLmsHash_(claims.map(function(claim) {
+      return [claim.source_type, claim.source_id, claim.due_at].join('|');
+    }).join('\n')) : ''
+  };
+}
+
+
+function sccLmsDueResolutionMarker_(fingerprint) {
+  return '[SCC_DUE_RESOLUTION:' + String(fingerprint || '') + ']';
+}
+
+
+function sccLmsResolvedDueConflictMatches_(issueTable, courseId, workId, fingerprint) {
+  var issueId = sccLmsIssueId_(courseId, workId, '', '', 'CONFLICTING_DUE_DATE');
+  var row = sccLmsFindRow_(sccLmsRowsById_(issueTable, 'issue_id'), issueId);
+  return Boolean(row && String(row.data.status || '').toUpperCase() === 'RESOLVED' &&
+    String(row.data.details || '').indexOf(sccLmsDueResolutionMarker_(fingerprint)) !== -1);
+}
+
+
+function sccLmsRecordWorkConflict_(issueTable, courseId, workId, evidenceRows, sourceRows) {
+  var state = sccLmsDueConflictState_(evidenceRows, workId, sourceRows);
+  if (!state.conflicting) return {changed: sccLmsResolveIssue_(issueTable, courseId, workId, '', '', 'CONFLICTING_DUE_DATE')};
+  if (sccLmsResolvedDueConflictMatches_(issueTable, courseId, workId, state.fingerprint)) return {changed: false};
+  var claims = state.claims.map(function(claim) { return claim.source_type + ' claims ' + claim.due_at; });
   return sccLmsUpsertIssue_(issueTable, sccLmsIssue_(courseId, workId, '', '', 'CONFLICTING_DUE_DATE', 'WARN', 'Active evidence contains conflicting due dates: ' + claims.join('; ')));
 }
 
@@ -3340,6 +3376,98 @@ function sccLmsSetWorkStatus_(spreadsheet, request) {
     status: status,
     changed: changed,
     manual_state: next,
+    timing_ms: {backend_total: Date.now() - startedAtMs}
+  };
+}
+
+
+function sccLmsResolveBlackboardDueConflict_(spreadsheet, request) {
+  var startedAtMs = Date.now();
+  var courseId = sccLmsText_(request.course_id, 'course_id', 180, true);
+  var title = sccLmsText_(request.title, 'title', 500, true);
+  var expectedPdfDue = sccLmsNormalizeDateTime_(request.expected_pdf_due_at, 'expected_pdf_due_at', false);
+  var expectedBlackboardDue = sccLmsNormalizeDateTime_(request.expected_blackboard_due_at, 'expected_blackboard_due_at', false);
+  if (sccLmsDateKey_(expectedPdfDue) === sccLmsDateKey_(expectedBlackboardDue)) throw new Error('Expected due dates must conflict.');
+  var courseTable = sccLmsTable_(spreadsheet, 'LmsCourses');
+  var sourceTable = sccLmsTable_(spreadsheet, 'CourseSources');
+  var workTable = sccLmsTable_(spreadsheet, 'WorkItems');
+  var evidenceTable = sccLmsTable_(spreadsheet, 'WorkEvidence');
+  var issueTable = sccLmsTable_(spreadsheet, 'Reconciliation');
+  var course = sccLmsFindRow_(sccLmsRowsById_(courseTable, 'course_id'), courseId);
+  if (!course || !sccTruthy_(course.data.active)) throw new Error('Unknown or inactive LMS course.');
+  var normalizedTitle = sccLmsNormalizeTitle_(title);
+  var matches = workTable.rows.filter(function(row) {
+    return String(row.data.course_id) === courseId && String(row.data.canonical_status || '').toUpperCase() !== 'ARCHIVED' && sccLmsNormalizeTitle_(row.data.title) === normalizedTitle;
+  });
+  if (matches.length !== 1) throw new Error('Conflict title did not identify exactly one active WorkItem.');
+  var workRow = matches[0];
+  var workId = String(workRow.data.work_id || '');
+  var sourceRows = sourceTable.rows.map(function(row) { return row.data; });
+  var activeEvidence = sccLmsEvidenceForWork_(evidenceTable.rows, workId);
+  var blackboardEvidence = activeEvidence.filter(function(row) {
+    var source = sccLmsSourceById_(sourceRows, row.data.source_id);
+    return source && sccTruthy_(source.active) && String(source.source_type || '').toUpperCase() === 'BLACKBOARD_ICS' &&
+      sccLmsNormalizeDateTime_(row.data.observed_due_at, 'observed_due_at', false) === expectedBlackboardDue;
+  });
+  var pdfEvidence = activeEvidence.filter(function(row) {
+    var source = sccLmsSourceById_(sourceRows, row.data.source_id);
+    return source && sccTruthy_(source.active) && String(source.source_type || '').toUpperCase() === 'COURSE_PLAN_PDF' &&
+      sccLmsNormalizeDateTime_(row.data.observed_due_at, 'observed_due_at', false) === expectedPdfDue;
+  });
+  if (blackboardEvidence.length !== 1) throw new Error('Expected exactly one active Blackboard ICS due-date claim.');
+  if (!pdfEvidence.length) throw new Error('Expected active course-plan PDF due-date evidence was not found.');
+  var conflictState = sccLmsDueConflictState_(evidenceTable.rows, workId, sourceRows);
+  if (!conflictState.conflicting) throw new Error('WorkItem no longer has an active due-date conflict.');
+  var issueId = sccLmsIssueId_(courseId, workId, '', '', 'CONFLICTING_DUE_DATE');
+  var issueRow = sccLmsFindRow_(sccLmsRowsById_(issueTable, 'issue_id'), issueId);
+  if (!issueRow) throw new Error('Corresponding CONFLICTING_DUE_DATE reconciliation record was not found.');
+  var now = sccLmsNow_();
+  var nextWork = Object.assign({}, workRow.data, {
+    due_mode: 'DUE',
+    due_at: expectedBlackboardDue,
+    primary_source_id: String(blackboardEvidence[0].data.source_id),
+    updated_at: now
+  });
+  var workChanged = sccLmsWorkChanged_(workRow.data, nextWork);
+  if (workChanged) {
+    sccLmsSetRow_(workTable, workRow.rowNumber, nextWork);
+    workRow.data = nextWork;
+  }
+  var claims = conflictState.claims.map(function(claim) { return claim.source_type + ' claims ' + claim.due_at; });
+  var resolutionDetails = 'Active evidence contains conflicting due dates: ' + claims.join('; ') + '. ' +
+    sccLmsDueResolutionMarker_(conflictState.fingerprint) +
+    ' Resolution: live Blackboard ICS was selected as the authoritative current planning date; course-plan PDF evidence is preserved for auditability.';
+  var nextIssue = Object.assign({}, issueRow.data, {
+    details: sccLmsSafeSourceText_(resolutionDetails, 1200),
+    status: 'RESOLVED',
+    resolved_at: String(issueRow.data.status || '').toUpperCase() === 'RESOLVED' && issueRow.data.resolved_at ? issueRow.data.resolved_at : now
+  });
+  var issueChanged = JSON.stringify(sccObjectToRow_(issueRow.data, SCC_LITE.HEADERS.Reconciliation)) !== JSON.stringify(sccObjectToRow_(nextIssue, SCC_LITE.HEADERS.Reconciliation));
+  if (issueChanged) {
+    sccLmsSetRow_(issueTable, issueRow.rowNumber, nextIssue);
+    issueRow.data = nextIssue;
+  }
+  return {
+    operation: 'resolve_blackboard_due_conflict',
+    course_id: courseId,
+    work_id: workId,
+    title: String(workRow.data.title || title),
+    canonical_due_at: expectedBlackboardDue,
+    authoritative_source_id: String(blackboardEvidence[0].data.source_id),
+    preserved_evidence: activeEvidence.map(function(row) {
+      var source = sccLmsSourceById_(sourceRows, row.data.source_id);
+      return {
+        evidence_id: String(row.data.evidence_id || ''),
+        source_id: String(row.data.source_id || ''),
+        source_type: String(source && source.source_type || ''),
+        observed_due_at: sccLmsNormalizeDateTime_(row.data.observed_due_at, 'observed_due_at', false)
+      };
+    }),
+    reconciliation_issue_id: issueId,
+    reconciliation_status: 'RESOLVED',
+    changed: workChanged || issueChanged,
+    manual_state_touched: false,
+    legacy_manual_done_touched: false,
     timing_ms: {backend_total: Date.now() - startedAtMs}
   };
 }
@@ -3692,11 +3820,12 @@ function sccCheckIntegrityFromTables_(courseTable, sourceTable, workTable, evide
   });
   var duplicateCandidates = Object.keys(groups).filter(function(key) { return groups[key].length > 1 && key.split('|')[1]; });
   var unresolved = issues.filter(function(issue) { return String(issue.status || '').toUpperCase() !== 'RESOLVED'; });
-  var sourceConflicts = 0;
+  var sourceConflicts = 0, resolvedSourceConflicts = 0;
   works.forEach(function(work) {
-    var activeEvidence = sccLmsEvidenceForWork_(evidenceTable.rows, work.work_id);
-    var dates = {}; activeEvidence.forEach(function(row) { if (row.data.observed_due_at) dates[sccLmsDateKey_(row.data.observed_due_at)] = true; });
-    if (Object.keys(dates).length > 1) sourceConflicts += 1;
+    var conflictState = sccLmsDueConflictState_(evidenceTable.rows, work.work_id, sourceTable.rows.map(function(row) { return row.data; }));
+    if (!conflictState.conflicting) return;
+    if (sccLmsResolvedDueConflictMatches_(issueTable, work.course_id, work.work_id, conflictState.fingerprint)) resolvedSourceConflicts += 1;
+    else sourceConflicts += 1;
   });
   var staleIcsSources = [];
   var nowMs = Date.now();
@@ -3726,6 +3855,7 @@ function sccCheckIntegrityFromTables_(courseTable, sourceTable, workTable, evide
     invalid_course_references: invalidCourseReferences,
     unlinked_ics_events: unlinkedIcs,
     source_conflicts: sourceConflicts,
+    resolved_source_conflicts: resolvedSourceConflicts,
     stale_ics_sources: staleIcsSources,
     course_plan_sources: sourceTable.rows.filter(function(row) { return String(row.data.source_type).toUpperCase() === 'COURSE_PLAN_PDF'; }).length,
     blackboard_ics_sources: sourceTable.rows.filter(function(row) { return String(row.data.source_type).toUpperCase() === 'BLACKBOARD_ICS'; }).length

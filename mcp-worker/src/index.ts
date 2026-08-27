@@ -103,6 +103,9 @@ export const SET_WORK_STATUS_TOOL_DESCRIPTION =
 export const CHECK_INTEGRITY_TOOL_DESCRIPTION =
 	"Run a bounded read-only integrity audit of the additive college LMS model. It reports duplicate work/evidence IDs, duplicate candidates, orphaned manual state/evidence, invalid course references, unresolved reconciliation, unlinked ICS events, source conflicts, and stale Blackboard ICS sources. It never repairs or deletes rows.";
 
+export const RESOLVE_BLACKBOARD_DUE_CONFLICT_TOOL_DESCRIPTION =
+	"Resolve one explicitly audited college due-date conflict by selecting an exact active Blackboard ICS claim as the canonical planning date while preserving the conflicting course-plan PDF evidence and stable work_id. The operation requires the exact course, canonical title, and both expected dates, changes only WorkItems and the matching Reconciliation record, and leaves ManualState and legacy ManualDone untouched. A later change to either source claim reopens conflict detection.";
+
 export const SET_MANUAL_NOTE_TOOL_DESCRIPTION =
 	"Append a short user-provided fact to the ManualNote on one dated teacher-source row. Pass the exact stable source_ref returned by get_context. Existing notes are preserved, exact retries do not duplicate text, and the confirmed stored note is returned so no follow-up context read is needed. ChatGPT interprets user language before calling this tool; SCC Lite stores the note without parsing teacher English or changing source evidence.";
 
@@ -113,6 +116,7 @@ export const SCC_TOOL_NAMES = Object.freeze({
 	SET_MANUAL_NOTE: "set_manual_note",
 	IMPORT_COURSE_PLAN: "import_course_plan",
 	SET_WORK_STATUS: "set_work_status",
+	RESOLVE_BLACKBOARD_DUE_CONFLICT: "resolve_blackboard_due_conflict",
 	CHECK_INTEGRITY: "check_integrity",
 	REFRESH_BLACKBOARD_ICS: "refresh_blackboard_ics",
 });
@@ -856,6 +860,7 @@ export async function runAppsScriptMutation(
 		| "set_manual_note"
 		| "import_course_plan"
 		| "set_work_status"
+		| "resolve_blackboard_due_conflict"
 		| "sync_ics"
 		| "record_ics_health",
 	body: unknown,
@@ -1956,6 +1961,56 @@ function createServer(env: SccEnv, principal: SccPrincipal) {
 			} catch (error) {
 				return {
 					content: [{ type: "text", text: `SCC Lite set_work_status failed: ${safeErrorMessage(error)}` }],
+					isError: true,
+				};
+			}
+		},
+	);
+
+	server.registerTool(
+		SCC_TOOL_NAMES.RESOLVE_BLACKBOARD_DUE_CONFLICT,
+		{
+			description: RESOLVE_BLACKBOARD_DUE_CONFLICT_TOOL_DESCRIPTION,
+			inputSchema: z.object({
+				course_id: z.string().min(1).max(180),
+				title: z.string().min(1).max(500),
+				expected_pdf_due_at: z.string().min(1).max(40),
+				expected_blackboard_due_at: z.string().min(1).max(40),
+			}),
+			annotations: {
+				title: "Resolve Blackboard Due-Date Conflict",
+				readOnlyHint: false,
+				destructiveHint: false,
+				idempotentHint: true,
+				openWorldHint: false,
+			},
+			...toolAuthWrite,
+		},
+		async (input) => {
+			if (!hasScope(principal, WRITE_SCOPE))
+				return {
+					content: [{ type: "text", text: "SCC Lite write permission is missing." }],
+					isError: true,
+				};
+			try {
+				return {
+					content: [
+						{
+							type: "text",
+							text: JSON.stringify(
+								await runAppsScriptMutation(env, "resolve_blackboard_due_conflict", input),
+							),
+						},
+					],
+				};
+			} catch (error) {
+				return {
+					content: [
+						{
+							type: "text",
+							text: `SCC Lite resolve_blackboard_due_conflict failed: ${safeErrorMessage(error)}`,
+						},
+					],
 					isError: true,
 				};
 			}

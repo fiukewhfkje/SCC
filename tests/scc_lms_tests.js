@@ -352,6 +352,24 @@ assert.deepStrictEqual(scopeTables.Reconciliation._values, scopeIssuesBeforeRepe
 assert.deepStrictEqual(scopeTables.WorkItems._values.slice(1).map((row) => row[0]), scopeWorkIdsAfterSync);
 assert.deepStrictEqual(scopeTables.ManualState._values, scopeManualBeforeSync);
 assert.deepStrictEqual(scopeTables.ManualDone._values, scopeLegacyBeforeSync);
+const mmScopeWorkRow = scopeTables.WorkItems._values.find((row) => row[2] === 'MM #3 Exam 1 Reflection');
+const mmScopeWorkId = mmScopeWorkRow[0];
+const mmEvidenceBeforeResolution = clone(scopeTables.WorkEvidence._values);
+const mmResolution = hooks.resolveBlackboardDueConflict(scopeBook, {
+  course_id: scopeCourseId,
+  title: 'MM #3 Exam 1 Reflection',
+  expected_pdf_due_at: '2026-10-19T03:59:00Z',
+  expected_blackboard_due_at: '2026-10-26T03:59:00Z',
+});
+assert.strictEqual(mmResolution.work_id, mmScopeWorkId, 'reconciliation must preserve the stable work_id');
+assert.strictEqual(mmResolution.canonical_due_at, '2026-10-26T03:59:00.000Z');
+assert.strictEqual(mmScopeWorkRow[6], '2026-10-26T03:59:00.000Z');
+assert.ok(mmResolution.preserved_evidence.some((entry) => entry.source_type === 'COURSE_PLAN_PDF' && entry.observed_due_at === '2026-10-19T03:59:00.000Z'));
+assert.ok(mmResolution.preserved_evidence.some((entry) => entry.source_type === 'BLACKBOARD_ICS' && entry.observed_due_at === '2026-10-26T03:59:00.000Z'));
+assert.deepStrictEqual(scopeTables.WorkEvidence._values, mmEvidenceBeforeResolution, 'due reconciliation must not rewrite evidence');
+assert.deepStrictEqual(scopeTables.ManualState._values, scopeManualBeforeSync, 'due reconciliation must not change ManualState');
+assert.deepStrictEqual(scopeTables.ManualDone._values, scopeLegacyBeforeSync, 'due reconciliation must not change legacy ManualDone');
+assert.ok(scopeTables.Reconciliation._values.some((row) => row[2] === mmScopeWorkId && row[5] === 'CONFLICTING_DUE_DATE' && row[8] === 'RESOLVED' && /live Blackboard ICS/.test(row[7])));
 assert.strictEqual(hooks.normalizeIcsTitle('Ch 10 LA #2 — Review'), 'chapter 10 lab activity 2 review');
 assert.strictEqual(hooks.normalizeLmsTitle('MM#3: Exam 1 Reflection'), 'mm 3 exam 1 reflection');
 const farDueMatch = hooks.matchIcsWork([
@@ -368,9 +386,23 @@ const mmConflictMatch = hooks.matchIcsWork([
 assert.strictEqual(mmConflictMatch.work.work_id, 'work:mm-conflict', 'the observed MM exception must remain linkable for conflict reconciliation');
 assert.strictEqual(hooks.scopeIcsEvent(scopeCourse, [{ course_id: scopeCourseId, work_id: 'work:far', title: 'Chapter 1 SmartBook', due_at: '2026-09-07T03:59:00Z', canonical_status: 'ACTIVE' }], { title: 'Chapter 1 SmartBook', due_at: '2026-11-01T03:59:00Z' }).in_scope, false);
 const scopeIntegrity = hooks.checkIntegrity(scopeBook, scopeCourseId);
-assert.ok(scopeIntegrity.source_conflicts >= 1, 'MM due-date drift remains a source conflict');
+assert.strictEqual(scopeIntegrity.source_conflicts, 0, 'an explicitly resolved unchanged source disagreement is not an integrity failure');
+assert.strictEqual(scopeIntegrity.resolved_source_conflicts, 1, 'the historical PDF/ICS disagreement remains auditable');
 assert.strictEqual(scopeIntegrity.unlinked_ics_events.length, 1);
-assert.strictEqual(scopeIntegrity.ok, false, 'ambiguous evidence and source conflicts fail integrity closed');
+assert.strictEqual(scopeIntegrity.ok, false, 'unlinked ambiguous evidence still fails integrity closed');
+const changedConflictEvents = clone(correctedScopeEvents);
+changedConflictEvents.find((event) => event.uid === 'scope:mm-3-ics').due_at = '2026-10-27T03:59:00Z';
+hooks.syncIcs(scopeBook, {
+  course_id: scopeCourseId,
+  source_id: scopeIcsSourceId,
+  feed_fetched_at: '2026-08-28T16:00:00Z',
+  ttl_seconds: 14400,
+  events: changedConflictEvents,
+});
+const reopenedIntegrity = hooks.checkIntegrity(scopeBook, scopeCourseId);
+assert.strictEqual(reopenedIntegrity.source_conflicts, 1, 'a changed source claim must reopen future conflict detection');
+assert.strictEqual(reopenedIntegrity.resolved_source_conflicts, 0);
+assert.ok(scopeTables.Reconciliation._values.some((row) => row[2] === mmScopeWorkId && row[5] === 'CONFLICTING_DUE_DATE' && row[8] === 'OPEN'));
 
 const authSecret = 'test-shared-secret';
 const authBody = JSON.stringify({
