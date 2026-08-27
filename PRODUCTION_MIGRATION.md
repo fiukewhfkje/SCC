@@ -77,6 +77,14 @@ Set `SCC_MCP_RESOURCE_URL` to the exact public Worker `/mcp` URL when deploying 
 - The live PSY 1100 AU26 import completed with 63 canonical WorkItems and 63 WorkEvidence rows. Production `check_integrity` returned `ok: true`, zero unresolved reconciliation issues, zero duplicate candidates, and zero stale ICS sources.
 - The secure ICS refresh path was exercised in production and returned `NOT_CONFIGURED` because `COLLEGE_BLACKBOARD_ICS_URL` is not yet present in the Worker secret store; no URL was written to the workbook or logs.
 
+## Latest production verification — 2026-08-27
+
+- HOME Apps Script was updated in the existing project and existing web-app deployment in place to version 17. The production `scc-lite-mcp` Worker was deployed in place as version `a3d72616-da24-4e94-a564-169c10ad9f76`.
+- A forced production Blackboard ICS refresh completed with `status: OK`: 185 events parsed, 58 scoped to the configured course, 127 ignored as unrelated, 58 linked, and 0 unlinked.
+- Production readback shows 63 canonical WorkItems with stable IDs, 248 total evidence rows, 185 total ICS evidence rows, and 58 active linked ICS rows. No canonical WorkItems were created, deleted, or renamed.
+- The refresh resolved all 181 historical `UNLINKED_ICS_EVENT` reconciliation records. Two `CONFLICTING_DUE_DATE` records remain open for inspection; no ambiguous candidates, duplicate IDs, orphaned records, or stale ICS sources were found.
+- `ManualState` remains empty and unchanged; the 13 legacy `ManualDone` rows remain unchanged. The final integrity result is `ok: false` only because the two genuine source conflicts remain open; active unlinked ICS events are zero and Blackboard ICS health is `OK` with no recorded error.
+
 Rollback copies of the pre-migration Apps Script files are under `.migration-backups/20260821-201701/`. The pre-migration Worker source is `/Users/developer/Documents/SCC-Lite/mcp-worker/src/index.ts.before-production-20260821-203447.bak`.
 
 Repair-time backups of the immediately preceding canonical files are under `.repair-backups/20260822-150642/`.
