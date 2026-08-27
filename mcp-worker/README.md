@@ -1,14 +1,19 @@
 # SCC Lite production MCP
 
-This Worker exposes exactly three tools:
+This Worker exposes exactly four tools:
 
 - `get_context` — live Schoology facts, first-class dated teacher evidence, machine-readable source health, and `ManualDone`. Broad current-work answers must account for every distinct plausibly actionable teacher-source item in every relevant course; ambiguity is surfaced with a qualification instead of silently omitted.
 - `mark_done` — authenticated `ManualDone=true` overlay.
 - `unmark_done` — authenticated `ManualDone=false` overlay.
+- `set_manual_note` — authenticated, idempotent append to the `ManualNote` cell identified by a stable `source_ref` from `get_context`.
 
 Schoology stays GET-only. Teacher source discovery and cache refresh run in Apps Script; the question-time Worker never crawls Schoology folders or opens Google source files.
 
 Teacher text remains raw for semantic interpretation. It does not need a Schoology match, explicit due date, or homework label to be relevant. The response contract tells the assistant to split multi-action rows, semantically deduplicate repeated mentions, distinguish tonight/tomorrow/upcoming work, respect Schoology submissions and `ManualDone`, and disclose incomplete source health.
+
+Normal completion writes scan only the `ManualDone.item_key` column and update one physical row or append one row. Normal note writes resolve `SCCSRC1|owner|section|date` and update only `ManualNote`; exact retries do not duplicate a line. Both write tools return confirmed stored state and stage timings, so callers do not need a verification context read. Source refresh retains an existing note for the same canonical section/date.
+
+Production before/after results and remaining Google latency are recorded in [`../WRITE_PERFORMANCE_2026-08-27.md`](../WRITE_PERFORMANCE_2026-08-27.md).
 
 ## Authentication
 
