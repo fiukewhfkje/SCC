@@ -65,3 +65,13 @@ The benchmark keeps environment-variable compatibility and checks credentials in
 The local store must be a regular JSON file inaccessible to group and other users (normally mode `0600`). It already holds SCC Lite's local Schoology developer credentials; adding `mcp_login_secret` reuses that store rather than creating a second credential system. The benchmark never prints credential values.
 
 The source project is kept at `~/Documents/SCC-Lite/mcp-worker` because it contains the existing Wrangler deployment configuration and dependency lockfile. The two Apps Script files in `~/Documents/SCC-Lite` are the canonical spreadsheet-side production files.
+
+## SCHOOL bridge scheduler
+
+The SCHOOL Apps Script web app is refreshed by this Worker’s hourly Cron Trigger, not by the unreliable Apps Script time-driven trigger. The Cron sends one authenticated JSON `POST` to the configured `SCHOOL_BRIDGE_URL`; the matching `SCHOOL_BRIDGE_SECRET` is a Wrangler secret and is never stored in this repository. The configured schedule is `0 * * * *`.
+
+Set the secret interactively before deployment:
+
+```sh
+npx wrangler secret put SCHOOL_BRIDGE_SECRET
+```

@@ -7,8 +7,10 @@ import {
 	getProductionContext,
 	getSchoologyContext,
 	getSubmissionState,
+	invokeSchoolBridge,
 	schoologyGet,
 	schoologyJson,
+	scheduled,
 	validateContextRange,
 } from "../src/index.ts";
 
@@ -35,6 +37,78 @@ function json(value, status = 200, headers = {}) {
 		headers: { "content-type": "application/json", ...headers },
 	});
 }
+
+test("the hourly SCHOOL bridge request posts the configured secret as JSON", async () => {
+	const requests = [];
+	await withFetch(
+		async (url, init) => {
+			requests.push({ url: String(url), init });
+			return new Response("OK", { status: 200 });
+		},
+		async () => {
+			const response = await invokeSchoolBridge({
+				SCHOOL_BRIDGE_URL: "https://script.google.com/macros/s/bridge/exec",
+				SCHOOL_BRIDGE_SECRET: "test-only-secret",
+			});
+			assert.equal(response.status, 200);
+		},
+	);
+	assert.equal(requests.length, 1);
+	assert.equal(requests[0].url, "https://script.google.com/macros/s/bridge/exec");
+	assert.equal(requests[0].init.method, "POST");
+	assert.equal(requests[0].init.headers["content-type"], "application/json");
+	assert.equal(requests[0].init.redirect, "follow");
+	assert.deepEqual(JSON.parse(requests[0].init.body), { secret: "test-only-secret" });
+});
+
+test("the scheduled handler completes on a successful bridge response", async () => {
+	let calls = 0;
+	await withFetch(
+		async () => {
+			calls += 1;
+			return new Response("", { status: 204 });
+		},
+		async () => {
+			await assert.doesNotReject(
+				scheduled(
+					{},
+					{
+						SCHOOL_BRIDGE_URL: "https://script.google.com/macros/s/bridge/exec",
+						SCHOOL_BRIDGE_SECRET: "test-only-secret",
+					},
+					{},
+				),
+			);
+		},
+	);
+	assert.equal(calls, 1);
+});
+
+test("a failed bridge response is logged without exposing the secret or body", async () => {
+	const errors = [];
+	const originalError = console.error;
+	console.error = (...args) => errors.push(args);
+	try {
+		await withFetch(
+			async () => new Response("response body must not be logged", { status: 503 }),
+			async () => {
+				await scheduled(
+					{},
+					{
+						SCHOOL_BRIDGE_URL: "https://script.google.com/macros/s/bridge/exec",
+						SCHOOL_BRIDGE_SECRET: "test-only-secret",
+					},
+					{},
+				);
+			},
+		);
+	} finally {
+		console.error = originalError;
+	}
+	const logText = JSON.stringify(errors);
+	assert.match(logText, /503/);
+	assert.doesNotMatch(logText, /test-only-secret|response body must not be logged/);
+});
 
 test("Schoology redirects never send credentials outside the API origin", async () => {
 	const visited = [];

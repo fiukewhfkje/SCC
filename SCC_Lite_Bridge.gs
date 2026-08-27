@@ -50,6 +50,25 @@ function setupSccLiteBridge() {
 }
 
 
+/** Authenticated HTTP endpoint used by the external hourly scheduler. */
+function doPost(e) {
+  var expected = PropertiesService
+    .getScriptProperties()
+    .getProperty('BRIDGE_SECRET');
+
+  var body = JSON.parse(
+    (e.postData && e.postData.contents) || '{}'
+  );
+
+  if (!expected || body.secret !== expected) {
+    return ContentService.createTextOutput('Unauthorized');
+  }
+
+  syncSccLiteBridge();
+  return ContentService.createTextOutput('OK');
+}
+
+
 /** Compatibility entrypoint for a trigger created by the previous bridge. */
 function syncRestrictedSources() {
   syncSccLiteBridge();

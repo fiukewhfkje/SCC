@@ -8,6 +8,8 @@ type SccEnv = Env & {
 	SCHOOLOGY_CONSUMER_SECRET: string;
 	SCC_APPS_SCRIPT_URL: string;
 	SCC_APPS_SCRIPT_SHARED_SECRET: string;
+	SCHOOL_BRIDGE_URL: string;
+	SCHOOL_BRIDGE_SECRET: string;
 	SCC_OAUTH_SIGNING_SECRET: string;
 	SCC_MCP_LOGIN_SECRET: string;
 	SCC_MCP_RESOURCE_URL?: string;
@@ -66,6 +68,20 @@ const SCHOOLOGY_MAX_PAGES = 100;
 const MAX_CONTEXT_WINDOW_DAYS = 62;
 const SCHOOLOGY_TIMEOUT_MS = 15_000;
 const APPS_SCRIPT_TIMEOUT_MS = 30_000;
+
+export async function invokeSchoolBridge(
+	env: Pick<SccEnv, "SCHOOL_BRIDGE_URL" | "SCHOOL_BRIDGE_SECRET">,
+): Promise<Response> {
+	const response = await fetch(env.SCHOOL_BRIDGE_URL, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ secret: env.SCHOOL_BRIDGE_SECRET }),
+		redirect: "follow",
+	});
+	if (response.ok) console.log("SCHOOL bridge refresh completed", { status: response.status });
+	else console.error("SCHOOL bridge refresh returned non-OK", { status: response.status });
+	return response;
+}
 
 export const GET_CONTEXT_TOOL_DESCRIPTION =
 	"Primary SCC Lite read tool for ordinary schoolwork questions such as what do I have to do tonight, what else do I still need to do, what homework do I have, what do I need to work on, am I done for tonight, what's due tomorrow, what should I work on next, or what's coming up. Returns live formal Schoology assignment facts, Schoology section events as agenda evidence (not automatically homework), dated raw teacher-source rows, machine-readable source health/warnings, and ManualDone. Schoology is not the sole source of work: teacher-source rows are first-class evidence. For every broad current-schoolwork answer, inspect the relevant teacher-source rows for every course, including courses with no Schoology assignment, and account for every distinct plausibly actionable item. Split rows containing multiple actions and semantically deduplicate repeated mentions. A source item does not need a due date, an HW/homework label, or a matching Schoology assignment. Surface ambiguous plausible work with a clear qualification instead of silently discarding it; explicitly classify genuinely non-actionable items. Distinguish facts from interpretation and tonight/tomorrow/upcoming timing. Reconcile ManualDone and confirmed Schoology submissions so completed items are not presented as unfinished, without letting one completed item hide other source work. Treat stale, failed, pending-rollover, unavailable, or missing teacher sources as incomplete evidence rather than proof that no work exists. The source row date is only an anchor date and teacher text must be interpreted by ChatGPT. For broad current-work questions, make one get_context call spanning 7 days before today through 7 days after today. Do not split that window across multiple calls unless the user specifically asks about a date outside it.";
@@ -1570,6 +1586,18 @@ export class SccAuthState {
 	}
 }
 
+export async function scheduled(
+	_controller: ScheduledController,
+	env: SccEnv,
+	_ctx: ExecutionContext,
+) {
+	try {
+		await invokeSchoolBridge(env);
+	} catch {
+		console.error("SCHOOL bridge refresh request failed");
+	}
+}
+
 export default {
 	async fetch(request: Request, env: SccEnv, ctx: ExecutionContext) {
 		const path = new URL(request.url).pathname;
@@ -1593,4 +1621,5 @@ export default {
 		const handler = createMcpHandler(() => createServer(env, principal));
 		return handler(request, env, ctx);
 	},
+	scheduled,
 } satisfies ExportedHandler<SccEnv>;
