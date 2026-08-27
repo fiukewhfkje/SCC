@@ -369,10 +369,9 @@ function sccVerifyApiRequest_(method, operation, parameters, body) {
   if (!secret || !operation || !timestamp || !nonce || !signature) return false;
   if (!/^\d{10,}$/.test(timestamp) || !/^[A-Za-z0-9_-]{12,160}$/.test(nonce)) return false;
   if (Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp)) > 300) return false;
-  var canonical = [
-    String(method).toUpperCase(), operation, String(parameters.from || ''),
-    String(parameters.to || ''), timestamp, nonce, String(body || '')
-  ].join('\n');
+  var canonical = sccCanonicalApiRequest_(
+    method, operation, parameters, body
+  );
   var expected = sccHmacBase64_(canonical, secret);
   if (!sccConstantTimeEqual_(expected, signature)) return false;
   var cache = CacheService.getScriptCache();
@@ -380,6 +379,34 @@ function sccVerifyApiRequest_(method, operation, parameters, body) {
   if (cache.get(replayKey)) return false;
   cache.put(replayKey, '1', 300);
   return true;
+}
+
+
+function sccCanonicalApiRequest_(method, operation, parameters, body) {
+  return [
+    String(method).toUpperCase(), operation, String(parameters.from || ''),
+    String(parameters.to || ''), String(parameters.ts || ''),
+    String(parameters.nonce || ''), sccApiBodySha256Hex_(body)
+  ].join('\n');
+}
+
+
+/** Hash the exact request text as UTF-8 so large bodies never enter HMAC input. */
+function sccApiBodySha256Hex_(body) {
+  var text = body === null || body === undefined ? '' : String(body);
+  var bytes = Utilities.newBlob(
+    text, 'text/plain', 'scc-api-request-body'
+  ).getBytes();
+  var digest = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256, bytes
+  );
+  var hex = '';
+  for (var index = 0; index < digest.length; index += 1) {
+    var byte = Number(digest[index]);
+    if (byte < 0) byte += 256;
+    hex += ('0' + byte.toString(16)).slice(-2);
+  }
+  return hex;
 }
 
 
@@ -2482,6 +2509,11 @@ var SCC_LITE_TEST_HOOKS = {
   capContent: sccCapContent_,
   normalizeLmsTitle: sccLmsNormalizeTitle_,
   hashLmsKey: sccLmsHash_,
+  bodySha256Hex: sccApiBodySha256Hex_,
+  canonicalApiRequest: sccCanonicalApiRequest_,
+  hmacBase64: sccHmacBase64_,
+  constantTimeEqual: sccConstantTimeEqual_,
+  verifyApiRequest: sccVerifyApiRequest_,
   matchIcsWork: sccLmsMatchIcsWork_,
   chooseLmsDue: sccLmsChooseDue_,
   ensureLmsWorkbook: sccEnsureLmsWorkbook_,

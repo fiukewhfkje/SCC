@@ -35,6 +35,7 @@ When a rotating source is already SCHOOL-owned, newly selected replacement URLs 
 The Worker exposes standard OAuth 2.1 authorization-code + PKCE endpoints and bearer-token verification for ChatGPT custom MCP connectors. No custom client header is required. `SCC_MCP_LOGIN_SECRET` is entered only in the browser authorization page; ChatGPT receives the resulting standard access/refresh tokens. A Durable Object makes authorization codes single-use.
 
 The Worker-to-Apps-Script hop uses a separate HMAC shared secret in signed, replay-protected requests. The HOME Apps Script keeps `SCC_MCP_SHARED_SECRET` in Script Properties; the Worker keeps the same value as `SCC_APPS_SCRIPT_SHARED_SECRET`. Neither secret is returned or written to `_System`.
+The canonical request retains the method, operation, `from`, `to`, timestamp, and nonce, and signs the lowercase hexadecimal SHA-256 digest of the exact UTF-8 request body rather than embedding the raw body. The body is still transmitted unchanged and verified before dispatch.
 
 ## Required deployment setup
 

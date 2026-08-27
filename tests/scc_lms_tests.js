@@ -1,4 +1,5 @@
 const assert = require('assert');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -31,11 +32,16 @@ function loadHooks() {
     Utilities: {
       formatDate,
       getUuid: () => `00000000-0000-0000-0000-${String(++uuid).padStart(12, '0')}`,
+      DigestAlgorithm: { SHA_256: 'SHA_256' },
+      newBlob: (value) => ({ getBytes: () => Array.from(Buffer.from(String(value), 'utf8')) }),
+      computeDigest: (_algorithm, bytes) => Array.from(crypto.createHash('sha256').update(Buffer.from(bytes)).digest()),
+      computeHmacSha256Signature: (value, secret) => Array.from(crypto.createHmac('sha256', String(secret)).update(String(value), 'utf8').digest()),
+      base64Encode: (bytes) => Buffer.from(bytes.map((byte) => byte < 0 ? byte + 256 : byte)).toString('base64'),
     },
   };
   vm.createContext(context);
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'SCC_Lite_Main.gs'), 'utf8'), context);
-  return context.SCC_LITE_TEST_HOOKS;
+  return { hooks: context.SCC_LITE_TEST_HOOKS, context };
 }
 
 function sheet(name, header, rows = []) {
@@ -67,7 +73,8 @@ function workbook(tables) {
   };
 }
 
-const hooks = loadHooks();
+const loaded = loadHooks();
+const hooks = loaded.hooks;
 const courseId = 'college:psy1100:au26';
 const pdfSource = 'src:college:psy1100:au26:course-calendar-pdf';
 const icsSource = 'src:college:psy1100:au26:blackboard-ics';
@@ -220,6 +227,58 @@ const match = hooks.matchIcsWork([
 ], { course_id: courseId, title: 'Exam 1', due_at: '2026-10-11T03:59:00Z' });
 assert.strictEqual(match.work, null);
 assert.strictEqual(match.ambiguous, true);
+
+const authSecret = 'test-shared-secret';
+const authBody = JSON.stringify({
+  course_id: courseId,
+  source_id: icsSource,
+  feed_fetched_at: '2026-09-01T15:00:00.000Z',
+  ttl_seconds: 14400,
+  events: Array.from({ length: 600 }, (_, index) => ({
+    uid: `gradebook:week-${String((index % 16) + 1).padStart(2, '0')}:item-${index + 1}`,
+    title: `Chapter ${index + 1} SmartBook — résumé and review`,
+    due_at: `2026-09-${String((index % 28) + 1).padStart(2, '0')}T03:59:00.000Z`,
+    uid_family: 'GRADEBOOK',
+    source_anchor: `UID gradebook item ${index + 1}`,
+    description: `Complete the assigned reading, review the examples, and submit the response. Деталь ${index}.`,
+    location: '[location redacted]',
+  })),
+});
+assert.ok(authBody.length > 100000, 'auth fixture must exercise a realistically large sync_ics body');
+const authParameters = {
+  op: 'sync_ics',
+  from: '',
+  to: '',
+  ts: String(Math.floor(Date.now() / 1000)),
+  nonce: 'auth-test-nonce-20260901',
+};
+const authCanonical = hooks.canonicalApiRequest('POST', 'sync_ics', authParameters, authBody);
+const authSignature = hooks.hmacBase64(authCanonical, authSecret);
+loaded.context.PropertiesService = {
+  getScriptProperties: () => ({ getProperty: () => authSecret }),
+};
+const replayKeys = new Set();
+loaded.context.CacheService = {
+  getScriptCache: () => ({
+    get: (key) => replayKeys.has(key) ? '1' : null,
+    put: (key) => replayKeys.add(key),
+  }),
+};
+assert.strictEqual(
+  hooks.verifyApiRequest('POST', 'sync_ics', { ...authParameters, sig: authSignature }, authBody),
+  true,
+  'Apps Script must accept a Worker signature for a large UTF-8 sync_ics body',
+);
+assert.strictEqual(
+  hooks.verifyApiRequest('POST', 'sync_ics', { ...authParameters, nonce: 'auth-test-tampered-20260901', sig: authSignature }, authBody.replace('résumé', 'resume')),
+  false,
+  'Apps Script must reject a tampered body',
+);
+assert.strictEqual(
+  hooks.verifyApiRequest('POST', 'sync_ics', { ...authParameters, sig: authSignature }, authBody),
+  false,
+  'Apps Script replay protection must remain active',
+);
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));

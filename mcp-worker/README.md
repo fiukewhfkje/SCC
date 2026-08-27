@@ -80,6 +80,8 @@ The local store must be a regular JSON file inaccessible to group and other user
 
 The source project is kept at `~/Documents/SCC-Lite/mcp-worker` because it contains the existing Wrangler deployment configuration and dependency lockfile. The two Apps Script files in `~/Documents/SCC-Lite` are the canonical spreadsheet-side production files.
 
+Worker-to-Apps-Script HMAC canonicalization includes the HTTP method, operation, range fields, timestamp, nonce, and the lowercase hexadecimal SHA-256 digest of the exact request body encoded as UTF-8. The full JSON body is still sent unchanged and is verified against that digest before any operation runs.
+
 ## SCHOOL bridge scheduler
 
 The SCHOOL Apps Script web app is refreshed by this Worker’s hourly Cron Trigger, not by the unreliable Apps Script time-driven trigger. The Cron sends one authenticated JSON `POST` to the configured `SCHOOL_BRIDGE_URL`; the matching `SCHOOL_BRIDGE_SECRET` is a Wrangler secret and is never stored in this repository. The configured schedule is `0 * * * *`.

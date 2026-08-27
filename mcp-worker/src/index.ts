@@ -742,9 +742,16 @@ function canonicalAppsScriptRequest(
 	to: string,
 	timestamp: string,
 	nonce: string,
-	body: string,
+	bodyDigest: string,
 ): string {
-	return [method.toUpperCase(), operation, from, to, timestamp, nonce, body].join("\n");
+	return [method.toUpperCase(), operation, from, to, timestamp, nonce, bodyDigest].join("\n");
+}
+
+async function sha256HexUtf8(value: string): Promise<string> {
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+	let hex = "";
+	for (const byte of new Uint8Array(digest)) hex += byte.toString(16).padStart(2, "0");
+	return hex;
 }
 
 async function hmacBase64Url(secret: string, value: string): Promise<string> {
@@ -791,6 +798,7 @@ async function signedAppsScriptRequest(
 	const from = options.from ?? "";
 	const to = options.to ?? "";
 	const body = options.body === undefined ? "" : JSON.stringify(options.body);
+	const bodyDigest = await sha256HexUtf8(body);
 	const timestamp = String(Math.floor(Date.now() / 1000));
 	const nonce = crypto.randomUUID().replace(/-/g, "");
 	const canonical = canonicalAppsScriptRequest(
@@ -800,7 +808,7 @@ async function signedAppsScriptRequest(
 		to,
 		timestamp,
 		nonce,
-		body,
+		bodyDigest,
 	);
 	const signature = await hmacBase64Url(env.SCC_APPS_SCRIPT_SHARED_SECRET, canonical);
 	const url = new URL(env.SCC_APPS_SCRIPT_URL);
