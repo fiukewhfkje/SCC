@@ -33,6 +33,14 @@ test("rejects malformed and conflicting feeds before storage mutation", () => {
 	);
 });
 
+test("retains only bounded explicit course metadata as structured hints", () => {
+	const parsed = parseBlackboardIcs(`BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:gradebook:hinted\r\nDTSTART:20260907T235900Z\r\nSUMMARY:Chapter 1 SmartBook\r\nCATEGORIES:PSY 1100\r\nX-BLACKBOARD-COURSE-ID:college:psy1100:au26\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`);
+	assert.deepEqual(parsed.events[0].course_hints, [
+		"CATEGORIES=PSY 1100",
+		"X-BLACKBOARD-COURSE-ID=college:psy1100:au26",
+	]);
+});
+
 function json(value, status = 200) {
 	return new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
 }
@@ -57,6 +65,7 @@ test("refresh respects the Apps Script TTL and sends only structured events", as
 				const body = JSON.parse(String(init?.body || "{}"));
 				assert.equal(body.events[0].location, "[location redacted]");
 				assert.equal(body.events[0].description.includes("password=secret"), false);
+				assert.deepEqual(body.events[0].course_hints, []);
 				return json({ ok: true, result: { operation: "sync_ics", event_count: body.events.length } });
 		}
 		throw new Error(`Unexpected fetch ${url}`);

@@ -28,6 +28,7 @@ var SCC_LITE = Object.freeze({
   LMS_MAX_ITEMS: 2500,
   LMS_MAX_EVIDENCE: 6000,
   LMS_MAX_ISSUES: 6000,
+  LMS_ICS_MAX_CONFLICT_DRIFT_DAYS: 14,
   HEALTH_ROW_MARKER: '__SCC_SOURCE_HEALTH_V1__',
   SOURCE_SCORE_MINIMUM: 42,
   SOURCE_SWITCH_MARGIN: 18,
@@ -2508,6 +2509,9 @@ var SCC_LITE_TEST_HOOKS = {
   cacheKey: sccCacheKey_,
   capContent: sccCapContent_,
   normalizeLmsTitle: sccLmsNormalizeTitle_,
+  normalizeIcsTitle: sccLmsNormalizeIcsTitle_,
+  matchIcsTitle: sccLmsIcsTitleMatch_,
+  scopeIcsEvent: sccLmsScopeIcsEvent_,
   hashLmsKey: sccLmsHash_,
   bodySha256Hex: sccApiBodySha256Hex_,
   canonicalApiRequest: sccCanonicalApiRequest_,
@@ -2643,6 +2647,109 @@ function sccLmsNormalizeTitle_(value) {
 }
 
 
+function sccLmsNormalizeIcsTitle_(value) {
+  var text = String(value || '').toLowerCase();
+  try { text = text.normalize('NFKC'); } catch (ignored) {}
+  text = text.replace(/\([^)]*\)/g, ' ');
+  text = text.replace(/\bchapters?\b/g, ' chapter ');
+  text = text.replace(/\bch(?=\d|\s|#)/g, ' chapter ');
+  text = text.replace(/\blaboratory\s+activity\b/g, ' lab activity ');
+  text = text.replace(/\bla(?=\d|\s|#)/g, ' lab activity ');
+  text = text.replace(/\bdiscussion\s+board\b/g, ' discussion board ');
+  text = text.replace(/\bdb(?=\d|\s|#)/g, ' discussion board ');
+  text = text.replace(/\bextra\s+credit\s+quiz\b/g, ' extra credit ');
+  text = text.replace(/\bofficial\b/g, ' ');
+  return text.replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+
+function sccLmsIcsTitleMatch_(eventTitle, workTitle) {
+  var eventNormalized = sccLmsNormalizeIcsTitle_(eventTitle);
+  var workNormalized = sccLmsNormalizeIcsTitle_(workTitle);
+  if (!eventNormalized || !workNormalized) return null;
+  if (eventNormalized === workNormalized) return {kind: 'NORMALIZED_TITLE', score: 100};
+  var discussion = /^discussion board (\d+)$/.exec(eventNormalized);
+  if (discussion && new RegExp('^discussion board ' + discussion[1] + ' .+').test(workNormalized)) {
+    return {kind: 'DISCUSSION_BOARD_NUMBER', score: 90};
+  }
+  var exam = /^(exam \d+|final exam)$/.exec(eventNormalized);
+  if (exam && /\bofficial\b/i.test(String(eventTitle || ''))) {
+    var workExam = workNormalized.replace(/^cumulative /, '');
+    var examPattern = exam[1] === 'final exam'
+      ? /^final exam chapter \d+(?: \d+)?$/
+      : /^exam \d+ chapter \d+(?: \d+)?$/;
+    if (examPattern.test(workExam)) return {kind: 'OFFICIAL_EXAM', score: 90};
+  }
+  return null;
+}
+
+
+function sccLmsIcsAllowsConflictDrift_(eventTitle) {
+  // The live PSY feed has two uniquely titled MM claims whose dates differ from the PDF;
+  // retain that narrow exception so the existing conflict reconciliation can surface it.
+  return /^mm \d+\b/.test(sccLmsNormalizeIcsTitle_(eventTitle));
+}
+
+
+function sccLmsIcsCandidates_(works, event) {
+  var eventDate = sccLmsDateKey_(event.due_at);
+  if (!eventDate) return [];
+  return (works || []).filter(function(work) {
+    return String(work.course_id) === String(event.course_id || work.course_id) && String(work.canonical_status || '').toUpperCase() !== 'ARCHIVED';
+  }).map(function(work) {
+    var titleMatch = sccLmsIcsTitleMatch_(event.title, work.title);
+    if (!titleMatch) return null;
+    var workDate = sccLmsDateKey_(work.due_at);
+    if (!workDate) return null;
+    var dateDrift = Math.abs(sccDaySpan_(workDate, eventDate));
+    if (titleMatch.kind !== 'NORMALIZED_TITLE' && dateDrift > 1) return null;
+    if (titleMatch.kind === 'NORMALIZED_TITLE' && dateDrift > 1 && !sccLmsIcsAllowsConflictDrift_(event.title)) return null;
+    if (dateDrift > SCC_LITE.LMS_ICS_MAX_CONFLICT_DRIFT_DAYS) return null;
+    return {
+      work: work,
+      score: titleMatch.score + (dateDrift === 0 ? 20 : (dateDrift === 1 ? 10 : 0)),
+      title_match: titleMatch.kind,
+      date_drift_days: dateDrift
+    };
+  }).filter(function(candidate) { return candidate !== null; }).sort(function(left, right) {
+    return right.score - left.score || String(left.work.work_id).localeCompare(String(right.work.work_id));
+  });
+}
+
+
+function sccLmsIcsCourseIdentity_(course, event) {
+  var hints = Array.isArray(event.course_hints) ? event.course_hints : [];
+  if (!hints.length) return null;
+  var targetValues = [course.course_id, course.course_code, course.course_name].map(function(value) {
+    return sccLmsNormalizeTitle_(value);
+  }).filter(function(value) { return value; });
+  var targetCompacts = targetValues.map(function(value) { return value.replace(/\s+/g, ''); });
+  var explicitTarget = false;
+  var explicitOther = false;
+  hints.forEach(function(hint) {
+    var raw = String(hint || '');
+    var normalized = sccLmsNormalizeTitle_(raw);
+    var compact = normalized.replace(/\s+/g, '');
+    var isTarget = targetValues.some(function(value) { return normalized.indexOf(value) !== -1; }) || targetCompacts.some(function(value) { return compact.indexOf(value) !== -1; });
+    if (isTarget) explicitTarget = true;
+    else if (/\b[A-Z]{2,6}\s*-?\s*\d{3,5}\b/i.test(raw) || /^(?:x-)?(?:blackboard-)?course(?:[-_](?:id|code|name))?\s*=/i.test(raw)) explicitOther = true;
+  });
+  if (explicitTarget && explicitOther) return false;
+  if (explicitTarget) return true;
+  return explicitOther ? false : null;
+}
+
+
+function sccLmsScopeIcsEvent_(course, works, event) {
+  var identity = sccLmsIcsCourseIdentity_(course, event);
+  var match = sccLmsMatchIcsWork_(works, event);
+  if (identity === false) return {in_scope: false, reason: 'EXPLICIT_OTHER_COURSE', match: match};
+  if (identity === true) return {in_scope: true, reason: 'EXPLICIT_COURSE', match: match};
+  if (match.candidates.length) return {in_scope: true, reason: 'CANONICAL_TITLE_DATE', match: match};
+  return {in_scope: false, reason: 'NO_CONSERVATIVE_COURSE_MATCH', match: match};
+}
+
+
 function sccLmsHash_(value) {
   var text = String(value || ''), hash = 2166136261;
   for (var index = 0; index < text.length; index += 1) {
@@ -2743,6 +2850,8 @@ function sccLmsValidatePlanItems_(items) {
 
 function sccLmsValidateIcsEvent_(event, index) {
   if (!event || typeof event !== 'object' || Array.isArray(event)) throw new Error('events[' + index + '] must be an object.');
+  var courseHints = event.course_hints === undefined ? [] : event.course_hints;
+  if (!Array.isArray(courseHints) || courseHints.length > 10) throw new Error('events[' + index + '].course_hints is invalid.');
   return {
     source_item_id: sccLmsText_(event.uid, 'events[' + index + '].uid', 500, true),
     title: sccLmsText_(event.title, 'events[' + index + '].title', 500, true),
@@ -2752,7 +2861,10 @@ function sccLmsValidateIcsEvent_(event, index) {
     location: sccLmsSafeSourceText_(event.location, 240),
     source_anchor: sccLmsSafeSourceText_(event.source_anchor, 800),
     uid_family: sccLmsText_(event.uid_family || 'OTHER', 'events[' + index + '].uid_family', 40, true),
-    all_day: Boolean(event.all_day)
+    all_day: Boolean(event.all_day),
+    course_hints: courseHints.map(function(hint, hintIndex) {
+      return sccLmsSafeSourceText_(sccLmsText_(hint, 'events[' + index + '].course_hints[' + hintIndex + ']', 240, false), 240);
+    }).filter(function(hint) { return hint; })
   };
 }
 
@@ -2959,30 +3071,12 @@ function sccLmsChoosePrimarySource_(sourceRows, evidenceRows, courseId) {
 
 
 function sccLmsMatchIcsWork_(works, event) {
-  var title = sccLmsNormalizeTitle_(event.title);
-  var eventDate = sccLmsDateKey_(event.due_at);
-  var candidates = (works || []).filter(function(work) {
-    return String(work.course_id) === String(event.course_id || work.course_id) && String(work.canonical_status || '').toUpperCase() !== 'ARCHIVED';
-  }).map(function(work) {
-    var score = 0;
-    var workTitle = sccLmsNormalizeTitle_(work.title);
-    if (title && title === workTitle) score += 70;
-    else if (title && (title.indexOf(workTitle) === 0 || workTitle.indexOf(title) === 0) && Math.min(title.length, workTitle.length) >= 12) score += 40;
-    var workDate = sccLmsDateKey_(work.due_at);
-    if (eventDate && workDate === eventDate) score += 20;
-    else if (eventDate && workDate) {
-      var distance = Math.abs(sccDaySpan_(workDate, eventDate));
-      if (distance === 1) score += 10;
-    }
-    return {work: work, score: score};
-  }).filter(function(candidate) { return candidate.score > 0; }).sort(function(left, right) {
-    return right.score - left.score || String(left.work.work_id).localeCompare(String(right.work.work_id));
-  });
+  var candidates = sccLmsIcsCandidates_(works, event);
   if (!candidates.length) return {work: null, score: 0, ambiguous: false, candidates: []};
   var top = candidates[0];
   var second = candidates[1];
-  var ambiguous = Boolean(second && top.score === second.score && top.score >= 80);
-  if (top.score < 80 || (second && top.score - second.score < 15)) return {work: null, score: top.score, ambiguous: ambiguous || Boolean(second), candidates: candidates.slice(0, 5)};
+  var ambiguous = Boolean(second && top.score - second.score < 15);
+  if (top.score < 100 || ambiguous) return {work: null, score: top.score, ambiguous: ambiguous, candidates: candidates.slice(0, 5)};
   return {work: top.work, score: top.score, ambiguous: false, candidates: candidates.slice(0, 5)};
 }
 
@@ -3257,9 +3351,9 @@ function sccSyncIcs_(spreadsheet, request) {
   var ttlSeconds = Number(request.ttl_seconds || 14400);
   if (!isFinite(ttlSeconds) || ttlSeconds < 60 || ttlSeconds > 604800) throw new Error('ttl_seconds is outside the allowed range.');
   if (!Array.isArray(request.events) || request.events.length > SCC_LITE.LMS_MAX_EVIDENCE) throw new Error('events is invalid or too large.');
-  var events = request.events.map(sccLmsValidateIcsEvent_);
+  var allEvents = request.events.map(sccLmsValidateIcsEvent_);
   var seen = {};
-  events.forEach(function(event) { if (seen[event.source_item_id]) throw new Error('Duplicate ICS UID.'); seen[event.source_item_id] = true; });
+  allEvents.forEach(function(event) { if (seen[event.source_item_id]) throw new Error('Duplicate ICS UID.'); seen[event.source_item_id] = true; });
   var courseTable = sccLmsTable_(spreadsheet, 'LmsCourses');
   var sourceTable = sccLmsTable_(spreadsheet, 'CourseSources');
   var workTable = sccLmsTable_(spreadsheet, 'WorkItems');
@@ -3274,6 +3368,30 @@ function sccSyncIcs_(spreadsheet, request) {
   var sourceNext = Object.assign({}, source.data, {active: true, refresh_mode: refreshMode, last_checked_at: feedFetchedAt, notes: sccLmsSafeSourceText_(source.data.notes, 1200)});
   sccLmsSetRow_(sourceTable, source.rowNumber, sourceNext);
   source.data = sourceNext;
+  var canonicalWorks = workTable.rows.map(function(row) { return row.data; }).filter(function(work) {
+    return String(work.course_id) === courseId;
+  });
+  var existingLinkedBySourceItem = {};
+  var workById = sccLmsRowsById_(workTable, 'work_id');
+  evidenceTable.rows.forEach(function(row) {
+    if (String(row.data.course_id) === courseId && String(row.data.source_id) === sourceId && String(row.data.work_id || '')) {
+      existingLinkedBySourceItem[String(row.data.source_item_id)] = row;
+    }
+  });
+  var events = [], ignoredEventIds = {}, scopeReasonCounts = {};
+  allEvents.forEach(function(event) {
+    var scope = sccLmsScopeIcsEvent_(course.data, canonicalWorks, event);
+    var priorEvidence = existingLinkedBySourceItem[event.source_item_id];
+    var priorWork = priorEvidence ? sccLmsFindRow_(workById, priorEvidence.data.work_id) : null;
+    if (!scope.in_scope && priorWork && sccLmsIcsTitleMatch_(event.title, priorWork.data.title)) {
+      scope = {in_scope: true, reason: 'EXISTING_LINK', match: scope.match};
+    }
+    scopeReasonCounts[scope.reason] = (scopeReasonCounts[scope.reason] || 0) + 1;
+    if (scope.in_scope) events.push(event);
+    else ignoredEventIds[event.source_item_id] = true;
+  });
+  var scopedSeen = {};
+  events.forEach(function(event) { scopedSeen[event.source_item_id] = true; });
   var evidenceById = sccLmsRowsById_(evidenceTable, 'evidence_id');
   var evidenceBySourceItem = {};
   evidenceTable.rows.forEach(function(row) { evidenceBySourceItem[sourceId + '|' + String(row.data.source_item_id)] = row; });
@@ -3284,7 +3402,7 @@ function sccSyncIcs_(spreadsheet, request) {
     var evidenceId = sccLmsNewEvidenceId_(sourceId, event.source_item_id);
     var evidenceRow = sccLmsFindRow_(evidenceById, evidenceId) || evidenceBySourceItem[sourceId + '|' + event.source_item_id];
     var workId = evidenceRow ? String(evidenceRow.data.work_id || '') : '';
-    var existingWork = workId ? sccLmsFindRow_(sccLmsRowsById_(workTable, 'work_id'), workId) : null;
+    var existingWork = workId ? sccLmsFindRow_(workById, workId) : null;
     var match = existingWork ? {work: existingWork.data, score: 100, ambiguous: false, candidates: []} : sccLmsMatchIcsWorkRequest_(workTable.rows, courseId, event);
     if (match.work && !match.ambiguous) {
       workId = String(match.work.work_id);
@@ -3292,7 +3410,7 @@ function sccSyncIcs_(spreadsheet, request) {
       impactedWorkIds[workId] = true;
       var manual = manualByWork[workId] || null;
       var nextWork = Object.assign({}, match.work, {
-        title: manual && String(manual.title_override || '').trim() ? match.work.title : event.title,
+        title: match.work.title,
         due_at: manual && String(manual.due_override_at || '').trim() ? match.work.due_at : event.due_at,
         due_mode: 'DUE',
         primary_source_id: sourceId,
@@ -3300,7 +3418,7 @@ function sccSyncIcs_(spreadsheet, request) {
         updated_at: feedFetchedAt,
         notes: match.work.notes || ''
       });
-      var matchedRow = sccLmsFindRow_(sccLmsRowsById_(workTable, 'work_id'), workId);
+      var matchedRow = sccLmsFindRow_(workById, workId);
       if (matchedRow && sccLmsWorkChanged_(matchedRow.data, nextWork)) { sccLmsSetRow_(workTable, matchedRow.rowNumber, nextWork); matchedRow.data = nextWork; changed = true; }
       sccLmsResolveIssue_(issueTable, courseId, workId, sourceId, event.source_item_id, 'UNLINKED_ICS_EVENT');
     } else {
@@ -3334,13 +3452,34 @@ function sccSyncIcs_(spreadsheet, request) {
   });
   evidenceTable.rows.slice().forEach(function(row) {
     var data = row.data;
-    if (String(data.course_id) !== courseId || String(data.source_id) !== sourceId || !sccTruthy_(data.active) || seen[String(data.source_item_id)]) return;
+    var sourceItemId = String(data.source_item_id || '');
+    if (String(data.course_id) !== courseId || String(data.source_id) !== sourceId || scopedSeen[sourceItemId]) return;
+    if (ignoredEventIds[sourceItemId]) {
+      if (sccTruthy_(data.active)) {
+        var ignored = Object.assign({}, data, {active: false, observed_at: feedFetchedAt});
+        sccLmsSetRow_(evidenceTable, row.rowNumber, ignored);
+        row.data = ignored;
+        changed = true;
+        if (data.work_id) impactedWorkIds[String(data.work_id)] = true;
+      }
+      if (sccLmsResolveIssue_(issueTable, courseId, String(data.work_id || ''), sourceId, sourceItemId, 'UNLINKED_ICS_EVENT')) changed = true;
+      if (sccLmsResolveIssue_(issueTable, courseId, String(data.work_id || ''), sourceId, sourceItemId, 'SOURCE_DISAPPEARED')) changed = true;
+      return;
+    }
+    if (!sccTruthy_(data.active) || seen[sourceItemId]) return;
     var missing = Object.assign({}, data, {active: false, observed_at: feedFetchedAt});
     sccLmsSetRow_(evidenceTable, row.rowNumber, missing);
     row.data = missing;
     changed = true;
     sccLmsUpsertIssue_(issueTable, sccLmsIssue_(courseId, String(data.work_id || ''), sourceId, String(data.source_item_id || ''), 'SOURCE_DISAPPEARED', 'WARN', 'The Blackboard ICS feed no longer contains this event; prior evidence and canonical work identity were preserved.'));
     if (data.work_id) impactedWorkIds[String(data.work_id)] = true;
+  });
+  issueTable.rows.slice().forEach(function(row) {
+    var issue = row.data;
+    var issueType = String(issue.issue_type || '');
+    var sourceItemId = String(issue.source_item_id || '');
+    if (String(issue.course_id) !== courseId || String(issue.source_id) !== sourceId || !ignoredEventIds[sourceItemId] || ['UNLINKED_ICS_EVENT', 'SOURCE_DISAPPEARED'].indexOf(issueType) === -1) return;
+    if (sccLmsResolveIssue_(issueTable, courseId, String(issue.work_id || ''), sourceId, sourceItemId, issueType)) changed = true;
   });
   workTable.rows.forEach(function(row) {
     if (!impactedWorkIds[String(row.data.work_id)]) return;
@@ -3363,7 +3502,10 @@ function sccSyncIcs_(spreadsheet, request) {
     operation: 'sync_ics',
     course_id: courseId,
     source_id: sourceId,
-    event_count: events.length,
+    event_count: allEvents.length,
+    scoped_event_count: events.length,
+    ignored_event_count: allEvents.length - events.length,
+    scope_reason_counts: scopeReasonCounts,
     linked_count: linkedCount,
     unlinked_count: unlinkedCount,
     reappeared_count: reappearedCount,

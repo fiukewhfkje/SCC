@@ -142,7 +142,7 @@ const icsResult = hooks.syncIcs(book, {
   ttl_seconds: 14400,
   events: [
     { uid: 'gradebook:week-01:ch1-smartbook', title: 'Chapter 1 SmartBook', due_at: '2026-09-08T03:59:00Z', uid_family: 'GRADEBOOK', source_anchor: 'UID gradebook', description: 'Read chapter 1.' },
-    { uid: 'calendar:unlinked-1', title: 'Instructor office hour', due_at: '2026-09-02T20:00:00Z', uid_family: 'CALENDAR', source_anchor: 'UID calendar', description: 'Optional session.' },
+    { uid: 'calendar:unlinked-1', title: 'Instructor office hour', due_at: '2026-09-02T20:00:00Z', uid_family: 'CALENDAR', source_anchor: 'UID calendar', description: 'Optional session.', course_hints: ['X-COURSE-CODE=PSY 1100'] },
   ],
 });
 assert.strictEqual(icsResult.linked_count, 1);
@@ -227,6 +227,137 @@ const match = hooks.matchIcsWork([
 ], { course_id: courseId, title: 'Exam 1', due_at: '2026-10-11T03:59:00Z' });
 assert.strictEqual(match.work, null);
 assert.strictEqual(match.ambiguous, true);
+
+const scopeCourseId = 'college:scope:au26';
+const scopePdfSourceId = 'src:college:scope:au26:course-calendar-pdf';
+const scopeIcsSourceId = 'src:college:scope:au26:blackboard-ics';
+const scopeTables = {
+  LmsCourses: sheet('LmsCourses', HEADERS.LmsCourses),
+  CourseSources: sheet('CourseSources', HEADERS.CourseSources, [
+    { source_id: scopeIcsSourceId, course_id: scopeCourseId, source_type: 'BLACKBOARD_ICS', source_name: 'Blackboard ICS', refresh_mode: 'PT4H', active: true },
+  ]),
+  WorkItems: sheet('WorkItems', HEADERS.WorkItems),
+  WorkEvidence: sheet('WorkEvidence', HEADERS.WorkEvidence),
+  ManualState: sheet('ManualState', HEADERS.ManualState),
+  Reconciliation: sheet('Reconciliation', HEADERS.Reconciliation),
+  LmsDataModel: sheet('LmsDataModel', HEADERS.LmsDataModel),
+  ManualDone: sheet('ManualDone', ['item_key', 'done', 'marked_at', 'note', 'course_name', 'title'], [
+    { item_key: 'legacy-scope-item', done: true, marked_at: '2026-08-01T12:00:00Z', note: 'legacy row', course_name: 'PSY 1100', title: 'Legacy item' },
+  ]),
+  _System: sheet('_System', ['key', 'value']),
+};
+const scopeBook = workbook(scopeTables);
+const scopeCourse = { ...course, course_id: scopeCourseId, course_code: 'PSY 1100', course_name: 'Introduction to Psychology' };
+const scopePdfSource = { ...source, source_id: scopePdfSourceId, source_locator: 'scope fixture' };
+const scopeItems = [
+  item('scope:smartbook', 'Chapter 1 SmartBook', '2026-09-07T03:59:00Z'),
+  item('scope:lab', 'Chapter 1 LA #1 Perspectives in Psychology', '2026-09-07T03:59:00Z', { work_type: 'LAB' }),
+  item('scope:db', 'DB #1 Introductions', '2026-09-07T03:59:00Z', { work_type: 'DISCUSSION' }),
+  item('scope:approval', 'RM Approval Assignment', '2026-09-21T03:59:00Z'),
+  item('scope:exam-1', 'Exam 1 Chapters 1-5', '2026-10-12T03:59:00Z', { work_type: 'EXAM' }),
+  item('scope:mm-3', 'MM #3 Exam 1 Reflection', '2026-10-19T03:59:00Z', { work_type: 'REFLECTION' }),
+  item('scope:extra-1', 'Optional Extra Credit #1', '2026-12-14T03:59:00Z', { requirement: 'OPTIONAL' }),
+  item('scope:extra-2', 'Optional Extra Credit #2', '2026-12-14T03:59:00Z', { requirement: 'OPTIONAL' }),
+  item('scope:final', 'Cumulative Final Exam Chapters 1-14', '2026-12-19T04:59:00Z', { work_type: 'EXAM' }),
+  item('scope:ambiguous-a', 'Ambiguous Task', '2026-10-20T03:59:00Z'),
+  item('scope:ambiguous-b', 'Ambiguous Task', '2026-10-20T03:59:00Z'),
+];
+hooks.importCoursePlan(scopeBook, { course: scopeCourse, source: scopePdfSource, items: scopeItems });
+const scopeFirstWorkId = scopeTables.WorkItems._values[1][0];
+hooks.setWorkStatus(scopeBook, { work_id: scopeFirstWorkId, status: 'DONE', manual_note_append: 'Keep this manual state.' });
+const scopeWorkIdsBeforeSync = scopeTables.WorkItems._values.slice(1).map((row) => row[0]);
+const scopeManualBeforeSync = clone(scopeTables.ManualState._values);
+const scopeLegacyBeforeSync = clone(scopeTables.ManualDone._values);
+const scopeBadEvent = {
+  uid: 'scope:historical-bad',
+  title: 'Old unrelated event',
+  due_at: '2026-06-01T15:00:00Z',
+  uid_family: 'GRADEBOOK',
+  source_anchor: 'scope fixture',
+  description: '',
+  course_hints: ['X-COURSE-CODE=PSY 1100'],
+};
+const badScopeSync = hooks.syncIcs(scopeBook, {
+  course_id: scopeCourseId,
+  source_id: scopeIcsSourceId,
+  feed_fetched_at: '2026-08-27T15:00:00Z',
+  ttl_seconds: 14400,
+  events: [scopeBadEvent],
+});
+assert.strictEqual(badScopeSync.scoped_event_count, 1);
+assert.strictEqual(badScopeSync.unlinked_count, 1);
+assert.ok(scopeTables.WorkEvidence._values.some((row) => row[4] === scopeBadEvent.uid && row[10] === true));
+const correctedScopeEvents = [
+  { uid: scopeBadEvent.uid, title: scopeBadEvent.title, due_at: scopeBadEvent.due_at, uid_family: 'GRADEBOOK', source_anchor: 'scope fixture', description: '' },
+  { uid: 'scope:other-course', title: 'Chapter 1 SmartBook', due_at: '2026-09-07T03:59:00Z', uid_family: 'GRADEBOOK', source_anchor: 'scope fixture', description: '', course_hints: ['X-COURSE-CODE=ENG 1100'] },
+  { uid: 'scope:smartbook-ics', title: 'Ch 1 SmartBook', due_at: '2026-09-07T03:59:00Z', uid_family: 'GRADEBOOK', source_anchor: 'scope fixture', description: '' },
+  { uid: 'scope:lab-ics', title: 'Ch 1 Lab Activity 1: Perspectives in Psychology', due_at: '2026-09-07T03:59:00Z', uid_family: 'GRADEBOOK', source_anchor: 'scope fixture', description: '' },
+  { uid: 'scope:db-ics', title: 'Discussion Board #1', due_at: '2026-09-07T03:59:00Z', uid_family: 'GRADEBOOK', source_anchor: 'scope fixture', description: '' },
+  { uid: 'scope:approval-ics', title: 'RM Approval Assignment (Only for students taking exams virtually)', due_at: '2026-09-21T03:59:00Z', uid_family: 'GRADEBOOK', source_anchor: 'scope fixture', description: '' },
+  { uid: 'scope:exam-1-ics', title: 'Exam 1 (Official)', due_at: '2026-10-12T03:59:00Z', uid_family: 'GRADEBOOK', source_anchor: 'scope fixture', description: '' },
+  { uid: 'scope:mm-3-ics', title: 'MM#3: Exam 1 Reflection', due_at: '2026-10-26T03:59:00Z', uid_family: 'GRADEBOOK', source_anchor: 'scope fixture', description: '' },
+  { uid: 'scope:extra-1-ics', title: 'Optional Extra Credit Quiz #1', due_at: '2026-12-14T03:59:00Z', uid_family: 'GRADEBOOK', source_anchor: 'scope fixture', description: '' },
+  { uid: 'scope:extra-2-ics', title: 'Optional Extra Credit Quiz #2', due_at: '2026-12-14T03:59:00Z', uid_family: 'GRADEBOOK', source_anchor: 'scope fixture', description: '' },
+  { uid: 'scope:final-ics', title: 'Final Exam (Official)', due_at: '2026-12-19T04:59:00Z', uid_family: 'GRADEBOOK', source_anchor: 'scope fixture', description: '' },
+  { uid: 'scope:ambiguous-ics', title: 'Ambiguous Task', due_at: '2026-10-20T03:59:00Z', uid_family: 'GRADEBOOK', source_anchor: 'scope fixture', description: '' },
+];
+const correctedScopeSync = hooks.syncIcs(scopeBook, {
+  course_id: scopeCourseId,
+  source_id: scopeIcsSourceId,
+  feed_fetched_at: '2026-08-27T16:00:00Z',
+  ttl_seconds: 14400,
+  events: correctedScopeEvents,
+});
+assert.strictEqual(correctedScopeSync.event_count, correctedScopeEvents.length);
+assert.strictEqual(correctedScopeSync.scoped_event_count, 10, 'only canonical PSY membership plus the ambiguous PSY candidate is in scope');
+assert.strictEqual(correctedScopeSync.ignored_event_count, 2, 'other-course and historical events are ignored');
+assert.strictEqual(correctedScopeSync.linked_count, 9);
+assert.strictEqual(correctedScopeSync.unlinked_count, 1, 'the duplicate canonical candidate remains a reconciliation item');
+assert.ok(correctedScopeSync.scope_reason_counts.EXPLICIT_OTHER_COURSE >= 1);
+assert.ok(correctedScopeSync.scope_reason_counts.NO_CONSERVATIVE_COURSE_MATCH >= 1);
+assert.ok(scopeTables.WorkEvidence._values.some((row) => row[4] === scopeBadEvent.uid && row[10] === false));
+assert.ok(scopeTables.Reconciliation._values.some((row) => row[4] === scopeBadEvent.uid && row[5] === 'UNLINKED_ICS_EVENT' && row[8] === 'RESOLVED'));
+assert.ok(!scopeTables.WorkEvidence._values.some((row) => row[4] === 'scope:other-course'));
+assert.ok(!scopeTables.Reconciliation._values.some((row) => row[4] === 'scope:other-course'));
+assert.deepStrictEqual(scopeTables.WorkItems._values.slice(1).map((row) => row[0]), scopeWorkIdsBeforeSync, 'ICS must not create or replace canonical work IDs');
+assert.strictEqual(scopeTables.WorkItems._values[1][2], 'Chapter 1 SmartBook', 'mechanical ICS aliases must not rename canonical work');
+assert.deepStrictEqual(scopeTables.ManualState._values, scopeManualBeforeSync, 'ICS must not change ManualState');
+assert.deepStrictEqual(scopeTables.ManualDone._values, scopeLegacyBeforeSync, 'ICS must not change legacy ManualDone');
+const scopeWorkIdsAfterSync = scopeTables.WorkItems._values.slice(1).map((row) => row[0]);
+const scopeEvidenceBeforeRepeat = clone(scopeTables.WorkEvidence._values);
+const scopeIssuesBeforeRepeat = clone(scopeTables.Reconciliation._values);
+const repeatScopeSync = hooks.syncIcs(scopeBook, {
+  course_id: scopeCourseId,
+  source_id: scopeIcsSourceId,
+  feed_fetched_at: '2026-08-27T16:00:00Z',
+  ttl_seconds: 14400,
+  events: clone(correctedScopeEvents),
+});
+assert.strictEqual(repeatScopeSync.changed, false, 'repeated corrected sync must be idempotent');
+assert.deepStrictEqual(scopeTables.WorkEvidence._values, scopeEvidenceBeforeRepeat);
+assert.deepStrictEqual(scopeTables.Reconciliation._values, scopeIssuesBeforeRepeat);
+assert.deepStrictEqual(scopeTables.WorkItems._values.slice(1).map((row) => row[0]), scopeWorkIdsAfterSync);
+assert.deepStrictEqual(scopeTables.ManualState._values, scopeManualBeforeSync);
+assert.deepStrictEqual(scopeTables.ManualDone._values, scopeLegacyBeforeSync);
+assert.strictEqual(hooks.normalizeIcsTitle('Ch 10 LA #2 — Review'), 'chapter 10 lab activity 2 review');
+assert.strictEqual(hooks.normalizeLmsTitle('MM#3: Exam 1 Reflection'), 'mm 3 exam 1 reflection');
+const farDueMatch = hooks.matchIcsWork([
+  { course_id: scopeCourseId, work_id: 'work:far', title: 'Chapter 1 SmartBook', due_at: '2026-09-07T03:59:00Z', canonical_status: 'ACTIVE' },
+], { course_id: scopeCourseId, title: 'Chapter 1 SmartBook', due_at: '2026-11-01T03:59:00Z' });
+assert.strictEqual(farDueMatch.work, null, 'a far due date must not create a title-only match');
+const ordinaryDriftMatch = hooks.matchIcsWork([
+  { course_id: scopeCourseId, work_id: 'work:ordinary-drift', title: 'Chapter 1 SmartBook', due_at: '2026-09-07T03:59:00Z', canonical_status: 'ACTIVE' },
+], { course_id: scopeCourseId, title: 'Chapter 1 SmartBook', due_at: '2026-09-14T03:59:00Z' });
+assert.strictEqual(ordinaryDriftMatch.work, null, 'ordinary title matches require due-date agreement');
+const mmConflictMatch = hooks.matchIcsWork([
+  { course_id: scopeCourseId, work_id: 'work:mm-conflict', title: 'MM #3 Exam 1 Reflection', due_at: '2026-10-19T03:59:00Z', canonical_status: 'ACTIVE' },
+], { course_id: scopeCourseId, title: 'MM#3: Exam 1 Reflection', due_at: '2026-10-26T03:59:00Z' });
+assert.strictEqual(mmConflictMatch.work.work_id, 'work:mm-conflict', 'the observed MM exception must remain linkable for conflict reconciliation');
+assert.strictEqual(hooks.scopeIcsEvent(scopeCourse, [{ course_id: scopeCourseId, work_id: 'work:far', title: 'Chapter 1 SmartBook', due_at: '2026-09-07T03:59:00Z', canonical_status: 'ACTIVE' }], { title: 'Chapter 1 SmartBook', due_at: '2026-11-01T03:59:00Z' }).in_scope, false);
+const scopeIntegrity = hooks.checkIntegrity(scopeBook, scopeCourseId);
+assert.ok(scopeIntegrity.source_conflicts >= 1, 'MM due-date drift remains a source conflict');
+assert.strictEqual(scopeIntegrity.unlinked_ics_events.length, 1);
+assert.strictEqual(scopeIntegrity.ok, false, 'ambiguous evidence and source conflicts fail integrity closed');
 
 const authSecret = 'test-shared-secret';
 const authBody = JSON.stringify({

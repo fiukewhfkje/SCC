@@ -8,6 +8,7 @@ export type BlackboardIcsEvent = {
 	source_anchor: string;
 	uid_family: string;
 	all_day: boolean;
+	course_hints: string[];
 };
 
 export type ParsedBlackboardIcs = {
@@ -17,6 +18,19 @@ export type ParsedBlackboardIcs = {
 };
 
 const DEFAULT_ICS_TTL_SECONDS = 4 * 60 * 60;
+
+const COURSE_HINT_PROPERTIES = [
+	"CATEGORIES",
+	"X-BLACKBOARD-COURSE",
+	"X-BLACKBOARD-COURSE-ID",
+	"X-BLACKBOARD-COURSE-CODE",
+	"X-BLACKBOARD-COURSE-NAME",
+	"X-COURSE",
+	"X-COURSE-ID",
+	"X-COURSE-CODE",
+	"X-COURSE-NAME",
+	"X-LMS-COURSE-ID",
+];
 
 function unescapeIcsText(value: string): string {
 	return value
@@ -157,6 +171,20 @@ function inferUidFamily(uid: string): string {
 	return "OTHER";
 }
 
+function extractCourseHints(
+	current: Record<string, { params: Record<string, string>; value: string }>,
+): string[] {
+	const hints: string[] = [];
+	for (const propertyName of COURSE_HINT_PROPERTIES) {
+		const property = current[propertyName];
+		if (!property) continue;
+		const hint = redactIcsText(unescapeIcsText(property.value || ""), 240);
+		const labeledHint = hint ? `${propertyName}=${hint}` : "";
+		if (labeledHint && !hints.includes(labeledHint)) hints.push(labeledHint);
+	}
+	return hints;
+}
+
 function parseTtlSeconds(value: string): number {
 	const raw = value.trim().toUpperCase();
 	const hours = raw.match(/^PT(\d+(?:\.\d+)?)H$/);
@@ -218,6 +246,7 @@ export function parseBlackboardIcs(
 				}),
 				uid_family: inferUidFamily(uid),
 				all_day: start.allDay,
+				course_hints: extractCourseHints(current),
 			};
 			const duplicate = events.find((candidate) => candidate.uid === uid);
 			if (duplicate) {

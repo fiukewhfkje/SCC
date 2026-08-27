@@ -978,9 +978,10 @@ export async function refreshBlackboardIcs(
 			status: "OK",
 			course_id: source.course_id,
 			source_id: source.source_id,
-			event_count: parsed.events.length,
 			...result,
-			timing_ms: { worker_total: Date.now() - startedAt },
+			event_count: parsed.events.length,
+			parsed_event_count: parsed.events.length,
+			timing_ms: { ...(result.timing_ms || {}), worker_total: Date.now() - startedAt },
 		};
 	} catch (error) {
 		try {
