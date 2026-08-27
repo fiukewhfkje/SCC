@@ -277,19 +277,30 @@ const scopeBadEvent = {
   description: '',
   course_hints: ['X-COURSE-CODE=PSY 1100'],
 };
+const legacyUnlinkedEvent = {
+  uid: 'scope:legacy-unlinked',
+  title: 'Chapter 1 SmartBook',
+  due_at: '2026-11-01T03:59:00Z',
+  uid_family: 'GRADEBOOK',
+  source_anchor: 'scope fixture',
+  description: '',
+  course_hints: ['X-COURSE-CODE=PSY 1100'],
+};
 const badScopeSync = hooks.syncIcs(scopeBook, {
   course_id: scopeCourseId,
   source_id: scopeIcsSourceId,
   feed_fetched_at: '2026-08-27T15:00:00Z',
   ttl_seconds: 14400,
-  events: [scopeBadEvent],
+  events: [scopeBadEvent, legacyUnlinkedEvent],
 });
-assert.strictEqual(badScopeSync.scoped_event_count, 1);
-assert.strictEqual(badScopeSync.unlinked_count, 1);
+assert.strictEqual(badScopeSync.scoped_event_count, 2);
+assert.strictEqual(badScopeSync.unlinked_count, 2);
 assert.ok(scopeTables.WorkEvidence._values.some((row) => row[4] === scopeBadEvent.uid && row[10] === true));
+assert.ok(scopeTables.WorkEvidence._values.some((row) => row[4] === legacyUnlinkedEvent.uid && row[1] === '' && row[10] === true));
 const correctedScopeEvents = [
   { uid: scopeBadEvent.uid, title: scopeBadEvent.title, due_at: scopeBadEvent.due_at, uid_family: 'GRADEBOOK', source_anchor: 'scope fixture', description: '' },
   { uid: 'scope:other-course', title: 'Chapter 1 SmartBook', due_at: '2026-09-07T03:59:00Z', uid_family: 'GRADEBOOK', source_anchor: 'scope fixture', description: '', course_hints: ['X-COURSE-CODE=ENG 1100'] },
+  { uid: legacyUnlinkedEvent.uid, title: legacyUnlinkedEvent.title, due_at: '2026-09-07T03:59:00Z', uid_family: 'GRADEBOOK', source_anchor: 'scope fixture', description: '' },
   { uid: 'scope:smartbook-ics', title: 'Ch 1 SmartBook', due_at: '2026-09-07T03:59:00Z', uid_family: 'GRADEBOOK', source_anchor: 'scope fixture', description: '' },
   { uid: 'scope:lab-ics', title: 'Ch 1 Lab Activity 1: Perspectives in Psychology', due_at: '2026-09-07T03:59:00Z', uid_family: 'GRADEBOOK', source_anchor: 'scope fixture', description: '' },
   { uid: 'scope:db-ics', title: 'Discussion Board #1', due_at: '2026-09-07T03:59:00Z', uid_family: 'GRADEBOOK', source_anchor: 'scope fixture', description: '' },
@@ -309,14 +320,16 @@ const correctedScopeSync = hooks.syncIcs(scopeBook, {
   events: correctedScopeEvents,
 });
 assert.strictEqual(correctedScopeSync.event_count, correctedScopeEvents.length);
-assert.strictEqual(correctedScopeSync.scoped_event_count, 10, 'only canonical PSY membership plus the ambiguous PSY candidate is in scope');
+assert.strictEqual(correctedScopeSync.scoped_event_count, 11, 'only canonical PSY membership plus the ambiguous PSY candidate is in scope');
 assert.strictEqual(correctedScopeSync.ignored_event_count, 2, 'other-course and historical events are ignored');
-assert.strictEqual(correctedScopeSync.linked_count, 9);
+assert.strictEqual(correctedScopeSync.linked_count, 10);
 assert.strictEqual(correctedScopeSync.unlinked_count, 1, 'the duplicate canonical candidate remains a reconciliation item');
 assert.ok(correctedScopeSync.scope_reason_counts.EXPLICIT_OTHER_COURSE >= 1);
 assert.ok(correctedScopeSync.scope_reason_counts.NO_CONSERVATIVE_COURSE_MATCH >= 1);
 assert.ok(scopeTables.WorkEvidence._values.some((row) => row[4] === scopeBadEvent.uid && row[10] === false));
+assert.ok(scopeTables.WorkEvidence._values.some((row) => row[4] === legacyUnlinkedEvent.uid && row[1] && row[10] === true), 'a previously unlinked event must relink to a canonical work');
 assert.ok(scopeTables.Reconciliation._values.some((row) => row[4] === scopeBadEvent.uid && row[5] === 'UNLINKED_ICS_EVENT' && row[8] === 'RESOLVED'));
+assert.ok(scopeTables.Reconciliation._values.some((row) => row[4] === legacyUnlinkedEvent.uid && row[2] === '' && row[5] === 'UNLINKED_ICS_EVENT' && row[8] === 'RESOLVED'), 'the legacy empty-work issue key must resolve after relinking');
 assert.ok(!scopeTables.WorkEvidence._values.some((row) => row[4] === 'scope:other-course'));
 assert.ok(!scopeTables.Reconciliation._values.some((row) => row[4] === 'scope:other-course'));
 assert.deepStrictEqual(scopeTables.WorkItems._values.slice(1).map((row) => row[0]), scopeWorkIdsBeforeSync, 'ICS must not create or replace canonical work IDs');

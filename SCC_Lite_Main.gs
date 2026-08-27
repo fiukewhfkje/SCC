@@ -3042,6 +3042,15 @@ function sccLmsResolveIssue_(issueTable, courseId, workId, sourceId, sourceItemI
 }
 
 
+function sccLmsResolveIcsIssue_(issueTable, courseId, workId, sourceId, sourceItemId, issueType) {
+  var changed = sccLmsResolveIssue_(issueTable, courseId, workId, sourceId, sourceItemId, issueType);
+  // Older unlinked ICS records were keyed before a canonical work_id existed.
+  // Resolve that historical key as soon as the same event is linked.
+  if (workId) changed = sccLmsResolveIssue_(issueTable, courseId, '', sourceId, sourceItemId, issueType) || changed;
+  return changed;
+}
+
+
 function sccLmsRecordWorkConflict_(issueTable, courseId, workId, evidenceRows, sourceRows) {
   var active = sccLmsEvidenceForWork_(evidenceRows, workId).filter(function(row) { return row.data.observed_due_at; });
   var dates = {};
@@ -3420,7 +3429,7 @@ function sccSyncIcs_(spreadsheet, request) {
       });
       var matchedRow = sccLmsFindRow_(workById, workId);
       if (matchedRow && sccLmsWorkChanged_(matchedRow.data, nextWork)) { sccLmsSetRow_(workTable, matchedRow.rowNumber, nextWork); matchedRow.data = nextWork; changed = true; }
-      sccLmsResolveIssue_(issueTable, courseId, workId, sourceId, event.source_item_id, 'UNLINKED_ICS_EVENT');
+      if (sccLmsResolveIcsIssue_(issueTable, courseId, workId, sourceId, event.source_item_id, 'UNLINKED_ICS_EVENT')) changed = true;
     } else {
       workId = '';
       unlinkedCount += 1;
@@ -3448,7 +3457,7 @@ function sccSyncIcs_(spreadsheet, request) {
       evidenceById[evidenceId] = [evidenceRow];
       changed = true;
     }
-    if (workId) sccLmsResolveIssue_(issueTable, courseId, workId, sourceId, event.source_item_id, 'SOURCE_DISAPPEARED');
+    if (workId && sccLmsResolveIcsIssue_(issueTable, courseId, workId, sourceId, event.source_item_id, 'SOURCE_DISAPPEARED')) changed = true;
   });
   evidenceTable.rows.slice().forEach(function(row) {
     var data = row.data;
