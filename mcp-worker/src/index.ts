@@ -1,6 +1,11 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
+import {
+	ICS_DEFAULT_TTL_SECONDS,
+	parseBlackboardIcs,
+	redactIcsText,
+} from "./lms.ts";
 import { prepareManualDoneRequest } from "./manual-done.ts";
 
 type SccEnv = Env & {
@@ -10,6 +15,7 @@ type SccEnv = Env & {
 	SCC_APPS_SCRIPT_SHARED_SECRET: string;
 	SCHOOL_BRIDGE_URL: string;
 	SCHOOL_BRIDGE_SECRET: string;
+	COLLEGE_BLACKBOARD_ICS_URL?: string;
 	SCC_OAUTH_SIGNING_SECRET: string;
 	SCC_MCP_LOGIN_SECRET: string;
 	SCC_MCP_RESOURCE_URL?: string;
@@ -36,6 +42,7 @@ type AppsScriptContext = {
 	source_health: unknown[];
 	source_system?: Record<string, unknown>;
 	manual_done: unknown[];
+	college?: Record<string, unknown>;
 	timing_ms?: Record<string, unknown>;
 };
 
@@ -66,6 +73,7 @@ const SCHOOLOGY_API_BASE = "https://api.schoology.com/v1/";
 const SCHOOLOGY_PAGE_SIZE = 100;
 const SCHOOLOGY_MAX_PAGES = 100;
 const MAX_CONTEXT_WINDOW_DAYS = 62;
+const MAX_COLLEGE_CONTEXT_WINDOW_DAYS = 370;
 const SCHOOLOGY_TIMEOUT_MS = 15_000;
 const APPS_SCRIPT_TIMEOUT_MS = 30_000;
 
@@ -84,7 +92,16 @@ export async function invokeSchoolBridge(
 }
 
 export const GET_CONTEXT_TOOL_DESCRIPTION =
-	"Primary SCC Lite read tool for ordinary schoolwork questions such as what do I have to do tonight, what else do I still need to do, what homework do I have, what do I need to work on, am I done for tonight, what's due tomorrow, what should I work on next, or what's coming up. Returns live formal Schoology assignment facts, Schoology section events as agenda evidence (not automatically homework), dated raw teacher-source rows, each row's stable source_ref and raw manual_note when present, machine-readable source health/warnings, and ManualDone. Pass source_ref directly to set_manual_note when the user supplies timing or other context for that source row; no spreadsheet lookup is needed. Schoology is not the sole source of work: teacher-source rows are first-class evidence, and manual_note is first-class evidence alongside Schoology. manual_note is opaque, unstructured natural-language context from the spreadsheet; ChatGPT interprets it itself, while SCC Lite does not parse, classify, normalize, assign, or move it. For every broad current-schoolwork answer, inspect the relevant teacher-source rows for every course, including courses with no Schoology assignment, and account for every distinct plausibly actionable item. Split rows containing multiple actions and semantically deduplicate repeated mentions. A source item does not need a due date, an HW/homework label, or a matching Schoology assignment. Surface ambiguous plausible work with a clear qualification instead of silently discarding it; explicitly classify genuinely non-actionable items. Distinguish facts from interpretation and tonight/tomorrow/upcoming timing. Reconcile ManualDone and confirmed Schoology submissions so completed items are not presented as unfinished, without letting one completed item hide other source work. Treat stale, failed, pending-rollover, unavailable, or missing teacher sources as incomplete evidence rather than proof that no work exists. The source row date is only an anchor date, not necessarily a due date; teacher text and manual_note must be interpreted by ChatGPT. For broad current-work questions, make one get_context call spanning 7 days before today through 7 days after today. Do not split that window across multiple calls unless the user specifically asks about a date outside it.";
+	"Primary SCC Lite read tool for ordinary schoolwork questions such as what do I have to do tonight, what else do I still need to do, what homework do I have, what do I need to work on, am I done for tonight, what's due tomorrow, what should I work on next, or what's coming up. Returns live formal Schoology assignment facts, the additive college LMS work_items/evidence model when configured, Schoology section events as agenda evidence (not automatically homework), dated raw teacher-source rows, each row's stable source_ref and raw manual_note when present, machine-readable source health/warnings, and the legacy ManualDone overlay. College work uses one stable work_id, separate evidence, manual overrides, and source precedence manual override > live Blackboard ICS > course-plan PDF > optional REST. Do not infer that an absent source item was deleted; inspect reconciliation and source health. Pass source_ref directly to set_manual_note when the user supplies timing or other context for that legacy source row; no spreadsheet lookup is needed. Schoology is not the sole source of work: teacher-source rows are first-class evidence, and manual_note is first-class evidence alongside Schoology. The manual_note is opaque, unstructured natural-language context from the spreadsheet; ChatGPT interprets it itself. For every broad current-schoolwork answer, inspect the relevant teacher-source rows for every course, including courses with no Schoology assignment, and account for every distinct plausibly actionable item. Split rows containing multiple actions and semantically deduplicate repeated mentions. A source item does not need a due date, an HW/homework label, or a matching Schoology assignment. Surface ambiguous plausible work with a clear qualification instead of silently discarding it; explicitly classify genuinely non-actionable items. Distinguish facts from interpretation and tonight/tomorrow/upcoming timing. Reconcile ManualDone and confirmed Schoology submissions so completed items are not presented as unfinished, without letting one completed item hide other source work. Treat stale, failed, pending-rollover, unavailable, or missing teacher sources as incomplete evidence rather than proof that no work exists. The source row date is only an anchor date, not necessarily a due date; teacher text and manual_note must be interpreted by ChatGPT. For broad current-work questions, make one get_context call spanning 7 days before today through 7 days after today. Do not split that window across multiple calls unless the user specifically asks about a date outside it.";
+
+export const IMPORT_COURSE_PLAN_TOOL_DESCRIPTION =
+	"Import a ChatGPT-parsed course-plan PDF as structured records into the existing college LMS model. The model, not Apps Script or the Worker, parses the PDF. Send one canonical course, one COURSE_PLAN_PDF source, and validated items with stable source_item_key values, titles, work types, requirements, due dates, and source anchors. This operation is additive and idempotent: it preserves stable work_id values, stores separate evidence, retains work when a later import omits a source item, and records ambiguity in Reconciliation. Never send a bearer URL, secret, raw Blackboard feed, or unparsed PDF prose.";
+
+export const SET_WORK_STATUS_TOOL_DESCRIPTION =
+	"Set the explicit manual state for one canonical college LMS work_id to DONE or NOT_DONE. ManualState is user authority and is preserved separately from live source evidence. Optional due, requirement, title, and note fields are attached to that work_id; exact retries are idempotent. This never edits Blackboard or Schoology and never uses the legacy ManualDone table.";
+
+export const CHECK_INTEGRITY_TOOL_DESCRIPTION =
+	"Run a bounded read-only integrity audit of the additive college LMS model. It reports duplicate work/evidence IDs, duplicate candidates, orphaned manual state/evidence, invalid course references, unresolved reconciliation, unlinked ICS events, source conflicts, and stale Blackboard ICS sources. It never repairs or deletes rows.";
 
 export const SET_MANUAL_NOTE_TOOL_DESCRIPTION =
 	"Append a short user-provided fact to the ManualNote on one dated teacher-source row. Pass the exact stable source_ref returned by get_context. Existing notes are preserved, exact retries do not duplicate text, and the confirmed stored note is returned so no follow-up context read is needed. ChatGPT interprets user language before calling this tool; SCC Lite stores the note without parsing teacher English or changing source evidence.";
@@ -94,6 +111,10 @@ export const SCC_TOOL_NAMES = Object.freeze({
 	MARK_DONE: "mark_done",
 	UNMARK_DONE: "unmark_done",
 	SET_MANUAL_NOTE: "set_manual_note",
+	IMPORT_COURSE_PLAN: "import_course_plan",
+	SET_WORK_STATUS: "set_work_status",
+	CHECK_INTEGRITY: "check_integrity",
+	REFRESH_BLACKBOARD_ICS: "refresh_blackboard_ics",
 });
 
 export const CONTEXT_SEMANTICS = Object.freeze({
@@ -121,6 +142,15 @@ export const CONTEXT_SEMANTICS = Object.freeze({
 	completed_items_must_not_hide_other_plausible_work: true,
 	missing_or_unhealthy_sources_mean_incomplete_coverage_not_no_work: true,
 	schoology_is_read_only: true,
+	college_lms_uses_stable_work_id: true,
+	college_lms_separates_evidence: true,
+	college_lms_source_precedence_is_explicit: true,
+	college_lms_manual_state_is_user_authority: true,
+	college_lms_legacy_manual_done_is_preserved: true,
+	college_lms_source_disappearance_preserves_work: true,
+	college_lms_ambiguity_is_reconciled: true,
+	college_lms_ics_bearer_url_stays_in_worker_secret: true,
+	college_lms_pdf_is_model_parsed_structured_input: true,
 });
 
 type PaginationError = Error & { partialItems?: any[] };
@@ -306,7 +336,7 @@ export function isIsoDateKey(value: string): boolean {
 	return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-export function validateContextRange(from: string, to: string): void {
+export function validateContextRange(from: string, to: string, maximumDays = MAX_CONTEXT_WINDOW_DAYS): void {
 	if (!isIsoDateKey(from) || !isIsoDateKey(to) || from > to) {
 		throw new Error("Context range must use valid ordered YYYY-MM-DD dates");
 	}
@@ -314,7 +344,7 @@ export function validateContextRange(from: string, to: string): void {
 		(new Date(`${to}T12:00:00Z`).getTime() - new Date(`${from}T12:00:00Z`).getTime()) /
 			86_400_000,
 	);
-	if (span > MAX_CONTEXT_WINDOW_DAYS) throw new Error("Context range is too large");
+	if (span > maximumDays) throw new Error("Context range is too large");
 }
 
 function normalizeArray(value: any): any[] {
@@ -812,7 +842,14 @@ async function signedAppsScriptRequest(
 
 export async function runAppsScriptMutation(
 	env: SccEnv,
-	operation: "mark_done" | "unmark_done" | "set_manual_note",
+	operation:
+		| "mark_done"
+		| "unmark_done"
+		| "set_manual_note"
+		| "import_course_plan"
+		| "set_work_status"
+		| "sync_ics"
+		| "record_ics_health",
 	body: unknown,
 	workerStartedAtMs = Date.now(),
 ): Promise<Record<string, unknown>> {
@@ -838,6 +875,128 @@ export async function runAppsScriptMutation(
 	};
 }
 
+export async function getLmsStatus(env: SccEnv): Promise<Record<string, unknown>> {
+	const response = await signedAppsScriptRequest(env, "lms_status");
+	if (!response.result || typeof response.result !== "object" || Array.isArray(response.result))
+		throw new Error("Apps Script LMS status response was malformed");
+	return response.result as Record<string, unknown>;
+}
+
+function parseRefreshSeconds(refreshMode: unknown): number {
+	const value = String(refreshMode || "").toUpperCase();
+	const hours = /^PT(\d+(?:\.\d+)?)H$/.exec(value);
+	if (hours) return Math.max(60, Number(hours[1]) * 3600);
+	const minutes = /^PT(\d+(?:\.\d+)?)M$/.exec(value);
+	if (minutes) return Math.max(60, Number(minutes[1]) * 60);
+	const days = /^P(\d+(?:\.\d+)?)D$/.exec(value);
+	if (days) return Math.max(60, Number(days[1]) * 86400);
+	return ICS_DEFAULT_TTL_SECONDS;
+}
+
+function configuredIcsSource(status: Record<string, unknown>): {
+	course_id: string;
+	source_id: string;
+	refresh_seconds: number;
+} | null {
+	const sources = Array.isArray(status.sources) ? status.sources : [];
+		for (const source of sources) {
+			if (!source || typeof source !== "object" || Array.isArray(source)) continue;
+			const value = source as Record<string, unknown>;
+			if (String(value.source_type || "").toUpperCase() !== "BLACKBOARD_ICS") continue;
+			if (!value.course_id || !value.source_id) continue;
+			return {
+				course_id: String(value.course_id),
+				source_id: String(value.source_id),
+				refresh_seconds: parseRefreshSeconds(value.refresh_mode),
+			};
+		}
+	return null;
+}
+
+function safeIcsError(error: unknown): string {
+	return redactIcsText(error instanceof Error ? error.message : "Blackboard ICS refresh failed", 500);
+}
+
+export async function refreshBlackboardIcs(
+	env: SccEnv,
+	force = false,
+): Promise<Record<string, unknown>> {
+	const startedAt = Date.now();
+	const status = await getLmsStatus(env);
+	const source = configuredIcsSource(status);
+	if (!source) return { status: "NO_SOURCE", changed: false, timing_ms: { worker_total: Date.now() - startedAt } };
+	const blackboardStatus =
+		status.blackboard_ics &&
+		typeof status.blackboard_ics === "object" &&
+		!Array.isArray(status.blackboard_ics)
+			? (status.blackboard_ics as Record<string, unknown>)
+			: {};
+	const lastSuccess = String(blackboardStatus.last_success_at || "");
+	const lastSuccessMs = lastSuccess ? Date.parse(lastSuccess) : NaN;
+	if (!force && Number.isFinite(lastSuccessMs) && Date.now() - lastSuccessMs < source.refresh_seconds * 1000) {
+		return {
+			status: "SKIPPED_TTL",
+			course_id: source.course_id,
+			source_id: source.source_id,
+			changed: false,
+			timing_ms: { worker_total: Date.now() - startedAt },
+		};
+	}
+	if (!env.COLLEGE_BLACKBOARD_ICS_URL) {
+		const result = await runAppsScriptMutation(env, "record_ics_health", {
+			course_id: source.course_id,
+			source_id: source.source_id,
+			status: "NOT_CONFIGURED",
+			checked_at: new Date().toISOString(),
+			error: "Blackboard ICS secret is not configured.",
+		});
+		return { status: "NOT_CONFIGURED", ...result, timing_ms: { worker_total: Date.now() - startedAt } };
+	}
+	try {
+		const response = await fetch(env.COLLEGE_BLACKBOARD_ICS_URL, {
+			headers: { accept: "text/calendar,text/plain;q=0.9" },
+			signal: AbortSignal.timeout(20_000),
+		});
+		if (!response.ok) throw new Error(`Blackboard ICS returned HTTP ${response.status}`);
+		const parsed = parseBlackboardIcs(await response.text());
+		const result = await runAppsScriptMutation(env, "sync_ics", {
+			course_id: source.course_id,
+			source_id: source.source_id,
+			feed_fetched_at: new Date().toISOString(),
+			ttl_seconds: parsed.ttl_seconds,
+			events: parsed.events,
+		});
+		return {
+			status: "OK",
+			course_id: source.course_id,
+			source_id: source.source_id,
+			event_count: parsed.events.length,
+			...result,
+			timing_ms: { worker_total: Date.now() - startedAt },
+		};
+	} catch (error) {
+		try {
+			await runAppsScriptMutation(env, "record_ics_health", {
+				course_id: source.course_id,
+				source_id: source.source_id,
+				status: "ERROR",
+				checked_at: new Date().toISOString(),
+				error: safeIcsError(error),
+			});
+		} catch (healthError) {
+			console.error("Blackboard ICS health record failed", { error: safeIcsError(healthError) });
+		}
+		return {
+			status: "ERROR",
+			course_id: source.course_id,
+			source_id: source.source_id,
+			changed: false,
+			error: safeIcsError(error),
+			timing_ms: { worker_total: Date.now() - startedAt },
+		};
+	}
+}
+
 async function getAppsScriptContext(
 	env: SccEnv,
 	from: string,
@@ -860,6 +1019,13 @@ async function getAppsScriptContext(
 		malformed.push("source_health");
 	}
 	if (!Array.isArray(response.context.manual_done)) malformed.push("manual_done");
+	if (
+		response.context.college !== undefined &&
+		(!response.context.college ||
+			typeof response.context.college !== "object" ||
+			Array.isArray(response.context.college))
+	)
+		malformed.push("college");
 	return {
 		context: {
 			...response.context,
@@ -878,6 +1044,12 @@ async function getAppsScriptContext(
 			manual_done: Array.isArray(response.context.manual_done)
 				? response.context.manual_done
 				: [],
+			college:
+				response.context.college &&
+				typeof response.context.college === "object" &&
+				!Array.isArray(response.context.college)
+					? response.context.college
+					: { courses: [], sources: [], work_items: [], reconciliation: [] },
 		} as AppsScriptContext,
 		validationError: malformed.length
 			? `Apps Script context ${malformed.join(" and ")} array was malformed`
@@ -929,7 +1101,15 @@ export async function getProductionContext(env: SccEnv, from?: string, to?: stri
 	const today = dateInNewYork();
 	const requestedFrom = from ?? addDays(today, -7);
 	const requestedTo = to ?? addDays(today, 7);
-	validateContextRange(requestedFrom, requestedTo);
+	const requestedSpan = Math.floor(
+		(new Date(`${requestedTo}T12:00:00Z`).getTime() - new Date(`${requestedFrom}T12:00:00Z`).getTime()) /
+			86_400_000,
+	);
+	validateContextRange(
+		requestedFrom,
+		requestedTo,
+		requestedSpan > MAX_CONTEXT_WINDOW_DAYS ? MAX_COLLEGE_CONTEXT_WINDOW_DAYS : MAX_CONTEXT_WINDOW_DAYS,
+	);
 
 	const appsScriptPromise = (async () => {
 		const branchStarted = Date.now();
@@ -1033,6 +1213,12 @@ export async function getProductionContext(env: SccEnv, from?: string, to?: stri
 		source_health: sourceHealth,
 		source_system: appsScript.context?.source_system ?? {},
 		manual_done: normalizeArray(appsScript.context?.manual_done),
+		college: appsScript.context?.college ?? {
+			courses: [],
+			sources: [],
+			work_items: [],
+			reconciliation: [],
+		},
 		upstream_errors: upstreamErrors,
 		timing_ms: {
 			apps_script_round_trip: appsScript.roundTripMs,
@@ -1632,6 +1818,205 @@ function createServer(env: SccEnv, principal: SccPrincipal) {
 		},
 	);
 
+	server.registerTool(
+		SCC_TOOL_NAMES.IMPORT_COURSE_PLAN,
+		{
+			description: IMPORT_COURSE_PLAN_TOOL_DESCRIPTION,
+			inputSchema: z.object({
+				course: z.object({
+					course_id: z.string().min(3).max(180),
+					institution: z.string().min(1).max(240),
+					course_code: z.string().min(1).max(120),
+					course_name: z.string().min(1).max(240),
+					term: z.string().min(1).max(80),
+					lms: z.string().min(1).max(100),
+					lms_course_id: z.string().max(180).optional(),
+					timezone: z.string().min(1).max(80),
+					active: z.boolean().optional(),
+					notes: z.string().max(1200).optional(),
+				}),
+				source: z.object({
+					source_id: z.string().min(8).max(240),
+					source_type: z.literal("COURSE_PLAN_PDF"),
+					source_name: z.string().min(1).max(300),
+					source_url: z.string().max(0).optional(),
+					source_locator: z.string().max(500).optional(),
+					refresh_mode: z.string().max(40).optional(),
+					imported_at: z.string().max(40).optional(),
+					last_checked_at: z.string().max(40).optional(),
+					active: z.boolean().optional(),
+					notes: z.string().max(1200).optional(),
+				}),
+				items: z
+					.array(
+						z.object({
+							source_item_key: z.string().min(1).max(200),
+							title: z.string().min(1).max(500),
+							work_type: z.enum([
+								"ASSIGNMENT",
+								"READING",
+								"LAB",
+								"DISCUSSION",
+								"EXAM",
+								"QUIZ",
+								"REFLECTION",
+								"SUPPORT",
+								"OPTIONAL",
+								"CATCH_UP",
+								"OTHER",
+							]),
+							requirement: z.enum(["REQUIRED", "OPTIONAL", "CONDITIONAL", "CATCH_UP"]),
+							due_mode: z.enum(["DUE", "WINDOW", "NONE"]),
+							due_at: z.string().max(40).optional(),
+							late_until: z.string().max(40).optional(),
+							source_locator: z.string().max(500).optional(),
+							source_anchor: z.string().max(500).optional(),
+							source_text: z.string().max(4000).optional(),
+							notes: z.string().max(1200).optional(),
+						}),
+					)
+					.min(1)
+					.max(2500),
+			}),
+			annotations: {
+				title: "Import College Course Plan",
+				readOnlyHint: false,
+				destructiveHint: false,
+				idempotentHint: true,
+				openWorldHint: false,
+			},
+			...toolAuthWrite,
+		},
+		async (input) => {
+			if (!hasScope(principal, WRITE_SCOPE))
+				return {
+					content: [{ type: "text", text: "SCC Lite write permission is missing." }],
+					isError: true,
+				};
+			try {
+				return {
+					content: [
+						{
+							type: "text",
+							text: JSON.stringify(await runAppsScriptMutation(env, "import_course_plan", input)),
+						},
+					],
+				};
+			} catch (error) {
+				return {
+					content: [{ type: "text", text: `SCC Lite import_course_plan failed: ${safeErrorMessage(error)}` }],
+					isError: true,
+				};
+			}
+		},
+	);
+
+	server.registerTool(
+		SCC_TOOL_NAMES.SET_WORK_STATUS,
+		{
+			description: SET_WORK_STATUS_TOOL_DESCRIPTION,
+			inputSchema: z.object({
+				work_id: z.string().min(1).max(240),
+				status: z.enum(["DONE", "NOT_DONE"]),
+				due_override_at: z.string().max(40).nullable().optional(),
+				requirement_override: z
+					.enum(["REQUIRED", "OPTIONAL", "CONDITIONAL", "CATCH_UP"])
+					.nullable()
+					.optional(),
+				title_override: z.string().max(500).nullable().optional(),
+				manual_note_append: z.string().max(1000).optional(),
+				updated_by: z.string().max(120).optional(),
+			}),
+			annotations: {
+				title: "Set College Work Status",
+				readOnlyHint: false,
+				destructiveHint: false,
+				idempotentHint: true,
+				openWorldHint: false,
+			},
+			...toolAuthWrite,
+		},
+		async (input) => {
+			if (!hasScope(principal, WRITE_SCOPE))
+				return {
+					content: [{ type: "text", text: "SCC Lite write permission is missing." }],
+					isError: true,
+				};
+			try {
+				return { content: [{ type: "text", text: JSON.stringify(await runAppsScriptMutation(env, "set_work_status", input)) }] };
+			} catch (error) {
+				return {
+					content: [{ type: "text", text: `SCC Lite set_work_status failed: ${safeErrorMessage(error)}` }],
+					isError: true,
+				};
+			}
+		},
+	);
+
+	server.registerTool(
+		SCC_TOOL_NAMES.CHECK_INTEGRITY,
+		{
+			description: CHECK_INTEGRITY_TOOL_DESCRIPTION,
+			inputSchema: z.object({ course_id: z.string().max(180).optional() }),
+			annotations: {
+				title: "Check College LMS Integrity",
+				readOnlyHint: true,
+				destructiveHint: false,
+				idempotentHint: true,
+				openWorldHint: false,
+			},
+			...toolAuthRead,
+		},
+		async ({ course_id }) => {
+			if (!hasScope(principal, READ_SCOPE))
+				return {
+					content: [{ type: "text", text: "SCC Lite read permission is missing." }],
+					isError: true,
+				};
+			try {
+				const response = await signedAppsScriptRequest(env, "integrity", { from: course_id || "" });
+				return { content: [{ type: "text", text: JSON.stringify(response.result) }] };
+			} catch (error) {
+				return {
+					content: [{ type: "text", text: `SCC Lite check_integrity failed: ${safeErrorMessage(error)}` }],
+					isError: true,
+				};
+			}
+		},
+	);
+
+	server.registerTool(
+		SCC_TOOL_NAMES.REFRESH_BLACKBOARD_ICS,
+		{
+			description:
+				"Refresh the configured Blackboard ICS feed through the Worker’s secret-only bearer URL. The feed is parsed into structured events, cached in the existing Apps Script evidence model, and never returned as a raw URL or raw feed. The configured X-PUBLISHED-TTL is respected unless force is true; failed refreshes preserve last-known-good evidence and record health.",
+			inputSchema: z.object({ force: z.boolean().optional() }),
+			annotations: {
+				title: "Refresh Blackboard ICS",
+				readOnlyHint: false,
+				destructiveHint: false,
+				idempotentHint: true,
+				openWorldHint: true,
+			},
+			...toolAuthWrite,
+		},
+		async ({ force }) => {
+			if (!hasScope(principal, WRITE_SCOPE))
+				return {
+					content: [{ type: "text", text: "SCC Lite write permission is missing." }],
+					isError: true,
+				};
+			try {
+				return { content: [{ type: "text", text: JSON.stringify(await refreshBlackboardIcs(env, force)) }] };
+			} catch (error) {
+				return {
+					content: [{ type: "text", text: `SCC Lite refresh_blackboard_ics failed: ${safeErrorMessage(error)}` }],
+					isError: true,
+				};
+			}
+		},
+	);
+
 	return server;
 }
 
@@ -1683,11 +2068,9 @@ export async function scheduled(
 	env: SccEnv,
 	_ctx: ExecutionContext,
 ) {
-	try {
-		await invokeSchoolBridge(env);
-	} catch {
-		console.error("SCHOOL bridge refresh request failed");
-	}
+	const results = await Promise.allSettled([invokeSchoolBridge(env), refreshBlackboardIcs(env)]);
+	if (results[0].status === "rejected") console.error("SCHOOL bridge refresh request failed");
+	if (results[1].status === "rejected") console.error("Blackboard ICS refresh request failed");
 }
 
 export default {

@@ -1,15 +1,21 @@
 # SCC Lite production MCP
 
-This Worker exposes exactly four tools:
+This Worker exposes the existing school tools plus additive college LMS tools:
 
 - `get_context` — live Schoology facts, first-class dated teacher evidence, machine-readable source health, and `ManualDone`. Broad current-work answers must account for every distinct plausibly actionable teacher-source item in every relevant course; ambiguity is surfaced with a qualification instead of silently omitted.
 - `mark_done` — authenticated `ManualDone=true` overlay.
 - `unmark_done` — authenticated `ManualDone=false` overlay.
 - `set_manual_note` — authenticated, idempotent append to the `ManualNote` cell identified by a stable `source_ref` from `get_context`.
+- `import_course_plan` — import ChatGPT-parsed course-plan records into `LmsCourses`, `CourseSources`, `WorkItems`, and `WorkEvidence`.
+- `set_work_status` — set `DONE`/`NOT_DONE` and optional manual overrides on one stable college `work_id` in `ManualState`.
+- `check_integrity` — read-only audit of duplicates, orphaned state, conflicts, unresolved reconciliation, and stale sources.
+- `refresh_blackboard_ics` — fetch the private ICS only from the Worker secret, parse structured events, and synchronize evidence.
 
 Schoology stays GET-only. Teacher source discovery and cache refresh run in Apps Script; the question-time Worker never crawls Schoology folders or opens Google source files.
 
 Teacher text remains raw for semantic interpretation. It does not need a Schoology match, explicit due date, or homework label to be relevant. The response contract tells the assistant to split multi-action rows, semantically deduplicate repeated mentions, distinguish tonight/tomorrow/upcoming work, respect Schoology submissions and `ManualDone`, and disclose incomplete source health.
+
+The college model is additive and does not migrate or rewrite legacy `ManualDone`. Every canonical college item has a stable `work_id`; every source observation is separate `WorkEvidence`; source disappearance marks evidence inactive and opens `Reconciliation` without deleting the work item. Due precedence is `ManualState` override, active Blackboard ICS, course-plan PDF, optional REST, then the canonical work row. Ambiguous source matches remain visible as reconciliation issues. The broad context endpoint accepts a bounded explicit term window (up to 370 days) while preserving the legacy seven-day default.
 
 Normal completion writes scan only the `ManualDone.item_key` column and update one physical row or append one row. Normal note writes resolve `SCCSRC1|owner|section|date` and update only `ManualNote`; exact retries do not duplicate a line. Both write tools return confirmed stored state and stage timings, so callers do not need a verification context read. Source refresh retains an existing note for the same canonical section/date.
 
@@ -43,9 +49,12 @@ npx wrangler secret put SCC_APPS_SCRIPT_URL
 npx wrangler secret put SCC_APPS_SCRIPT_SHARED_SECRET
 npx wrangler secret put SCC_OAUTH_SIGNING_SECRET
 npx wrangler secret put SCC_MCP_LOGIN_SECRET
+npx wrangler secret put COLLEGE_BLACKBOARD_ICS_URL
 ```
 
 Set `SCC_MCP_RESOURCE_URL` as a non-secret Worker variable to the exact deployed MCP URL, normally `https://<worker-host>/mcp`. If it is omitted, the Worker derives that URL from the request origin.
+
+`COLLEGE_BLACKBOARD_ICS_URL` is the private bearer-bearing Blackboard calendar URL. It belongs only in the Worker secret store. It is never written to Sheets, Apps Script logs, MCP responses, or repository files. If it is absent, scheduled refresh records `NOT_CONFIGURED` and preserves any last-known-good evidence.
 
 The `SCC_AUTH_STATE` Durable Object binding and migration are already in `wrangler.jsonc`.
 

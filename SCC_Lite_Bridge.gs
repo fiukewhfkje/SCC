@@ -3,7 +3,9 @@
  *
  * This project follows SCHOOL-owned SourceTargets and owns only
  * SchoolSourceCache. It has no Schoology credentials and never writes
- * HomeSourceCache, ManualDone, Courses, or legacy tabs.
+ * HomeSourceCache, ManualDone, Courses, or legacy tabs. The additive
+ * college LMS model is HOME-owned; this bridge records only its compatible
+ * contract marker while preserving the evidence tables in place.
  */
 
 var SCC_LITE_BRIDGE = Object.freeze({
@@ -13,6 +15,7 @@ var SCC_LITE_BRIDGE = Object.freeze({
   MAX_RUNTIME_MS: 315000,
   COMMIT_RESERVE_MS: 30000,
   MAX_CONTENT_CHARS: 49000,
+  LMS_CONTRACT_VERSION: 2,
   HEALTH_ROW_MARKER: '__SCC_SOURCE_HEALTH_V1__',
   HEADERS: {
     SourceTargets: [
@@ -183,7 +186,8 @@ function syncSccLiteBridge() {
     bridgeSetSystemValues_(spreadsheet, {
       school_cache_status: schoolHealth.school_cache_status,
       school_cache_last_error: schoolHealth.school_cache_last_error,
-      school_cache_source_count: successfulTargets.length
+      school_cache_source_count: successfulTargets.length,
+      school_lms_bridge_contract_version: SCC_LITE_BRIDGE.LMS_CONTRACT_VERSION
     });
     if (successfulTargets.length) bridgeSetSystemValues_(spreadsheet, {school_cache_last_success: bridgeIso_(new Date())});
     bridgePersistHealthState_(spreadsheet, schoolHealth);

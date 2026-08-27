@@ -19,9 +19,11 @@ coverage/
 *.key
 credentials.json
 
+# Local course-plan payloads may contain private academic content
+imports/
+
 # Historical local repair/migration snapshots
 .migration-backups/
 .repair-backups/
 *.bak
 *.before-*
-

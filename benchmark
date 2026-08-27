@@ -345,12 +345,13 @@ async function main() {
 	if (args.includes("--self-test")) return selfTest();
 	const operationIndex = args.indexOf("--operation");
 	const operation = operationIndex === -1 ? "context" : args[operationIndex + 1];
-	if (!["context", "mark_done", "unmark_done", "set_manual_note", "tools", "verify"].includes(operation)) {
-		throw new Error("Operation must be context, mark_done, unmark_done, set_manual_note, tools, or verify");
+	if (!["context", "mark_done", "unmark_done", "set_manual_note", "import_course_plan", "check_integrity", "refresh_blackboard_ics", "tools", "verify"].includes(operation)) {
+		throw new Error("Operation must be context, mark_done, unmark_done, set_manual_note, import_course_plan, check_integrity, refresh_blackboard_ics, tools, or verify");
 	}
 	const samplesIndex = args.indexOf("--samples");
+	const inputIndex = args.indexOf("--input");
 	const positionalSample = args.find((value, index) =>
-		!value.startsWith("--") && index !== operationIndex + 1 && index !== samplesIndex + 1,
+		!value.startsWith("--") && index !== operationIndex + 1 && index !== samplesIndex + 1 && index !== inputIndex + 1,
 	);
 	const sampleArgument = samplesIndex === -1 ? positionalSample : args[samplesIndex + 1];
 	const sampleCount = sampleArgument === undefined ? DEFAULT_SAMPLES : Number(sampleArgument);
@@ -371,6 +372,29 @@ async function main() {
 	if (operation === "tools") {
 		const tools = await client.listTools();
 		console.log((tools?.tools ?? []).map((tool) => tool.name).sort().join("\n"));
+		return;
+	}
+	if (operation === "import_course_plan") {
+		if (inputIndex === -1 || !args[inputIndex + 1]) throw new Error("import_course_plan requires --input PATH");
+		const inputPath = path.resolve(args[inputIndex + 1]);
+		let payload;
+		try {
+			payload = JSON.parse(fs.readFileSync(inputPath, "utf8"));
+		} catch {
+			throw new Error("The LMS import input was not readable JSON");
+		}
+		const result = mutationFromToolResult(await client.callTool(operation, payload), operation);
+		console.log(JSON.stringify(result, null, 2));
+		return;
+	}
+	if (operation === "check_integrity") {
+		const result = mutationFromToolResult(await client.callTool(operation, {}), operation);
+		console.log(JSON.stringify(result, null, 2));
+		return;
+	}
+	if (operation === "refresh_blackboard_ics") {
+		const result = mutationFromToolResult(await client.callTool(operation, { force: args.includes("--force") }), operation);
+		console.log(JSON.stringify(result, null, 2));
 		return;
 	}
 	if (operation === "verify") {

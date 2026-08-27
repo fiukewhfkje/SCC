@@ -6,6 +6,8 @@
 - `SCC_Lite_Bridge.gs` is the SCHOOL Apps Script. It follows `SCHOOL`-owned `SourceTargets` and owns only `SchoolSourceCache`.
 - The production Worker is `/Users/developer/Documents/SCC-Lite/mcp-worker/src/index.ts`; its Wrangler project is `/Users/developer/Documents/SCC-Lite/mcp-worker`.
 
+The production Apps Script identities are existing projects and are updated in place: HOME `SCC Lite` is Script ID `HOME_APPS_SCRIPT_ID_PLACEHOLDER`; SCHOOL/Bridge `SCC Bridge V2` is Script ID `SCHOOL_BRIDGE_SCRIPT_ID_PLACEHOLDER`. Do not create a new Apps Script project or replace either deployment.
+
 ## Active architecture
 
 `get_context` runs live Schoology reads in parallel with authenticated Apps Script reads of `HomeSourceCache`, `SchoolSourceCache`, and `ManualDone`. ChatGPT receives formal live Schoology facts, whole-year raw dated teacher evidence, machine-readable source health, and the user completion overlay. HOME and SCHOOL background jobs materialize compact target/system health state as reserved rows in their existing source-cache sheets, so steady-state requests derive health from the cache reads they already need instead of separately reading `SourceTargets` and `_System`. A compatibility fallback reads those sheets only if the reserved rows have not yet been created after deployment. Request-time code never performs source discovery or opens a teacher document.
@@ -15,6 +17,14 @@ Source rows are keyed by `section_id + date`. `get_context` exposes the selected
 Parser choice is based on detected source layout, never course identity. Supported layouts are row-per-date document tables, calendar grids whose date row is paired by column with the content row below, spreadsheet rows with a detected structural date column, and standalone units with an explicit leading date. Once a document establishes a weekday calendar layout, later month tables may omit repeated weekday headers. Consecutive spill rows resolve against the calendar heading across previous/current/next month boundaries. Unknown or ambiguous layouts fail closed without replacing the cache.
 
 `SourceTargets.enabled=false` pauses HOME discovery/refresh for that section and prevents the SCHOOL bridge from consuming it. A refresh does not silently re-enable a disabled target.
+
+## Additive college LMS model
+
+The existing LMS tabs remain in place and are extended through the HOME Apps Script API. `LmsCourses` and `CourseSources` describe the course and source identities; `WorkItems` is the canonical work table; `WorkEvidence` stores one observation per source item; `ManualState` is protected user authority; and `Reconciliation` records ambiguity, conflicts, and source disappearance. `LmsDataModel` remains the human-readable contract. The legacy `ManualDone` table is not migrated, deleted, or used for college work.
+
+`import_course_plan` accepts structured records produced by ChatGPT from the course-plan PDF. Apps Script does not parse PDFs. Re-imports preserve `work_id` values for the same source item, mark omitted evidence inactive, and leave the canonical work row available. `sync_ics` accepts only Worker-parsed structured events; the Blackboard bearer URL is a Worker secret and never enters the workbook. `set_work_status` writes only `ManualState`. `check_integrity` is read-only. `get_context` returns the legacy context plus a `college` object and supports an explicit bounded term window while keeping the ordinary seven-day window.
+
+Due precedence is manual override, active Blackboard ICS, course-plan PDF, optional REST, then the canonical work row. The Worker respects `X-PUBLISHED-TTL` / `refresh_mode`; failed or malformed ICS refreshes record health and retain last-known-good evidence.
 
 When a rotating source is already SCHOOL-owned, newly selected replacement URLs remain on the SCHOOL bridge instead of being re-probed by HOME. First-time sources and sources previously owned by HOME still use the normal access classifier.
 
@@ -42,6 +52,7 @@ Worker secrets:
 - `SCC_APPS_SCRIPT_SHARED_SECRET`
 - `SCC_OAUTH_SIGNING_SECRET`
 - `SCC_MCP_LOGIN_SECRET`
+- `COLLEGE_BLACKBOARD_ICS_URL` (private bearer URL; never put it in Sheets, source code, or logs)
 
 Set `SCC_MCP_RESOURCE_URL` to the exact public Worker `/mcp` URL when deploying behind a custom domain. The Durable Object binding is defined in `wrangler.jsonc`.
 
@@ -57,7 +68,11 @@ Set `SCC_MCP_RESOURCE_URL` to the exact public Worker `/mcp` URL when deploying 
 - Wrangler dry-run passed with the `SccAuthState` Durable Object binding.
 - Local OAuth discovery, PKCE exchange, bearer issuance, and authorization-code replay rejection passed.
 
-The parser/cache repair itself has only local/static validation so far. HOME and SCHOOL source reads and the real source layouts still require one live refresh from each Apps Script account after the repaired files are pasted. No deployment was performed during this repair.
+- HOME source was pasted into the existing project and reloaded from Drive with the LMS API, 370-day window, conflict-reconciliation, and ICS-health markers present; its existing production deployment was updated in place to version 14 under deployment ID `LEGACY_DEPLOYMENT_ID_PLACEHOLDER`.
+- SCHOOL/Bridge source was pasted into the existing project and reloaded from Drive with the bridge contract marker present; its existing deployment was updated in place to version 3 under deployment ID `SCHOOL_BRIDGE_DEPLOYMENT_ID_PLACEHOLDER`.
+- The production Worker was deployed as version `6d633b4c-28f1-491d-81b2-560a3160c73a`; its production tool list includes the four additive LMS operations.
+- The live PSY 1100 AU26 import completed with 63 canonical WorkItems and 63 WorkEvidence rows. Production `check_integrity` returned `ok: true`, zero unresolved reconciliation issues, zero duplicate candidates, and zero stale ICS sources.
+- The secure ICS refresh path was exercised in production and returned `NOT_CONFIGURED` because `COLLEGE_BLACKBOARD_ICS_URL` is not yet present in the Worker secret store; no URL was written to the workbook or logs.
 
 Rollback copies of the pre-migration Apps Script files are under `.migration-backups/20260821-201701/`. The pre-migration Worker source is `/Users/developer/Documents/SCC-Lite/mcp-worker/src/index.ts.before-production-20260821-203447.bak`.
 
