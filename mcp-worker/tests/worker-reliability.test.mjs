@@ -8,6 +8,7 @@ import {
 	getSchoologyContext,
 	getSubmissionState,
 	invokeSchoolBridge,
+	runAppsScriptMutation,
 	schoologyGet,
 	schoologyJson,
 	scheduled,
@@ -59,6 +60,42 @@ test("the hourly SCHOOL bridge request posts the configured secret as JSON", asy
 	assert.equal(requests[0].init.headers["content-type"], "application/json");
 	assert.equal(requests[0].init.redirect, "follow");
 	assert.deepEqual(JSON.parse(requests[0].init.body), { secret: "test-only-secret" });
+});
+
+test("one native mutation call returns authoritative state and nested timing without a reread", async () => {
+	const requests = [];
+	await withFetch(
+		async (url, init) => {
+			requests.push({ url: new URL(String(url)), init });
+			return json({
+				ok: true,
+				result: {
+					source_ref: "SCCSRC1|HOME|physics|2026-08-28",
+					manual_note: "Due tomorrow in class.",
+					changed: true,
+					timing_ms: { spreadsheet_open: 200, lookup_read: 40, write: 30, confirmation: 20, backend_total: 310 },
+				},
+			});
+		},
+		async () => {
+			const result = await runAppsScriptMutation(workerEnv, "set_manual_note", {
+				source_ref: "SCCSRC1|HOME|physics|2026-08-28",
+				note: "Due tomorrow in class.",
+			});
+			assert.equal(result.manual_note, "Due tomorrow in class.");
+			assert.equal(result.changed, true);
+			assert.equal(result.timing_ms.apps_script_backend.write, 30);
+			assert.ok(Number.isFinite(result.timing_ms.worker_total));
+			assert.ok(Number.isFinite(result.timing_ms.apps_script_round_trip));
+		},
+	);
+	assert.equal(requests.length, 1, "confirmation is part of the authoritative Apps Script mutation");
+	assert.equal(requests[0].url.searchParams.get("op"), "set_manual_note");
+	assert.equal(requests[0].init.method, "POST");
+	assert.deepEqual(JSON.parse(requests[0].init.body), {
+		source_ref: "SCCSRC1|HOME|physics|2026-08-28",
+		note: "Due tomorrow in class.",
+	});
 });
 
 test("the scheduled handler completes on a successful bridge response", async () => {

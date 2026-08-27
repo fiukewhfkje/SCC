@@ -84,7 +84,17 @@ export async function invokeSchoolBridge(
 }
 
 export const GET_CONTEXT_TOOL_DESCRIPTION =
-	"Primary SCC Lite read tool for ordinary schoolwork questions such as what do I have to do tonight, what else do I still need to do, what homework do I have, what do I need to work on, am I done for tonight, what's due tomorrow, what should I work on next, or what's coming up. Returns live formal Schoology assignment facts, Schoology section events as agenda evidence (not automatically homework), dated raw teacher-source rows, each row's raw manual_note when present, machine-readable source health/warnings, and ManualDone. Schoology is not the sole source of work: teacher-source rows are first-class evidence, and manual_note is first-class evidence alongside Schoology. manual_note is opaque, unstructured natural-language context from the spreadsheet; ChatGPT interprets it itself, while SCC Lite does not parse, classify, normalize, assign, or move it. For every broad current-schoolwork answer, inspect the relevant teacher-source rows for every course, including courses with no Schoology assignment, and account for every distinct plausibly actionable item. Split rows containing multiple actions and semantically deduplicate repeated mentions. A source item does not need a due date, an HW/homework label, or a matching Schoology assignment. Surface ambiguous plausible work with a clear qualification instead of silently discarding it; explicitly classify genuinely non-actionable items. Distinguish facts from interpretation and tonight/tomorrow/upcoming timing. Reconcile ManualDone and confirmed Schoology submissions so completed items are not presented as unfinished, without letting one completed item hide other source work. Treat stale, failed, pending-rollover, unavailable, or missing teacher sources as incomplete evidence rather than proof that no work exists. The source row date is only an anchor date, not necessarily a due date; teacher text and manual_note must be interpreted by ChatGPT. For broad current-work questions, make one get_context call spanning 7 days before today through 7 days after today. Do not split that window across multiple calls unless the user specifically asks about a date outside it.";
+	"Primary SCC Lite read tool for ordinary schoolwork questions such as what do I have to do tonight, what else do I still need to do, what homework do I have, what do I need to work on, am I done for tonight, what's due tomorrow, what should I work on next, or what's coming up. Returns live formal Schoology assignment facts, Schoology section events as agenda evidence (not automatically homework), dated raw teacher-source rows, each row's stable source_ref and raw manual_note when present, machine-readable source health/warnings, and ManualDone. Pass source_ref directly to set_manual_note when the user supplies timing or other context for that source row; no spreadsheet lookup is needed. Schoology is not the sole source of work: teacher-source rows are first-class evidence, and manual_note is first-class evidence alongside Schoology. manual_note is opaque, unstructured natural-language context from the spreadsheet; ChatGPT interprets it itself, while SCC Lite does not parse, classify, normalize, assign, or move it. For every broad current-schoolwork answer, inspect the relevant teacher-source rows for every course, including courses with no Schoology assignment, and account for every distinct plausibly actionable item. Split rows containing multiple actions and semantically deduplicate repeated mentions. A source item does not need a due date, an HW/homework label, or a matching Schoology assignment. Surface ambiguous plausible work with a clear qualification instead of silently discarding it; explicitly classify genuinely non-actionable items. Distinguish facts from interpretation and tonight/tomorrow/upcoming timing. Reconcile ManualDone and confirmed Schoology submissions so completed items are not presented as unfinished, without letting one completed item hide other source work. Treat stale, failed, pending-rollover, unavailable, or missing teacher sources as incomplete evidence rather than proof that no work exists. The source row date is only an anchor date, not necessarily a due date; teacher text and manual_note must be interpreted by ChatGPT. For broad current-work questions, make one get_context call spanning 7 days before today through 7 days after today. Do not split that window across multiple calls unless the user specifically asks about a date outside it.";
+
+export const SET_MANUAL_NOTE_TOOL_DESCRIPTION =
+	"Append a short user-provided fact to the ManualNote on one dated teacher-source row. Pass the exact stable source_ref returned by get_context. Existing notes are preserved, exact retries do not duplicate text, and the confirmed stored note is returned so no follow-up context read is needed. ChatGPT interprets user language before calling this tool; SCC Lite stores the note without parsing teacher English or changing source evidence.";
+
+export const SCC_TOOL_NAMES = Object.freeze({
+	GET_CONTEXT: "get_context",
+	MARK_DONE: "mark_done",
+	UNMARK_DONE: "unmark_done",
+	SET_MANUAL_NOTE: "set_manual_note",
+});
 
 export const CONTEXT_SEMANTICS = Object.freeze({
 	source_date_is_anchor_date: true,
@@ -92,6 +102,7 @@ export const CONTEXT_SEMANTICS = Object.freeze({
 	manual_note_is_opaque_unstructured_context: true,
 	manual_note_is_first_class_evidence: true,
 	manual_note_should_be_interpreted_by_model: true,
+	source_ref_is_stable_write_identity: true,
 	source_health_is_machine_readable: true,
 	schoology_is_not_the_only_source_of_work: true,
 	teacher_source_rows_are_first_class_evidence: true,
@@ -799,6 +810,34 @@ async function signedAppsScriptRequest(
 	return payload;
 }
 
+export async function runAppsScriptMutation(
+	env: SccEnv,
+	operation: "mark_done" | "unmark_done" | "set_manual_note",
+	body: unknown,
+	workerStartedAtMs = Date.now(),
+): Promise<Record<string, unknown>> {
+	const appsScriptStartedAtMs = Date.now();
+	const response = await signedAppsScriptRequest(env, operation, { method: "POST", body });
+	const appsScriptRoundTrip = Date.now() - appsScriptStartedAtMs;
+	if (!response.result || typeof response.result !== "object" || Array.isArray(response.result)) {
+		throw new Error("Apps Script mutation response was malformed");
+	}
+	const { timing_ms: appsScriptBackend, ...saved } = response.result as Record<string, unknown>;
+	return {
+		...saved,
+		timing_ms: {
+			worker_total: Date.now() - workerStartedAtMs,
+			apps_script_round_trip: appsScriptRoundTrip,
+			apps_script_backend:
+				appsScriptBackend &&
+				typeof appsScriptBackend === "object" &&
+				!Array.isArray(appsScriptBackend)
+					? appsScriptBackend
+					: null,
+		},
+	};
+}
+
 async function getAppsScriptContext(
 	env: SccEnv,
 	from: string,
@@ -1356,7 +1395,7 @@ function createServer(env: SccEnv, principal: SccPrincipal) {
 	const server = new McpServer({ name: "SCC Lite MCP", version: "2.0.0" });
 
 	server.registerTool(
-		"get_context",
+		SCC_TOOL_NAMES.GET_CONTEXT,
 		{
 			description: GET_CONTEXT_TOOL_DESCRIPTION,
 			inputSchema: z.object({
@@ -1410,7 +1449,7 @@ function createServer(env: SccEnv, principal: SccPrincipal) {
 	);
 
 	server.registerTool(
-		"mark_done",
+		SCC_TOOL_NAMES.MARK_DONE,
 		{
 			description:
 				"Mark one explicitly identified school item complete in the authenticated ManualDone overlay. Use only after the user says they finished it. For a Schoology assignment, pass its exact item_key from get_context. For a task found only in source_context, omit item_key and pass source_task using the row's exact section_id, a concise task-specific title interpreted from the teacher text, and the ISO due_date when the teacher gives one. Do not use an entire source row as the title because one row may contain multiple tasks. This never writes to Schoology and cannot erase a real Schoology submission.",
@@ -1473,12 +1512,15 @@ function createServer(env: SccEnv, principal: SccPrincipal) {
 					isError: true,
 				};
 			try {
+				const workerStartedAtMs = Date.now();
 				const request = await prepareManualDoneRequest(input);
-				const response = await signedAppsScriptRequest(env, "mark_done", {
-					method: "POST",
-					body: request,
-				});
-				return { content: [{ type: "text", text: JSON.stringify(response.result) }] };
+				const result = await runAppsScriptMutation(
+					env,
+					"mark_done",
+					request,
+					workerStartedAtMs,
+				);
+				return { content: [{ type: "text", text: JSON.stringify(result) }] };
 			} catch (error) {
 				return {
 					content: [
@@ -1494,7 +1536,7 @@ function createServer(env: SccEnv, principal: SccPrincipal) {
 	);
 
 	server.registerTool(
-		"unmark_done",
+		SCC_TOOL_NAMES.UNMARK_DONE,
 		{
 			description:
 				"Remove an SCC Lite manual completion overlay by setting ManualDone false. Use only when the user explicitly says the item should no longer be treated as manually complete. This does not undo a Schoology submission.",
@@ -1524,17 +1566,64 @@ function createServer(env: SccEnv, principal: SccPrincipal) {
 					isError: true,
 				};
 			try {
-				const response = await signedAppsScriptRequest(env, "unmark_done", {
-					method: "POST",
-					body: input,
-				});
-				return { content: [{ type: "text", text: JSON.stringify(response.result) }] };
+				const result = await runAppsScriptMutation(env, "unmark_done", input);
+				return { content: [{ type: "text", text: JSON.stringify(result) }] };
 			} catch (error) {
 				return {
 					content: [
 						{
 							type: "text",
 							text: `SCC Lite unmark_done failed: ${safeErrorMessage(error)}`,
+						},
+					],
+					isError: true,
+				};
+			}
+		},
+	);
+
+	server.registerTool(
+		SCC_TOOL_NAMES.SET_MANUAL_NOTE,
+		{
+			description: SET_MANUAL_NOTE_TOOL_DESCRIPTION,
+			inputSchema: z.object({
+				source_ref: z
+					.string()
+					.min(1)
+					.max(200)
+					.regex(/^SCCSRC1\|(HOME|SCHOOL)\|[^|]+\|\d{4}-\d{2}-\d{2}$/)
+					.describe("The exact source_ref returned on the intended get_context row."),
+				note: z
+					.string()
+					.trim()
+					.min(1)
+					.max(1000)
+					.describe("A short natural-language fact to preserve on that source row."),
+			}),
+			annotations: {
+				title: "Set SCC Manual Note",
+				readOnlyHint: false,
+				destructiveHint: false,
+				idempotentHint: true,
+				openWorldHint: false,
+			},
+			...toolAuthWrite,
+		},
+		async (input) => {
+			if (!hasScope(principal, WRITE_SCOPE))
+				return {
+					content: [{ type: "text", text: "SCC Lite write permission is missing." }],
+					isError: true,
+				};
+			try {
+				const result = await runAppsScriptMutation(env, "set_manual_note", input);
+				return { content: [{ type: "text", text: JSON.stringify(result) }] };
+			} catch (error) {
+				return {
+					content: [
+						{
+							type: "text",
+							text: `SCC Lite set_manual_note failed: ${safeErrorMessage(error)}`,
 						},
 					],
 					isError: true,

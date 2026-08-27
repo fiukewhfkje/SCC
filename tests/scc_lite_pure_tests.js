@@ -55,6 +55,14 @@ const home = loadHooks(path.join(root, 'SCC_Lite_Main.gs'), 'SCC_LITE_TEST_HOOKS
       },
       releaseLock: () => { manualLockHeld = false; },
     }),
+    getScriptLock: () => ({
+      tryLock: () => {
+        if (manualLockHeld) return false;
+        manualLockHeld = true;
+        return true;
+      },
+      releaseLock: () => { manualLockHeld = false; },
+    }),
   },
 });
 const bridge = loadHooks(path.join(root, 'SCC_Lite_Bridge.gs'), 'SCC_LITE_BRIDGE_TEST_HOOKS');
@@ -355,6 +363,18 @@ assert.strictEqual(
 );
 assert.strictEqual(selectedCache.some((row) => row.text === 'old home 24'), false);
 assert.strictEqual(selectedCache.some((row) => row.text === 'home only'), true);
+assert.ok(selectedCache.filter((row) => row.section_id === 'A').every((row) => row.cache_owner === 'SCHOOL'));
+assert.ok(selectedCache.filter((row) => row.section_id === 'B').every((row) => row.cache_owner === 'HOME'));
+assert.strictEqual(
+  home.sourceContextRow(selectedCache.find((row) => row.section_id === 'A')).source_ref,
+  'SCCSRC1|SCHOOL|A|2026-08-22'
+);
+assert.strictEqual(home.sourceRef('HOME', 'section with spaces', '2026-08-24'), 'SCCSRC1|HOME|section%20with%20spaces|2026-08-24');
+assert.strictEqual(
+  JSON.stringify(home.parseSourceRef('SCCSRC1|HOME|section%20with%20spaces|2026-08-24')),
+  JSON.stringify({ owner: 'HOME', section_id: 'section with spaces', date: '2026-08-24' })
+);
+assert.throws(() => home.parseSourceRef('SCCSRC1|OTHER|A|2026-08-22'), /Malformed source_ref/);
 const corruptNewerCache = schoolCache.concat([
   { section_id: 'A', date: 'not-a-date', text: 'corrupt row', last_success_at: '2026-08-23T11:00:00Z' },
 ]);
@@ -447,6 +467,43 @@ function tableSheet(name, header, rows) {
     },
   };
 }
+
+function mutableTableSheet(name, header, rows) {
+  const values = [header.slice()].concat(rows.map((row) => header.map((key) => row[key] ?? '')));
+  const writes = [];
+  function ensureRow(rowNumber) {
+    while (values.length < rowNumber) values.push(Array(header.length).fill(''));
+  }
+  return {
+    values,
+    writes,
+    getName: () => name,
+    getLastRow: () => values.length,
+    getRange: (row, column, rowCount = 1, columnCount = 1) => ({
+      getValues: () => values.slice(row - 1, row - 1 + rowCount)
+        .map((source) => source.slice(column - 1, column - 1 + columnCount)),
+      getDisplayValues: () => values.slice(row - 1, row - 1 + rowCount)
+        .map((source) => source.slice(column - 1, column - 1 + columnCount).map(String)),
+      setValues: (next) => {
+        writes.push({ row, column, rowCount, columnCount, values: next.map((entry) => entry.slice()) });
+        next.forEach((source, rowIndex) => {
+          ensureRow(row + rowIndex);
+          source.forEach((value, columnIndex) => { values[row - 1 + rowIndex][column - 1 + columnIndex] = value; });
+        });
+      },
+      setValue: (value) => {
+        writes.push({ row, column, rowCount: 1, columnCount: 1, values: [[value]] });
+        ensureRow(row);
+        values[row - 1][column - 1] = value;
+      },
+      getValue: () => values[row - 1]?.[column - 1] ?? '',
+      getDisplayValue: () => {
+        const value = String(values[row - 1]?.[column - 1] ?? '');
+        return value.startsWith("'=") || value.startsWith("''") ? value.slice(1) : value;
+      },
+    }),
+  };
+}
 const todayForHotPath = formatDate(recordedAt, 'America/New_York', 'yyyy-MM-dd');
 const schoolCacheWithHealth = schoolHealthRows.concat([{
   section_id: 'calc', course_name: 'Calculus', date: todayForHotPath,
@@ -472,6 +529,7 @@ assert.deepStrictEqual(contextSheetReads, ['HomeSourceCache', 'SchoolSourceCache
 assert.strictEqual(hotPathContext.source_context.length, 1);
 assert.match(hotPathContext.source_context[0].text, /Limits and homework/);
 assert.strictEqual(hotPathContext.source_context[0].manual_note, preservedManualNote);
+assert.strictEqual(hotPathContext.source_context[0].source_ref, 'SCCSRC1|SCHOOL|calc|' + todayForHotPath);
 assert.strictEqual(hotPathContext.source_health.find((row) => row.section_id === 'calc').status, 'FRESH');
 assert.strictEqual(hotPathContext.source_health.find((row) => row.section_id === 'stats').status, 'NO_SOURCE');
 assert.strictEqual(hotPathContext.source_system.school_cache_status, 'OK');
@@ -637,6 +695,92 @@ const readSheet = {
 const readObjects = home.readObjects({ getSheetByName: () => readSheet }, 'ManualDone', ['item_key', 'done']);
 assert.strictEqual(JSON.stringify(readObjects), JSON.stringify([{ item_key: 'item:read', done: true }]));
 assert.deepStrictEqual(readCalls, { getLastRow: 1, getRange: 1, getValues: 1 });
+
+// Foreground ManualDone updates touch one physical row, preserve omitted metadata, and never flush.
+const targetedManualSheet = mutableTableSheet('ManualDone', manualHeader, [
+  { item_key: 'other', done: false, marked_at: '2026-08-20T10:00:00Z', note: 'untouched', course_name: 'Other', title: 'Other task' },
+  { item_key: 'target', done: false, marked_at: '2026-08-21T10:00:00Z', note: 'keep note', course_name: 'Physics', title: 'Keep title' },
+]);
+const targetedManualWorkbook = { getSheetByName: (name) => name === 'ManualDone' ? targetedManualSheet : null };
+const unrelatedBefore = JSON.stringify(targetedManualSheet.values[1]);
+const markResult = home.upsertManualDone(targetedManualWorkbook, { item_key: 'target', done: true });
+assert.strictEqual(markResult.done, true);
+assert.strictEqual(markResult.row_action, 'updated');
+assert.strictEqual(markResult.note, 'keep note');
+assert.strictEqual(markResult.course_name, 'Physics');
+assert.strictEqual(markResult.title, 'Keep title');
+assert.strictEqual(JSON.stringify(targetedManualSheet.values[1]), unrelatedBefore);
+assert.deepStrictEqual(targetedManualSheet.writes.map((write) => [write.row, write.rowCount, write.columnCount]), [[3, 1, 6]]);
+assert.strictEqual(markResult.timing_ms.flush, 0);
+
+const unmarkResult = home.upsertManualDone(targetedManualWorkbook, { item_key: 'target', done: false, note: '=safe' });
+assert.strictEqual(unmarkResult.done, false);
+assert.strictEqual(targetedManualSheet.values[2][3], "'=safe");
+assert.strictEqual(targetedManualSheet.writes.at(-1).rowCount, 1);
+const appendResult = home.upsertManualDone(targetedManualWorkbook, {
+  item_key: 'missing', done: true, course_name: 'New course', title: 'New task', note: 'new',
+});
+assert.strictEqual(appendResult.row_action, 'appended');
+assert.strictEqual(targetedManualSheet.values.length, 4);
+assert.strictEqual(targetedManualSheet.values[3][0], 'missing');
+assert.strictEqual(targetedManualSheet.values[1][0], 'other');
+
+// Native ManualNote writes select HOME/SCHOOL from source_ref and mutate only column eight.
+const homeNoteSheet = mutableTableSheet('HomeSourceCache', cacheHeader, [
+  { section_id: 'physics', course_name: 'Physics', date: '2026-08-28', source_title: 'Plan', source_url: 'https://example.invalid/source', text: 'Sugar lab', last_success_at: '2026-08-27T10:00:00Z', ManualNote: '' },
+]);
+const schoolNoteSheet = mutableTableSheet('SchoolSourceCache', cacheHeader, [
+  { section_id: 'calc', course_name: 'Calculus', date: '2026-08-29', source_title: 'Plan', source_url: 'https://example.invalid/source', text: 'Limits', last_success_at: '2026-08-27T10:00:00Z', ManualNote: 'Bring calculator.' },
+]);
+const noteWorkbook = { getSheetByName: (name) => ({ HomeSourceCache: homeNoteSheet, SchoolSourceCache: schoolNoteSheet }[name] || null) };
+const homeEvidenceBefore = homeNoteSheet.values[1].slice(0, 7);
+const setNoteResult = home.setManualNote(noteWorkbook, {
+  source_ref: 'SCCSRC1|HOME|physics|2026-08-28', note: 'Both packets are due tomorrow in class.',
+});
+assert.strictEqual(setNoteResult.manual_note, 'Both packets are due tomorrow in class.');
+assert.strictEqual(setNoteResult.changed, true);
+assert.deepStrictEqual(homeNoteSheet.values[1].slice(0, 7), homeEvidenceBefore);
+assert.deepStrictEqual(homeNoteSheet.writes.map((write) => [write.row, write.column]), [[2, 8]]);
+assert.strictEqual(schoolNoteSheet.writes.length, 0);
+
+const appendNoteResult = home.setManualNote(noteWorkbook, {
+  source_ref: 'SCCSRC1|SCHOOL|calc|2026-08-29', note: 'Quiz Friday.',
+});
+assert.strictEqual(appendNoteResult.manual_note, 'Bring calculator.\nQuiz Friday.');
+assert.strictEqual(appendNoteResult.changed, true);
+const retryNoteResult = home.setManualNote(noteWorkbook, {
+  source_ref: 'SCCSRC1|SCHOOL|calc|2026-08-29', note: '  Quiz   Friday.  ',
+});
+assert.strictEqual(retryNoteResult.changed, false);
+assert.strictEqual(schoolNoteSheet.values[1][7], 'Bring calculator.\nQuiz Friday.');
+assert.strictEqual(schoolNoteSheet.writes.length, 1);
+assert.strictEqual(retryNoteResult.timing_ms.flush, 0);
+
+assert.throws(() => home.setManualNote(noteWorkbook, {
+  source_ref: 'SCCSRC1|HOME|physics|2026-02-30', note: 'Bad ref',
+}), /Malformed source_ref/);
+assert.throws(() => home.setManualNote(noteWorkbook, {
+  source_ref: 'SCCSRC1|HOME|missing|2026-08-28', note: 'Unknown ref',
+}), /Unknown source_ref/);
+assert.throws(() => home.setManualNote(noteWorkbook, {
+  source_ref: 'SCCSRC1|HOME|physics|2026-08-28', note: 'x'.repeat(1001),
+}), /too long/);
+const ambiguousSheet = mutableTableSheet('HomeSourceCache', cacheHeader, [
+  { section_id: 'duplicate', date: '2026-08-28', text: 'first' },
+  { section_id: 'duplicate', date: '2026-08-28', text: 'second' },
+]);
+assert.throws(() => home.setManualNote({ getSheetByName: () => ambiguousSheet }, {
+  source_ref: 'SCCSRC1|HOME|duplicate|2026-08-28', note: 'No change',
+}), /Ambiguous source_ref/);
+assert.strictEqual(ambiguousSheet.writes.length, 0);
+const safeNoteSheet = mutableTableSheet('HomeSourceCache', cacheHeader, [
+  { section_id: 'safe', date: '2026-08-28', text: 'evidence' },
+]);
+const safeNoteResult = home.setManualNote({ getSheetByName: () => safeNoteSheet }, {
+  source_ref: 'SCCSRC1|HOME|safe|2026-08-28', note: '=IMPORTDATA("unsafe")',
+});
+assert.strictEqual(safeNoteSheet.values[1][7], "'=IMPORTDATA(\"unsafe\")");
+assert.strictEqual(safeNoteResult.manual_note, '=IMPORTDATA("unsafe")');
 
 // Concurrent ManualDone updates fail before reading/writing instead of racing a full-sheet rewrite.
 manualLockHeld = true;

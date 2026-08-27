@@ -5,6 +5,8 @@ import test from "node:test";
 import {
 	CONTEXT_SEMANTICS,
 	GET_CONTEXT_TOOL_DESCRIPTION,
+	SCC_TOOL_NAMES,
+	SET_MANUAL_NOTE_TOOL_DESCRIPTION,
 	getProductionContext,
 } from "../src/index.ts";
 
@@ -42,6 +44,7 @@ const coverageFlags = [
 	"manual_note_is_first_class_evidence",
 	"manual_note_is_opaque_unstructured_context",
 	"manual_note_should_be_interpreted_by_model",
+	"source_ref_is_stable_write_identity",
 	"broad_current_work_requires_every_course_source_coverage",
 	"plausibly_actionable_source_items_must_be_accounted_for",
 	"ambiguous_plausible_actions_must_be_surfaced_with_uncertainty",
@@ -72,6 +75,14 @@ test("the exact get_context contract makes teacher-source coverage mandatory", (
 		assert.match(GET_CONTEXT_TOOL_DESCRIPTION, new RegExp(phrase, "i"));
 	}
 	for (const flag of coverageFlags) assert.equal(CONTEXT_SEMANTICS[flag], true, flag);
+});
+
+test("native ManualNote writing is discoverable and needs no confirmation reread", () => {
+	assert.equal(SCC_TOOL_NAMES.SET_MANUAL_NOTE, "set_manual_note");
+	for (const phrase of ["source_ref", "Existing notes are preserved", "exact retries", "no follow-up context read"]) {
+		assert.match(SET_MANUAL_NOTE_TOOL_DESCRIPTION, new RegExp(phrase, "i"));
+	}
+	assert.match(GET_CONTEXT_TOOL_DESCRIPTION, /stable source_ref/i);
 });
 
 test("basic-English schoolwork intents all carry the same coverage invariant", () => {
@@ -122,6 +133,7 @@ test("the Physics regression fixture reaches the exact response with coverage se
 			const response = await getProductionContext(workerEnv, "2026-08-18", "2026-09-01");
 			assert.deepEqual(response.semantics, CONTEXT_SEMANTICS);
 			assert.equal(response.source_context.length, 1);
+			assert.equal(response.source_context[0].source_ref, physics.source_context[0].source_ref);
 			assert.equal(
 				response.source_context[0].text.match(/1-D Kinematics Practice 1/g)?.length,
 				2,

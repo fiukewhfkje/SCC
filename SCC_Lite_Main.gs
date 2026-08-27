@@ -22,6 +22,7 @@ var SCC_LITE = Object.freeze({
   MAX_CONTENT_CHARS: 49000,
   MAX_CONTEXT_ROWS: 2500,
   MAX_MANUAL_ROWS: 500,
+  MAX_MANUAL_NOTE_CHARS: 1000,
   MAX_WINDOW_DAYS: 62,
   HEALTH_ROW_MARKER: '__SCC_SOURCE_HEALTH_V1__',
   SOURCE_SCORE_MINIMUM: 42,
@@ -235,7 +236,9 @@ function sccHandlePrivateApi_(method, event, body) {
       return sccJsonResponse_({ok: false, error: 'Unauthorized.'});
     }
 
+    var spreadsheetOpenStartedAtMs = Date.now();
     var spreadsheet = sccOpenSpreadsheet_();
+    var spreadsheetOpenMs = Date.now() - spreadsheetOpenStartedAtMs;
     if (operation === 'context') {
       var context = sccBuildContext_(
         spreadsheet, String(parameters.from || ''), String(parameters.to || '')
@@ -265,7 +268,16 @@ function sccHandlePrivateApi_(method, event, body) {
       var request = sccParseApiBody_(body);
       request.done = operation === 'mark_done';
       var result = sccUpsertManualDone_(spreadsheet, request);
+      result.timing_ms.spreadsheet_open = spreadsheetOpenMs;
+      result.timing_ms.backend_total = Date.now() - operationStartedAtMs;
       return sccJsonResponse_({ok: true, result: result});
+    }
+    if (operation === 'set_manual_note') {
+      if (method !== 'POST') return sccJsonResponse_({ok: false, error: 'POST required.'});
+      var noteResult = sccSetManualNote_(spreadsheet, sccParseApiBody_(body));
+      noteResult.timing_ms.spreadsheet_open = spreadsheetOpenMs;
+      noteResult.timing_ms.backend_total = Date.now() - operationStartedAtMs;
+      return sccJsonResponse_({ok: true, result: noteResult});
     }
     return sccJsonResponse_({ok: false, error: 'Unknown operation.'});
   } catch (error) {
@@ -465,6 +477,7 @@ function sccStoredTime_(value) {
 
 function sccSourceContextRow_(row) {
   return {
+    source_ref: sccSourceRef_(row.cache_owner, row.section_id, row.date),
     section_id: String(row.section_id || ''),
     course_name: String(row.course_name || ''),
     date: sccDateKeyFromValue_(row.date),
@@ -691,13 +704,16 @@ function sccSelectCurrentSourceRows_(homeRows, schoolRows) {
     var home = snapshots.HOME;
     var school = snapshots.SCHOOL;
     var rows = home.rows;
+    var selectedOwner = 'HOME';
     var homeComplete = Boolean(home.rows.length && !home.invalid);
     var schoolComplete = Boolean(school.rows.length && !school.invalid);
     if (homeComplete !== schoolComplete) {
       rows = schoolComplete ? school.rows : home.rows;
+      selectedOwner = schoolComplete ? 'SCHOOL' : 'HOME';
     } else if (!rows.length || (school.rows.length &&
         sccSourceSnapshotTime_(school.rows) > sccSourceSnapshotTime_(rows))) {
       rows = school.rows;
+      selectedOwner = 'SCHOOL';
     }
     var byDate = {};
     rows.forEach(function(row) {
@@ -705,7 +721,11 @@ function sccSelectCurrentSourceRows_(homeRows, schoolRows) {
       var current = byDate[dateKey];
       if (!current || sccSourceRowTime_(row) >= sccSourceRowTime_(current)) byDate[dateKey] = row;
     });
-    Object.keys(byDate).sort().forEach(function(dateKey) { selected.push(byDate[dateKey]); });
+    Object.keys(byDate).sort().forEach(function(dateKey) {
+      var selectedRow = sccCopyObject_(byDate[dateKey]);
+      selectedRow.cache_owner = selectedOwner;
+      selected.push(selectedRow);
+    });
   });
   return selected;
 }
@@ -739,30 +759,187 @@ function sccUpsertManualDone_(spreadsheet, request) {
 
 
 function sccUpsertManualDoneUnlocked_(spreadsheet, request) {
+  var timing = {};
   var itemKey = String(request.item_key || '').trim();
   if (!itemKey || itemKey.length > 240) throw new Error('item_key is required.');
-  var rows = sccSelectManualDoneRows_(
-    sccReadObjects_(spreadsheet, 'ManualDone', SCC_LITE.HEADERS.ManualDone)
-  );
-  var markedAt = new Date();
+  var sheet = spreadsheet.getSheetByName('ManualDone');
+  if (!sheet) throw new Error('Missing required sheet: ManualDone.');
+  var stageStartedAtMs = Date.now();
+  sccAssertHeader_(sheet, SCC_LITE.HEADERS.ManualDone);
+  timing.header_check = Date.now() - stageStartedAtMs;
+
+  stageStartedAtMs = Date.now();
+  var lastRow = sheet.getLastRow();
+  var matchingRows = [];
+  if (lastRow >= 2) {
+    var keys = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
+    keys.forEach(function(row, index) {
+      if (String(row[0] || '').trim() === itemKey) matchingRows.push(index + 2);
+    });
+  }
   var existingMatch = null;
-  rows.some(function(row) {
-    if (String(row.item_key || '').trim() !== itemKey) return false;
-    existingMatch = row;
-    return true;
+  var targetRow = 0;
+  matchingRows.forEach(function(rowNumber) {
+    var values = sheet.getRange(rowNumber, 1, 1, SCC_LITE.HEADERS.ManualDone.length).getValues()[0];
+    var row = sccRowToObject_(values, SCC_LITE.HEADERS.ManualDone);
+    var storedTime = sccStoredTime_(row.marked_at);
+    if (!existingMatch || storedTime > existingMatch.storedTime ||
+        (storedTime === existingMatch.storedTime && rowNumber > existingMatch.rowNumber)) {
+      existingMatch = {row: row, rowNumber: rowNumber, storedTime: storedTime};
+    }
   });
+  if (existingMatch) targetRow = existingMatch.rowNumber;
+  timing.lookup_read = Date.now() - stageStartedAtMs;
+
+  var markedAt = new Date();
   var replacement = {
     item_key: itemKey,
     done: Boolean(request.done),
     marked_at: markedAt,
-    note: sccOptionalManualValue_(request, 'note', existingMatch, 1000),
-    course_name: sccOptionalManualValue_(request, 'course_name', existingMatch, 240),
-    title: sccOptionalManualValue_(request, 'title', existingMatch, 500)
+    note: sccOptionalManualValue_(request, 'note', existingMatch && existingMatch.row, 1000),
+    course_name: sccOptionalManualValue_(request, 'course_name', existingMatch && existingMatch.row, 240),
+    title: sccOptionalManualValue_(request, 'title', existingMatch && existingMatch.row, 500)
   };
-  var output = sccMergeManualDoneRows_(rows, replacement);
-  sccWriteRows_(spreadsheet.getSheetByName('ManualDone'), SCC_LITE.HEADERS.ManualDone,
-    output.map(function(row) { return sccObjectToRow_(row, SCC_LITE.HEADERS.ManualDone); }));
-  return {item_key: itemKey, done: replacement.done, marked_at: sccIso_(markedAt)};
+  var safeRow = sccObjectToRow_(replacement, SCC_LITE.HEADERS.ManualDone).map(sccSheetInputValue_);
+  stageStartedAtMs = Date.now();
+  if (targetRow) sheet.getRange(targetRow, 1, 1, safeRow.length).setValues([safeRow]);
+  else {
+    targetRow = Math.max(2, lastRow + 1);
+    sheet.getRange(targetRow, 1, 1, safeRow.length).setValues([safeRow]);
+  }
+  timing.write = Date.now() - stageStartedAtMs;
+
+  stageStartedAtMs = Date.now();
+  var confirmed = sccRowToObject_(
+    sheet.getRange(targetRow, 1, 1, SCC_LITE.HEADERS.ManualDone.length).getValues()[0],
+    SCC_LITE.HEADERS.ManualDone
+  );
+  timing.confirmation = Date.now() - stageStartedAtMs;
+  timing.flush = 0;
+  return {
+    item_key: String(confirmed.item_key || itemKey),
+    done: sccTruthy_(confirmed.done),
+    marked_at: sccApiValue_(confirmed.marked_at || markedAt),
+    note: String(confirmed.note || ''),
+    course_name: String(confirmed.course_name || ''),
+    title: String(confirmed.title || ''),
+    row_action: existingMatch ? 'updated' : 'appended',
+    timing_ms: timing
+  };
+}
+
+
+function sccSetManualNote_(spreadsheet, request) {
+  // HOME refresh uses this same lock, preventing its section replacement from
+  // racing a note mutation. The separate SCHOOL bridge also preserves notes
+  // during replacement, but cannot share an Apps Script lock across projects.
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(SCC_LITE.LOCK_WAIT_MS)) {
+    throw new Error('Another SCC Lite refresh or note update is running.');
+  }
+  try {
+    return sccSetManualNoteUnlocked_(spreadsheet, request);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
+function sccSetManualNoteUnlocked_(spreadsheet, request) {
+  var timing = {};
+  var identity = sccParseSourceRef_(request.source_ref);
+  var note = sccCleanManualNote_(request.note);
+  var sheetName = identity.owner === 'HOME' ? 'HomeSourceCache' : 'SchoolSourceCache';
+  var header = SCC_LITE.HEADERS[sheetName];
+  var sheet = spreadsheet.getSheetByName(sheetName);
+  if (!sheet) throw new Error('Missing required sheet: ' + sheetName + '.');
+
+  var stageStartedAtMs = Date.now();
+  sccAssertHeader_(sheet, header);
+  timing.header_check = Date.now() - stageStartedAtMs;
+
+  stageStartedAtMs = Date.now();
+  var lastRow = sheet.getLastRow();
+  var matches = [];
+  if (lastRow >= 2) {
+    var identityValues = sheet.getRange(2, 1, lastRow - 1, 3).getValues();
+    identityValues.forEach(function(row, index) {
+      if (String(row[0] || '').trim() === identity.section_id &&
+          sccDateKeyFromValue_(row[2]) === identity.date) matches.push(index + 2);
+    });
+  }
+  timing.lookup_read = Date.now() - stageStartedAtMs;
+  if (!matches.length) throw new Error('Unknown source_ref. Refresh context and try again.');
+  if (matches.length !== 1) throw new Error('Ambiguous source_ref; no note was changed.');
+
+  var noteColumn = header.indexOf('ManualNote') + 1;
+  var noteCell = sheet.getRange(matches[0], noteColumn, 1, 1);
+  var existing = String(noteCell.getValue() || '').trim();
+  var duplicate = sccManualNoteContains_(existing, note);
+  var stored = duplicate ? existing : (existing ? existing + '\n' + note : note);
+  if (!duplicate && stored.length > SCC_LITE.MAX_MANUAL_NOTE_CHARS) {
+    throw new Error('Combined ManualNote is too long.');
+  }
+
+  stageStartedAtMs = Date.now();
+  if (!duplicate) noteCell.setValue(sccSheetInputValue_(stored));
+  timing.write = Date.now() - stageStartedAtMs;
+
+  stageStartedAtMs = Date.now();
+  var confirmed = String(noteCell.getDisplayValue() || '');
+  timing.confirmation = Date.now() - stageStartedAtMs;
+  timing.flush = 0;
+  if (!sccManualNoteContains_(confirmed, note)) {
+    throw new Error('ManualNote confirmation failed.');
+  }
+  return {
+    source_ref: sccSourceRef_(identity.owner, identity.section_id, identity.date),
+    manual_note: confirmed,
+    changed: !duplicate,
+    timing_ms: timing
+  };
+}
+
+
+function sccSourceRef_(owner, sectionId, date) {
+  var normalizedOwner = String(owner || '').trim().toUpperCase();
+  var section = String(sectionId || '').trim();
+  var dateKey = sccDateKeyFromValue_(date);
+  if (['HOME', 'SCHOOL'].indexOf(normalizedOwner) === -1 || !section || !dateKey) return '';
+  return 'SCCSRC1|' + normalizedOwner + '|' + encodeURIComponent(section) + '|' + dateKey;
+}
+
+
+function sccParseSourceRef_(sourceRef) {
+  var parts = String(sourceRef || '').split('|');
+  if (parts.length !== 4 || parts[0] !== 'SCCSRC1' ||
+      ['HOME', 'SCHOOL'].indexOf(parts[1]) === -1 || !sccIsDateKey_(parts[3])) {
+    throw new Error('Malformed source_ref.');
+  }
+  var section;
+  try { section = decodeURIComponent(parts[2]).trim(); } catch (error) {
+    throw new Error('Malformed source_ref.');
+  }
+  if (!section || section.length > 80 || sccSourceRef_(parts[1], section, parts[3]) !== sourceRef) {
+    throw new Error('Malformed source_ref.');
+  }
+  return {owner: parts[1], section_id: section, date: parts[3]};
+}
+
+
+function sccCleanManualNote_(value) {
+  var note = String(value === null || value === undefined ? '' : value).replace(/\s+/g, ' ').trim();
+  if (!note) throw new Error('note is required.');
+  if (note.length > SCC_LITE.MAX_MANUAL_NOTE_CHARS) throw new Error('note is too long.');
+  return note;
+}
+
+
+function sccManualNoteContains_(existing, note) {
+  var normalizedNote = sccCleanManualNote_(note);
+  return String(existing || '').split(/\r?\n/).some(function(line) {
+    return String(line || '').replace(/\s+/g, ' ').trim() === normalizedNote;
+  });
 }
 
 
@@ -2049,6 +2226,13 @@ function sccObjectToRow_(object, header) {
 }
 
 
+function sccRowToObject_(row, header) {
+  var object = {};
+  header.forEach(function(key, index) { object[key] = row[index]; });
+  return object;
+}
+
+
 function sccRowsByKey_(rows, key) {
   var result = {};
   rows.forEach(function(row) { result[String(row[key] || '')] = row; });
@@ -2199,6 +2383,8 @@ var SCC_LITE_TEST_HOOKS = {
   buildSectionSnapshot: sccBuildSectionSnapshot_,
   selectCurrentSourceRows: sccSelectCurrentSourceRows_,
   sourceContextRow: sccSourceContextRow_,
+  sourceRef: sccSourceRef_,
+  parseSourceRef: sccParseSourceRef_,
   buildSourceHealth: sccBuildSourceHealth_,
   readCachedHealthState: sccReadCachedHealthState_,
   combineCachedHealthState: sccCombineCachedHealthState_,
@@ -2206,6 +2392,9 @@ var SCC_LITE_TEST_HOOKS = {
   mergeManualDoneRows: sccMergeManualDoneRows_,
   selectManualDoneRows: sccSelectManualDoneRows_,
   upsertManualDone: sccUpsertManualDone_,
+  setManualNote: sccSetManualNote_,
+  cleanManualNote: sccCleanManualNote_,
+  manualNoteContains: sccManualNoteContains_,
   readObjects: sccReadObjects_,
   meaningfulSheetRow: sccMeaningfulSheetRow_,
   optionalManualValue: sccOptionalManualValue_,
