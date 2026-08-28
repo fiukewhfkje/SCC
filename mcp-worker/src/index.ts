@@ -4,6 +4,8 @@ import { z } from "zod";
 import { ICS_DEFAULT_TTL_SECONDS, parseBlackboardIcs, redactIcsText } from "./lms.ts";
 import { prepareManualDoneRequest } from "./manual-done.ts";
 
+export { SccDurableObject } from "./scc-sqlite.ts";
+
 type SccEnv = Env & {
 	SCHOOLOGY_CONSUMER_KEY: string;
 	SCHOOLOGY_CONSUMER_SECRET: string;
@@ -18,6 +20,7 @@ type SccEnv = Env & {
 	SCC_MCP_RESOURCE_URL?: string;
 	SCC_SPECULATIVE_SCHOOLOGY?: string;
 	SCC_AUTH_STATE: DurableObjectNamespace;
+	SCC_SQLITE: DurableObjectNamespace;
 };
 
 type SccCourse = {

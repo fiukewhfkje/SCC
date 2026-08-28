@@ -19,12 +19,20 @@
 				"name": "SCC_AUTH_STATE",
 				"class_name": "SccAuthState",
 			},
+			{
+				"name": "SCC_SQLITE",
+				"class_name": "SccDurableObject",
+			},
 		],
 	},
 	"migrations": [
 		{
 			"tag": "v1",
 			"new_sqlite_classes": ["SccAuthState"],
+		},
+		{
+			"tag": "v2-scc-sqlite-foundation",
+			"new_sqlite_classes": ["SccDurableObject"],
 		},
 	],
 	"observability": {

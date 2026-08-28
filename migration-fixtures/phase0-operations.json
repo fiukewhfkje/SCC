@@ -1,0 +1,114 @@
+{
+  "fixture_version": 1,
+  "captured_from_commit": "0d36078",
+  "sanitized": true,
+  "operations": {
+    "set_work_status": {
+      "authority": "Google Sheets ManualState",
+      "stable_work_id_required": true,
+      "allowed_statuses": ["DONE", "NOT_DONE"],
+      "does_not_touch": ["WorkEvidence", "LegacyManualDone", "Schoology"],
+      "response_fields": ["operation", "work_id", "status", "changed", "manual_state", "timing_ms"]
+    },
+    "mark_done": {
+      "authority": "Google Sheets ManualDone",
+      "legacy_compatibility": true,
+      "done_false_is_meaningful": true,
+      "response_returns_confirmed_row": true,
+      "response_fields": [
+        "operation",
+        "item_key",
+        "done",
+        "marked_at",
+        "note",
+        "course_name",
+        "title",
+        "changed",
+        "timing_ms"
+      ],
+      "measured_median_ms": 2290,
+      "sample_count": 3
+    },
+    "unmark_done": {
+      "authority": "Google Sheets ManualDone",
+      "response_returns_confirmed_row": true,
+      "response_fields": [
+        "operation",
+        "item_key",
+        "done",
+        "marked_at",
+        "note",
+        "course_name",
+        "title",
+        "changed",
+        "timing_ms"
+      ],
+      "measured_median_ms": 2780,
+      "sample_count": 3
+    },
+    "set_manual_note": {
+      "authority": "HomeSourceCache or SchoolSourceCache ManualNote cell",
+      "identity": "SCCSRC1|<HOME-or-SCHOOL>|<encoded-section-id>|<YYYY-MM-DD>",
+      "appends_without_duplicate_retry": true,
+      "response_returns_confirmed_note": true,
+      "response_fields": [
+        "operation",
+        "source_ref",
+        "owner",
+        "section_id",
+        "date",
+        "manual_note",
+        "changed",
+        "timing_ms"
+      ],
+      "measured_median_ms": 3360,
+      "sample_count": 3
+    },
+    "refresh_blackboard_ics": {
+      "secret_location": "Worker secret only",
+      "apps_script_receives": "parsed and redacted structured events",
+      "source_disappearance_marks_evidence_inactive": true,
+      "source_disappearance_does_not_delete_work_item": true,
+      "scoped_to_configured_course": true,
+      "response_fields": [
+        "status",
+        "course_id",
+        "source_id",
+        "event_count",
+        "scoped_event_count",
+        "ignored_event_count",
+        "changed",
+        "timing_ms"
+      ],
+      "fresh_non_forced_sample": {
+        "status": "SKIPPED_TTL",
+        "changed": false,
+        "worker_total_ms": 4279
+      }
+    },
+    "check_integrity": {
+      "read_only": true,
+      "production_snapshot": {
+        "ok": true,
+        "canonical_work_count": 63,
+        "active_work_count": 63,
+        "evidence_count": 248,
+        "active_evidence_count": 121,
+        "manual_state_count": 0,
+        "unresolved_reconciliation": 0,
+        "source_conflicts": 0,
+        "resolved_source_conflicts": 2,
+        "unlinked_ics_events": 0,
+        "stale_ics_sources": 0,
+        "blackboard_ics_status": "OK"
+      }
+    },
+    "school_refresh": {
+      "schedule": "hourly",
+      "collector": "SCHOOL Apps Script through HOME/SCHOOL bridge",
+      "writes_only": "SchoolSourceCache and SCHOOL health metadata",
+      "manual_notes_preserved": true,
+      "last_known_good_preserved_on_failure": true
+    }
+  }
+}

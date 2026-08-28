@@ -23,6 +23,12 @@ Normal completion writes scan only the `ManualDone.item_key` column and update o
 
 Production before/after results and remaining Google latency are recorded in [`../WRITE_PERFORMANCE_2026-08-27.md`](../WRITE_PERFORMANCE_2026-08-27.md).
 
+## SQLite migration foundation
+
+Phase 1 registers a separate SQLite-backed `SccDurableObject` through the `SCC_SQLITE` binding. Its explicit, versioned schema and typed repository helpers live in `src/scc-sqlite.ts`; Workers-runtime migration tests live in `tests/scc-sqlite.worker.test.ts`. Application migrations are tracked in `_sql_schema_migrations` rather than `PRAGMA user_version`.
+
+This foundation is intentionally inert. No MCP handler or collector calls `SCC_SQLITE`, and the Durable Object's HTTP handler returns `404`. Production reads and writes remain Google-backed; there is no backfill, dual-write, shadow read, or cutover. The frozen baseline and Sheet-to-SQLite mapping are in [`../SQLITE_MIGRATION_BASELINE_2026-08-27.md`](../SQLITE_MIGRATION_BASELINE_2026-08-27.md).
+
 ## Authentication
 
 The `/mcp` endpoint uses the standard OAuth 2.1 authorization-code + PKCE flow expected by ChatGPT custom MCP connectors:
@@ -58,7 +64,7 @@ Set `SCC_MCP_RESOURCE_URL` as a non-secret Worker variable to the exact deployed
 
 `COLLEGE_BLACKBOARD_ICS_URL` is the private bearer-bearing Blackboard calendar URL. It belongs only in the Worker secret store. It is never written to Sheets, Apps Script logs, MCP responses, or repository files. If it is absent, scheduled refresh records `NOT_CONFIGURED` and preserves any last-known-good evidence.
 
-The `SCC_AUTH_STATE` Durable Object binding and migration are already in `wrangler.jsonc`.
+The `SCC_AUTH_STATE` and inert Phase 1 `SCC_SQLITE` Durable Object bindings and migrations are declared in `wrangler.jsonc`.
 
 ## Deploy and connect
 
