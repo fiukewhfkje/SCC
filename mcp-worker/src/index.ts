@@ -3,6 +3,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 import { ICS_DEFAULT_TTL_SECONDS, parseBlackboardIcs, redactIcsText } from "./lms.ts";
 import { prepareManualDoneRequest } from "./manual-done.ts";
+import type { SccGoogleSnapshot, SccMirrorCategory } from "./scc-sqlite.ts";
 
 export { SccDurableObject } from "./scc-sqlite.ts";
 
@@ -79,6 +80,27 @@ const MAX_CONTEXT_WINDOW_DAYS = 62;
 const MAX_COLLEGE_CONTEXT_WINDOW_DAYS = 370;
 const SCHOOLOGY_TIMEOUT_MS = 15_000;
 const APPS_SCRIPT_TIMEOUT_MS = 30_000;
+const SQLITE_MIRROR_CATEGORIES = new Set<SccMirrorCategory>([
+	"home_refresh",
+	"school_refresh",
+	"blackboard_ics",
+	"course_plan_import",
+	"manual_state",
+	"manual_note",
+	"legacy_manual_done",
+	"reconciliation",
+	"repair",
+]);
+
+function mirrorCategoryForOperation(operation: string): SccMirrorCategory {
+	if (operation === "mark_done" || operation === "unmark_done") return "legacy_manual_done";
+	if (operation === "set_manual_note") return "manual_note";
+	if (operation === "set_work_status") return "manual_state";
+	if (operation === "import_course_plan") return "course_plan_import";
+	if (operation === "resolve_blackboard_due_conflict") return "reconciliation";
+	if (operation === "sync_ics" || operation === "record_ics_health") return "blackboard_ics";
+	throw new Error("Unsupported SQLite mirror category");
+}
 
 async function schoolBridgeResponseMetadata(response: Response) {
 	let responseHost: string | null = null;
@@ -132,7 +154,14 @@ export async function invokeSchoolBridgeRelay(
 
 export async function handleSchoolBridgeRelay(
 	request: Request,
-	env: Pick<SccEnv, "SCHOOL_BRIDGE_URL" | "SCHOOL_BRIDGE_SECRET">,
+	env: Pick<
+		SccEnv,
+		| "SCHOOL_BRIDGE_URL"
+		| "SCHOOL_BRIDGE_SECRET"
+		| "SCC_APPS_SCRIPT_URL"
+		| "SCC_APPS_SCRIPT_SHARED_SECRET"
+		| "SCC_SQLITE"
+	>,
 ): Promise<Response> {
 	if (request.method !== "POST") return new Response("Not found", { status: 404 });
 	const authorization = request.headers.get("authorization") || "";
@@ -145,6 +174,17 @@ export async function handleSchoolBridgeRelay(
 	)
 		return new Response("Unauthorized", { status: 401 });
 	const response = await invokeSchoolBridge(env);
+	if (response.ok) {
+		try {
+			const mirror = await mirrorFromGoogle(env as SccEnv, "school_refresh");
+			console.log("Google-authoritative SCHOOL refresh mirrored", {
+				status: mirror.status,
+				mirror_ms: mirror.mirror_ms,
+			});
+		} catch {
+			console.error("Google-authoritative SCHOOL refresh SQLite mirror failed");
+		}
+	}
 	return new Response(null, { status: response.ok ? 204 : 502 });
 }
 
@@ -924,6 +964,144 @@ async function getSqliteBackfillSnapshot(env: SccEnv): Promise<Record<string, un
 	return response.snapshot as Record<string, unknown>;
 }
 
+function sqliteStub(env: Pick<SccEnv, "SCC_SQLITE">): DurableObjectStub {
+	return env.SCC_SQLITE.getByName("authoritative-google-backfill-v1");
+}
+
+async function recordMirrorDegradation(
+	env: Pick<SccEnv, "SCC_SQLITE">,
+	category: SccMirrorCategory,
+	error: unknown,
+): Promise<void> {
+	const safeError = safeErrorMessage(error).replace(/https?:\/\/\S+/gi, "[redacted-url]").slice(0, 500);
+	try {
+		await sqliteStub(env).fetch("https://scc-sqlite.internal/phase3/degraded", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ category, error: safeError }),
+		});
+	} catch {
+		console.error("SQLite mirror degradation could not be recorded", { category });
+	}
+}
+
+async function mirrorSnapshot(
+	env: Pick<SccEnv, "SCC_SQLITE">,
+	category: SccMirrorCategory,
+	snapshot: unknown,
+): Promise<Record<string, unknown>> {
+	if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) {
+		throw new Error("Authoritative Google mirror snapshot was malformed");
+	}
+	const startedAt = performance.now();
+	const response = await sqliteStub(env).fetch("https://scc-sqlite.internal/phase3/mirror", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ category, snapshot }),
+	});
+	const result = await response.json<Record<string, unknown>>();
+	if (!response.ok || result.ok !== true) {
+		throw new Error(String(result.error || "SQLite mirror rejected the snapshot"));
+	}
+	const mirrorResult = {
+		status: String(result.status || "COMPLETED"),
+		in_sync: true,
+		category,
+		mirror_ms: Math.round((performance.now() - startedAt) * 1000) / 1000,
+		source_hash: result.source_hash,
+	};
+	console.log("SQLite mirror completed", {
+		category,
+		status: mirrorResult.status,
+		mirror_ms: mirrorResult.mirror_ms,
+	});
+	return mirrorResult;
+}
+
+async function mirrorFromGoogle(
+	env: SccEnv,
+	category: SccMirrorCategory,
+): Promise<Record<string, unknown>> {
+	try {
+		return await mirrorSnapshot(env, category, await getSqliteBackfillSnapshot(env));
+	} catch (error) {
+		await recordMirrorDegradation(env, category, error);
+		throw error;
+	}
+}
+
+async function verifyAppsScriptMirrorSignature(
+	request: Request,
+	secret: string,
+	body: string,
+): Promise<SccMirrorCategory | null> {
+	const url = new URL(request.url);
+	const operation = url.searchParams.get("op") || "";
+	const category = url.searchParams.get("from") || "";
+	const timestamp = url.searchParams.get("ts") || "";
+	const nonce = url.searchParams.get("nonce") || "";
+	const signature = url.searchParams.get("sig") || "";
+	if (
+		operation !== "sqlite_mirror_notify" ||
+		!SQLITE_MIRROR_CATEGORIES.has(category as SccMirrorCategory) ||
+		!/^[0-9]{10,}$/.test(timestamp) ||
+		!/^[A-Za-z0-9_-]{12,160}$/.test(nonce) ||
+		Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp)) > 300
+	)
+		return null;
+	const canonical = canonicalAppsScriptRequest(
+		"POST",
+		operation,
+		category,
+		url.searchParams.get("to") || "",
+		timestamp,
+		nonce,
+		await sha256HexUtf8(body),
+	);
+	return (await constantTimeStringEqual(await hmacBase64Url(secret, canonical), signature))
+		? (category as SccMirrorCategory)
+		: null;
+}
+
+export async function handleSqliteMirrorNotification(
+	request: Request,
+	env: SccEnv,
+): Promise<Response> {
+	if (request.method !== "POST") return new Response("Not found", { status: 404 });
+	const authorization = request.headers.get("authorization") || "";
+	if (authorization.startsWith("Bearer ")) {
+		if (
+			!(await constantTimeStringEqual(
+				authorization.slice("Bearer ".length).trim(),
+				env.SCHOOL_BRIDGE_SECRET,
+			))
+		)
+			return new Response("Unauthorized", { status: 401 });
+		if (new URL(request.url).searchParams.get("category") !== "school_refresh")
+			return new Response("Bad request", { status: 400 });
+		try {
+			return Response.json(await mirrorFromGoogle(env, "school_refresh"));
+		} catch {
+			return Response.json({ ok: false, mirror: "DEGRADED" }, { status: 503 });
+		}
+	}
+	const bodyText = await request.text();
+	const category = await verifyAppsScriptMirrorSignature(
+		request,
+		env.SCC_APPS_SCRIPT_SHARED_SECRET,
+		bodyText,
+	);
+	if (!category) return new Response("Unauthorized", { status: 401 });
+	try {
+		const body = JSON.parse(bodyText) as { category?: string; snapshot?: SccGoogleSnapshot };
+		if (body.category !== category) return new Response("Bad request", { status: 400 });
+		return Response.json(await mirrorSnapshot(env, category, body.snapshot));
+	} catch (error) {
+		await recordMirrorDegradation(env, category, error);
+		return Response.json({ ok: false, mirror: "DEGRADED" }, { status: 503 });
+	}
+}
+
 function snapshotGoogleCounts(snapshot: Record<string, any>) {
 	const data = snapshot.data ?? {};
 	const rows = (key: string) => (Array.isArray(data[key]) ? data[key] : []);
@@ -1034,6 +1212,9 @@ export async function handleSqlitePhase2(request: Request, env: SccEnv): Promise
 	const stub = env.SCC_SQLITE.getByName("authoritative-google-backfill-v1");
 	try {
 		if (action === "status") return stub.fetch("https://scc-sqlite.internal/phase2/status");
+		if (action === "mirror-status")
+			return stub.fetch("https://scc-sqlite.internal/phase3/status");
+		if (action === "repair") return Response.json(await mirrorFromGoogle(env, "repair"));
 		if (action === "benchmark") {
 			const samples = Number(url.searchParams.get("samples") || 25);
 			return Response.json(await benchmarkSqlitePhase2(stub, samples));
@@ -1114,11 +1295,35 @@ export async function runAppsScriptMutation(
 		throw new Error("Apps Script mutation response was malformed");
 	}
 	const { timing_ms: appsScriptBackend, ...saved } = response.result as Record<string, unknown>;
+	const category = mirrorCategoryForOperation(operation);
+	let mirror: Record<string, unknown>;
+	try {
+		mirror = await mirrorSnapshot(env, category, response.mirror_snapshot);
+	} catch (error) {
+		await recordMirrorDegradation(env, category, error);
+		mirror = {
+			status: "DEGRADED",
+			in_sync: false,
+			category,
+			error: safeErrorMessage(error),
+		};
+		console.error("Google-authoritative mutation SQLite mirror failed", { category });
+	}
+	const workerTotal = Date.now() - workerStartedAtMs;
+	console.log("Google-authoritative mutation completed", {
+		category,
+		apps_script_round_trip_ms: appsScriptRoundTrip,
+		sqlite_mirror_ms: mirror.mirror_ms ?? null,
+		worker_total_ms: workerTotal,
+		mirror_status: mirror.status,
+	});
 	return {
 		...saved,
+		mirror,
 		timing_ms: {
-			worker_total: Date.now() - workerStartedAtMs,
+			worker_total: workerTotal,
 			apps_script_round_trip: appsScriptRoundTrip,
+			sqlite_mirror: mirror.mirror_ms ?? null,
 			apps_script_backend:
 				appsScriptBackend &&
 				typeof appsScriptBackend === "object" &&
@@ -2518,6 +2723,8 @@ export default {
 	async fetch(request: Request, env: SccEnv, ctx: ExecutionContext) {
 		const path = new URL(request.url).pathname;
 		if (path === "/internal/school-refresh") return handleSchoolBridgeRelay(request, env);
+		if (path === "/internal/sqlite-mirror")
+			return handleSqliteMirrorNotification(request, env);
 		if (path === "/internal/sqlite-phase2") return handleSqlitePhase2(request, env);
 		if (
 			path === "/.well-known/oauth-protected-resource" ||

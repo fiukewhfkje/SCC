@@ -14,6 +14,7 @@ var SCC_LITE = Object.freeze({
   SPREADSHEET_ID: '1tVBfoxVF-E8_EyyHeJdhFIbkjHeZ7AE8W0DA4seLS9Q',
   TIMEZONE: 'America/New_York',
   API_BASE: 'https://api.schoology.com/v1',
+  SQLITE_MIRROR_URL: 'https://scc-mcp.example.workers.dev/internal/sqlite-mirror',
   PAGE_SIZE: 100,
   LOCK_WAIT_MS: 5000,
   MAX_RUNTIME_MS: 315000,
@@ -134,6 +135,8 @@ function refreshSccLite() {
     return;
   }
 
+  var mirrorSnapshot = null;
+  var mirrorSnapshotError = '';
   try {
     sccSetSystemValues_(spreadsheet, {
       source_discovery_last_attempt: sccIso_(attemptAt),
@@ -245,7 +248,12 @@ function refreshSccLite() {
     sccSetSystemValues_(spreadsheet, failed);
     try { sccPersistHomeHealthState_(spreadsheet, failed); } catch (ignored) {}
   } finally {
+    try { mirrorSnapshot = sccBuildSqliteMirrorSnapshotUnlocked_(spreadsheet); } catch (snapshotError) {
+      mirrorSnapshotError = sccSanitizeError_(snapshotError);
+      console.error('SQLite HOME mirror snapshot failed: ' + mirrorSnapshotError);
+    }
     lock.releaseLock();
+    sccNotifySqliteMirror_('home_refresh', mirrorSnapshot, mirrorSnapshotError);
   }
 }
 
@@ -336,14 +344,14 @@ function sccHandlePrivateApi_(method, event, body) {
       var result = sccUpsertManualDone_(spreadsheet, request);
       result.timing_ms.spreadsheet_open = spreadsheetOpenMs;
       result.timing_ms.backend_total = Date.now() - operationStartedAtMs;
-      return sccJsonResponse_({ok: true, result: result});
+      return sccMutationResponse_(spreadsheet, result);
     }
     if (operation === 'set_manual_note') {
       if (method !== 'POST') return sccJsonResponse_({ok: false, error: 'POST required.'});
       var noteResult = sccSetManualNote_(spreadsheet, sccParseApiBody_(body));
       noteResult.timing_ms.spreadsheet_open = spreadsheetOpenMs;
       noteResult.timing_ms.backend_total = Date.now() - operationStartedAtMs;
-      return sccJsonResponse_({ok: true, result: noteResult});
+      return sccMutationResponse_(spreadsheet, noteResult);
     }
     if (operation === 'import_course_plan' || operation === 'set_work_status' || operation === 'resolve_blackboard_due_conflict' || operation === 'sync_ics' || operation === 'record_ics_health') {
       if (method !== 'POST') return sccJsonResponse_({ok: false, error: 'POST required.'});
@@ -361,7 +369,7 @@ function sccHandlePrivateApi_(method, event, body) {
         lmsResult.timing_ms = lmsResult.timing_ms || {};
         lmsResult.timing_ms.spreadsheet_open = spreadsheetOpenMs;
         lmsResult.timing_ms.backend_total = Date.now() - operationStartedAtMs;
-        return sccJsonResponse_({ok: true, result: lmsResult});
+        return sccMutationResponse_(spreadsheet, lmsResult);
       } finally {
         lmsLock.releaseLock();
       }
@@ -369,6 +377,24 @@ function sccHandlePrivateApi_(method, event, body) {
     return sccJsonResponse_({ok: false, error: 'Unknown operation.'});
   } catch (error) {
     return sccJsonResponse_({ok: false, error: sccSanitizeError_(error)});
+  }
+}
+
+
+/** A mirror snapshot failure never changes a confirmed authoritative Google result. */
+function sccMutationResponse_(spreadsheet, result) {
+  try {
+    return sccJsonResponse_({
+      ok: true,
+      result: result,
+      mirror_snapshot: sccBuildSqliteMirrorSnapshotUnlocked_(spreadsheet)
+    });
+  } catch (error) {
+    return sccJsonResponse_({
+      ok: true,
+      result: result,
+      mirror_snapshot_error: sccSanitizeError_(error)
+    });
   }
 }
 
@@ -406,21 +432,27 @@ function sccBuildSqliteBackfillSnapshot_(spreadsheet) {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(SCC_LITE.LOCK_WAIT_MS)) throw new Error('Snapshot is busy; retry.');
   try {
-    var first = sccReadSqliteBackfillState_(spreadsheet);
-    var firstHash = sccSqliteSnapshotHash_(first);
-    var second = sccReadSqliteBackfillState_(spreadsheet);
-    var secondHash = sccSqliteSnapshotHash_(second);
-    if (firstHash !== secondHash) throw new Error('Source changed during snapshot; retry.');
-    return {
-      version: 1,
-      captured_at: sccIso_(new Date()),
-      source_hash: secondHash,
-      consistency: 'DOUBLE_READ_MATCH',
-      data: second
-    };
+    return sccBuildSqliteMirrorSnapshotUnlocked_(spreadsheet);
   } finally {
     lock.releaseLock();
   }
+}
+
+
+/** Builds the exact normalized authoritative state while the caller owns any required mutation lock. */
+function sccBuildSqliteMirrorSnapshotUnlocked_(spreadsheet) {
+  var first = sccReadSqliteBackfillState_(spreadsheet);
+  var firstHash = sccSqliteSnapshotHash_(first);
+  var second = sccReadSqliteBackfillState_(spreadsheet);
+  var secondHash = sccSqliteSnapshotHash_(second);
+  if (firstHash !== secondHash) throw new Error('Source changed during snapshot; retry.');
+  return {
+    version: 1,
+    captured_at: new Date().toISOString(),
+    source_hash: secondHash,
+    consistency: 'DOUBLE_READ_MATCH',
+    data: second
+  };
 }
 
 
@@ -538,6 +570,39 @@ function sccConstantTimeEqual_(left, right) {
     difference |= left.charCodeAt(index) ^ right.charCodeAt(index);
   }
   return difference === 0;
+}
+
+
+/** Sends only an HMAC-authenticated normalized snapshot to the existing Worker. */
+function sccNotifySqliteMirror_(category, snapshot, snapshotError) {
+  try {
+    var secret = PropertiesService.getScriptProperties().getProperty('SCC_MCP_SHARED_SECRET');
+    if (!secret) throw new Error('SQLite mirror authentication is not configured.');
+    var body = JSON.stringify({
+      category: String(category || ''),
+      snapshot: snapshot || null,
+      snapshot_error: String(snapshotError || '')
+    });
+    var timestamp = String(Math.floor(Date.now() / 1000));
+    var nonce = Utilities.getUuid().replace(/-/g, '');
+    var parameters = {from: String(category || ''), to: '', ts: timestamp, nonce: nonce};
+    var canonical = sccCanonicalApiRequest_('POST', 'sqlite_mirror_notify', parameters, body);
+    var url = SCC_LITE.SQLITE_MIRROR_URL + '?op=sqlite_mirror_notify&from=' +
+      encodeURIComponent(parameters.from) + '&to=&ts=' + encodeURIComponent(timestamp) +
+      '&nonce=' + encodeURIComponent(nonce) + '&sig=' +
+      encodeURIComponent(sccHmacBase64_(canonical, secret));
+    var response = UrlFetchApp.fetch(url, {
+      method: 'post',
+      contentType: 'application/json',
+      payload: body,
+      muteHttpExceptions: true
+    });
+    if (response.getResponseCode() < 200 || response.getResponseCode() >= 300) {
+      throw new Error('Worker mirror returned HTTP ' + response.getResponseCode() + '.');
+    }
+  } catch (error) {
+    console.error('SQLite mirror notification failed for ' + String(category || '') + ': ' + sccSanitizeError_(error));
+  }
 }
 
 
@@ -2646,6 +2711,7 @@ var SCC_LITE_TEST_HOOKS = {
   canonicalApiRequest: sccCanonicalApiRequest_,
   hmacBase64: sccHmacBase64_,
   constantTimeEqual: sccConstantTimeEqual_,
+  mutationResponse: sccMutationResponse_,
   sqliteOperationalSystemState: sccSqliteOperationalSystemState_,
   sqliteJsonSafe: sccSqliteJsonSafe_,
   verifyApiRequest: sccVerifyApiRequest_,

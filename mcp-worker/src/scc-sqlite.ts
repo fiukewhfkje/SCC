@@ -1,6 +1,17 @@
 export const SCC_SQLITE_SCHEMA_VERSION = 2;
 export const SCC_SQLITE_BACKFILL_VERSION = 1;
 
+export type SccMirrorCategory =
+	| "home_refresh"
+	| "school_refresh"
+	| "blackboard_ics"
+	| "course_plan_import"
+	| "manual_state"
+	| "manual_note"
+	| "legacy_manual_done"
+	| "reconciliation"
+	| "repair";
+
 const BACKFILL_EPOCH = "1970-01-01T00:00:00.000Z";
 
 type SqlValue = string | number | ArrayBuffer | null;
@@ -1018,6 +1029,168 @@ export class SccRepository {
 		return this.validateBackfill(snapshot, dataset);
 	}
 
+	mirror(
+		snapshot: SccGoogleSnapshot,
+		category: SccMirrorCategory,
+		now = () => new Date().toISOString(),
+	) {
+		const attemptedAt = now();
+		const safeCategory = requiredText(category, "mirror category");
+		assertSnapshot(snapshot);
+		const priorSnapshotAt = this.systemStateValue("mirror:last_success_snapshot_at");
+		const priorHash = this.systemStateValue("mirror:last_success_hash");
+		this.recordMirrorAttempt(safeCategory, snapshot.source_hash, snapshot.captured_at, attemptedAt);
+
+		if (priorSnapshotAt && snapshot.captured_at < priorSnapshotAt) {
+			this.putSystemState("mirror:last_attempt_status", "STALE_REJECTED", attemptedAt);
+			return {
+				ok: true,
+				accepted: false,
+				status: "STALE_REJECTED",
+				category: safeCategory,
+				source_hash: snapshot.source_hash,
+				current_source_hash: priorHash,
+				current_snapshot_at: priorSnapshotAt,
+			};
+		}
+		if (priorHash === snapshot.source_hash) {
+			this.recordMirrorSuccess(safeCategory, snapshot, attemptedAt, "DUPLICATE_NOOP");
+			return {
+				ok: true,
+				accepted: true,
+				status: "DUPLICATE_NOOP",
+				category: safeCategory,
+				source_hash: snapshot.source_hash,
+				counts: this.liveCounts(),
+			};
+		}
+
+		try {
+			const dataset = translateGoogleSnapshot(snapshot);
+			const validation = this.storage.transactionSync(() => {
+				for (const table of SCC_BACKFILL_TABLES) this.sql.exec(`DELETE FROM ${table}`);
+				this.sql.exec("DELETE FROM system_state WHERE state_key LIKE 'google:%'");
+				this.insertDataset(dataset);
+				this.recordMirrorSuccess(safeCategory, snapshot, attemptedAt, "COMPLETED");
+				this.putSystemState(
+					"mirror:counts_json",
+					stableJson(this.datasetCounts(dataset)),
+					attemptedAt,
+				);
+				const validation = this.validateBackfill(snapshot, dataset);
+				if (!validation.ok) throw new Error("Post-mirror parity validation failed");
+				return validation;
+			});
+			return {
+				...validation,
+				accepted: true,
+				status: "COMPLETED",
+				category: safeCategory,
+			};
+		} catch (error) {
+			this.recordMirrorFailure(
+				safeCategory,
+				error instanceof Error ? error.message : "SQLite mirror failed",
+				attemptedAt,
+				snapshot.source_hash,
+				snapshot.captured_at,
+			);
+			throw error;
+		}
+	}
+
+	recordMirrorFailure(
+		category: string,
+		error: string,
+		attemptedAt = new Date().toISOString(),
+		sourceHash = "",
+		snapshotAt = "",
+	) {
+		const safeError = String(error || "SQLite mirror failed").replace(/https?:\/\/\S+/gi, "[redacted-url]").slice(0, 500);
+		this.storage.transactionSync(() => {
+			this.recordMirrorAttempt(category, sourceHash, snapshotAt, attemptedAt);
+			this.putSystemState("mirror:last_attempt_status", "FAILED", attemptedAt);
+			this.putSystemState("mirror:last_error", safeError, attemptedAt);
+			this.putSystemState("mirror:in_sync", "false", attemptedAt);
+		});
+		return { ok: true, status: "FAILED_RECORDED", category };
+	}
+
+	mirrorStatus() {
+		const rows = this.sql
+			.exec<{ state_key: string; state_value: string; updated_at: string }>(
+				"SELECT state_key, state_value, updated_at FROM system_state WHERE state_key LIKE 'mirror:%' ORDER BY state_key",
+			)
+			.toArray();
+		return {
+			ok: true,
+			mirror: Object.fromEntries(rows.map((row) => [row.state_key.slice(7), row.state_value])),
+			counts: this.liveCounts(),
+		};
+	}
+
+	private insertDataset(dataset: SccBackfillDataset): void {
+		for (const table of [
+			"courses",
+			"sources",
+			"source_context",
+			"work_items",
+			"work_evidence",
+			"manual_state",
+			"manual_notes",
+			"reconciliation",
+			"source_health",
+			"legacy_manual_done",
+			"system_state",
+		] as const) {
+			const columns = TABLE_COLUMNS[table];
+			const placeholders = columns.map(() => "?").join(", ");
+			for (const row of dataset[table]) {
+				this.sql.exec(
+					`INSERT INTO ${table} (${columns.join(", ")}) VALUES (${placeholders})`,
+					...columns.map((column) => (row[column] === undefined ? null : row[column]) as SqlValue),
+				);
+			}
+		}
+	}
+
+	private systemStateValue(key: string): string {
+		return String(
+			one(this.sql.exec<{ state_value: string }>("SELECT state_value FROM system_state WHERE state_key = ?", key))
+				?.state_value ?? "",
+		);
+	}
+
+	private recordMirrorAttempt(
+		category: string,
+		sourceHash: string,
+		snapshotAt: string,
+		attemptedAt: string,
+	): void {
+		this.putSystemState("mirror:last_attempt_at", attemptedAt, attemptedAt);
+		this.putSystemState("mirror:last_attempt_category", category, attemptedAt);
+		this.putSystemState("mirror:last_attempt_hash", sourceHash, attemptedAt);
+		this.putSystemState("mirror:last_attempt_snapshot_at", snapshotAt, attemptedAt);
+		this.putSystemState("mirror:last_attempt_status", "RUNNING", attemptedAt);
+	}
+
+	private recordMirrorSuccess(
+		category: string,
+		snapshot: SccGoogleSnapshot,
+		attemptedAt: string,
+		status: "COMPLETED" | "DUPLICATE_NOOP",
+	): void {
+		this.putSystemState("mirror:last_attempt_status", status, attemptedAt);
+		this.putSystemState("mirror:last_success_at", attemptedAt, attemptedAt);
+		this.putSystemState("mirror:last_success_category", category, attemptedAt);
+		this.putSystemState("mirror:last_success_hash", snapshot.source_hash, attemptedAt);
+		this.putSystemState("mirror:last_success_snapshot_at", snapshot.captured_at, attemptedAt);
+		this.putSystemState(`mirror:category:${category}:last_success_at`, attemptedAt, attemptedAt);
+		this.putSystemState(`mirror:category:${category}:last_success_hash`, snapshot.source_hash, attemptedAt);
+		this.putSystemState("mirror:last_error", "", attemptedAt);
+		this.putSystemState("mirror:in_sync", "true", attemptedAt);
+	}
+
 	validateBackfill(snapshot: SccGoogleSnapshot, translated = translateGoogleSnapshot(snapshot)) {
 		const mismatches: JsonRecord[] = [];
 		for (const table of [...SCC_BACKFILL_TABLES, "system_state"] as const) {
@@ -1705,6 +1878,25 @@ export class SccDurableObject {
 	async fetch(request: Request): Promise<Response> {
 		const path = new URL(request.url).pathname;
 		try {
+			if (path === "/phase3/mirror" && request.method === "POST") {
+				const body = await request.json<{
+					category: SccMirrorCategory;
+					snapshot: SccGoogleSnapshot;
+				}>();
+				return Response.json(this.repository.mirror(body.snapshot, body.category));
+			}
+			if (path === "/phase3/degraded" && request.method === "POST") {
+				const body = await request.json<{ category?: string; error?: string }>();
+				return Response.json(
+					this.repository.recordMirrorFailure(
+						String(body.category || "unknown"),
+						String(body.error || "SQLite mirror failed"),
+					),
+				);
+			}
+			if (path === "/phase3/status" && request.method === "GET") {
+				return Response.json(this.repository.mirrorStatus());
+			}
 			if (path === "/phase2/backfill" && request.method === "POST") {
 				const snapshot = await request.json<SccGoogleSnapshot>();
 				return Response.json(this.repository.backfill(snapshot));

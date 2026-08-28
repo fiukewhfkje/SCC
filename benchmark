@@ -255,6 +255,7 @@ const METRICS = [
 	["event_lists", "Schoology event lists"],
 	["submission_checks", "Schoology submission checks"],
 	["apps_round_trip", "Apps Script round trip"],
+	["sqlite_mirror", "SQLite mirror"],
 	["course_round_trip", "Course config round trip"],
 	["apps_backend", "Apps Script backend total"],
 	["spreadsheet_open", "Spreadsheet open"],
@@ -547,6 +548,7 @@ async function main() {
 					end_to_end: endToEnd,
 					worker_total: getNumber(payload, ["timing_ms", "worker_total"]),
 					apps_round_trip: getNumber(payload, ["timing_ms", "apps_script_round_trip"]),
+					sqlite_mirror: getNumber(payload, ["timing_ms", "sqlite_mirror"]),
 					apps_backend: getNumber(payload, ["timing_ms", "apps_script_backend", "backend_total"]),
 					spreadsheet_open: getNumber(payload, ["timing_ms", "apps_script_backend", "spreadsheet_open"]),
 					header_check: getNumber(payload, ["timing_ms", "apps_script_backend", "header_check"]),
@@ -559,7 +561,7 @@ async function main() {
 			samples.push({ timings, partial });
 			const stages = operation === "context"
 				? ` | Schoology ${formatDuration(timings.schoology_total)} | Apps ${formatDuration(timings.apps_round_trip)}`
-				: ` | Apps ${formatDuration(timings.apps_round_trip)}`;
+				: ` | Apps ${formatDuration(timings.apps_round_trip)} | SQLite ${formatDuration(timings.sqlite_mirror)}`;
 			console.log(`Sample ${index}: ${formatDuration(endToEnd)} | worker ${formatDuration(timings.worker_total)}` +
 				stages + (partial.length ? ` | PARTIAL: ${partial.join(", ")}` : ""));
 		} catch (error) {

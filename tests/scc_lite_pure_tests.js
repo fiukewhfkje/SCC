@@ -66,10 +66,30 @@ const home = loadHooks(path.join(root, 'SCC_Lite_Main.gs'), 'SCC_LITE_TEST_HOOKS
   },
 });
 const bridge = loadHooks(path.join(root, 'SCC_Lite_Bridge.gs'), 'SCC_LITE_BRIDGE_TEST_HOOKS');
+const bridgeMirrorFailure = loadHooks(path.join(root, 'SCC_Lite_Bridge.gs'), 'SCC_LITE_BRIDGE_TEST_HOOKS', {
+  console: {error() {}},
+  PropertiesService: {getScriptProperties: () => ({getProperty: () => 'test-secret'})},
+  UrlFetchApp: {fetch: () => { throw new Error('injected mirror outage'); }},
+});
+assert.doesNotThrow(() => bridgeMirrorFailure.notifySqliteMirror(), 'SCHOOL Google success must survive a mirror outage');
 let schoolProbeCalls = 0;
 const restrictedHome = loadHooks(path.join(root, 'SCC_Lite_Main.gs'), 'SCC_LITE_TEST_HOOKS', {
   DocumentApp: { openById: () => { schoolProbeCalls += 1; throw new Error('Action not allowed'); } },
 });
+
+// A post-write snapshot failure remains telemetry-only and preserves the confirmed Google result.
+const responseHome = loadHooks(path.join(root, 'SCC_Lite_Main.gs'), 'SCC_LITE_TEST_HOOKS', {
+  ContentService: {
+    MimeType: {JSON: 'application/json'},
+    createTextOutput: (text) => ({text, setMimeType() { return this; }}),
+  },
+});
+const degradedMutationResponse = JSON.parse(responseHome.mutationResponse({}, {
+  operation: 'set_work_status', status: 'DONE', changed: true,
+}).text);
+assert.strictEqual(degradedMutationResponse.ok, true);
+assert.strictEqual(degradedMutationResponse.result.status, 'DONE');
+assert.match(degradedMutationResponse.mirror_snapshot_error, /getSheetByName/);
 
 // Row-per-date Doc table: the Date column, not weekday prose, is authoritative.
 const csaBlocks = [

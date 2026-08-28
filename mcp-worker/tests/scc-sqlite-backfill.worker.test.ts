@@ -333,3 +333,90 @@ describe("SCC SQLite Phase 2 backfill", () => {
 		});
 	});
 });
+
+describe("SCC SQLite Phase 3 Google-authoritative mirroring", () => {
+	it("applies every modeled category through one transactional normalized snapshot", async () => {
+		await inObject("phase3-categories", (object) => {
+			const categories = [
+				"home_refresh",
+				"school_refresh",
+				"blackboard_ics",
+				"course_plan_import",
+				"manual_state",
+				"manual_note",
+				"legacy_manual_done",
+				"reconciliation",
+				"repair",
+			] as const;
+			categories.forEach((category, index) => {
+				const next = snapshot();
+				next.source_hash = String(index + 1).padStart(64, "0");
+				next.captured_at = `2026-08-27T16:${String(index).padStart(2, "0")}:00.000Z`;
+				const result = object.repository.mirror(next, category, () => next.captured_at);
+				expect(result.ok).toBe(true);
+				expect(result.category).toBe(category);
+			});
+			const status = object.repository.mirrorStatus();
+			expect(status.mirror.in_sync).toBe("true");
+			expect(status.mirror.last_success_category).toBe("repair");
+			expect(status.counts.work_evidence).toBe(4);
+			expect(status.counts.manual_state).toBe(1);
+			expect(status.counts.manual_notes).toBe(1);
+			expect(status.counts.legacy_manual_done).toBe(1);
+			expect(status.counts.resolved_reconciliation).toBe(2);
+		});
+	});
+
+	it("makes duplicate delivery a no-op and rejects stale out-of-order snapshots", async () => {
+		await inObject("phase3-ordering", (object) => {
+			const current = snapshot();
+			current.source_hash = "b".repeat(64);
+			current.captured_at = "2026-08-27T18:00:00.000Z";
+			object.repository.mirror(current, "home_refresh", () => current.captured_at);
+			const before = object.repository.getById("work_items", "work_id", WORKS[0][0]);
+
+			const duplicate = structuredClone(current);
+			duplicate.captured_at = "2026-08-27T18:01:00.000Z";
+			const duplicateResult = object.repository.mirror(
+				duplicate,
+				"home_refresh",
+				() => duplicate.captured_at,
+			);
+			expect(duplicateResult.status).toBe("DUPLICATE_NOOP");
+			expect(object.repository.getById("work_items", "work_id", WORKS[0][0])).toEqual(
+				before,
+			);
+
+			const stale = snapshot();
+			stale.source_hash = "c".repeat(64);
+			stale.captured_at = "2026-08-27T17:59:59.000Z";
+			stale.data.work_items = [];
+			stale.data.work_evidence = [];
+			stale.data.manual_state = [];
+			stale.data.reconciliation = [];
+			const staleResult = object.repository.mirror(stale, "school_refresh");
+			expect(staleResult.status).toBe("STALE_REJECTED");
+			expect(object.repository.liveCounts().work_items).toBe(2);
+			expect(object.repository.liveCounts().work_evidence).toBe(4);
+		});
+	});
+
+	it("rolls back mirror failures, marks degradation, and preserves last-known-good data", async () => {
+		await inObject("phase3-failure", (object) => {
+			object.repository.mirror(snapshot(), "course_plan_import", () => NOW);
+			const invalid = snapshot();
+			invalid.source_hash = "d".repeat(64);
+			invalid.captured_at = "2026-08-27T19:00:00.000Z";
+			invalid.data.work_evidence.push({
+				...invalid.data.work_evidence[0],
+				evidence_id: "evidence:different-id",
+			});
+			expect(() => object.repository.mirror(invalid, "blackboard_ics")).toThrow();
+			expect(object.repository.liveCounts().work_items).toBe(2);
+			expect(object.repository.liveCounts().work_evidence).toBe(4);
+			expect(object.repository.liveCounts().manual_state).toBe(1);
+			expect(object.repository.mirrorStatus().mirror.in_sync).toBe("false");
+			expect(object.repository.mirrorStatus().mirror.last_attempt_status).toBe("FAILED");
+		});
+	});
+});
