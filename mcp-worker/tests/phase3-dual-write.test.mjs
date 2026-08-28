@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
@@ -57,7 +58,58 @@ test("all Google mutation categories mirror only after an authoritative success"
 			assert.equal(result.mirror.in_sync, true);
 			assert.equal(result.mirror.category, category);
 		}
-		assert.deepEqual(mirrored, cases.map((entry) => entry[1]));
+		assert.deepEqual(
+			mirrored,
+			cases.map((entry) => entry[1]),
+		);
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test("foreground writes queue a reliable post-response snapshot mirror", async () => {
+	const originalFetch = globalThis.fetch;
+	let scheduled;
+	const appsOperations = [];
+	globalThis.fetch = async (input) => {
+		const url = new URL(String(input));
+		appsOperations.push([url.searchParams.get("op"), url.searchParams.get("to")]);
+		if (url.searchParams.get("op") === "sqlite_mirror_snapshot") {
+			return Response.json({ ok: true, snapshot: { exact: "post-write-google-state" } });
+		}
+		return Response.json({
+			ok: true,
+			result: { operation: "set_manual_note", changed: false },
+			mirror_delivery: "WORKER_WAIT_UNTIL",
+		});
+	};
+	const env = {
+		...baseEnv,
+		SCC_SQLITE: fakeSqlite(async (_url, init) => {
+			assert.deepEqual(JSON.parse(String(init.body)).snapshot, {
+				exact: "post-write-google-state",
+			});
+			return Response.json({ ok: true, status: "COMPLETED", source_hash: "b".repeat(64) });
+		}),
+	};
+	try {
+		const result = await runAppsScriptMutation(
+			env,
+			"set_manual_note",
+			{},
+			Date.now(),
+			(promise) => {
+				scheduled = promise;
+			},
+		);
+		assert.deepEqual(result.mirror, {
+			status: "QUEUED",
+			in_sync: null,
+			category: "manual_note",
+		});
+		assert.deepEqual(appsOperations[0], ["set_manual_note", "deferred_sqlite_mirror"]);
+		await scheduled;
+		assert.deepEqual(appsOperations[1], ["sqlite_mirror_snapshot", ""]);
 	} finally {
 		globalThis.fetch = originalFetch;
 	}
@@ -77,7 +129,10 @@ test("a SQLite failure preserves the confirmed Google result and records degrada
 		SCC_SQLITE: fakeSqlite(async (url) => {
 			paths.push(new URL(url).pathname);
 			if (String(url).endsWith("/phase3/mirror"))
-				return Response.json({ ok: false, error: "injected storage failure" }, { status: 500 });
+				return Response.json(
+					{ ok: false, error: "injected storage failure" },
+					{ status: 500 },
+				);
 			return Response.json({ ok: true });
 		}),
 	};
@@ -91,6 +146,49 @@ test("a SQLite failure preserves the confirmed Google result and records degrada
 			category: "manual_state",
 			error: "injected storage failure",
 		});
+		assert.deepEqual(paths, ["/phase3/mirror", "/phase3/degraded"]);
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test("a deferred SQLite failure preserves Google success and records degradation", async () => {
+	const originalFetch = globalThis.fetch;
+	let scheduled;
+	const paths = [];
+	globalThis.fetch = async (input) => {
+		const url = new URL(String(input));
+		if (url.searchParams.get("op") === "sqlite_mirror_snapshot")
+			return Response.json({ ok: true, snapshot: { exact: "saved-google-state" } });
+		return Response.json({
+			ok: true,
+			result: { operation: "set_work_status", status: "DONE", changed: true },
+			mirror_delivery: "WORKER_WAIT_UNTIL",
+		});
+	};
+	const env = {
+		...baseEnv,
+		SCC_SQLITE: fakeSqlite(async (url) => {
+			paths.push(new URL(url).pathname);
+			if (String(url).endsWith("/phase3/mirror"))
+				return Response.json({ ok: false, error: "deferred outage" }, { status: 500 });
+			return Response.json({ ok: true });
+		}),
+	};
+	try {
+		const result = await runAppsScriptMutation(
+			env,
+			"set_work_status",
+			{},
+			Date.now(),
+			(job) => {
+				scheduled = job;
+			},
+		);
+		assert.equal(result.status, "DONE");
+		assert.equal(result.changed, true);
+		assert.equal(result.mirror.status, "QUEUED");
+		await scheduled;
 		assert.deepEqual(paths, ["/phase3/mirror", "/phase3/degraded"]);
 	} finally {
 		globalThis.fetch = originalFetch;
@@ -125,15 +223,9 @@ test("HOME collector notifications require a valid HMAC and mirror the supplied 
 	const timestamp = String(Math.floor(Date.now() / 1000));
 	const nonce = "1234567890abcdef1234567890abcdef";
 	const digest = createHash("sha256").update(body).digest("hex");
-	const canonical = [
-		"POST",
-		"sqlite_mirror_notify",
-		category,
-		"",
-		timestamp,
-		nonce,
-		digest,
-	].join("\n");
+	const canonical = ["POST", "sqlite_mirror_notify", category, "", timestamp, nonce, digest].join(
+		"\n",
+	);
 	const signature = createHmac("sha256", baseEnv.SCC_APPS_SCRIPT_SHARED_SECRET)
 		.update(canonical)
 		.digest("base64url");
@@ -177,7 +269,7 @@ test("the authenticated SCHOOL relay mirrors only after the Google bridge succee
 		const url = new URL(String(input));
 		if (url.pathname === "/bridge/exec") return new Response("OK");
 		assert.equal(url.hostname, "script.google.com");
-		assert.equal(url.searchParams.get("op"), "sqlite_backfill_snapshot");
+		assert.equal(url.searchParams.get("op"), "sqlite_mirror_snapshot");
 		return Response.json({ ok: true, snapshot: { normalized: "school" } });
 	};
 	let category;
@@ -210,4 +302,21 @@ test("the authenticated SCHOOL relay mirrors only after the Google bridge succee
 	} finally {
 		globalThis.fetch = originalFetch;
 	}
+});
+
+test("routine Phase 3 mirror code cannot regress to full-table replacement", () => {
+	const source = readFileSync(new URL("../src/scc-sqlite.ts", import.meta.url), "utf8");
+	const routineMirror = source.slice(
+		source.indexOf("\n\tmirror("),
+		source.indexOf("\n\trecordMirrorFailure("),
+	);
+	assert.ok(routineMirror.includes("this.syncDataset(dataset)"));
+	assert.doesNotMatch(routineMirror, /DELETE FROM \$\{table\}`/);
+	assert.doesNotMatch(routineMirror, /insertDataset\(dataset\)/);
+	const fullReplacement = source.match(/DELETE FROM \$\{table\}`/g) || [];
+	assert.equal(
+		fullReplacement.length,
+		1,
+		"only explicit Phase 2 operator backfill may clear tables",
+	);
 });

@@ -77,6 +77,35 @@ const restrictedHome = loadHooks(path.join(root, 'SCC_Lite_Main.gs'), 'SCC_LITE_
   DocumentApp: { openById: () => { schoolProbeCalls += 1; throw new Error('Action not allowed'); } },
 });
 
+// The lock-free snapshot is accepted only when two independent normalized reads match.
+let consistentReads = 0;
+const consistentSnapshot = home.buildConsistentSqliteSnapshot(
+  () => { consistentReads += 1; return { generation: 4, rows: [{ id: 'stable' }] }; },
+  (value) => JSON.stringify(value),
+  '2026-08-28T12:00:00.000Z'
+);
+assert.strictEqual(consistentReads, 2);
+assert.strictEqual(consistentSnapshot.consistency, 'DOUBLE_READ_MATCH');
+assert.strictEqual(consistentSnapshot.source_hash, JSON.stringify({ generation: 4, rows: [{ id: 'stable' }] }));
+assert.throws(
+  () => {
+    let generation = 4;
+    home.buildConsistentSqliteSnapshot(
+      () => ({ generation: generation++ }),
+      (value) => JSON.stringify(value),
+      '2026-08-28T12:00:00.000Z'
+    );
+  },
+  /Source changed during snapshot; retry/
+);
+let retryReads = 0;
+assert.doesNotThrow(() => home.buildConsistentSqliteSnapshot(
+  () => { retryReads += 1; return { generation: 6 }; },
+  (value) => JSON.stringify(value),
+  '2026-08-28T12:01:00.000Z'
+));
+assert.strictEqual(retryReads, 2);
+
 // A post-write snapshot failure remains telemetry-only and preserves the confirmed Google result.
 const responseHome = loadHooks(path.join(root, 'SCC_Lite_Main.gs'), 'SCC_LITE_TEST_HOOKS', {
   ContentService: {
@@ -90,6 +119,12 @@ const degradedMutationResponse = JSON.parse(responseHome.mutationResponse({}, {
 assert.strictEqual(degradedMutationResponse.ok, true);
 assert.strictEqual(degradedMutationResponse.result.status, 'DONE');
 assert.match(degradedMutationResponse.mirror_snapshot_error, /getSheetByName/);
+const deferredMutationResponse = JSON.parse(responseHome.mutationResponse({}, {
+  operation: 'set_manual_note', changed: false,
+}, 'deferred_sqlite_mirror').text);
+assert.strictEqual(deferredMutationResponse.ok, true);
+assert.strictEqual(deferredMutationResponse.mirror_delivery, 'WORKER_WAIT_UNTIL');
+assert.strictEqual(Object.hasOwn(deferredMutationResponse, 'mirror_snapshot'), false);
 
 // Row-per-date Doc table: the Date column, not weekday prose, is authoritative.
 const csaBlocks = [

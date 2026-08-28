@@ -319,6 +319,10 @@ function sccHandlePrivateApi_(method, event, body) {
       if (method !== 'GET') return sccJsonResponse_({ok: false, error: 'GET required.'});
       return sccJsonResponse_({ok: true, snapshot: sccBuildSqliteBackfillSnapshot_(spreadsheet)});
     }
+    if (operation === 'sqlite_mirror_snapshot') {
+      if (method !== 'GET') return sccJsonResponse_({ok: false, error: 'GET required.'});
+      return sccJsonResponse_({ok: true, snapshot: sccBuildSqliteMirrorSnapshotUnlocked_(spreadsheet)});
+    }
     if (operation === 'courses') {
       var coursesReadStartedAtMs = Date.now();
       var courses = sccReadEnabledCourses_(spreadsheet).map(function(course) {
@@ -344,14 +348,14 @@ function sccHandlePrivateApi_(method, event, body) {
       var result = sccUpsertManualDone_(spreadsheet, request);
       result.timing_ms.spreadsheet_open = spreadsheetOpenMs;
       result.timing_ms.backend_total = Date.now() - operationStartedAtMs;
-      return sccMutationResponse_(spreadsheet, result);
+      return sccMutationResponse_(spreadsheet, result, parameters.to);
     }
     if (operation === 'set_manual_note') {
       if (method !== 'POST') return sccJsonResponse_({ok: false, error: 'POST required.'});
       var noteResult = sccSetManualNote_(spreadsheet, sccParseApiBody_(body));
       noteResult.timing_ms.spreadsheet_open = spreadsheetOpenMs;
       noteResult.timing_ms.backend_total = Date.now() - operationStartedAtMs;
-      return sccMutationResponse_(spreadsheet, noteResult);
+      return sccMutationResponse_(spreadsheet, noteResult, parameters.to);
     }
     if (operation === 'import_course_plan' || operation === 'set_work_status' || operation === 'resolve_blackboard_due_conflict' || operation === 'sync_ics' || operation === 'record_ics_health') {
       if (method !== 'POST') return sccJsonResponse_({ok: false, error: 'POST required.'});
@@ -369,7 +373,7 @@ function sccHandlePrivateApi_(method, event, body) {
         lmsResult.timing_ms = lmsResult.timing_ms || {};
         lmsResult.timing_ms.spreadsheet_open = spreadsheetOpenMs;
         lmsResult.timing_ms.backend_total = Date.now() - operationStartedAtMs;
-        return sccMutationResponse_(spreadsheet, lmsResult);
+        return sccMutationResponse_(spreadsheet, lmsResult, parameters.to);
       } finally {
         lmsLock.releaseLock();
       }
@@ -382,7 +386,10 @@ function sccHandlePrivateApi_(method, event, body) {
 
 
 /** A mirror snapshot failure never changes a confirmed authoritative Google result. */
-function sccMutationResponse_(spreadsheet, result) {
+function sccMutationResponse_(spreadsheet, result, deliveryMode) {
+  if (String(deliveryMode || '') === 'deferred_sqlite_mirror') {
+    return sccJsonResponse_({ok: true, result: result, mirror_delivery: 'WORKER_WAIT_UNTIL'});
+  }
   try {
     return sccJsonResponse_({
       ok: true,
@@ -441,14 +448,24 @@ function sccBuildSqliteBackfillSnapshot_(spreadsheet) {
 
 /** Builds the exact normalized authoritative state while the caller owns any required mutation lock. */
 function sccBuildSqliteMirrorSnapshotUnlocked_(spreadsheet) {
-  var first = sccReadSqliteBackfillState_(spreadsheet);
-  var firstHash = sccSqliteSnapshotHash_(first);
-  var second = sccReadSqliteBackfillState_(spreadsheet);
-  var secondHash = sccSqliteSnapshotHash_(second);
+  return sccBuildConsistentSqliteSnapshot_(
+    function() { return sccReadSqliteBackfillState_(spreadsheet); },
+    sccSqliteSnapshotHash_,
+    new Date().toISOString()
+  );
+}
+
+
+/** Pure double-read consistency primitive used by the lock-free mirror snapshot. */
+function sccBuildConsistentSqliteSnapshot_(readState, hashState, capturedAt) {
+  var first = readState();
+  var firstHash = hashState(first);
+  var second = readState();
+  var secondHash = hashState(second);
   if (firstHash !== secondHash) throw new Error('Source changed during snapshot; retry.');
   return {
     version: 1,
-    captured_at: new Date().toISOString(),
+    captured_at: capturedAt,
     source_hash: secondHash,
     consistency: 'DOUBLE_READ_MATCH',
     data: second
@@ -2712,6 +2729,7 @@ var SCC_LITE_TEST_HOOKS = {
   hmacBase64: sccHmacBase64_,
   constantTimeEqual: sccConstantTimeEqual_,
   mutationResponse: sccMutationResponse_,
+  buildConsistentSqliteSnapshot: sccBuildConsistentSqliteSnapshot_,
   sqliteOperationalSystemState: sccSqliteOperationalSystemState_,
   sqliteJsonSafe: sccSqliteJsonSafe_,
   verifyApiRequest: sccVerifyApiRequest_,

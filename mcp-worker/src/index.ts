@@ -964,6 +964,17 @@ async function getSqliteBackfillSnapshot(env: SccEnv): Promise<Record<string, un
 	return response.snapshot as Record<string, unknown>;
 }
 
+async function getSqliteMirrorSnapshot(env: SccEnv): Promise<Record<string, unknown>> {
+	const response = await signedAppsScriptRequest(env, "sqlite_mirror_snapshot");
+	if (
+		!response.snapshot ||
+		typeof response.snapshot !== "object" ||
+		Array.isArray(response.snapshot)
+	)
+		throw new Error("Apps Script SQLite mirror snapshot response was malformed");
+	return response.snapshot as Record<string, unknown>;
+}
+
 function sqliteStub(env: Pick<SccEnv, "SCC_SQLITE">): DurableObjectStub {
 	return env.SCC_SQLITE.getByName("authoritative-google-backfill-v1");
 }
@@ -973,7 +984,9 @@ async function recordMirrorDegradation(
 	category: SccMirrorCategory,
 	error: unknown,
 ): Promise<void> {
-	const safeError = safeErrorMessage(error).replace(/https?:\/\/\S+/gi, "[redacted-url]").slice(0, 500);
+	const safeError = safeErrorMessage(error)
+		.replace(/https?:\/\/\S+/gi, "[redacted-url]")
+		.slice(0, 500);
 	try {
 		await sqliteStub(env).fetch("https://scc-sqlite.internal/phase3/degraded", {
 			method: "POST",
@@ -1009,21 +1022,43 @@ async function mirrorSnapshot(
 		category,
 		mirror_ms: Math.round((performance.now() - startedAt) * 1000) / 1000,
 		source_hash: result.source_hash,
+		changes: result.changes,
+		estimated_rows_written: result.estimated_rows_written,
 	};
+	const applicationChanges = result.changes as
+		| { inserted?: number; updated?: number; deleted?: number; unchanged?: number }
+		| undefined;
+	const changedRows =
+		Number(applicationChanges?.inserted || 0) +
+		Number(applicationChanges?.updated || 0) +
+		Number(applicationChanges?.deleted || 0);
 	console.log("SQLite mirror completed", {
 		category,
 		status: mirrorResult.status,
 		mirror_ms: mirrorResult.mirror_ms,
+		changes: applicationChanges ?? null,
+		estimated_rows_written: result.estimated_rows_written ?? null,
 	});
+	if (category !== "repair" && changedRows > 500) {
+		console.warn("SQLite routine differential mirror changed an unexpectedly large row set", {
+			category,
+			changed_rows: changedRows,
+			source_hash: result.source_hash,
+		});
+	}
 	return mirrorResult;
 }
 
 async function mirrorFromGoogle(
 	env: SccEnv,
 	category: SccMirrorCategory,
+	lockedSnapshot = false,
 ): Promise<Record<string, unknown>> {
 	try {
-		return await mirrorSnapshot(env, category, await getSqliteBackfillSnapshot(env));
+		const snapshot = lockedSnapshot
+			? await getSqliteBackfillSnapshot(env)
+			: await getSqliteMirrorSnapshot(env);
+		return await mirrorSnapshot(env, category, snapshot);
 	} catch (error) {
 		await recordMirrorDegradation(env, category, error);
 		throw error;
@@ -1214,7 +1249,7 @@ export async function handleSqlitePhase2(request: Request, env: SccEnv): Promise
 		if (action === "status") return stub.fetch("https://scc-sqlite.internal/phase2/status");
 		if (action === "mirror-status")
 			return stub.fetch("https://scc-sqlite.internal/phase3/status");
-		if (action === "repair") return Response.json(await mirrorFromGoogle(env, "repair"));
+		if (action === "repair") return Response.json(await mirrorFromGoogle(env, "repair", true));
 		if (action === "benchmark") {
 			const samples = Number(url.searchParams.get("samples") || 25);
 			return Response.json(await benchmarkSqlitePhase2(stub, samples));
@@ -1287,9 +1322,14 @@ export async function runAppsScriptMutation(
 		| "record_ics_health",
 	body: unknown,
 	workerStartedAtMs = Date.now(),
+	scheduleMirror?: (promise: Promise<void>) => void,
 ): Promise<Record<string, unknown>> {
 	const appsScriptStartedAtMs = Date.now();
-	const response = await signedAppsScriptRequest(env, operation, { method: "POST", body });
+	const response = await signedAppsScriptRequest(env, operation, {
+		method: "POST",
+		body,
+		to: scheduleMirror ? "deferred_sqlite_mirror" : "",
+	});
 	const appsScriptRoundTrip = Date.now() - appsScriptStartedAtMs;
 	if (!response.result || typeof response.result !== "object" || Array.isArray(response.result)) {
 		throw new Error("Apps Script mutation response was malformed");
@@ -1297,17 +1337,39 @@ export async function runAppsScriptMutation(
 	const { timing_ms: appsScriptBackend, ...saved } = response.result as Record<string, unknown>;
 	const category = mirrorCategoryForOperation(operation);
 	let mirror: Record<string, unknown>;
-	try {
-		mirror = await mirrorSnapshot(env, category, response.mirror_snapshot);
-	} catch (error) {
-		await recordMirrorDegradation(env, category, error);
+	if (scheduleMirror) {
+		const mirrorJob = mirrorFromGoogle(env, category)
+			.then((result) => {
+				console.log("Deferred Google-authoritative mutation mirror completed", {
+					category,
+					status: result.status,
+					mirror_ms: result.mirror_ms,
+				});
+			})
+			.catch(() => {
+				console.error("Deferred Google-authoritative mutation SQLite mirror failed", {
+					category,
+				});
+			});
+		scheduleMirror(mirrorJob);
 		mirror = {
-			status: "DEGRADED",
-			in_sync: false,
+			status: "QUEUED",
+			in_sync: null,
 			category,
-			error: safeErrorMessage(error),
 		};
-		console.error("Google-authoritative mutation SQLite mirror failed", { category });
+	} else {
+		try {
+			mirror = await mirrorSnapshot(env, category, response.mirror_snapshot);
+		} catch (error) {
+			await recordMirrorDegradation(env, category, error);
+			mirror = {
+				status: "DEGRADED",
+				in_sync: false,
+				category,
+				error: safeErrorMessage(error),
+			};
+			console.error("Google-authoritative mutation SQLite mirror failed", { category });
+		}
 	}
 	const workerTotal = Date.now() - workerStartedAtMs;
 	console.log("Google-authoritative mutation completed", {
@@ -1382,6 +1444,7 @@ function safeIcsError(error: unknown): string {
 export async function refreshBlackboardIcs(
 	env: SccEnv,
 	force = false,
+	scheduleMirror?: (promise: Promise<void>) => void,
 ): Promise<Record<string, unknown>> {
 	const startedAt = Date.now();
 	const status = await getLmsStatus(env);
@@ -1414,13 +1477,19 @@ export async function refreshBlackboardIcs(
 		};
 	}
 	if (!env.COLLEGE_BLACKBOARD_ICS_URL) {
-		const result = await runAppsScriptMutation(env, "record_ics_health", {
-			course_id: source.course_id,
-			source_id: source.source_id,
-			status: "NOT_CONFIGURED",
-			checked_at: new Date().toISOString(),
-			error: "Blackboard ICS secret is not configured.",
-		});
+		const result = await runAppsScriptMutation(
+			env,
+			"record_ics_health",
+			{
+				course_id: source.course_id,
+				source_id: source.source_id,
+				status: "NOT_CONFIGURED",
+				checked_at: new Date().toISOString(),
+				error: "Blackboard ICS secret is not configured.",
+			},
+			Date.now(),
+			scheduleMirror,
+		);
 		return {
 			status: "NOT_CONFIGURED",
 			...result,
@@ -1434,13 +1503,19 @@ export async function refreshBlackboardIcs(
 		});
 		if (!response.ok) throw new Error(`Blackboard ICS returned HTTP ${response.status}`);
 		const parsed = parseBlackboardIcs(await response.text());
-		const result = await runAppsScriptMutation(env, "sync_ics", {
-			course_id: source.course_id,
-			source_id: source.source_id,
-			feed_fetched_at: new Date().toISOString(),
-			ttl_seconds: parsed.ttl_seconds,
-			events: parsed.events,
-		});
+		const result = await runAppsScriptMutation(
+			env,
+			"sync_ics",
+			{
+				course_id: source.course_id,
+				source_id: source.source_id,
+				feed_fetched_at: new Date().toISOString(),
+				ttl_seconds: parsed.ttl_seconds,
+				events: parsed.events,
+			},
+			Date.now(),
+			scheduleMirror,
+		);
 		return {
 			status: "OK",
 			course_id: source.course_id,
@@ -1452,13 +1527,19 @@ export async function refreshBlackboardIcs(
 		};
 	} catch (error) {
 		try {
-			await runAppsScriptMutation(env, "record_ics_health", {
-				course_id: source.course_id,
-				source_id: source.source_id,
-				status: "ERROR",
-				checked_at: new Date().toISOString(),
-				error: safeIcsError(error),
-			});
+			await runAppsScriptMutation(
+				env,
+				"record_ics_health",
+				{
+					course_id: source.course_id,
+					source_id: source.source_id,
+					status: "ERROR",
+					checked_at: new Date().toISOString(),
+					error: safeIcsError(error),
+				},
+				Date.now(),
+				scheduleMirror,
+			);
 		} catch (healthError) {
 			console.error("Blackboard ICS health record failed", {
 				error: safeIcsError(healthError),
@@ -2115,7 +2196,11 @@ const toolAuthWrite = {
 	_meta: { securitySchemes: [{ type: "oauth2", scopes: [WRITE_SCOPE] }] },
 };
 
-function createServer(env: SccEnv, principal: SccPrincipal) {
+function createServer(
+	env: SccEnv,
+	principal: SccPrincipal,
+	scheduleMirror?: (promise: Promise<void>) => void,
+) {
 	const server = new McpServer({ name: "SCC Lite MCP", version: "2.0.0" });
 
 	server.registerTool(
@@ -2249,6 +2334,7 @@ function createServer(env: SccEnv, principal: SccPrincipal) {
 					"mark_done",
 					request,
 					workerStartedAtMs,
+					scheduleMirror,
 				);
 				return { content: [{ type: "text", text: JSON.stringify(result) }] };
 			} catch (error) {
@@ -2296,7 +2382,13 @@ function createServer(env: SccEnv, principal: SccPrincipal) {
 					isError: true,
 				};
 			try {
-				const result = await runAppsScriptMutation(env, "unmark_done", input);
+				const result = await runAppsScriptMutation(
+					env,
+					"unmark_done",
+					input,
+					Date.now(),
+					scheduleMirror,
+				);
 				return { content: [{ type: "text", text: JSON.stringify(result) }] };
 			} catch (error) {
 				return {
@@ -2346,7 +2438,13 @@ function createServer(env: SccEnv, principal: SccPrincipal) {
 					isError: true,
 				};
 			try {
-				const result = await runAppsScriptMutation(env, "set_manual_note", input);
+				const result = await runAppsScriptMutation(
+					env,
+					"set_manual_note",
+					input,
+					Date.now(),
+					scheduleMirror,
+				);
 				return { content: [{ type: "text", text: JSON.stringify(result) }] };
 			} catch (error) {
 				return {
@@ -2448,7 +2546,13 @@ function createServer(env: SccEnv, principal: SccPrincipal) {
 						{
 							type: "text",
 							text: JSON.stringify(
-								await runAppsScriptMutation(env, "import_course_plan", input),
+								await runAppsScriptMutation(
+									env,
+									"import_course_plan",
+									input,
+									Date.now(),
+									scheduleMirror,
+								),
 							),
 						},
 					],
@@ -2504,7 +2608,13 @@ function createServer(env: SccEnv, principal: SccPrincipal) {
 						{
 							type: "text",
 							text: JSON.stringify(
-								await runAppsScriptMutation(env, "set_work_status", input),
+								await runAppsScriptMutation(
+									env,
+									"set_work_status",
+									input,
+									Date.now(),
+									scheduleMirror,
+								),
 							),
 						},
 					],
@@ -2558,6 +2668,8 @@ function createServer(env: SccEnv, principal: SccPrincipal) {
 									env,
 									"resolve_blackboard_due_conflict",
 									input,
+									Date.now(),
+									scheduleMirror,
 								),
 							),
 						},
@@ -2642,7 +2754,9 @@ function createServer(env: SccEnv, principal: SccPrincipal) {
 					content: [
 						{
 							type: "text",
-							text: JSON.stringify(await refreshBlackboardIcs(env, force)),
+							text: JSON.stringify(
+								await refreshBlackboardIcs(env, force, scheduleMirror),
+							),
 						},
 					],
 				};
@@ -2723,8 +2837,7 @@ export default {
 	async fetch(request: Request, env: SccEnv, ctx: ExecutionContext) {
 		const path = new URL(request.url).pathname;
 		if (path === "/internal/school-refresh") return handleSchoolBridgeRelay(request, env);
-		if (path === "/internal/sqlite-mirror")
-			return handleSqliteMirrorNotification(request, env);
+		if (path === "/internal/sqlite-mirror") return handleSqliteMirrorNotification(request, env);
 		if (path === "/internal/sqlite-phase2") return handleSqlitePhase2(request, env);
 		if (
 			path === "/.well-known/oauth-protected-resource" ||
@@ -2743,7 +2856,9 @@ export default {
 
 		const principal = await authenticateRequest(request, env);
 		if (!principal) return authChallenge(request);
-		const handler = createMcpHandler(() => createServer(env, principal));
+		const handler = createMcpHandler(() =>
+			createServer(env, principal, (promise) => ctx.waitUntil(promise)),
+		);
 		return handler(request, env, ctx);
 	},
 	scheduled,

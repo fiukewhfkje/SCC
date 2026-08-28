@@ -3,6 +3,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import {
+	estimateMirrorRowsWritten,
 	translateGoogleSnapshot,
 	type SccDurableObject,
 	type SccGoogleSnapshot,
@@ -355,6 +356,10 @@ describe("SCC SQLite Phase 3 Google-authoritative mirroring", () => {
 				const result = object.repository.mirror(next, category, () => next.captured_at);
 				expect(result.ok).toBe(true);
 				expect(result.category).toBe(category);
+				if (index > 0) {
+					expect(result.changes).toMatchObject({ inserted: 0, updated: 0, deleted: 0 });
+					expect(result.changes.unchanged).toBeGreaterThan(0);
+				}
 			});
 			const status = object.repository.mirrorStatus();
 			expect(status.mirror.in_sync).toBe("true");
@@ -383,9 +388,10 @@ describe("SCC SQLite Phase 3 Google-authoritative mirroring", () => {
 				() => duplicate.captured_at,
 			);
 			expect(duplicateResult.status).toBe("DUPLICATE_NOOP");
-			expect(object.repository.getById("work_items", "work_id", WORKS[0][0])).toEqual(
-				before,
-			);
+			expect(duplicateResult.changes).toMatchObject({ inserted: 0, updated: 0, deleted: 0 });
+			expect(duplicateResult.changes.unchanged).toBeGreaterThan(0);
+			expect(duplicateResult.estimated_rows_written).toBe(14);
+			expect(object.repository.getById("work_items", "work_id", WORKS[0][0])).toEqual(before);
 
 			const stale = snapshot();
 			stale.source_hash = "c".repeat(64);
@@ -399,6 +405,176 @@ describe("SCC SQLite Phase 3 Google-authoritative mirroring", () => {
 			expect(object.repository.liveCounts().work_items).toBe(2);
 			expect(object.repository.liveCounts().work_evidence).toBe(4);
 		});
+	});
+
+	it("writes only rows changed by a normalized snapshot", async () => {
+		await inObject("phase3-differential", (object) => {
+			const initial = snapshot();
+			initial.source_hash = "e".repeat(64);
+			initial.captured_at = "2026-08-27T18:00:00.000Z";
+			object.repository.mirror(initial, "repair", () => initial.captured_at);
+
+			const changed = structuredClone(initial);
+			changed.source_hash = "f".repeat(64);
+			changed.captured_at = "2026-08-27T18:01:00.000Z";
+			changed.data.source_context[0].manual_note = "Only this authoritative row changed.";
+			const result = object.repository.mirror(
+				changed,
+				"manual_note",
+				() => changed.captured_at,
+			);
+			expect(result.changes).toMatchObject({ inserted: 0, updated: 1, deleted: 0 });
+			expect(result.changes.unchanged).toBeGreaterThan(0);
+			expect(result.estimated_rows_written).toBe(16);
+			expect(object.repository.liveCounts().work_evidence).toBe(4);
+			expect(object.repository.liveCounts().reconciliation).toBe(2);
+		});
+	});
+
+	it("differentially handles representative inserts, updates, removals, and unchanged rows", async () => {
+		await inObject("phase3-change-classes", (object) => {
+			const initial = snapshot();
+			initial.source_hash = "1".repeat(64);
+			object.repository.mirror(initial, "repair", () => initial.captured_at);
+
+			const cases: Array<[string, (next: SccGoogleSnapshot) => void]> = [
+				[
+					"source health",
+					(next) => {
+						next.data.source_health[0].last_attempt_at = "2026-08-27T16:05:00.000Z";
+					},
+				],
+				[
+					"reconciliation",
+					(next) => {
+						next.data.reconciliation[0].details = "Still explicitly audited";
+					},
+				],
+				[
+					"manual state",
+					(next) => {
+						next.data.manual_state[0].manual_note = "Protected, updated by user";
+					},
+				],
+				[
+					"manual note",
+					(next) => {
+						next.data.source_context[0].manual_note = "Bring two calculators.";
+					},
+				],
+				[
+					"legacy ManualDone",
+					(next) => {
+						next.data.manual_done[0].note = "Still separate";
+					},
+				],
+			];
+			let current = initial;
+			for (const [index, [label, mutate]] of cases.entries()) {
+				const next = structuredClone(current);
+				next.source_hash = String(index + 2).repeat(64);
+				next.captured_at = `2026-08-27T16:0${index + 1}:00.000Z`;
+				mutate(next);
+				const result = object.repository.mirror(
+					next,
+					"manual_state",
+					() => next.captured_at,
+				);
+				expect(result.changes, label).toMatchObject({
+					inserted: 0,
+					updated: 1,
+					deleted: 0,
+				});
+				expect(result.changes.unchanged, label).toBeGreaterThan(0);
+				current = next;
+			}
+
+			const inserted = structuredClone(current);
+			inserted.source_hash = "7".repeat(64);
+			inserted.captured_at = "2026-08-27T16:07:00.000Z";
+			inserted.data.manual_done.push({
+				item_key: "schoology:new:false",
+				done: false,
+				marked_at: NOW,
+				note: "New legacy row",
+				course_name: "AP Calculus BC",
+				title: "Series",
+			});
+			const insertResult = object.repository.mirror(inserted, "legacy_manual_done");
+			expect(insertResult.changes).toMatchObject({ inserted: 1, updated: 0, deleted: 0 });
+
+			const mixed = structuredClone(inserted);
+			mixed.source_hash = "8".repeat(64);
+			mixed.captured_at = "2026-08-27T16:08:00.000Z";
+			mixed.data.manual_done.pop();
+			mixed.data.manual_state[0].manual_note = "A mixed update";
+			const mixedResult = object.repository.mirror(mixed, "manual_state");
+			expect(mixedResult.changes).toMatchObject({ inserted: 0, updated: 1, deleted: 1 });
+			expect(mixedResult.changes.unchanged).toBeGreaterThan(0);
+		});
+	});
+
+	it("does not delete canonical work when source context disappears", async () => {
+		await inObject("phase3-source-disappearance", (object) => {
+			const initial = snapshot();
+			object.repository.mirror(initial, "repair", () => NOW);
+			const workBefore = object.repository.getById("work_items", "work_id", WORKS[0][0]);
+			const next = structuredClone(initial);
+			next.source_hash = "9".repeat(64);
+			next.captured_at = "2026-08-27T16:10:00.000Z";
+			next.data.source_context = [];
+			next.data.work_evidence[0].active = false;
+			const result = object.repository.mirror(next, "school_refresh");
+			expect(result.changes.deleted).toBe(2);
+			// The evidence deactivation and derived source-health row both change.
+			expect(result.changes.updated).toBe(2);
+			expect(object.repository.getById("work_items", "work_id", WORKS[0][0])).toEqual(
+				workBefore,
+			);
+			expect(object.repository.liveCounts().work_items).toBe(2);
+			expect(object.repository.liveCounts().work_evidence).toBe(4);
+			expect(object.repository.liveCounts().active_work_evidence).toBe(3);
+		});
+	});
+
+	it("repairs same-hash divergence and restores healthy exact parity", async () => {
+		await inObject("phase3-repair", (object, state) => {
+			const authoritative = snapshot();
+			object.repository.mirror(authoritative, "home_refresh", () => NOW);
+			state.storage.sql.exec(
+				"UPDATE manual_state SET manual_note = 'divergent local value' WHERE work_id = ?",
+				WORKS[0][0],
+			);
+			object.repository.recordMirrorFailure("manual_state", "missed deferred mirror");
+			const repaired = object.repository.mirror(
+				authoritative,
+				"repair",
+				() => "2026-08-27T17:00:00.000Z",
+			);
+			expect(repaired.status).toBe("COMPLETED");
+			expect(repaired.changes).toMatchObject({ inserted: 0, updated: 1, deleted: 0 });
+			expect(
+				object.repository.getById("manual_state", "work_id", WORKS[0][0])?.manual_note,
+			).toBe("Protected");
+			expect(object.repository.mirrorStatus().mirror.in_sync).toBe("true");
+			expect(repaired.stable_work_ids_match).toBe(true);
+			expect(repaired.evidence_relationships_match).toBe(true);
+		});
+	});
+
+	it("keeps normal-day differential write estimates far below the free-tier incident", () => {
+		const duplicate = { inserted: 0, updated: 0, deleted: 0 };
+		const oneChange = { inserted: 0, updated: 1, deleted: 0 };
+		const normalDay =
+			24 * estimateMirrorRowsWritten(oneChange, "COMPLETED") +
+			4 * estimateMirrorRowsWritten(oneChange, "COMPLETED") +
+			6 * estimateMirrorRowsWritten(oneChange, "COMPLETED") +
+			10 * estimateMirrorRowsWritten(oneChange, "COMPLETED") +
+			6 * estimateMirrorRowsWritten(duplicate, "DUPLICATE_NOOP");
+		// 44 small changed mirrors plus 6 duplicates: metadata included, no repair/backfill.
+		expect(normalDay).toBe(788);
+		expect(normalDay).toBeLessThan(1_000);
+		expect(normalDay).toBeLessThan(100_000 / 100);
 	});
 
 	it("rolls back mirror failures, marks degradation, and preserves last-known-good data", async () => {
