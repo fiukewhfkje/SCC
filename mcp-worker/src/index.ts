@@ -11,6 +11,7 @@ type SccEnv = Env & {
 	SCC_APPS_SCRIPT_SHARED_SECRET: string;
 	SCHOOL_BRIDGE_URL: string;
 	SCHOOL_BRIDGE_SECRET: string;
+	SCHOOL_BRIDGE_RELAY_URL: string;
 	COLLEGE_BLACKBOARD_ICS_URL?: string;
 	SCC_OAUTH_SIGNING_SECRET: string;
 	SCC_MCP_LOGIN_SECRET: string;
@@ -75,6 +76,30 @@ const MAX_COLLEGE_CONTEXT_WINDOW_DAYS = 370;
 const SCHOOLOGY_TIMEOUT_MS = 15_000;
 const APPS_SCRIPT_TIMEOUT_MS = 30_000;
 
+async function schoolBridgeResponseMetadata(response: Response) {
+	let responseHost: string | null = null;
+	let errorTitle: string | null = null;
+	try {
+		responseHost = response.url ? new URL(response.url).hostname : null;
+	} catch {
+		// A malformed response URL is diagnostic-only and must not mask the bridge result.
+	}
+	if (!response.ok && response.headers.get("content-type")?.includes("text/html")) {
+		const html = await response.clone().text();
+		const title = html.match(/<title[^>]*>([^<]{1,160})<\/title>/i)?.[1] ?? "";
+		errorTitle = title.replace(/\s+/g, " ").trim().slice(0, 120) || null;
+	}
+	return {
+		status: response.status,
+		redirected: response.redirected,
+		response_host: responseHost,
+		content_type: response.headers.get("content-type")?.split(";", 1)[0] ?? null,
+		content_length: response.headers.get("content-length"),
+		server: response.headers.get("server"),
+		error_title: errorTitle,
+	};
+}
+
 export async function invokeSchoolBridge(
 	env: Pick<SccEnv, "SCHOOL_BRIDGE_URL" | "SCHOOL_BRIDGE_SECRET">,
 ): Promise<Response> {
@@ -84,9 +109,39 @@ export async function invokeSchoolBridge(
 		body: JSON.stringify({ secret: env.SCHOOL_BRIDGE_SECRET }),
 		redirect: "follow",
 	});
-	if (response.ok) console.log("SCHOOL bridge refresh completed", { status: response.status });
-	else console.error("SCHOOL bridge refresh returned non-OK", { status: response.status });
+	const metadata = await schoolBridgeResponseMetadata(response);
+	if (response.ok) console.log("SCHOOL bridge refresh completed", metadata);
+	else console.error("SCHOOL bridge refresh returned non-OK", metadata);
 	return response;
+}
+
+export async function invokeSchoolBridgeRelay(
+	env: Pick<SccEnv, "SCHOOL_BRIDGE_RELAY_URL" | "SCHOOL_BRIDGE_SECRET">,
+): Promise<Response> {
+	const response = await fetch(env.SCHOOL_BRIDGE_RELAY_URL, {
+		method: "POST",
+		headers: { authorization: `Bearer ${env.SCHOOL_BRIDGE_SECRET}` },
+	});
+	if (!response.ok) throw new Error(`SCHOOL bridge relay returned HTTP ${response.status}`);
+	return response;
+}
+
+export async function handleSchoolBridgeRelay(
+	request: Request,
+	env: Pick<SccEnv, "SCHOOL_BRIDGE_URL" | "SCHOOL_BRIDGE_SECRET">,
+): Promise<Response> {
+	if (request.method !== "POST") return new Response("Not found", { status: 404 });
+	const authorization = request.headers.get("authorization") || "";
+	if (
+		!authorization.startsWith("Bearer ") ||
+		!(await constantTimeStringEqual(
+			authorization.slice("Bearer ".length).trim(),
+			env.SCHOOL_BRIDGE_SECRET,
+		))
+	)
+		return new Response("Unauthorized", { status: 401 });
+	const response = await invokeSchoolBridge(env);
+	return new Response(null, { status: response.ok ? 204 : 502 });
 }
 
 export const GET_CONTEXT_TOOL_DESCRIPTION =
@@ -2267,7 +2322,10 @@ export async function scheduled(
 	env: SccEnv,
 	_ctx: ExecutionContext,
 ) {
-	const results = await Promise.allSettled([invokeSchoolBridge(env), refreshBlackboardIcs(env)]);
+	const results = await Promise.allSettled([
+		invokeSchoolBridgeRelay(env),
+		refreshBlackboardIcs(env),
+	]);
 	if (results[0].status === "rejected") console.error("SCHOOL bridge refresh request failed");
 	if (results[1].status === "rejected") console.error("Blackboard ICS refresh request failed");
 }
@@ -2275,6 +2333,7 @@ export async function scheduled(
 export default {
 	async fetch(request: Request, env: SccEnv, ctx: ExecutionContext) {
 		const path = new URL(request.url).pathname;
+		if (path === "/internal/school-refresh") return handleSchoolBridgeRelay(request, env);
 		if (
 			path === "/.well-known/oauth-protected-resource" ||
 			path === "/mcp/.well-known/oauth-protected-resource"

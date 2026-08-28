@@ -7,7 +7,9 @@ import {
 	getProductionContext,
 	getSchoologyContext,
 	getSubmissionState,
+	handleSchoolBridgeRelay,
 	invokeSchoolBridge,
+	invokeSchoolBridgeRelay,
 	runAppsScriptMutation,
 	schoologyGet,
 	schoologyJson,
@@ -120,6 +122,8 @@ test("the scheduled handler completes on a successful bridge response", async ()
 				scheduled(
 					{},
 					{
+						SCHOOL_BRIDGE_RELAY_URL:
+							"https://scc-lite-mcp.example/internal/school-refresh",
 						SCHOOL_BRIDGE_URL: "https://script.google.com/macros/s/bridge/exec",
 						SCHOOL_BRIDGE_SECRET: "test-only-secret",
 					},
@@ -131,22 +135,82 @@ test("the scheduled handler completes on a successful bridge response", async ()
 	assert.equal(calls, 1);
 });
 
+test("the SCHOOL bridge relay authenticates the scheduled request before forwarding", async () => {
+	const env = {
+		SCHOOL_BRIDGE_URL: "https://script.google.com/macros/s/bridge/exec",
+		SCHOOL_BRIDGE_SECRET: "test-only-secret",
+	};
+	let calls = 0;
+	await withFetch(
+		async () => {
+			calls += 1;
+			return new Response("OK", { status: 200 });
+		},
+		async () => {
+			const rejected = await handleSchoolBridgeRelay(
+				new Request("https://scc-lite-mcp.example/internal/school-refresh", {
+					method: "POST",
+					headers: { authorization: "Bearer wrong-secret" },
+				}),
+				env,
+			);
+			assert.equal(rejected.status, 401);
+			const accepted = await handleSchoolBridgeRelay(
+				new Request("https://scc-lite-mcp.example/internal/school-refresh", {
+					method: "POST",
+					headers: { authorization: "Bearer test-only-secret" },
+				}),
+				env,
+			);
+			assert.equal(accepted.status, 204);
+		},
+	);
+	assert.equal(calls, 1);
+});
+
+test("the scheduled SCHOOL relay sends its secret only in an authorization header", async () => {
+	const requests = [];
+	await withFetch(
+		async (url, init) => {
+			requests.push({ url: String(url), init });
+			return new Response(null, { status: 204 });
+		},
+		() =>
+			invokeSchoolBridgeRelay({
+				SCHOOL_BRIDGE_RELAY_URL:
+					"https://scc-lite-mcp.example/internal/school-refresh",
+				SCHOOL_BRIDGE_SECRET: "test-only-secret",
+			}),
+	);
+	assert.equal(requests[0].url, "https://scc-lite-mcp.example/internal/school-refresh");
+	assert.equal(requests[0].init.method, "POST");
+	assert.equal(requests[0].init.headers.authorization, "Bearer test-only-secret");
+	assert.equal(requests[0].init.body, undefined);
+});
+
 test("a failed bridge response is logged without exposing the secret or body", async () => {
 	const errors = [];
 	const originalError = console.error;
 	console.error = (...args) => errors.push(args);
 	try {
 		await withFetch(
-			async () => new Response("response body must not be logged", { status: 503 }),
+			async () =>
+				new Response(
+					"<html><title>Safe diagnostic title</title>response body must not be logged</html>",
+					{ status: 503, headers: { "content-type": "text/html" } },
+				),
 			async () => {
-				await scheduled(
-					{},
+				const response = await handleSchoolBridgeRelay(
+					new Request("https://scc-lite-mcp.example/internal/school-refresh", {
+						method: "POST",
+						headers: { authorization: "Bearer test-only-secret" },
+					}),
 					{
 						SCHOOL_BRIDGE_URL: "https://script.google.com/macros/s/bridge/exec",
 						SCHOOL_BRIDGE_SECRET: "test-only-secret",
 					},
-					{},
 				);
+				assert.equal(response.status, 502);
 			},
 		);
 	} finally {
@@ -154,6 +218,9 @@ test("a failed bridge response is logged without exposing the secret or body", a
 	}
 	const logText = JSON.stringify(errors);
 	assert.match(logText, /503/);
+	assert.match(logText, /response_host/);
+	assert.match(logText, /content_type/);
+	assert.match(logText, /Safe diagnostic title/);
 	assert.doesNotMatch(logText, /test-only-secret|response body must not be logged/);
 });
 

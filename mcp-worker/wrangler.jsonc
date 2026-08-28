@@ -11,7 +11,8 @@
 	"name": "scc-lite-mcp",
 	"main": "src/index.ts",
 	"compatibility_date": "2026-07-02",
-	"compatibility_flags": ["nodejs_compat"],
+	"compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+	"placement": { "region": "gcp:us-east4" },
 	"durable_objects": {
 		"bindings": [
 			{
@@ -31,6 +32,7 @@
 	},
 	"upload_source_maps": true,
 	"vars": {
+		"SCHOOL_BRIDGE_RELAY_URL": "https://scc-mcp.example.workers.dev/internal/school-refresh",
 		"SCHOOL_BRIDGE_URL": "https://script.google.com/macros/s/SCHOOL_BRIDGE_DEPLOYMENT_ID_PLACEHOLDER/exec",
 		"SCC_SPECULATIVE_SCHOOLOGY": "true",
 	},
