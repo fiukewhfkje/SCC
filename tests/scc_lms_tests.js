@@ -370,6 +370,29 @@ assert.deepStrictEqual(scopeTables.WorkEvidence._values, mmEvidenceBeforeResolut
 assert.deepStrictEqual(scopeTables.ManualState._values, scopeManualBeforeSync, 'due reconciliation must not change ManualState');
 assert.deepStrictEqual(scopeTables.ManualDone._values, scopeLegacyBeforeSync, 'due reconciliation must not change legacy ManualDone');
 assert.ok(scopeTables.Reconciliation._values.some((row) => row[2] === mmScopeWorkId && row[5] === 'CONFLICTING_DUE_DATE' && row[8] === 'RESOLVED' && /live Blackboard ICS/.test(row[7])));
+const nearbyCollegeContext = hooks.buildCollegeContext(scopeBook, '2026-08-20', '2026-09-03');
+assert.strictEqual(nearbyCollegeContext.work_items.length, 3, 'an empty ordinary window returns only the nearest three unfinished college items');
+assert.ok(nearbyCollegeContext.work_items.every((entry) => entry.selection_mode === 'NEAREST_UPCOMING'));
+assert.deepStrictEqual(
+  Array.from(nearbyCollegeContext.work_items, (entry) => String(entry.title)).sort(),
+  ['Chapter 1 LA #1 Perspectives in Psychology', 'DB #1 Introductions', 'RM Approval Assignment'].sort(),
+  'DONE work is excluded from the nearest-upcoming fallback',
+);
+assert.ok(nearbyCollegeContext.work_items.every((entry) => entry.evidence.length === 1), 'ordinary non-conflicting items return one authoritative evidence record');
+assert.strictEqual(nearbyCollegeContext.upcoming_fallbacks.length, 1);
+assert.strictEqual(nearbyCollegeContext.upcoming_fallbacks[0].course_id, scopeCourseId);
+assert.deepStrictEqual(scopeTables.WorkItems._values.slice(1).map((row) => row[0]), scopeWorkIdsAfterSync, 'context selection must preserve stable work IDs');
+assert.deepStrictEqual(scopeTables.ManualState._values, scopeManualBeforeSync, 'context selection must not change ManualState');
+assert.deepStrictEqual(scopeTables.ManualDone._values, scopeLegacyBeforeSync, 'context selection must not change legacy ManualDone');
+const fullCollegeContext = hooks.buildCollegeContext(scopeBook, '2026-08-20', '2026-12-20');
+assert.ok(nearbyCollegeContext.work_items.length < fullCollegeContext.work_items.length, 'ordinary context must not return the full semester');
+assert.ok(JSON.stringify(nearbyCollegeContext).length < JSON.stringify(fullCollegeContext).length, 'ordinary context payload must remain compact');
+const conflictCollegeContext = hooks.buildCollegeContext(scopeBook, '2026-10-26', '2026-10-26');
+const conflictCollegeItem = conflictCollegeContext.work_items.find((entry) => entry.work_id === mmScopeWorkId);
+assert.ok(conflictCollegeItem, 'the resolved reflection remains selectable by its canonical Blackboard due date');
+assert.strictEqual(conflictCollegeItem.has_conflict, true, 'the historical source disagreement remains explicit');
+assert.strictEqual(conflictCollegeItem.evidence.length, 2, 'conflicting items retain both PDF and ICS evidence');
+assert.deepStrictEqual(Array.from(conflictCollegeItem.evidence, (entry) => String(entry.source_type)).sort(), ['BLACKBOARD_ICS', 'COURSE_PLAN_PDF']);
 assert.strictEqual(hooks.normalizeIcsTitle('Ch 10 LA #2 — Review'), 'chapter 10 lab activity 2 review');
 assert.strictEqual(hooks.normalizeLmsTitle('MM#3: Exam 1 Reflection'), 'mm 3 exam 1 reflection');
 const farDueMatch = hooks.matchIcsWork([

@@ -1,11 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
-import {
-	ICS_DEFAULT_TTL_SECONDS,
-	parseBlackboardIcs,
-	redactIcsText,
-} from "./lms.ts";
+import { ICS_DEFAULT_TTL_SECONDS, parseBlackboardIcs, redactIcsText } from "./lms.ts";
 import { prepareManualDoneRequest } from "./manual-done.ts";
 
 type SccEnv = Env & {
@@ -19,6 +15,7 @@ type SccEnv = Env & {
 	SCC_OAUTH_SIGNING_SECRET: string;
 	SCC_MCP_LOGIN_SECRET: string;
 	SCC_MCP_RESOURCE_URL?: string;
+	SCC_SPECULATIVE_SCHOOLOGY?: string;
 	SCC_AUTH_STATE: DurableObjectNamespace;
 };
 
@@ -42,6 +39,7 @@ type AppsScriptContext = {
 	source_health: unknown[];
 	source_system?: Record<string, unknown>;
 	manual_done: unknown[];
+	configured_courses?: unknown[];
 	college?: Record<string, unknown>;
 	timing_ms?: Record<string, unknown>;
 };
@@ -92,7 +90,7 @@ export async function invokeSchoolBridge(
 }
 
 export const GET_CONTEXT_TOOL_DESCRIPTION =
-	"Primary SCC Lite read tool for ordinary schoolwork questions such as what do I have to do tonight, what else do I still need to do, what homework do I have, what do I need to work on, am I done for tonight, what's due tomorrow, what should I work on next, or what's coming up. Returns live formal Schoology assignment facts, the additive college LMS work_items/evidence model when configured, Schoology section events as agenda evidence (not automatically homework), dated raw teacher-source rows, each row's stable source_ref and raw manual_note when present, machine-readable source health/warnings, and the legacy ManualDone overlay. College work uses one stable work_id, separate evidence, manual overrides, and source precedence manual override > live Blackboard ICS > course-plan PDF > optional REST. Do not infer that an absent source item was deleted; inspect reconciliation and source health. Pass source_ref directly to set_manual_note when the user supplies timing or other context for that legacy source row; no spreadsheet lookup is needed. Schoology is not the sole source of work: teacher-source rows are first-class evidence, and manual_note is first-class evidence alongside Schoology. The manual_note is opaque, unstructured natural-language context from the spreadsheet; ChatGPT interprets it itself. For every broad current-schoolwork answer, inspect the relevant teacher-source rows for every course, including courses with no Schoology assignment, and account for every distinct plausibly actionable item. Split rows containing multiple actions and semantically deduplicate repeated mentions. A source item does not need a due date, an HW/homework label, or a matching Schoology assignment. Surface ambiguous plausible work with a clear qualification instead of silently discarding it; explicitly classify genuinely non-actionable items. Distinguish facts from interpretation and tonight/tomorrow/upcoming timing. Reconcile ManualDone and confirmed Schoology submissions so completed items are not presented as unfinished, without letting one completed item hide other source work. Treat stale, failed, pending-rollover, unavailable, or missing teacher sources as incomplete evidence rather than proof that no work exists. The source row date is only an anchor date, not necessarily a due date; teacher text and manual_note must be interpreted by ChatGPT. For broad current-work questions, make one get_context call spanning 7 days before today through 7 days after today. Do not split that window across multiple calls unless the user specifically asks about a date outside it.";
+	"Primary SCC Lite read tool for ordinary schoolwork questions such as what do I have to do tonight, what else do I still need to do, what homework do I have, what do I need to work on, am I done for tonight, what's due tomorrow, what should I work on next, or what's coming up. Returns live formal Schoology assignment facts, the additive college LMS work_items/evidence model when configured, Schoology section events as agenda evidence (not automatically homework), dated raw teacher-source rows, each row's stable source_ref and raw manual_note when present, machine-readable source health/warnings, and the legacy ManualDone overlay. College work uses one stable work_id, separate evidence, manual overrides, and source precedence manual override > live Blackboard ICS > course-plan PDF > optional REST. When a college course has no work in the requested ordinary window, college.work_items includes up to three nearest unfinished upcoming items marked selection_mode NEAREST_UPCOMING, so the course must not be treated as empty or omitted. Ordinary non-conflicting college items carry only the selected authoritative evidence; conflicting items retain their full evidence set. Do not infer that an absent source item was deleted; inspect reconciliation, reconciliation_summary, integrity, and source health. Pass source_ref directly to set_manual_note when the user supplies timing or other context for that legacy source row; no spreadsheet lookup is needed. Schoology is not the sole source of work: teacher-source rows are first-class evidence, and manual_note is first-class evidence alongside Schoology. The manual_note is opaque, unstructured natural-language context from the spreadsheet; ChatGPT interprets it itself. For every broad current-schoolwork answer, inspect the relevant teacher-source rows for every course, including courses with no Schoology assignment, and account for every distinct plausibly actionable item. Split rows containing multiple actions and semantically deduplicate repeated mentions. A source item does not need a due date, an HW/homework label, or a matching Schoology assignment. Surface ambiguous plausible work with a clear qualification instead of silently discarding it; explicitly classify genuinely non-actionable items. Distinguish facts from interpretation and tonight/tomorrow/upcoming timing. Reconcile ManualDone and confirmed Schoology submissions so completed items are not presented as unfinished, without letting one completed item hide other source work. Treat stale, failed, pending-rollover, unavailable, or missing teacher sources as incomplete evidence rather than proof that no work exists. The source row date is only an anchor date, not necessarily a due date; teacher text and manual_note must be interpreted by ChatGPT. For broad current-work questions, make one get_context call spanning 7 days before today through 7 days after today. Do not split that window across multiple calls unless the user specifically asks about a date outside it.";
 
 export const IMPORT_COURSE_PLAN_TOOL_DESCRIPTION =
 	"Import a ChatGPT-parsed course-plan PDF as structured records into the existing college LMS model. The model, not Apps Script or the Worker, parses the PDF. Send one canonical course, one COURSE_PLAN_PDF source, and validated items with stable source_item_key values, titles, work types, requirements, due dates, and source anchors. This operation is additive and idempotent: it preserves stable work_id values, stores separate evidence, retains work when a later import omits a source item, and records ambiguity in Reconciliation. Never send a bearer URL, secret, raw Blackboard feed, or unparsed PDF prose.";
@@ -340,7 +338,11 @@ export function isIsoDateKey(value: string): boolean {
 	return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-export function validateContextRange(from: string, to: string, maximumDays = MAX_CONTEXT_WINDOW_DAYS): void {
+export function validateContextRange(
+	from: string,
+	to: string,
+	maximumDays = MAX_CONTEXT_WINDOW_DAYS,
+): void {
 	if (!isIsoDateKey(from) || !isIsoDateKey(to) || from > to) {
 		throw new Error("Context range must use valid ordered YYYY-MM-DD dates");
 	}
@@ -912,22 +914,25 @@ function configuredIcsSource(status: Record<string, unknown>): {
 	refresh_seconds: number;
 } | null {
 	const sources = Array.isArray(status.sources) ? status.sources : [];
-		for (const source of sources) {
-			if (!source || typeof source !== "object" || Array.isArray(source)) continue;
-			const value = source as Record<string, unknown>;
-			if (String(value.source_type || "").toUpperCase() !== "BLACKBOARD_ICS") continue;
-			if (!value.course_id || !value.source_id) continue;
-			return {
-				course_id: String(value.course_id),
-				source_id: String(value.source_id),
-				refresh_seconds: parseRefreshSeconds(value.refresh_mode),
-			};
-		}
+	for (const source of sources) {
+		if (!source || typeof source !== "object" || Array.isArray(source)) continue;
+		const value = source as Record<string, unknown>;
+		if (String(value.source_type || "").toUpperCase() !== "BLACKBOARD_ICS") continue;
+		if (!value.course_id || !value.source_id) continue;
+		return {
+			course_id: String(value.course_id),
+			source_id: String(value.source_id),
+			refresh_seconds: parseRefreshSeconds(value.refresh_mode),
+		};
+	}
 	return null;
 }
 
 function safeIcsError(error: unknown): string {
-	return redactIcsText(error instanceof Error ? error.message : "Blackboard ICS refresh failed", 500);
+	return redactIcsText(
+		error instanceof Error ? error.message : "Blackboard ICS refresh failed",
+		500,
+	);
 }
 
 export async function refreshBlackboardIcs(
@@ -937,7 +942,12 @@ export async function refreshBlackboardIcs(
 	const startedAt = Date.now();
 	const status = await getLmsStatus(env);
 	const source = configuredIcsSource(status);
-	if (!source) return { status: "NO_SOURCE", changed: false, timing_ms: { worker_total: Date.now() - startedAt } };
+	if (!source)
+		return {
+			status: "NO_SOURCE",
+			changed: false,
+			timing_ms: { worker_total: Date.now() - startedAt },
+		};
 	const blackboardStatus =
 		status.blackboard_ics &&
 		typeof status.blackboard_ics === "object" &&
@@ -946,7 +956,11 @@ export async function refreshBlackboardIcs(
 			: {};
 	const lastSuccess = String(blackboardStatus.last_success_at || "");
 	const lastSuccessMs = lastSuccess ? Date.parse(lastSuccess) : NaN;
-	if (!force && Number.isFinite(lastSuccessMs) && Date.now() - lastSuccessMs < source.refresh_seconds * 1000) {
+	if (
+		!force &&
+		Number.isFinite(lastSuccessMs) &&
+		Date.now() - lastSuccessMs < source.refresh_seconds * 1000
+	) {
 		return {
 			status: "SKIPPED_TTL",
 			course_id: source.course_id,
@@ -963,7 +977,11 @@ export async function refreshBlackboardIcs(
 			checked_at: new Date().toISOString(),
 			error: "Blackboard ICS secret is not configured.",
 		});
-		return { status: "NOT_CONFIGURED", ...result, timing_ms: { worker_total: Date.now() - startedAt } };
+		return {
+			status: "NOT_CONFIGURED",
+			...result,
+			timing_ms: { worker_total: Date.now() - startedAt },
+		};
 	}
 	try {
 		const response = await fetch(env.COLLEGE_BLACKBOARD_ICS_URL, {
@@ -998,7 +1016,9 @@ export async function refreshBlackboardIcs(
 				error: safeIcsError(error),
 			});
 		} catch (healthError) {
-			console.error("Blackboard ICS health record failed", { error: safeIcsError(healthError) });
+			console.error("Blackboard ICS health record failed", {
+				error: safeIcsError(healthError),
+			});
 		}
 		return {
 			status: "ERROR",
@@ -1034,6 +1054,11 @@ async function getAppsScriptContext(
 	}
 	if (!Array.isArray(response.context.manual_done)) malformed.push("manual_done");
 	if (
+		response.context.configured_courses !== undefined &&
+		!Array.isArray(response.context.configured_courses)
+	)
+		malformed.push("configured_courses");
+	if (
 		response.context.college !== undefined &&
 		(!response.context.college ||
 			typeof response.context.college !== "object" ||
@@ -1058,6 +1083,9 @@ async function getAppsScriptContext(
 			manual_done: Array.isArray(response.context.manual_done)
 				? response.context.manual_done
 				: [],
+			configured_courses: Array.isArray(response.context.configured_courses)
+				? response.context.configured_courses
+				: undefined,
 			college:
 				response.context.college &&
 				typeof response.context.college === "object" &&
@@ -1095,6 +1123,17 @@ function normalizeConfiguredCourses(value: unknown): SccCourse[] {
 		});
 }
 
+function sameConfiguredCourses(left: SccCourse[], right: SccCourse[]): boolean {
+	if (left.length !== right.length) return false;
+	const normalized = (courses: SccCourse[]) =>
+		courses
+			.map((course) => `${course.sectionId}\n${course.courseId || ""}\n${course.name}`)
+			.sort();
+	const leftValues = normalized(left);
+	const rightValues = normalized(right);
+	return leftValues.every((value, index) => value === rightValues[index]);
+}
+
 async function getConfiguredCourses(env: SccEnv): Promise<ConfiguredCoursesResult> {
 	const response = await signedAppsScriptRequest(env, "courses");
 	const courses = normalizeConfiguredCourses(response.courses);
@@ -1116,14 +1155,36 @@ export async function getProductionContext(env: SccEnv, from?: string, to?: stri
 	const requestedFrom = from ?? addDays(today, -7);
 	const requestedTo = to ?? addDays(today, 7);
 	const requestedSpan = Math.floor(
-		(new Date(`${requestedTo}T12:00:00Z`).getTime() - new Date(`${requestedFrom}T12:00:00Z`).getTime()) /
+		(new Date(`${requestedTo}T12:00:00Z`).getTime() -
+			new Date(`${requestedFrom}T12:00:00Z`).getTime()) /
 			86_400_000,
 	);
 	validateContextRange(
 		requestedFrom,
 		requestedTo,
-		requestedSpan > MAX_CONTEXT_WINDOW_DAYS ? MAX_COLLEGE_CONTEXT_WINDOW_DAYS : MAX_CONTEXT_WINDOW_DAYS,
+		requestedSpan > MAX_CONTEXT_WINDOW_DAYS
+			? MAX_COLLEGE_CONTEXT_WINDOW_DAYS
+			: MAX_CONTEXT_WINDOW_DAYS,
 	);
+	const schoologyBranch = async (courses: SccCourse[]) => {
+		const branchStarted = Date.now();
+		try {
+			return {
+				context: await getSchoologyContext(env, courses, requestedFrom, requestedTo),
+				error: null,
+			};
+		} catch (error) {
+			return {
+				context: {
+					window: { today, from: requestedFrom, to: requestedTo },
+					courses: [],
+					error: safeErrorMessage(error),
+					timing_ms: { branch_total: Date.now() - branchStarted },
+				},
+				error: safeErrorMessage(error),
+			};
+		}
+	};
 
 	const appsScriptPromise = (async () => {
 		const branchStarted = Date.now();
@@ -1142,7 +1203,31 @@ export async function getProductionContext(env: SccEnv, from?: string, to?: stri
 			};
 		}
 	})();
+	const speculativeSchoologyPromise =
+		env.SCC_SPECULATIVE_SCHOOLOGY === "true" ? schoologyBranch(FALLBACK_COURSES) : null;
 	const coursesPromise = (async () => {
+		const appsScript = await appsScriptPromise;
+		if (appsScript.context?.configured_courses) {
+			try {
+				const courses = normalizeConfiguredCourses(appsScript.context.configured_courses);
+				if (!courses.length) throw new Error("Apps Script returned no configured courses");
+				return {
+					courses,
+					backendTiming: {
+						courses_read:
+							typeof appsScript.context.timing_ms?.configured_courses_read ===
+							"number"
+								? appsScript.context.timing_ms.configured_courses_read
+								: 0,
+					},
+					error: null,
+					roundTripMs: 0,
+					source: "context",
+				};
+			} catch {
+				// Compatibility fallback for malformed or partially deployed context responses.
+			}
+		}
 		const branchStarted = Date.now();
 		try {
 			const result = await getConfiguredCourses(env);
@@ -1151,6 +1236,7 @@ export async function getProductionContext(env: SccEnv, from?: string, to?: stri
 				backendTiming: result.timing,
 				error: null,
 				roundTripMs: Date.now() - branchStarted,
+				source: "separate_request",
 			};
 		} catch (error) {
 			return {
@@ -1158,38 +1244,25 @@ export async function getProductionContext(env: SccEnv, from?: string, to?: stri
 				backendTiming: null,
 				error: safeErrorMessage(error),
 				roundTripMs: Date.now() - branchStarted,
+				source: "fallback",
 			};
 		}
 	})();
 	const schoologyPromise = coursesPromise.then(async (coursesResult) => {
-		const branchStarted = Date.now();
-		try {
-			return {
-				context: await getSchoologyContext(
-					env,
-					coursesResult.courses,
-					requestedFrom,
-					requestedTo,
-				),
-				error: null,
-			};
-		} catch (error) {
-			return {
-				context: {
-					window: { today, from: requestedFrom, to: requestedTo },
-					courses: [],
-					error: safeErrorMessage(error),
-					timing_ms: { branch_total: Date.now() - branchStarted },
-				},
-				error: safeErrorMessage(error),
-			};
+		if (
+			speculativeSchoologyPromise &&
+			sameConfiguredCourses(coursesResult.courses, FALLBACK_COURSES)
+		) {
+			return { ...(await speculativeSchoologyPromise), speculativeReused: true };
 		}
+		return { ...(await schoologyBranch(coursesResult.courses)), speculativeReused: false };
 	});
 	const [appsScript, coursesResult, schoology] = await Promise.all([
 		appsScriptPromise,
 		coursesPromise,
 		schoologyPromise,
 	]);
+	const mergeStarted = Date.now();
 	const upstreamErrors: Record<string, string> = {};
 	if (appsScript.error) upstreamErrors.apps_script = appsScript.error;
 	if (coursesResult.error) upstreamErrors.course_config = coursesResult.error;
@@ -1216,7 +1289,7 @@ export async function getProductionContext(env: SccEnv, from?: string, to?: stri
 					enabledSections.has(primitiveId((row as Record<string, unknown>).section_id)),
 			);
 
-	return {
+	const result = {
 		target: {
 			today,
 			requested_range: { from: requestedFrom, to: requestedTo },
@@ -1239,9 +1312,16 @@ export async function getProductionContext(env: SccEnv, from?: string, to?: stri
 			apps_script_backend: appsScript.context?.timing_ms ?? null,
 			course_config_round_trip: coursesResult.roundTripMs,
 			course_config_backend: coursesResult.backendTiming,
+			course_config_source: coursesResult.source,
+			schoology_speculative_reused: schoology.speculativeReused,
+			worker_merge_filter: 0,
+			worker_serialization: 0,
 			total_worker: Date.now() - started,
 		},
 	};
+	result.timing_ms.worker_merge_filter = Date.now() - mergeStarted;
+	result.timing_ms.total_worker = Date.now() - started;
+	return result;
 }
 
 export function safeErrorMessage(error: unknown): string {
@@ -1626,11 +1706,17 @@ function createServer(env: SccEnv, principal: SccPrincipal) {
 					isError: true,
 				};
 			try {
+				const context = await getProductionContext(env, from, to);
+				const serializationStarted = Date.now();
+				JSON.stringify(context);
+				const serializationMs = Date.now() - serializationStarted;
+				context.timing_ms.worker_serialization = serializationMs;
+				context.timing_ms.total_worker += serializationMs;
 				return {
 					content: [
 						{
 							type: "text",
-							text: JSON.stringify(await getProductionContext(env, from, to)),
+							text: JSON.stringify(context),
 						},
 					],
 				};
@@ -1879,7 +1965,12 @@ function createServer(env: SccEnv, principal: SccPrincipal) {
 								"CATCH_UP",
 								"OTHER",
 							]),
-							requirement: z.enum(["REQUIRED", "OPTIONAL", "CONDITIONAL", "CATCH_UP"]),
+							requirement: z.enum([
+								"REQUIRED",
+								"OPTIONAL",
+								"CONDITIONAL",
+								"CATCH_UP",
+							]),
 							due_mode: z.enum(["DUE", "WINDOW", "NONE"]),
 							due_at: z.string().max(40).optional(),
 							late_until: z.string().max(40).optional(),
@@ -1912,13 +2003,20 @@ function createServer(env: SccEnv, principal: SccPrincipal) {
 					content: [
 						{
 							type: "text",
-							text: JSON.stringify(await runAppsScriptMutation(env, "import_course_plan", input)),
+							text: JSON.stringify(
+								await runAppsScriptMutation(env, "import_course_plan", input),
+							),
 						},
 					],
 				};
 			} catch (error) {
 				return {
-					content: [{ type: "text", text: `SCC Lite import_course_plan failed: ${safeErrorMessage(error)}` }],
+					content: [
+						{
+							type: "text",
+							text: `SCC Lite import_course_plan failed: ${safeErrorMessage(error)}`,
+						},
+					],
 					isError: true,
 				};
 			}
@@ -1957,10 +2055,24 @@ function createServer(env: SccEnv, principal: SccPrincipal) {
 					isError: true,
 				};
 			try {
-				return { content: [{ type: "text", text: JSON.stringify(await runAppsScriptMutation(env, "set_work_status", input)) }] };
+				return {
+					content: [
+						{
+							type: "text",
+							text: JSON.stringify(
+								await runAppsScriptMutation(env, "set_work_status", input),
+							),
+						},
+					],
+				};
 			} catch (error) {
 				return {
-					content: [{ type: "text", text: `SCC Lite set_work_status failed: ${safeErrorMessage(error)}` }],
+					content: [
+						{
+							type: "text",
+							text: `SCC Lite set_work_status failed: ${safeErrorMessage(error)}`,
+						},
+					],
 					isError: true,
 				};
 			}
@@ -1998,7 +2110,11 @@ function createServer(env: SccEnv, principal: SccPrincipal) {
 						{
 							type: "text",
 							text: JSON.stringify(
-								await runAppsScriptMutation(env, "resolve_blackboard_due_conflict", input),
+								await runAppsScriptMutation(
+									env,
+									"resolve_blackboard_due_conflict",
+									input,
+								),
 							),
 						},
 					],
@@ -2038,11 +2154,18 @@ function createServer(env: SccEnv, principal: SccPrincipal) {
 					isError: true,
 				};
 			try {
-				const response = await signedAppsScriptRequest(env, "integrity", { from: course_id || "" });
+				const response = await signedAppsScriptRequest(env, "integrity", {
+					from: course_id || "",
+				});
 				return { content: [{ type: "text", text: JSON.stringify(response.result) }] };
 			} catch (error) {
 				return {
-					content: [{ type: "text", text: `SCC Lite check_integrity failed: ${safeErrorMessage(error)}` }],
+					content: [
+						{
+							type: "text",
+							text: `SCC Lite check_integrity failed: ${safeErrorMessage(error)}`,
+						},
+					],
 					isError: true,
 				};
 			}
@@ -2071,10 +2194,22 @@ function createServer(env: SccEnv, principal: SccPrincipal) {
 					isError: true,
 				};
 			try {
-				return { content: [{ type: "text", text: JSON.stringify(await refreshBlackboardIcs(env, force)) }] };
+				return {
+					content: [
+						{
+							type: "text",
+							text: JSON.stringify(await refreshBlackboardIcs(env, force)),
+						},
+					],
+				};
 			} catch (error) {
 				return {
-					content: [{ type: "text", text: `SCC Lite refresh_blackboard_ics failed: ${safeErrorMessage(error)}` }],
+					content: [
+						{
+							type: "text",
+							text: `SCC Lite refresh_blackboard_ics failed: ${safeErrorMessage(error)}`,
+						},
+					],
 					isError: true,
 				};
 			}

@@ -11,33 +11,32 @@
 	"name": "scc-lite-mcp",
 	"main": "src/index.ts",
 	"compatibility_date": "2026-07-02",
-	"compatibility_flags": [
-		"nodejs_compat"
-	],
+	"compatibility_flags": ["nodejs_compat"],
 	"durable_objects": {
 		"bindings": [
 			{
 				"name": "SCC_AUTH_STATE",
-				"class_name": "SccAuthState"
-			}
-		]
+				"class_name": "SccAuthState",
+			},
+		],
 	},
 	"migrations": [
 		{
 			"tag": "v1",
-			"new_sqlite_classes": ["SccAuthState"]
-		}
+			"new_sqlite_classes": ["SccAuthState"],
+		},
 	],
 	"observability": {
-		"enabled": true
+		"enabled": true,
 	},
 	"upload_source_maps": true,
 	"vars": {
-		"SCHOOL_BRIDGE_URL": "https://script.google.com/macros/s/SCHOOL_BRIDGE_DEPLOYMENT_ID_PLACEHOLDER/exec"
+		"SCHOOL_BRIDGE_URL": "https://script.google.com/macros/s/SCHOOL_BRIDGE_DEPLOYMENT_ID_PLACEHOLDER/exec",
+		"SCC_SPECULATIVE_SCHOOLOGY": "true",
 	},
 	"triggers": {
-		"crons": ["0 * * * *"]
-	}
+		"crons": ["0 * * * *"],
+	},
 	/**
 	 * Smart Placement
 	 * https://developers.cloudflare.com/workers/configuration/smart-placement/#smart-placement

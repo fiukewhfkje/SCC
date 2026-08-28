@@ -285,13 +285,20 @@ function sccHandlePrivateApi_(method, event, body) {
         legacyContextFrom = sccAddDaysKey_(compatibilityToday, -7);
         legacyContextTo = sccAddDaysKey_(compatibilityToday, 7);
       }
+      var legacyContextStartedAtMs = Date.now();
       var context = sccBuildContext_(
         spreadsheet, legacyContextFrom, legacyContextTo
       );
+      var legacyContextMs = Date.now() - legacyContextStartedAtMs;
       if (requestedContextFrom && requestedContextTo) context.target.requested_range = {from: requestedContextFrom, to: requestedContextTo};
+      var collegeContextStartedAtMs = Date.now();
       context.college = sccBuildCollegeContext_(
         spreadsheet, requestedContextFrom, requestedContextTo
       );
+      context.timing_ms.spreadsheet_open = spreadsheetOpenMs;
+      context.timing_ms.legacy_context_total = legacyContextMs;
+      context.timing_ms.college_context_total = Date.now() - collegeContextStartedAtMs;
+      context.timing_ms.backend_total = Date.now() - operationStartedAtMs;
       return sccJsonResponse_({ok: true, context: context});
     }
     if (operation === 'lms_status') {
@@ -457,6 +464,21 @@ function sccBuildContext_(spreadsheet, requestedFrom, requestedTo) {
     throw new Error('Context range is too large.');
   }
 
+  var coursesReadStartedAtMs = Date.now();
+  var configuredCourses = [];
+  var configuredCoursesError = '';
+  try {
+    configuredCourses = sccReadEnabledCourses_(spreadsheet).map(function(course) {
+      return {
+        course_name: course.course_name,
+        section_id: course.section_id,
+        course_id: course.course_id
+      };
+    });
+  } catch (courseReadError) {
+    configuredCoursesError = sccSanitizeError_(courseReadError);
+  }
+  var configuredCoursesReadMs = Date.now() - coursesReadStartedAtMs;
   var readStartedAtMs = Date.now();
   var homeSourceRows = sccReadObjects_(
     spreadsheet, 'HomeSourceCache', SCC_LITE.HEADERS.HomeSourceCache
@@ -524,7 +546,10 @@ function sccBuildContext_(spreadsheet, requestedFrom, requestedTo) {
     source_health: sourceHealth,
     source_system: sccSourceSystemContext_(sourceSystem),
     manual_done: manualDone,
+    configured_courses: configuredCourses,
+    configured_courses_error: configuredCoursesError,
     timing_ms: {
+      configured_courses_read: configuredCoursesReadMs,
       home_source_read: homeSourceReadMs,
       school_source_read: schoolSourceReadMs,
       source_processing: sourceProcessingMs,
@@ -2527,6 +2552,7 @@ var SCC_LITE_TEST_HOOKS = {
   resolveBlackboardDueConflict: sccLmsResolveBlackboardDueConflict_,
   syncIcs: sccSyncIcs_,
   readLmsStatus: sccReadLmsStatus_,
+  buildCollegeContext: sccBuildCollegeContext_,
   checkIntegrity: sccCheckIntegrity_
 };
 
@@ -3716,37 +3742,68 @@ function sccReadLmsStatus_(spreadsheet) {
 
 function sccBuildCollegeContext_(spreadsheet, requestedFrom, requestedTo) {
   var startedAtMs = Date.now();
-  sccEnsureLmsWorkbook_(spreadsheet);
+  var timing = {};
+  var stageStartedAtMs = Date.now();
+  timing.schema_check = 0;
   var today = sccTodayKey_();
   var from = requestedFrom || sccAddDaysKey_(today, -7);
   var to = requestedTo || sccAddDaysKey_(today, 7);
   if (!sccIsDateKey_(from) || !sccIsDateKey_(to) || from > to) throw new Error('College context range must use YYYY-MM-DD dates.');
   if (sccDaySpan_(from, to) > SCC_LITE.LMS_MAX_WINDOW_DAYS) throw new Error('College context range is too large.');
+  stageStartedAtMs = Date.now();
   var courseTable = sccLmsTable_(spreadsheet, 'LmsCourses');
+  timing.courses_read = Date.now() - stageStartedAtMs;
+  stageStartedAtMs = Date.now();
   var sourceTable = sccLmsTable_(spreadsheet, 'CourseSources');
+  timing.sources_read = Date.now() - stageStartedAtMs;
+  stageStartedAtMs = Date.now();
   var workTable = sccLmsTable_(spreadsheet, 'WorkItems');
+  timing.work_items_read = Date.now() - stageStartedAtMs;
+  stageStartedAtMs = Date.now();
   var evidenceTable = sccLmsTable_(spreadsheet, 'WorkEvidence');
+  timing.work_evidence_read = Date.now() - stageStartedAtMs;
+  stageStartedAtMs = Date.now();
   var manualTable = sccLmsTable_(spreadsheet, 'ManualState');
+  timing.manual_state_read = Date.now() - stageStartedAtMs;
+  stageStartedAtMs = Date.now();
   var issueTable = sccLmsTable_(spreadsheet, 'Reconciliation');
+  timing.reconciliation_read = Date.now() - stageStartedAtMs;
+  stageStartedAtMs = Date.now();
   var system = sccReadSystemMap_(spreadsheet);
+  timing.system_read = Date.now() - stageStartedAtMs;
+  var processingStartedAtMs = Date.now();
   var courses = sccLmsData_(courseTable).filter(function(course) { return sccTruthy_(course.active); });
   var courseMap = sccLmsCourseMap_(courseTable);
   var manualByWork = sccLmsManualMap_(manualTable);
   var sourceTypes = sccLmsSourceTypesById_(sourceTable);
   var sourceData = sccLmsData_(sourceTable);
-  var workItems = [];
+  var sourceRows = sourceTable.rows.map(function(entry) { return entry.data; });
+  var evidenceByWork = {};
+  evidenceTable.rows.forEach(function(row) {
+    if (!sccTruthy_(row.data.active) || !row.data.work_id) return;
+    var evidenceWorkId = String(row.data.work_id);
+    if (!evidenceByWork[evidenceWorkId]) evidenceByWork[evidenceWorkId] = [];
+    evidenceByWork[evidenceWorkId].push(row);
+  });
+  var candidates = [];
   workTable.rows.forEach(function(row) {
     var work = row.data;
     var course = courseMap[String(work.course_id)];
     if (!course || !sccTruthy_(course.active) || String(work.canonical_status || '').toUpperCase() === 'ARCHIVED') return;
     var manual = manualByWork[String(work.work_id)] || null;
-    var evidence = sccLmsEvidenceForWork_(evidenceTable.rows, work.work_id);
-    var due = sccLmsChooseDue_(work, evidence, manual, sourceTable.rows.map(function(entry) { return entry.data; }));
+    var evidence = evidenceByWork[String(work.work_id)] || [];
+    var due = sccLmsChooseDue_(work, evidence, manual, sourceRows);
     var dueKey = sccLmsDateKey_(due.due_at);
-    if (dueKey && (dueKey < from || dueKey > to)) return;
     var title = manual && String(manual.title_override || '').trim() ? String(manual.title_override) : String(work.title || '');
     var requirement = manual && String(manual.requirement_override || '').trim() ? String(manual.requirement_override) : String(work.requirement || 'REQUIRED');
-    workItems.push({
+    var selectedEvidence = evidence;
+    if (!due.has_conflict && evidence.length > 1) {
+      var selectedEvidenceId = due.evidence && due.evidence.length ? String(due.evidence[0].row.evidence_id || '') : '';
+      selectedEvidence = selectedEvidenceId ? evidence.filter(function(entry) {
+        return String(entry.data.evidence_id || '') === selectedEvidenceId;
+      }).slice(0, 1) : evidence.slice(0, 1);
+    }
+    candidates.push({due_key: dueKey, item: {
       work_id: String(work.work_id),
       course_id: String(work.course_id),
       course_code: String(course.course_code || ''),
@@ -3770,28 +3827,77 @@ function sccBuildCollegeContext_(spreadsheet, requestedFrom, requestedTo) {
         requirement_override: String(manual.requirement_override || ''),
         title_override: String(manual.title_override || '')
       } : {due_override_at: '', requirement_override: '', title_override: ''},
-      evidence: evidence.slice(0, 20).map(function(entry) {
+      evidence: selectedEvidence.slice(0, 20).map(function(entry) {
         return {evidence_id: String(entry.data.evidence_id), source_id: String(entry.data.source_id), source_type: sourceTypes[String(entry.data.source_id)] || '', source_item_id: String(entry.data.source_item_id), observed_title: String(entry.data.observed_title || ''), observed_due_at: String(entry.data.observed_due_at || ''), source_anchor: String(entry.data.source_anchor || ''), source_text: String(entry.data.source_text || ''), observed_at: sccApiValue_(entry.data.observed_at), active: true};
       }),
       notes: String(work.notes || '')
+    }});
+  });
+  var workItems = [];
+  var returnedWorkIds = {};
+  var upcomingFallbacks = [];
+  courses.forEach(function(course) {
+    var courseId = String(course.course_id);
+    var courseCandidates = candidates.filter(function(candidate) { return String(candidate.item.course_id) === courseId; });
+    var selected = courseCandidates.filter(function(candidate) {
+      return candidate.due_key && candidate.due_key >= from && candidate.due_key <= to;
+    });
+    var selectionMode = 'REQUESTED_RANGE';
+    if (!selected.length) {
+      selectionMode = 'NEAREST_UPCOMING';
+      selected = courseCandidates.filter(function(candidate) {
+        return candidate.due_key && candidate.due_key > to && candidate.item.status !== 'DONE';
+      }).sort(function(left, right) {
+        return left.due_key.localeCompare(right.due_key) || left.item.title.localeCompare(right.item.title);
+      }).slice(0, 3);
+      if (selected.length) upcomingFallbacks.push({
+        course_id: courseId,
+        item_count: selected.length,
+        next_due_at: selected[0].item.due_at
+      });
+    }
+    selected.forEach(function(candidate) {
+      candidate.item.selection_mode = selectionMode;
+      workItems.push(candidate.item);
+      returnedWorkIds[candidate.item.work_id] = true;
     });
   });
   workItems.sort(function(left, right) { return String(left.due_at || '9999').localeCompare(String(right.due_at || '9999')) || left.course_name.localeCompare(right.course_name) || left.title.localeCompare(right.title); });
-  var issues = sccLmsData_(issueTable).filter(function(issue) {
+  var unresolvedIssues = sccLmsData_(issueTable).filter(function(issue) {
     return String(issue.status || '').toUpperCase() !== 'RESOLVED' && (!issue.course_id || courses.some(function(course) { return String(course.course_id) === String(issue.course_id); }));
-  }).slice(-100).map(function(issue) {
+  });
+  var relevantIssues = unresolvedIssues.filter(function(issue) {
+    return !issue.work_id || returnedWorkIds[String(issue.work_id)];
+  });
+  var issues = relevantIssues.slice(-100).map(function(issue) {
     return {issue_id: String(issue.issue_id), course_id: String(issue.course_id || ''), work_id: String(issue.work_id || ''), source_id: String(issue.source_id || ''), source_item_id: String(issue.source_item_id || ''), issue_type: String(issue.issue_type || ''), severity: String(issue.severity || ''), details: String(issue.details || ''), status: String(issue.status || ''), created_at: sccApiValue_(issue.created_at)};
   });
+  var integrityStartedAtMs = Date.now();
+  var integrity = sccCheckIntegrityFromTables_(courseTable, sourceTable, workTable, evidenceTable, manualTable, issueTable);
+  timing.integrity_build = Date.now() - integrityStartedAtMs;
+  timing.context_processing = Date.now() - processingStartedAtMs;
+  timing.lms_total = Date.now() - startedAtMs;
   return {
     target: {today: today, requested_range: {from: from, to: to}},
     courses: courses.map(function(course) { return {course_id: String(course.course_id), institution: String(course.institution || ''), course_code: String(course.course_code || ''), course_name: String(course.course_name || ''), term: String(course.term || ''), lms: String(course.lms || ''), timezone: String(course.timezone || SCC_LITE.TIMEZONE), active: true}; }),
     sources: sourceData.map(sccLmsSourcePublic_),
     work_items: workItems,
     reconciliation: issues,
-    integrity: sccCheckIntegrityFromTables_(courseTable, sourceTable, workTable, evidenceTable, manualTable, issueTable),
+    reconciliation_summary: {
+      unresolved_count: unresolvedIssues.length,
+      returned_count: issues.length,
+      omitted_count: Math.max(0, unresolvedIssues.length - issues.length)
+    },
+    upcoming_fallbacks: upcomingFallbacks,
+    selection_policy: {
+      requested_range_items: true,
+      nearest_upcoming_when_course_empty: 3,
+      full_evidence_only_for_conflicts: true
+    },
+    integrity: integrity,
     blackboard_ics: sccLmsIcsHealth_(system),
     source_precedence: ['MANUAL_STATE', 'BLACKBOARD_ICS', 'COURSE_PLAN_PDF', 'BLACKBOARD_REST', 'WORK_ITEM'],
-    timing_ms: {lms_total: Date.now() - startedAtMs}
+    timing_ms: timing
   };
 }
 

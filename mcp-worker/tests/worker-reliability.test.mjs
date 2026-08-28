@@ -73,7 +73,13 @@ test("one native mutation call returns authoritative state and nested timing wit
 					source_ref: "SCCSRC1|HOME|physics|2026-08-28",
 					manual_note: "Due tomorrow in class.",
 					changed: true,
-					timing_ms: { spreadsheet_open: 200, lookup_read: 40, write: 30, confirmation: 20, backend_total: 310 },
+					timing_ms: {
+						spreadsheet_open: 200,
+						lookup_read: 40,
+						write: 30,
+						confirmation: 20,
+						backend_total: 310,
+					},
 				},
 			});
 		},
@@ -89,7 +95,11 @@ test("one native mutation call returns authoritative state and nested timing wit
 			assert.ok(Number.isFinite(result.timing_ms.apps_script_round_trip));
 		},
 	);
-	assert.equal(requests.length, 1, "confirmation is part of the authoritative Apps Script mutation");
+	assert.equal(
+		requests.length,
+		1,
+		"confirmation is part of the authoritative Apps Script mutation",
+	);
 	assert.equal(requests[0].url.searchParams.get("op"), "set_manual_note");
 	assert.equal(requests[0].init.method, "POST");
 	assert.deepEqual(JSON.parse(requests[0].init.body), {
@@ -1175,11 +1185,13 @@ test("machine-readable source health survives the Apps Script to Worker boundary
 						source_context: [
 							{ section_id: "calc", date: "2026-08-21", text: "last known good" },
 						],
-						source_health: [{
-							section_id: "calc",
-							status: "ROLLOVER_PENDING",
-							warning_code: "SOURCE_ROLLOVER_PENDING",
-						}],
+						source_health: [
+							{
+								section_id: "calc",
+								status: "ROLLOVER_PENDING",
+								warning_code: "SOURCE_ROLLOVER_PENDING",
+							},
+						],
 						source_system: { school_cache_status: "RUNNING" },
 						manual_done: [],
 					},
@@ -1391,8 +1403,15 @@ test("ManualDone false is preserved separately and never changes a genuine submi
 	);
 });
 
-test("context and course configuration reads remain independent for parallel Schoology startup", async () => {
+test("production reuses speculative Schoology reads when context carries the expected courses", async () => {
 	const appsScriptOperations = [];
+	const configuredCourses = [
+		{ course_name: "AP Physics 1", section_id: "1000000001", course_id: "2000000001" },
+		{ course_name: "AP Computer Science A", section_id: "1000000002", course_id: "2000000002" },
+		{ course_name: "AP Calculus BC", section_id: "1000000003", course_id: "2000000003" },
+		{ course_name: "AP Statistics", section_id: "1000000004", course_id: "2000000004" },
+		{ course_name: "AP Biology", section_id: "1000000005", course_id: "2000000005" },
+	];
 	await withFetch(
 		async (url) => {
 			const parsed = new URL(String(url));
@@ -1415,7 +1434,7 @@ test("context and course configuration reads remain independent for parallel Sch
 							requested_range: { from: "2026-08-16", to: "2026-08-30" },
 						},
 						source_context: [
-							{ section_id: "section", date: "2026-08-23", text: "enabled" },
+							{ section_id: "1000000001", date: "2026-08-23", text: "enabled" },
 							{
 								section_id: "disabled",
 								date: "2026-08-23",
@@ -1423,6 +1442,8 @@ test("context and course configuration reads remain independent for parallel Sch
 							},
 						],
 						manual_done: [],
+						configured_courses: configuredCourses,
+						timing_ms: { configured_courses_read: 7 },
 					},
 				});
 			}
@@ -1432,16 +1453,21 @@ test("context and course configuration reads remain independent for parallel Sch
 			throw new Error(`Unexpected URL: ${url}`);
 		},
 		async () => {
-			const result = await getProductionContext(workerEnv, "2026-08-16", "2026-08-30");
+			const result = await getProductionContext(
+				{ ...workerEnv, SCC_SPECULATIVE_SCHOOLOGY: "true" },
+				"2026-08-16",
+				"2026-08-30",
+			);
 			assert.deepEqual(
 				result.source_context.map((row) => row.section_id),
-				["section"],
+				["1000000001"],
 			);
 			assert.deepEqual(result.timing_ms.course_config_backend, {
 				courses_read: 7,
-				backend_total: 9,
 			});
+			assert.equal(result.timing_ms.course_config_source, "context");
+			assert.equal(result.timing_ms.schoology_speculative_reused, true);
 		},
 	);
-	assert.deepEqual(appsScriptOperations.sort(), ["context", "courses"]);
+	assert.deepEqual(appsScriptOperations, ["context"]);
 });

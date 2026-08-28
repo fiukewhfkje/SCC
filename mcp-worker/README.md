@@ -2,7 +2,7 @@
 
 This Worker exposes the existing school tools plus additive college LMS tools:
 
-- `get_context` — live Schoology facts, first-class dated teacher evidence, machine-readable source health, and `ManualDone`. Broad current-work answers must account for every distinct plausibly actionable teacher-source item in every relevant course; ambiguity is surfaced with a qualification instead of silently omitted.
+- `get_context` — live Schoology facts, first-class dated teacher evidence, machine-readable source health, `ManualDone`, and compact college work. If a college course has no work in the requested window, it returns up to three nearest unfinished upcoming items instead of silently omitting the course. Broad current-work answers must account for every distinct plausibly actionable teacher-source item in every relevant course; ambiguity is surfaced with a qualification instead of silently omitted.
 - `mark_done` — authenticated `ManualDone=true` overlay.
 - `unmark_done` — authenticated `ManualDone=false` overlay.
 - `set_manual_note` — authenticated, idempotent append to the `ManualNote` cell identified by a stable `source_ref` from `get_context`.
@@ -15,7 +15,7 @@ Schoology stays GET-only. Teacher source discovery and cache refresh run in Apps
 
 Teacher text remains raw for semantic interpretation. It does not need a Schoology match, explicit due date, or homework label to be relevant. The response contract tells the assistant to split multi-action rows, semantically deduplicate repeated mentions, distinguish tonight/tomorrow/upcoming work, respect Schoology submissions and `ManualDone`, and disclose incomplete source health.
 
-The college model is additive and does not migrate or rewrite legacy `ManualDone`. Every canonical college item has a stable `work_id`; every source observation is separate `WorkEvidence`; source disappearance marks evidence inactive and opens `Reconciliation` without deleting the work item. Due precedence is `ManualState` override, active Blackboard ICS, course-plan PDF, optional REST, then the canonical work row. Ambiguous source matches remain visible as reconciliation issues. The broad context endpoint accepts a bounded explicit term window (up to 370 days) while preserving the legacy seven-day default.
+The college model is additive and does not migrate or rewrite legacy `ManualDone`. Every canonical college item has a stable `work_id`; every source observation is separate `WorkEvidence`; source disappearance marks evidence inactive and opens `Reconciliation` without deleting the work item. Due precedence is `ManualState` override, active Blackboard ICS, course-plan PDF, optional REST, then the canonical work row. Ambiguous source matches remain visible as reconciliation issues. The broad context endpoint accepts a bounded explicit term window (up to 370 days) while preserving the legacy seven-day default. Normal non-conflicting items return only their authoritative evidence record; conflicting items retain their complete evidence set, and unresolved reconciliation is filtered to returned work plus course-level issues with summary counts.
 
 Blackboard ICS feeds are account-wide. `sync_ics` first uses explicit course metadata when the feed provides it, then falls back to conservative membership in the configured course’s canonical work set using mechanical title aliases and due-date agreement. Unrelated events are ignored, ambiguous in-course candidates remain reconciliation evidence, and evidence created by an earlier over-broad sync is inactivated and its event issue resolved without deleting canonical work or changing manual state. The refresh response keeps `event_count` as the total parsed feed size and also reports `scoped_event_count` and `ignored_event_count`.
 
@@ -79,6 +79,13 @@ The benchmark keeps environment-variable compatibility and checks credentials in
 3. `mcp_login_secret` from the existing `~/.scc-lite/credentials.json` local store.
 
 The local store must be a regular JSON file inaccessible to group and other users (normally mode `0600`). It already holds SCC Lite's local Schoology developer credentials; adding `mcp_login_secret` reuses that store rather than creating a second credential system. The benchmark never prints credential values.
+
+Use `--from YYYY-MM-DD --to YYYY-MM-DD` to measure a specific context window and `--dump` to inspect the returned payload. Context summaries report median, p75, p95, min, max, sample count, backend stage timings, Worker merge/serialization time, and response bytes. For example:
+
+```sh
+../benchmark --operation context --samples 9 --from 2026-08-20 --to 2026-09-03
+../benchmark --operation context --samples 1 --from 2026-08-20 --to 2026-09-03 --dump
+```
 
 The source project is kept at `~/Documents/SCC-Lite/mcp-worker` because it contains the existing Wrangler deployment configuration and dependency lockfile. The two Apps Script files in `~/Documents/SCC-Lite` are the canonical spreadsheet-side production files.
 

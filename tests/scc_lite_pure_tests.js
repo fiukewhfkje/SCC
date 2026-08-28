@@ -511,7 +511,11 @@ const schoolCacheWithHealth = schoolHealthRows.concat([{
   text: 'Limits and homework', last_success_at: recordedAt, ManualNote: preservedManualNote,
 }]);
 const contextSheetReads = [];
+const coursesHeader = ['enabled', 'course_name', 'section_id', 'course_id', 'section_title', 'notes'];
 const hotPathSheets = {
+  Courses: tableSheet('Courses', coursesHeader, [
+    { enabled: true, course_name: 'Calculus', section_id: 'calc', course_id: 'course-calc' },
+  ]),
   HomeSourceCache: tableSheet('HomeSourceCache', cacheHeader, homeHealthRows),
   SchoolSourceCache: tableSheet('SchoolSourceCache', cacheHeader, schoolCacheWithHealth),
   ManualDone: tableSheet('ManualDone', manualHeader, []),
@@ -525,7 +529,10 @@ const hotPathContext = home.buildContext({
     return hotPathSheets[name];
   },
 }, todayForHotPath, todayForHotPath);
-assert.deepStrictEqual(contextSheetReads, ['HomeSourceCache', 'SchoolSourceCache', 'ManualDone']);
+assert.deepStrictEqual(contextSheetReads, ['Courses', 'HomeSourceCache', 'SchoolSourceCache', 'ManualDone']);
+assert.strictEqual(JSON.stringify(hotPathContext.configured_courses), JSON.stringify([
+  { course_name: 'Calculus', section_id: 'calc', course_id: 'course-calc' },
+]));
 assert.strictEqual(hotPathContext.source_context.length, 1);
 assert.match(hotPathContext.source_context[0].text, /Limits and homework/);
 assert.strictEqual(hotPathContext.source_context[0].manual_note, preservedManualNote);
@@ -542,6 +549,9 @@ assert.strictEqual('source_system_read' in hotPathContext.timing_ms, false);
 const sourceTargetsHeader = ['enabled', 'section_id', 'course_name', 'owner', 'source_type', 'source_title', 'source_url'];
 const legacyContextReads = [];
 const legacySheets = {
+  Courses: tableSheet('Courses', coursesHeader, [
+    { enabled: true, course_name: 'Calculus', section_id: 'calc', course_id: 'course-calc' },
+  ]),
   HomeSourceCache: tableSheet('HomeSourceCache', cacheHeader, []),
   SchoolSourceCache: tableSheet('SchoolSourceCache', cacheHeader, [schoolCacheWithHealth[1]]),
   SourceTargets: tableSheet('SourceTargets', sourceTargetsHeader, [healthCalcTarget]),
@@ -559,7 +569,7 @@ const legacyContext = home.buildContext({
   },
 }, todayForHotPath, todayForHotPath);
 assert.deepStrictEqual(legacyContextReads,
-  ['HomeSourceCache', 'SchoolSourceCache', 'SourceTargets', '_System', 'ManualDone']);
+  ['Courses', 'HomeSourceCache', 'SchoolSourceCache', 'SourceTargets', '_System', 'ManualDone']);
 assert.strictEqual(legacyContext.source_health[0].status, 'FRESH');
 
 // Source health makes last-known-good fallback explicit without discarding it.

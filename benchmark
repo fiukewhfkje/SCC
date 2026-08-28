@@ -60,6 +60,7 @@ function statistics(values) {
 	return {
 		count: sorted.length,
 		median,
+		p75: percentile(sorted, 0.75),
 		p95: percentile(sorted, 0.95),
 		min: sorted[0],
 		max: sorted.at(-1),
@@ -70,6 +71,11 @@ function statistics(values) {
 function formatDuration(milliseconds) {
 	if (milliseconds == null || !Number.isFinite(milliseconds)) return "n/a";
 	return milliseconds >= 1000 ? `${(milliseconds / 1000).toFixed(2)} s` : `${Math.round(milliseconds)} ms`;
+}
+
+function formatMetric(key, value) {
+	if (key === "payload_bytes") return value == null ? "n/a" : `${Math.round(value)} B`;
+	return formatDuration(value);
 }
 
 function dateInNewYork() {
@@ -252,6 +258,20 @@ const METRICS = [
 	["course_round_trip", "Course config round trip"],
 	["apps_backend", "Apps Script backend total"],
 	["spreadsheet_open", "Spreadsheet open"],
+	["legacy_context_total", "High-school context construction"],
+	["college_context_total", "College context construction"],
+	["college_schema_check", "College schema check"],
+	["lms_courses_read", "LmsCourses read"],
+	["lms_sources_read", "CourseSources read"],
+	["lms_work_items_read", "WorkItems read"],
+	["lms_work_evidence_read", "WorkEvidence read"],
+	["lms_manual_state_read", "ManualState read"],
+	["lms_reconciliation_read", "Reconciliation read"],
+	["lms_system_read", "College system metadata read"],
+	["lms_context_processing", "College merge/filter processing"],
+	["lms_integrity_build", "College integrity build"],
+	["worker_merge_filter", "Worker merge/filter"],
+	["worker_serialization", "Worker response serialization"],
 	["header_check", "Schema/header check"],
 	["lookup_read", "Row lookup/read"],
 	["sheet_write", "Sheets write"],
@@ -269,10 +289,11 @@ const METRICS = [
 	["source_system_read", "Source health system read"],
 	["source_health_build", "Source health build"],
 	["source_context_build", "Source window/map/sort"],
+	["payload_bytes", "Response payload bytes"],
 	["client_residual", "Client network/other residual"],
 ];
 
-function measuredTimings(context, endToEnd) {
+function measuredTimings(context, endToEnd, payloadBytes) {
 	const worker = getNumber(context, ["timing_ms", "total_worker"]);
 	return {
 		end_to_end: endToEnd,
@@ -284,6 +305,21 @@ function measuredTimings(context, endToEnd) {
 		apps_round_trip: getNumber(context, ["timing_ms", "apps_script_round_trip"]),
 		course_round_trip: getNumber(context, ["timing_ms", "course_config_round_trip"]),
 		apps_backend: getNumber(context, ["timing_ms", "apps_script_backend", "backend_total"]),
+		spreadsheet_open: getNumber(context, ["timing_ms", "apps_script_backend", "spreadsheet_open"]),
+		legacy_context_total: getNumber(context, ["timing_ms", "apps_script_backend", "legacy_context_total"]),
+		college_context_total: getNumber(context, ["timing_ms", "apps_script_backend", "college_context_total"]),
+		college_schema_check: getNumber(context, ["college", "timing_ms", "schema_check"]),
+		lms_courses_read: getNumber(context, ["college", "timing_ms", "courses_read"]),
+		lms_sources_read: getNumber(context, ["college", "timing_ms", "sources_read"]),
+		lms_work_items_read: getNumber(context, ["college", "timing_ms", "work_items_read"]),
+		lms_work_evidence_read: getNumber(context, ["college", "timing_ms", "work_evidence_read"]),
+		lms_manual_state_read: getNumber(context, ["college", "timing_ms", "manual_state_read"]),
+		lms_reconciliation_read: getNumber(context, ["college", "timing_ms", "reconciliation_read"]),
+		lms_system_read: getNumber(context, ["college", "timing_ms", "system_read"]),
+		lms_context_processing: getNumber(context, ["college", "timing_ms", "context_processing"]),
+		lms_integrity_build: getNumber(context, ["college", "timing_ms", "integrity_build"]),
+		worker_merge_filter: getNumber(context, ["timing_ms", "worker_merge_filter"]),
+		worker_serialization: getNumber(context, ["timing_ms", "worker_serialization"]),
 		courses_read: getNumber(context, ["timing_ms", "course_config_backend", "courses_read"]),
 		course_backend: getNumber(context, ["timing_ms", "course_config_backend", "backend_total"]),
 		manual_read: getNumber(context, ["timing_ms", "apps_script_backend", "manual_done_read"]),
@@ -296,6 +332,7 @@ function measuredTimings(context, endToEnd) {
 		source_system_read: getNumber(context, ["timing_ms", "apps_script_backend", "source_system_read"]),
 		source_health_build: getNumber(context, ["timing_ms", "apps_script_backend", "source_health_build"]),
 		source_context_build: getNumber(context, ["timing_ms", "apps_script_backend", "source_context_build"]),
+		payload_bytes: payloadBytes,
 		client_residual: worker == null ? null : Math.max(0, endToEnd - worker),
 	};
 }
@@ -307,11 +344,12 @@ function printSummary(samples) {
 		const stats = statistics(values);
 		if (!stats) continue;
 		console.log(`\n${label} (n=${stats.count})`);
-		console.log(`  median  ${formatDuration(stats.median)}`);
-		console.log(`  p95     ${formatDuration(stats.p95)}`);
-		console.log(`  min     ${formatDuration(stats.min)}`);
-		console.log(`  max     ${formatDuration(stats.max)}`);
-		console.log(`  mean    ${formatDuration(stats.mean)}`);
+		console.log(`  median  ${formatMetric(key, stats.median)}`);
+		console.log(`  p75     ${formatMetric(key, stats.p75)}`);
+		console.log(`  p95     ${formatMetric(key, stats.p95)}`);
+		console.log(`  min     ${formatMetric(key, stats.min)}`);
+		console.log(`  max     ${formatMetric(key, stats.max)}`);
+		console.log(`  mean    ${formatMetric(key, stats.mean)}`);
 	}
 }
 
@@ -350,8 +388,10 @@ async function main() {
 	}
 	const samplesIndex = args.indexOf("--samples");
 	const inputIndex = args.indexOf("--input");
+	const fromIndex = args.indexOf("--from");
+	const toIndex = args.indexOf("--to");
 	const positionalSample = args.find((value, index) =>
-		!value.startsWith("--") && index !== operationIndex + 1 && index !== samplesIndex + 1 && index !== inputIndex + 1,
+		!value.startsWith("--") && index !== operationIndex + 1 && index !== samplesIndex + 1 && index !== inputIndex + 1 && index !== fromIndex + 1 && index !== toIndex + 1,
 	);
 	const sampleArgument = samplesIndex === -1 ? positionalSample : args[samplesIndex + 1];
 	const sampleCount = sampleArgument === undefined ? DEFAULT_SAMPLES : Number(sampleArgument);
@@ -364,8 +404,11 @@ async function main() {
 		throw new Error("SCC_BENCHMARK_URL must be an HTTPS /mcp endpoint");
 	}
 	const today = dateInNewYork();
-	const from = addDays(today, -7);
-	const to = addDays(today, 7);
+	const from = fromIndex === -1 ? addDays(today, -7) : args[fromIndex + 1];
+	const to = toIndex === -1 ? addDays(today, 7) : args[toIndex + 1];
+	if (!/^\d{4}-\d{2}-\d{2}$/.test(from || "") || !/^\d{4}-\d{2}-\d{2}$/.test(to || "") || from > to) {
+		throw new Error("--from and --to must be a valid ascending YYYY-MM-DD range");
+	}
 	const token = await accessToken(endpoint);
 	const client = createMcpClient(endpoint, token);
 	const initialized = await client.initialize();
@@ -490,11 +533,16 @@ async function main() {
 				});
 			}
 			const endToEnd = performance.now() - started;
+			const resultText = result?.content?.find((item) => item?.type === "text")?.text;
+			const payloadBytes = typeof resultText === "string" ? Buffer.byteLength(resultText, "utf8") : null;
 			const payload = operation === "context"
 				? contextFromToolResult(result)
 				: mutationFromToolResult(result, operation);
+			if (operation === "context" && args.includes("--dump")) {
+				console.log(JSON.stringify(payload, null, 2));
+			}
 			const timings = operation === "context"
-				? measuredTimings(payload, endToEnd)
+				? measuredTimings(payload, endToEnd, payloadBytes)
 				: {
 					end_to_end: endToEnd,
 					worker_total: getNumber(payload, ["timing_ms", "worker_total"]),
