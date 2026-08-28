@@ -19,6 +19,7 @@ type SccEnv = Env & {
 	SCC_MCP_LOGIN_SECRET: string;
 	SCC_MCP_RESOURCE_URL?: string;
 	SCC_SPECULATIVE_SCHOOLOGY?: string;
+	SCC_SQLITE_MIGRATION_SECRET?: string;
 	SCC_AUTH_STATE: DurableObjectNamespace;
 	SCC_SQLITE: DurableObjectNamespace;
 };
@@ -910,6 +911,186 @@ async function signedAppsScriptRequest(
 		);
 	}
 	return payload;
+}
+
+async function getSqliteBackfillSnapshot(env: SccEnv): Promise<Record<string, unknown>> {
+	const response = await signedAppsScriptRequest(env, "sqlite_backfill_snapshot");
+	if (
+		!response.snapshot ||
+		typeof response.snapshot !== "object" ||
+		Array.isArray(response.snapshot)
+	)
+		throw new Error("Apps Script SQLite snapshot response was malformed");
+	return response.snapshot as Record<string, unknown>;
+}
+
+function snapshotGoogleCounts(snapshot: Record<string, any>) {
+	const data = snapshot.data ?? {};
+	const rows = (key: string) => (Array.isArray(data[key]) ? data[key] : []);
+	return {
+		courses: rows("courses").length + rows("lms_courses").length,
+		source_targets: rows("source_targets").length,
+		course_sources: rows("course_sources").length,
+		source_context: rows("source_context").length,
+		work_items: rows("work_items").length,
+		active_work_items: rows("work_items").filter(
+			(row: any) => String(row.canonical_status || "").toUpperCase() !== "ARCHIVED",
+		).length,
+		work_evidence: rows("work_evidence").length,
+		active_work_evidence: rows("work_evidence").filter((row: any) =>
+			[true, 1, "true", "TRUE", "1"].includes(row.active),
+		).length,
+		manual_state: rows("manual_state").length,
+		manual_notes: rows("source_context").filter(
+			(row: any) => String(row.manual_note || "") !== "",
+		).length,
+		legacy_manual_done: rows("manual_done").length,
+		reconciliation: rows("reconciliation").length,
+		open_reconciliation: rows("reconciliation").filter(
+			(row: any) => String(row.status || "").toUpperCase() === "OPEN",
+		).length,
+		resolved_reconciliation: rows("reconciliation").filter(
+			(row: any) => String(row.status || "").toUpperCase() === "RESOLVED",
+		).length,
+		source_health:
+			rows("source_health").length +
+			(rows("course_sources").some(
+				(row: any) => String(row.source_type || "").toUpperCase() === "BLACKBOARD_ICS",
+			)
+				? 1
+				: 0),
+	};
+}
+
+export function sqliteSnapshotsMatch(
+	left: Record<string, unknown>,
+	right: Record<string, unknown>,
+): boolean {
+	return (
+		typeof left.source_hash === "string" &&
+		left.source_hash.length === 64 &&
+		left.source_hash === right.source_hash
+	);
+}
+
+function timingDistribution(values: number[]) {
+	const sorted = [...values].sort((left, right) => left - right);
+	const percentile = (fraction: number) => sorted[Math.ceil(fraction * sorted.length) - 1] ?? 0;
+	const middle = Math.floor(sorted.length / 2);
+	const median =
+		sorted.length % 2
+			? sorted[middle]
+			: ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
+	const round = (value: number) => Math.round(value * 1000) / 1000;
+	return {
+		median: round(median),
+		p75: round(percentile(0.75)),
+		p95: round(percentile(0.95)),
+		min: round(sorted[0] ?? 0),
+		max: round(sorted[sorted.length - 1] ?? 0),
+	};
+}
+
+async function benchmarkSqlitePhase2(stub: DurableObjectStub, samples: number) {
+	if (!Number.isInteger(samples) || samples < 5 || samples > 100)
+		throw new Error("Benchmark samples must be 5 through 100");
+	const roundTrips: number[] = [];
+	let storageResult: Record<string, unknown> | null = null;
+	for (let index = 0; index < samples; index++) {
+		const startedAt = performance.now();
+		const response = await stub.fetch("https://scc-sqlite.internal/phase2/benchmark", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: '{"samples":1}',
+		});
+		storageResult = await response.json<Record<string, unknown>>();
+		if (!response.ok) throw new Error("Durable Object benchmark failed");
+		roundTrips.push(performance.now() - startedAt);
+	}
+	return {
+		n: samples,
+		worker_to_durable_object_round_trip_ms: timingDistribution(roundTrips),
+		storage_sample: storageResult,
+		measurement:
+			"remote Worker-to-Durable-Object operation; excludes client network, MCP, Schoology, and Apps Script",
+	};
+}
+
+export async function handleSqlitePhase2(request: Request, env: SccEnv): Promise<Response> {
+	if (!env.SCC_SQLITE_MIGRATION_SECRET) return new Response("Not found", { status: 404 });
+	const authorization = request.headers.get("authorization") || "";
+	if (
+		!authorization.startsWith("Bearer ") ||
+		!(await constantTimeStringEqual(
+			authorization.slice(7).trim(),
+			env.SCC_SQLITE_MIGRATION_SECRET,
+		))
+	)
+		return new Response("Unauthorized", { status: 401 });
+	if (request.method !== "POST" && request.method !== "GET")
+		return new Response("Not found", { status: 404 });
+	const url = new URL(request.url);
+	const action = url.searchParams.get("action") || "status";
+	const stub = env.SCC_SQLITE.getByName("authoritative-google-backfill-v1");
+	try {
+		if (action === "status") return stub.fetch("https://scc-sqlite.internal/phase2/status");
+		if (action === "benchmark") {
+			const samples = Number(url.searchParams.get("samples") || 25);
+			return Response.json(await benchmarkSqlitePhase2(stub, samples));
+		}
+		if (action === "backfill") {
+			for (let attempt = 1; attempt <= 3; attempt++) {
+				const snapshot = await getSqliteBackfillSnapshot(env);
+				const backfillResponse = await stub.fetch(
+					"https://scc-sqlite.internal/phase2/backfill",
+					{
+						method: "POST",
+						headers: { "content-type": "application/json" },
+						body: JSON.stringify(snapshot),
+					},
+				);
+				const backfill = await backfillResponse.json<Record<string, any>>();
+				if (!backfillResponse.ok || backfill.ok !== true) {
+					return Response.json(
+						{
+							ok: false,
+							error: String(backfill.error || "SQLite backfill parity failed"),
+							mismatches: backfill.mismatches ?? [],
+						},
+						{ status: 500 },
+					);
+				}
+				const confirmation = await getSqliteBackfillSnapshot(env);
+				if (!sqliteSnapshotsMatch(snapshot, confirmation)) {
+					if (attempt < 3) continue;
+					throw new Error(
+						"Google source changed after backfill; no current parity claim can be made",
+					);
+				}
+				const validateResponse = await stub.fetch(
+					"https://scc-sqlite.internal/phase2/validate",
+					{
+						method: "POST",
+						headers: { "content-type": "application/json" },
+						body: JSON.stringify(confirmation),
+					},
+				);
+				const validation = await validateResponse.json<Record<string, any>>();
+				if (!validateResponse.ok || validation.ok !== true)
+					throw new Error(String(validation.error || "SQLite validation failed"));
+				return Response.json({
+					ok: true,
+					attempt,
+					consistency: "DOUBLE_READ_MATCH_AND_POST_BACKFILL_HASH_MATCH",
+					google_counts: snapshotGoogleCounts(snapshot),
+					sqlite: validation,
+				});
+			}
+		}
+		return new Response("Not found", { status: 404 });
+	} catch (error) {
+		return Response.json({ ok: false, error: safeErrorMessage(error) }, { status: 500 });
+	}
 }
 
 export async function runAppsScriptMutation(
@@ -2337,6 +2518,7 @@ export default {
 	async fetch(request: Request, env: SccEnv, ctx: ExecutionContext) {
 		const path = new URL(request.url).pathname;
 		if (path === "/internal/school-refresh") return handleSchoolBridgeRelay(request, env);
+		if (path === "/internal/sqlite-phase2") return handleSqlitePhase2(request, env);
 		if (
 			path === "/.well-known/oauth-protected-resource" ||
 			path === "/mcp/.well-known/oauth-protected-resource"

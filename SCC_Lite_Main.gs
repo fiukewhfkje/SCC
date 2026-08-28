@@ -307,6 +307,10 @@ function sccHandlePrivateApi_(method, event, body) {
     if (operation === 'integrity') {
       return sccJsonResponse_({ok: true, result: sccCheckIntegrity_(spreadsheet, String(parameters.course_id || parameters.from || ''))});
     }
+    if (operation === 'sqlite_backfill_snapshot') {
+      if (method !== 'GET') return sccJsonResponse_({ok: false, error: 'GET required.'});
+      return sccJsonResponse_({ok: true, snapshot: sccBuildSqliteBackfillSnapshot_(spreadsheet)});
+    }
     if (operation === 'courses') {
       var coursesReadStartedAtMs = Date.now();
       var courses = sccReadEnabledCourses_(spreadsheet).map(function(course) {
@@ -388,6 +392,105 @@ function sccVerifyApiRequest_(method, operation, parameters, body) {
   if (cache.get(replayKey)) return false;
   cache.put(replayKey, '1', 300);
   return true;
+}
+
+
+/**
+ * Produces a read-only, self-consistent Phase 2 snapshot. The second read
+ * detects writes from the separately deployed SCHOOL bridge, whose lock is not
+ * shared with this HOME project. No source URL is logged or placed in migration
+ * metadata; URLs remain only in the signed snapshot payload where the storage
+ * translator can apply the schema's source-locator rules.
+ */
+function sccBuildSqliteBackfillSnapshot_(spreadsheet) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(SCC_LITE.LOCK_WAIT_MS)) throw new Error('Snapshot is busy; retry.');
+  try {
+    var first = sccReadSqliteBackfillState_(spreadsheet);
+    var firstHash = sccSqliteSnapshotHash_(first);
+    var second = sccReadSqliteBackfillState_(spreadsheet);
+    var secondHash = sccSqliteSnapshotHash_(second);
+    if (firstHash !== secondHash) throw new Error('Source changed during snapshot; retry.');
+    return {
+      version: 1,
+      captured_at: sccIso_(new Date()),
+      source_hash: secondHash,
+      consistency: 'DOUBLE_READ_MATCH',
+      data: second
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
+function sccReadSqliteBackfillState_(spreadsheet) {
+  var homeRows = sccReadObjects_(spreadsheet, 'HomeSourceCache', SCC_LITE.HEADERS.HomeSourceCache);
+  var schoolRows = sccReadObjects_(spreadsheet, 'SchoolSourceCache', SCC_LITE.HEADERS.SchoolSourceCache);
+  var sourceTargets = sccReadObjects_(spreadsheet, 'SourceTargets', SCC_LITE.HEADERS.SourceTargets);
+  var sourceRows = sccSelectCurrentSourceRows_(homeRows, schoolRows);
+  var system = sccReadSystemMap_(spreadsheet);
+  var today = sccTodayKey_();
+  var now = new Date();
+  return sccSqliteJsonSafe_({
+    courses: sccReadObjects_(spreadsheet, 'Courses', SCC_LITE.HEADERS.Courses),
+    source_targets: sourceTargets,
+    source_context: sourceRows.map(function(row) {
+      var context = sccSourceContextRow_(row);
+      context.owner = String(row.cache_owner || '').toUpperCase();
+      return context;
+    }),
+    source_health: sccBuildSourceHealth_(sourceTargets, sourceRows, system, today, now),
+    manual_done: sccSelectManualDoneRows_(sccReadObjects_(spreadsheet, 'ManualDone', SCC_LITE.HEADERS.ManualDone)),
+    lms_courses: sccLmsData_(sccLmsTable_(spreadsheet, 'LmsCourses')),
+    course_sources: sccLmsData_(sccLmsTable_(spreadsheet, 'CourseSources')),
+    work_items: sccLmsData_(sccLmsTable_(spreadsheet, 'WorkItems')),
+    work_evidence: sccLmsData_(sccLmsTable_(spreadsheet, 'WorkEvidence')),
+    manual_state: sccLmsData_(sccLmsTable_(spreadsheet, 'ManualState')),
+    reconciliation: sccLmsData_(sccLmsTable_(spreadsheet, 'Reconciliation')),
+    system_state: sccSqliteOperationalSystemState_(system)
+  });
+}
+
+
+function sccSqliteOperationalSystemState_(system) {
+  var allowed = [
+    'schema_version', 'timezone', 'refresh_interval_minutes',
+    'source_discovery_last_attempt', 'source_discovery_last_success',
+    'source_discovery_status', 'source_discovery_last_error',
+    'home_cache_last_attempt', 'home_cache_last_success', 'home_cache_status',
+    'home_cache_last_error', 'home_cache_source_count',
+    'school_cache_last_attempt', 'school_cache_last_success',
+    'school_cache_status', 'school_cache_last_error',
+    'school_owned_source_count', 'school_lms_schema_version',
+    'school_lms_status', 'blackboard_ics_status',
+    'blackboard_ics_last_attempt_at', 'blackboard_ics_last_success_at',
+    'blackboard_ics_last_error', 'blackboard_ics_ttl_seconds'
+  ];
+  var output = {};
+  allowed.forEach(function(key) {
+    if (system[key] !== undefined && system[key] !== null && system[key] !== '') {
+      output[key] = sccApiValue_(system[key]);
+    }
+  });
+  return output;
+}
+
+
+function sccSqliteJsonSafe_(value) {
+  if (Object.prototype.toString.call(value) === '[object Date]') return sccApiValue_(value);
+  if (Array.isArray(value)) return value.map(sccSqliteJsonSafe_);
+  if (value && typeof value === 'object') {
+    var output = {};
+    Object.keys(value).sort().forEach(function(key) { output[key] = sccSqliteJsonSafe_(value[key]); });
+    return output;
+  }
+  return value === undefined ? '' : value;
+}
+
+
+function sccSqliteSnapshotHash_(state) {
+  return sccApiBodySha256Hex_(JSON.stringify(state));
 }
 
 
@@ -2543,6 +2646,8 @@ var SCC_LITE_TEST_HOOKS = {
   canonicalApiRequest: sccCanonicalApiRequest_,
   hmacBase64: sccHmacBase64_,
   constantTimeEqual: sccConstantTimeEqual_,
+  sqliteOperationalSystemState: sccSqliteOperationalSystemState_,
+  sqliteJsonSafe: sccSqliteJsonSafe_,
   verifyApiRequest: sccVerifyApiRequest_,
   matchIcsWork: sccLmsMatchIcsWork_,
   chooseLmsDue: sccLmsChooseDue_,

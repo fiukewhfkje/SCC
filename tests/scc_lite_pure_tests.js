@@ -814,4 +814,22 @@ const cappedBody = capped.slice(0, capped.indexOf('\n\n[Content truncated'));
 assert.strictEqual(/[\uD800-\uDBFF]$/.test(cappedBody), false);
 assert.strictEqual(bridge.capContent(longText), capped);
 
+// Phase 2 exports only runtime state, excludes arbitrary prose/secrets, and
+// normalizes object order so the double-read comparison is deterministic.
+const sqliteSystem = home.sqliteOperationalSystemState({
+  timezone: 'America/New_York',
+  blackboard_ics_status: 'OK',
+  blackboard_ics_ttl_seconds: 14400,
+  stale_documentation: 'do not migrate',
+  COLLEGE_BLACKBOARD_ICS_URL: 'https://private.invalid/bearer',
+});
+assert.deepStrictEqual(JSON.parse(JSON.stringify(sqliteSystem)), {
+  timezone: 'America/New_York', blackboard_ics_status: 'OK', blackboard_ics_ttl_seconds: 14400,
+});
+assert.deepStrictEqual(
+  Object.keys(home.sqliteJsonSafe({ z: 1, a: { y: 2, b: 3 } })),
+  ['a', 'z'],
+);
+assert.deepStrictEqual(Object.keys(home.sqliteJsonSafe({ z: 1, a: { y: 2, b: 3 } }).a), ['b', 'y']);
+
 console.log('SCC Lite focused pure-function tests: PASS');
