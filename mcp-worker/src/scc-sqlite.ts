@@ -1,7 +1,8 @@
 import { buildSqliteGoogleContext, compareShadowContexts } from "./phase4-shadow.ts";
 import { signedAppsScriptRequest, type AppsScriptClientEnv } from "./apps-script-client.ts";
+import { CoursePlanImporter, type CoursePlanProposal } from "./course-plan-import.ts";
 
-export const SCC_SQLITE_SCHEMA_VERSION = 3;
+export const SCC_SQLITE_SCHEMA_VERSION = 4;
 export const SCC_SQLITE_BACKFILL_VERSION = 1;
 
 export type SccMirrorCategory =
@@ -287,6 +288,19 @@ const MIGRATIONS: readonly Migration[] = [
 			"CREATE INDEX google_mirror_outbox_due ON google_mirror_outbox (next_attempt_at, generation)",
 		],
 	},
+	{
+		version: 4,
+		name: "add_assessment_semantics",
+		statements: [
+			"ALTER TABLE work_items ADD COLUMN assessment_date TEXT CHECK (assessment_date IS NULL OR assessment_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')",
+			"ALTER TABLE work_items ADD COLUMN available_from TEXT",
+			"ALTER TABLE work_items ADD COLUMN available_until TEXT",
+			"ALTER TABLE work_evidence ADD COLUMN observed_assessment_date TEXT CHECK (observed_assessment_date IS NULL OR observed_assessment_date GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')",
+			"ALTER TABLE work_evidence ADD COLUMN observed_available_from TEXT",
+			"ALTER TABLE work_evidence ADD COLUMN observed_available_until TEXT",
+			"CREATE INDEX work_items_assessment_date ON work_items (course_id, assessment_date, work_type, canonical_status)",
+		],
+	},
 ];
 
 function requiredText(value: string, field: string): string {
@@ -445,6 +459,9 @@ export type WorkItemRecord = {
 	due_mode?: string;
 	due_at?: string | null;
 	late_until?: string | null;
+	assessment_date?: string | null;
+	available_from?: string | null;
+	available_until?: string | null;
 	canonical_status: string;
 	primary_source_id?: string | null;
 	notes?: string;
@@ -480,6 +497,9 @@ export type WorkEvidenceRecord = {
 	source_item_id: string;
 	observed_title?: string;
 	observed_due_at?: string | null;
+	observed_assessment_date?: string | null;
+	observed_available_from?: string | null;
+	observed_available_until?: string | null;
 	source_anchor?: string;
 	source_text?: string;
 	observed_at: string;
@@ -757,6 +777,9 @@ export function translateGoogleSnapshot(snapshot: SccGoogleSnapshot): SccBackfil
 			due_mode: textValue(row.due_mode),
 			due_at: optionalTimestamp(row.due_at),
 			late_until: optionalTimestamp(row.late_until),
+			assessment_date: null,
+			available_from: null,
+			available_until: null,
 			canonical_status: textValue(row.canonical_status),
 			primary_source_id: textValue(row.primary_source_id) || null,
 			notes: textValue(row.notes),
@@ -773,6 +796,9 @@ export function translateGoogleSnapshot(snapshot: SccGoogleSnapshot): SccBackfil
 			source_item_id: textValue(row.source_item_id),
 			observed_title: textValue(row.observed_title),
 			observed_due_at: optionalTimestamp(row.observed_due_at),
+			observed_assessment_date: null,
+			observed_available_from: null,
+			observed_available_until: null,
 			source_anchor: textValue(row.source_anchor),
 			source_text: textValue(row.source_text),
 			observed_at: timestampOrEpoch(row.observed_at),
@@ -973,6 +999,9 @@ const TABLE_COLUMNS: Record<keyof SccBackfillDataset, readonly string[]> = {
 		"due_mode",
 		"due_at",
 		"late_until",
+		"assessment_date",
+		"available_from",
+		"available_until",
 		"canonical_status",
 		"primary_source_id",
 		"notes",
@@ -987,6 +1016,9 @@ const TABLE_COLUMNS: Record<keyof SccBackfillDataset, readonly string[]> = {
 		"source_item_id",
 		"observed_title",
 		"observed_due_at",
+		"observed_assessment_date",
+		"observed_available_from",
+		"observed_available_until",
 		"source_anchor",
 		"source_text",
 		"observed_at",
@@ -1920,8 +1952,9 @@ export class SccRepository {
 		this.sql.exec(
 			`INSERT INTO work_items
 			 (work_id, course_id, title, work_type, requirement, due_mode, due_at, late_until,
-			  canonical_status, primary_source_id, notes, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			  assessment_date, available_from, available_until, canonical_status, primary_source_id,
+			  notes, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			requiredText(item.work_id, "work_id"),
 			requiredText(item.course_id, "course_id"),
 			requiredText(item.title, "title"),
@@ -1930,6 +1963,9 @@ export class SccRepository {
 			item.due_mode ?? "",
 			isoTimestamp(item.due_at, "due_at"),
 			isoTimestamp(item.late_until, "late_until"),
+			item.assessment_date ?? null,
+			isoTimestamp(item.available_from, "available_from"),
+			isoTimestamp(item.available_until, "available_until"),
 			requiredText(item.canonical_status, "canonical_status"),
 			item.primary_source_id ?? null,
 			item.notes ?? "",
@@ -1942,8 +1978,9 @@ export class SccRepository {
 		this.sql.exec(
 			`INSERT INTO work_evidence
 			 (evidence_id, work_id, course_id, source_id, source_item_id, observed_title, observed_due_at,
+			  observed_assessment_date, observed_available_from, observed_available_until,
 			  source_anchor, source_text, observed_at, active)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			requiredText(evidence.evidence_id, "evidence_id"),
 			evidence.work_id ?? null,
 			requiredText(evidence.course_id, "course_id"),
@@ -1951,6 +1988,9 @@ export class SccRepository {
 			requiredText(evidence.source_item_id, "source_item_id"),
 			evidence.observed_title ?? "",
 			isoTimestamp(evidence.observed_due_at, "observed_due_at"),
+			evidence.observed_assessment_date ?? null,
+			isoTimestamp(evidence.observed_available_from, "observed_available_from"),
+			isoTimestamp(evidence.observed_available_until, "observed_available_until"),
 			evidence.source_anchor ?? "",
 			evidence.source_text ?? "",
 			isoTimestamp(evidence.observed_at, "observed_at"),
@@ -2958,6 +2998,7 @@ export class SccRepository {
 
 export class SccDurableObject {
 	readonly repository: SccRepository;
+	readonly coursePlanImporter: CoursePlanImporter;
 	private readonly state: DurableObjectState;
 	private readonly env: AppsScriptClientEnv;
 
@@ -2965,6 +3006,7 @@ export class SccDurableObject {
 		this.state = ctx;
 		this.env = env;
 		this.repository = new SccRepository(ctx.storage);
+		this.coursePlanImporter = new CoursePlanImporter(ctx.storage);
 		ctx.blockConcurrencyWhile(async () => {
 			applySccMigrations(ctx.storage);
 		});
@@ -2977,6 +3019,19 @@ export class SccDurableObject {
 	async fetch(request: Request): Promise<Response> {
 		const path = new URL(request.url).pathname;
 		try {
+			if (path === "/course-plan/preview" && request.method === "POST") {
+				const body = await request.json<{ proposal: CoursePlanProposal }>();
+				return Response.json(await this.coursePlanImporter.preview(body.proposal));
+			}
+			if (path === "/course-plan/commit" && request.method === "POST") {
+				const body = await request.json<{
+					proposal: CoursePlanProposal;
+					preview_token: string;
+				}>();
+				return Response.json(
+					await this.coursePlanImporter.commit(body.proposal, body.preview_token),
+				);
+			}
 			if (path === "/phase6/mutate" && request.method === "POST") {
 				const body = await request.json<SccManualMutationRequest>();
 				const result = this.repository.mutateManual(body);
