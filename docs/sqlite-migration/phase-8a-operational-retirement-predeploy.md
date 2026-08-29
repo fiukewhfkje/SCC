@@ -14,7 +14,10 @@ mutated production SQLite, or touched the Phase 7 residual observation baseline.
 - Included Phase 7 qualified lineage: `16129c4953679539d0969a8fdbbdef17c950faa4`
 - Branch: `codex/scc-phase8a-operational-retirement`
 - Isolated worktree: `/Users/developer/Documents/SCC-Lite-phase8a`
-- Final implementation commit: recorded after the report is committed; see the final task handoff.
+- Final implementation commit (code, tests, and initial report):
+  `ea8fcfbb9ad03158be9b3db297ab013c8e80a283`.
+- The final handoff records the later documentation-only branch-head commit that adds this immutable
+  hash to the report.
 
 ## Authority decision
 
