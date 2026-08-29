@@ -3,7 +3,7 @@ import {
 	createCollectorResult,
 	type CollectorItem,
 	type CollectorResult,
-} from "./result";
+} from "./result.ts";
 
 const MAX_BRIDGE_RESPONSE_CHARS = 2_000_000;
 const MAX_BRIDGE_ITEMS = 2_000;
@@ -50,7 +50,9 @@ function validateTarget(target: SchoolBridgeTarget): void {
 	if (!/^[A-Za-z0-9_-]{5,200}$/.test(target.file_id)) throw new Error("invalid_school_file_id");
 	if (
 		target.source_type === "SHEET" &&
-		(!target.sheet_range || target.sheet_range.length > 200 || /[\r\n]/.test(target.sheet_range))
+		(!target.sheet_range ||
+			target.sheet_range.length > 200 ||
+			/[\r\n]/.test(target.sheet_range))
 	)
 		throw new Error("bounded_school_sheet_range_required");
 }
@@ -85,7 +87,9 @@ function safeItems(value: unknown): CollectorItem[] {
 			item_id: item.item_id.slice(0, 500),
 			kind: item.kind.slice(0, 100),
 			content: item.content,
-			...(isRecord(item.provider_metadata) ? { provider_metadata: item.provider_metadata } : {}),
+			...(isRecord(item.provider_metadata)
+				? { provider_metadata: item.provider_metadata }
+				: {}),
 		};
 	});
 }
@@ -121,7 +125,8 @@ export async function parseSchoolBridgePayload(
 			status: "HEALTHY",
 			observed_at: observedAt,
 			fresh_until: new Date(Date.parse(observedAt) + freshnessSeconds * 1_000).toISOString(),
-			last_modified: typeof metadata.modified_time === "string" ? metadata.modified_time : null,
+			last_modified:
+				typeof metadata.modified_time === "string" ? metadata.modified_time : null,
 			etag: typeof metadata.etag === "string" ? metadata.etag : null,
 			retry_after_seconds: null,
 			errors: [],
@@ -153,9 +158,10 @@ export async function collectSchoolGoogleBridge(
 		const body = await response.text();
 		if (body.length > MAX_BRIDGE_RESPONSE_CHARS) throw new Error("bridge_response_too_large");
 		if (!response.ok) {
-			const code = response.status === 401 || response.status === 403
-				? "bridge_authentication_failed"
-				: `bridge_http_${response.status}`;
+			const code =
+				response.status === 401 || response.status === 403
+					? "bridge_authentication_failed"
+					: `bridge_http_${response.status}`;
 			throw Object.assign(new Error(code), { status: response.status });
 		}
 		let payload: unknown;
@@ -167,14 +173,16 @@ export async function collectSchoolGoogleBridge(
 		return parseSchoolBridgePayload(payload, { ...input, observed_at: observedAt });
 	} catch (error) {
 		const status = isRecord(error) && typeof error.status === "number" ? error.status : null;
-		const code = error instanceof Error && /^[A-Za-z0-9_.-]{1,80}$/.test(error.message)
-			? error.message
-			: "bridge_unavailable";
-		const healthStatus = status === 401 || status === 403 || code === "bridge_authentication_failed"
-			? "AUTHENTICATION_UNAVAILABLE" as const
-			: /malformed|too_large/.test(code)
-				? "MALFORMED_RESPONSE" as const
-				: "PROVIDER_UNAVAILABLE" as const;
+		const code =
+			error instanceof Error && /^[A-Za-z0-9_.-]{1,80}$/.test(error.message)
+				? error.message
+				: "bridge_unavailable";
+		const healthStatus =
+			status === 401 || status === 403 || code === "bridge_authentication_failed"
+				? ("AUTHENTICATION_UNAVAILABLE" as const)
+				: /malformed|too_large/.test(code)
+					? ("MALFORMED_RESPONSE" as const)
+					: ("PROVIDER_UNAVAILABLE" as const);
 		return createCollectorResult({
 			source,
 			observed_at: observedAt,

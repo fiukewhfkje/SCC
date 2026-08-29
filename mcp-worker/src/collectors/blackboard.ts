@@ -1,5 +1,5 @@
-import { parseBlackboardIcs } from "../lms";
-import { collectorError, createCollectorResult, type CollectorResult } from "./result";
+import { parseBlackboardIcs } from "../lms.ts";
+import { collectorError, createCollectorResult, type CollectorResult } from "./result.ts";
 
 const MAX_ICS_CHARS = 5_000_000;
 type FetchLike = typeof fetch;
@@ -36,16 +36,18 @@ export async function collectBlackboardIcs(
 		if (url.protocol !== "https:") throw new Error("blackboard_feed_must_use_https");
 		const headers = new Headers({ Accept: "text/calendar, text/plain;q=0.9" });
 		if (input.previous_etag) headers.set("If-None-Match", input.previous_etag);
-		if (input.previous_last_modified) headers.set("If-Modified-Since", input.previous_last_modified);
+		if (input.previous_last_modified)
+			headers.set("If-Modified-Since", input.previous_last_modified);
 		response = await (input.fetch_impl ?? fetch)(url.toString(), {
 			method: "GET",
 			redirect: "follow",
 			headers,
 		});
 	} catch (error) {
-		const code = error instanceof Error && error.message === "blackboard_feed_must_use_https"
-			? error.message
-			: "network_error";
+		const code =
+			error instanceof Error && error.message === "blackboard_feed_must_use_https"
+				? error.message
+				: "network_error";
 		return createCollectorResult({
 			source,
 			observed_at: observedAt,
@@ -117,19 +119,26 @@ export async function collectBlackboardIcs(
 			items: [],
 			provider_metadata: {},
 			health: {
-				status: status === 401
-					? "AUTHENTICATION_UNAVAILABLE"
-					: status === 403
-						? "AUTHORIZATION_BLOCKED"
-						: status === 429
-							? "THROTTLED"
-							: "PROVIDER_UNAVAILABLE",
+				status:
+					status === 401
+						? "AUTHENTICATION_UNAVAILABLE"
+						: status === 403
+							? "AUTHORIZATION_BLOCKED"
+							: status === 429
+								? "THROTTLED"
+								: "PROVIDER_UNAVAILABLE",
 				observed_at: observedAt,
 				fresh_until: null,
 				last_modified: response.headers.get("Last-Modified"),
 				etag: response.headers.get("ETag"),
 				retry_after_seconds: parseRetryAfter(response.headers.get("Retry-After")),
-				errors: [collectorError(`blackboard_http_${status}`, status, status === 429 || status >= 500)],
+				errors: [
+					collectorError(
+						`blackboard_http_${status}`,
+						status,
+						status === 429 || status >= 500,
+					),
+				],
 			},
 		});
 	}
@@ -185,7 +194,9 @@ export async function collectBlackboardIcs(
 			health: {
 				status: "HEALTHY",
 				observed_at: observedAt,
-				fresh_until: new Date(Date.parse(observedAt) + parsed.ttl_seconds * 1_000).toISOString(),
+				fresh_until: new Date(
+					Date.parse(observedAt) + parsed.ttl_seconds * 1_000,
+				).toISOString(),
 				last_modified: response.headers.get("Last-Modified"),
 				etag: response.headers.get("ETag"),
 				retry_after_seconds: null,

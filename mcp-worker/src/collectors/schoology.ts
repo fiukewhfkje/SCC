@@ -4,7 +4,7 @@ import {
 	type CollectorError,
 	type CollectorItem,
 	type CollectorResult,
-} from "./result";
+} from "./result.ts";
 
 const DEFAULT_BASE_URL = "https://api.schoology.com";
 const MAX_RESPONSE_CHARS = 2_000_000;
@@ -36,13 +36,16 @@ export type SchoologyCollectorInput = SchoologyCredentials & {
 };
 
 export class SchoologyCollectorError extends Error {
-	constructor(
-		readonly status: number | null,
-		readonly code: string,
-		readonly retryAfterSeconds: number | null = null,
-	) {
-		super("schoology_collector_error");
+	readonly status: number | null;
+	readonly code: string;
+	readonly retryAfterSeconds: number | null;
+
+	constructor(status: number | null, code: string, retryAfterSeconds: number | null = null) {
+		super(code);
 		this.name = "SchoologyCollectorError";
+		this.status = status;
+		this.code = code;
+		this.retryAfterSeconds = retryAfterSeconds;
 	}
 }
 function isRecord(value: unknown): value is JsonRecord {
@@ -50,8 +53,9 @@ function isRecord(value: unknown): value is JsonRecord {
 }
 
 function percentEncode(value: string): string {
-	return encodeURIComponent(value).replace(/[!'()*]/g, (character) =>
-		`%${character.charCodeAt(0).toString(16).toUpperCase()}`,
+	return encodeURIComponent(value).replace(
+		/[!'()*]/g,
+		(character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
 	);
 }
 
@@ -73,7 +77,9 @@ function normalizedParameters(url: URL, oauth: Record<string, string>): string {
 		([key, value]) => [percentEncode(key), percentEncode(value)] as const,
 	);
 	pairs.sort(([leftKey, leftValue], [rightKey, rightValue]) =>
-		leftKey === rightKey ? leftValue.localeCompare(rightValue) : leftKey.localeCompare(rightKey),
+		leftKey === rightKey
+			? leftValue.localeCompare(rightValue)
+			: leftKey.localeCompare(rightKey),
 	);
 	return pairs.map(([key, value]) => `${key}=${value}`).join("&");
 }
@@ -120,7 +126,8 @@ function baseUrl(value?: string): URL {
 	} catch {
 		throw new SchoologyCollectorError(null, "invalid_base_url");
 	}
-	if (url.protocol !== "https:") throw new SchoologyCollectorError(null, "base_url_must_use_https");
+	if (url.protocol !== "https:")
+		throw new SchoologyCollectorError(null, "base_url_must_use_https");
 	url.pathname = url.pathname.replace(/\/$/, "");
 	return url;
 }
@@ -182,9 +189,11 @@ export async function schoologyGet(
 		throw new SchoologyCollectorError(null, "network_error");
 	}
 	if ([301, 302, 303, 307, 308].includes(response.status)) {
-		if (redirectCount >= 3) throw new SchoologyCollectorError(response.status, "too_many_redirects");
+		if (redirectCount >= 3)
+			throw new SchoologyCollectorError(response.status, "too_many_redirects");
 		const location = response.headers.get("Location");
-		if (!location) throw new SchoologyCollectorError(response.status, "redirect_missing_location");
+		if (!location)
+			throw new SchoologyCollectorError(response.status, "redirect_missing_location");
 		return schoologyGet(
 			new URL(location, url).toString(),
 			credentials,
@@ -220,11 +229,12 @@ async function getAll(
 		rows.push(...collection(payload, key));
 		if (rows.length > MAX_ITEMS) throw new SchoologyCollectorError(200, "collection_too_large");
 		const links = isRecord(payload.links) ? payload.links : {};
-		const linkedNext = typeof links.next === "string"
-			? links.next
-			: typeof links.next_page === "string"
-				? links.next_page
-				: null;
+		const linkedNext =
+			typeof links.next === "string"
+				? links.next
+				: typeof links.next_page === "string"
+					? links.next_page
+					: null;
 		next = linkedNext;
 	}
 	if (next) throw new SchoologyCollectorError(200, "pagination_limit_exceeded");
@@ -232,7 +242,8 @@ async function getAll(
 }
 
 function identifier(value: unknown): string | null {
-	if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return String(value);
+	if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0)
+		return String(value);
 	return typeof value === "string" && /^[A-Za-z0-9:_-]{1,120}$/.test(value) ? value : null;
 }
 
@@ -259,7 +270,10 @@ function normalizedItem(
 		item_id: `schoology:${prefix}:${fallbackScope ? `${fallbackScope}:` : ""}${id}`,
 		kind: `SCHOOLOGY_${prefix.toUpperCase()}`,
 		content: boundedContent(row, keys),
-		provider_metadata: { provider_id: id, ...(fallbackScope ? { section_id: fallbackScope } : {}) },
+		provider_metadata: {
+			provider_id: id,
+			...(fallbackScope ? { section_id: fallbackScope } : {}),
+		},
 	};
 }
 
@@ -319,16 +333,27 @@ export async function collectSchoology(input: SchoologyCollectorInput): Promise<
 		const currentUser = await schoologyGet("/v1/users/me", input, input);
 		const userId = identifier(currentUser.uid) ?? identifier(currentUser.id);
 		if (!userId) throw new SchoologyCollectorError(200, "identity_missing_id");
-		const sections = await getAll(`/v1/users/${encodeURIComponent(userId)}/sections`, "section", input);
+		const sections = await getAll(
+			`/v1/users/${encodeURIComponent(userId)}/sections`,
+			"section",
+			input,
+		);
 		const sectionIds = input.section_ids?.length
 			? input.section_ids
-			: sections.map((section) => identifier(section.id) ?? identifier(section.section_id)).filter(
-				(value): value is string => Boolean(value),
-			);
+			: sections
+					.map((section) => identifier(section.id) ?? identifier(section.section_id))
+					.filter((value): value is string => Boolean(value));
 		const items: CollectorItem[] = [
 			normalizedItem("user", currentUser, ["id", "uid", "name", "username", "school_id"]),
 			...sections.map((section) =>
-				normalizedItem("section", section, ["id", "section_id", "course_id", "section_title", "course_title", "active"]),
+				normalizedItem("section", section, [
+					"id",
+					"section_id",
+					"course_id",
+					"section_title",
+					"course_title",
+					"active",
+				]),
 			),
 		];
 		const errors: CollectorError[] = [];
@@ -344,7 +369,15 @@ export async function collectSchoology(input: SchoologyCollectorInput): Promise<
 						normalizedItem(
 							"assignment",
 							assignment,
-							["id", "title", "due", "grading_category", "max_points", "type", "published"],
+							[
+								"id",
+								"title",
+								"due",
+								"grading_category",
+								"max_points",
+								"type",
+								"published",
+							],
 							sectionId,
 						),
 					),
@@ -361,7 +394,15 @@ export async function collectSchoology(input: SchoologyCollectorInput): Promise<
 			);
 			items.push(
 				...events.map((event) =>
-					normalizedItem("event", event, ["id", "title", "start", "end", "type", "course_id", "section_id"]),
+					normalizedItem("event", event, [
+						"id",
+						"title",
+						"start",
+						"end",
+						"type",
+						"course_id",
+						"section_id",
+					]),
 				),
 			);
 		} catch (error) {
@@ -384,7 +425,9 @@ export async function collectSchoology(input: SchoologyCollectorInput): Promise<
 			health: {
 				status: errors.length ? "PARTIAL" : "HEALTHY",
 				observed_at: observedAt,
-				fresh_until: new Date(Date.parse(observedAt) + freshnessSeconds * 1_000).toISOString(),
+				fresh_until: new Date(
+					Date.parse(observedAt) + freshnessSeconds * 1_000,
+				).toISOString(),
 				last_modified: null,
 				etag: null,
 				retry_after_seconds: null,

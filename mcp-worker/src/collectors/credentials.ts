@@ -33,13 +33,10 @@ function base64UrlToBytes(value: string): Uint8Array {
 async function importEncryptionKey(encodedKey: string): Promise<CryptoKey> {
 	const keyBytes = base64UrlToBytes(encodedKey);
 	if (keyBytes.byteLength !== 32) throw new Error("encryption_key_must_be_32_bytes");
-	return crypto.subtle.importKey(
-		"raw",
-		asArrayBuffer(keyBytes),
-		{ name: "AES-GCM" },
-		false,
-		["encrypt", "decrypt"],
-	);
+	return crypto.subtle.importKey("raw", asArrayBuffer(keyBytes), { name: "AES-GCM" }, false, [
+		"encrypt",
+		"decrypt",
+	]);
 }
 
 export async function encryptCredential(plaintext: string, encodedKey: string): Promise<string> {

@@ -4,7 +4,8 @@ export type CollectorProvider =
 	| "HOME_GOOGLE"
 	| "SCHOOLOGY"
 	| "SCHOOL_GOOGLE_BRIDGE"
-	| "BLACKBOARD_ICS";
+	| "BLACKBOARD_ICS"
+	| "CANVAS";
 
 export type CollectorHealthStatus =
 	| "HEALTHY"
@@ -111,7 +112,8 @@ function assertIsoDate(value: string, label: string): void {
 function normalizeItems(items: CollectorItem[]): CollectorItem[] {
 	const sorted = [...items].sort((left, right) => left.item_id.localeCompare(right.item_id));
 	for (let index = 0; index < sorted.length; index += 1) {
-		if (!sorted[index].item_id || !sorted[index].kind) throw new Error("collector_item_identity_required");
+		if (!sorted[index].item_id || !sorted[index].kind)
+			throw new Error("collector_item_identity_required");
 		if (index > 0 && sorted[index - 1].item_id === sorted[index].item_id)
 			throw new Error("duplicate_collector_item_id");
 	}
@@ -120,7 +122,8 @@ function normalizeItems(items: CollectorItem[]): CollectorItem[] {
 
 export async function createCollectorResult(input: CollectorResultInput): Promise<CollectorResult> {
 	assertIsoDate(input.observed_at, "observed_at");
-	if (input.health.observed_at !== input.observed_at) throw new Error("health_observation_mismatch");
+	if (input.health.observed_at !== input.observed_at)
+		throw new Error("health_observation_mismatch");
 	if (!input.source.source_id || !input.source.scope_id || !input.source.source_type)
 		throw new Error("collector_source_identity_required");
 	if (input.disappeared && (!input.complete || input.items.length > 0))
@@ -139,15 +142,14 @@ export async function createCollectorResult(input: CollectorResultInput): Promis
 				source: input.source,
 				disappeared: input.disappeared,
 				items,
-				provider_metadata: input.provider_metadata,
 			})
 		: null;
-	const changed = fingerprint === null || input.previous_fingerprint === undefined
-		? null
-		: fingerprint !== input.previous_fingerprint;
-	const status = changed === false && input.health.status === "HEALTHY"
-		? "UNCHANGED"
-		: input.health.status;
+	const changed =
+		fingerprint === null || input.previous_fingerprint === undefined
+			? null
+			: fingerprint !== input.previous_fingerprint;
+	const status =
+		changed === false && input.health.status === "HEALTHY" ? "UNCHANGED" : input.health.status;
 
 	return {
 		schema_version: COLLECTOR_RESULT_SCHEMA_VERSION,

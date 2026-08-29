@@ -1,0 +1,224 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+	collectHomeGoogle,
+	decryptCredential,
+	encodeCredentialKeyForTest,
+	encryptCredential,
+} from "../src/collectors/index.ts";
+
+const OBSERVED_AT = "2026-08-29T12:00:00.000Z";
+const KEY = encodeCredentialKeyForTest(new Uint8Array(32).fill(9));
+
+function json(value, status = 200, headers = {}) {
+	return new Response(JSON.stringify(value), {
+		status,
+		headers: { "Content-Type": "application/json", ...headers },
+	});
+}
+
+async function grantStore(refreshToken = "fixture-refresh-token") {
+	let grant = {
+		encrypted_refresh_token: await encryptCredential(refreshToken, KEY),
+		account_email: "home@example.test",
+		granted_scopes: [],
+		updated_at: "2026-08-28T12:00:00.000Z",
+	};
+	return {
+		loadHomeGrant: async () => grant,
+		saveHomeGrant: async (next) => {
+			grant = next;
+		},
+		current: () => grant,
+	};
+}
+
+function baseInput(store, fetchImpl, target = {}) {
+	return {
+		target: {
+			source_id: "source:home:physics",
+			section_id: "section:physics",
+			file_id: "document-id",
+			source_type: "DOC",
+			...target,
+		},
+		grant_store: store,
+		client_id: "client-id",
+		client_secret: "client-secret",
+		token_encryption_key: KEY,
+		observed_at: OBSERVED_AT,
+		fetch_impl: fetchImpl,
+	};
+}
+
+test("refreshes access, rotates encrypted refresh credentials, and normalizes Docs blocks", async () => {
+	const store = await grantStore();
+	const requests = [];
+	const result = await collectHomeGoogle(
+		baseInput(store, async (input, init) => {
+			const url = new URL(String(input));
+			requests.push({ url, init });
+			if (url.hostname === "oauth2.googleapis.com") {
+				assert.equal(init.method, "POST");
+				assert.match(String(init.body), /grant_type=refresh_token/);
+				return json({ access_token: "fixture-access", refresh_token: "rotated-refresh" });
+			}
+			assert.equal(init.method, "GET");
+			assert.equal(new Headers(init.headers).get("Authorization"), "Bearer fixture-access");
+			if (url.hostname === "www.googleapis.com") {
+				assert.equal(url.searchParams.get("supportsAllDrives"), "true");
+				return json(
+					{
+						id: "document-id",
+						name: "Physics agenda",
+						mimeType: "application/vnd.google-apps.document",
+						modifiedTime: "2026-08-29T11:00:00.000Z",
+						version: "8",
+					},
+					200,
+					{ ETag: '"drive-v8"' },
+				);
+			}
+			assert.equal(url.hostname, "docs.googleapis.com");
+			assert.equal(url.searchParams.get("includeTabsContent"), "true");
+			return json({
+				documentId: "document-id",
+				title: "Physics agenda",
+				tabs: [
+					{
+						documentTab: {
+							body: {
+								content: [
+									{
+										startIndex: 1,
+										paragraph: {
+											elements: [{ textRun: { content: "Aug 31 — Lab\n" } }],
+										},
+									},
+									{
+										startIndex: 20,
+										table: {
+											tableRows: [
+												{
+													tableCells: [
+														{
+															content: [
+																{
+																	paragraph: {
+																		elements: [
+																			{
+																				textRun: {
+																					content:
+																						"Sep 1 Homework",
+																				},
+																			},
+																		],
+																	},
+																},
+															],
+														},
+													],
+												},
+											],
+										},
+									},
+								],
+							},
+						},
+					},
+				],
+			});
+		}),
+	);
+	assert.equal(result.health.status, "HEALTHY");
+	assert.equal(result.complete, true);
+	assert.equal(result.items.length, 2);
+	assert.equal(result.items[0].item_id, "google-doc:document-id:1");
+	assert.equal(result.health.etag, '"drive-v8"');
+	assert.equal(requests.length, 3);
+	assert.equal(
+		await decryptCredential(store.current().encrypted_refresh_token, KEY),
+		"rotated-refresh",
+	);
+});
+
+test("normalizes a bounded Sheets ValueRange", async () => {
+	const store = await grantStore();
+	const result = await collectHomeGoogle(
+		baseInput(
+			store,
+			async (input) => {
+				const url = new URL(String(input));
+				if (url.hostname === "oauth2.googleapis.com")
+					return json({ access_token: "access" });
+				if (url.hostname === "www.googleapis.com")
+					return json({
+						id: "sheet-id",
+						name: "Agenda",
+						mimeType: "application/vnd.google-apps.spreadsheet",
+					});
+				assert.match(decodeURIComponent(url.pathname), /Agenda!A1:C10/);
+				return json({
+					range: "Agenda!A1:C3",
+					values: [
+						["Date", "Task"],
+						["2026-09-01", "Read"],
+						["", ""],
+					],
+				});
+			},
+			{ file_id: "sheet-id", source_type: "SHEET", sheet_range: "Agenda!A1:C10" },
+		),
+	);
+	assert.equal(result.items.length, 2);
+	assert.deepEqual(result.items[1].content.cells, ["2026-09-01", "Read"]);
+});
+
+test("missing, expired, and corrupt grants become authentication health, never empty success", async () => {
+	for (const store of [
+		{ loadHomeGrant: async () => null, saveHomeGrant: async () => {} },
+		{
+			loadHomeGrant: async () => ({
+				encrypted_refresh_token: "bad",
+				account_email: "x",
+				granted_scopes: [],
+				updated_at: OBSERVED_AT,
+			}),
+			saveHomeGrant: async () => {},
+		},
+	]) {
+		const result = await collectHomeGoogle(
+			baseInput(store, async () => assert.fail("provider must not be called")),
+		);
+		assert.equal(result.complete, false);
+		assert.equal(result.items.length, 0);
+		assert.equal(result.health.status, "AUTHENTICATION_UNAVAILABLE");
+	}
+
+	const store = await grantStore();
+	const expired = await collectHomeGoogle(
+		baseInput(store, async () =>
+			json({ error: "invalid_grant", error_description: "secret detail" }, 400),
+		),
+	);
+	assert.equal(expired.health.status, "AUTHENTICATION_UNAVAILABLE");
+	assert.equal(expired.health.errors[0].code, "invalid_grant");
+	assert.doesNotMatch(JSON.stringify(expired), /secret detail|fixture-refresh-token/);
+});
+
+test("malformed Google responses are degraded and do not erase prior content", async () => {
+	const store = await grantStore();
+	let count = 0;
+	const result = await collectHomeGoogle(
+		baseInput(store, async () => {
+			count += 1;
+			if (count === 1) return json({ access_token: "access" });
+			return new Response("not-json", { status: 502 });
+		}),
+	);
+	assert.equal(result.complete, false);
+	assert.equal(result.disappeared, false);
+	assert.equal(result.health.status, "MALFORMED_RESPONSE");
+	assert.equal(result.health.errors[0].status, 502);
+});

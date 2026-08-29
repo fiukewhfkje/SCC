@@ -1,15 +1,11 @@
-import {
-	decryptCredential,
-	encryptCredential,
-	type GoogleGrantStore,
-} from "./credentials";
+import { decryptCredential, encryptCredential, type GoogleGrantStore } from "./credentials.ts";
 import {
 	collectorError,
 	createCollectorResult,
 	type CollectorHealthStatus,
 	type CollectorItem,
 	type CollectorResult,
-} from "./result";
+} from "./result.ts";
 
 const GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
 const GOOGLE_DRIVE_ENDPOINT = "https://www.googleapis.com/drive/v3";
@@ -54,13 +50,16 @@ export type HomeGoogleCollectorInput = {
 };
 
 export class GoogleCollectorError extends Error {
-	constructor(
-		readonly status: number | null,
-		readonly code: string,
-		readonly retryAfterSeconds: number | null = null,
-	) {
-		super("google_collector_error");
+	readonly status: number | null;
+	readonly code: string;
+	readonly retryAfterSeconds: number | null;
+
+	constructor(status: number | null, code: string, retryAfterSeconds: number | null = null) {
+		super(code);
 		this.name = "GoogleCollectorError";
+		this.status = status;
+		this.code = code;
+		this.retryAfterSeconds = retryAfterSeconds;
 	}
 }
 function isRecord(value: unknown): value is JsonRecord {
@@ -72,11 +71,12 @@ function safeString(value: unknown, maximum = 500): string | null {
 }
 
 function safeProviderCode(value: unknown): string {
-	const candidate = typeof value === "string"
-		? value
-		: isRecord(value)
-			? value.status ?? value.reason ?? value.code
-			: null;
+	const candidate =
+		typeof value === "string"
+			? value
+			: isRecord(value)
+				? (value.status ?? value.reason ?? value.code)
+				: null;
 	return typeof candidate === "string" && /^[A-Za-z0-9_.-]{1,80}$/.test(candidate)
 		? candidate
 		: "provider_error";
@@ -113,7 +113,10 @@ async function googleRequest(
 	fetchImpl: FetchLike,
 	conditional: { etag?: string | null; last_modified?: string | null } = {},
 ): Promise<{ data: JsonRecord; headers: Headers }> {
-	const headers = new Headers({ Accept: "application/json", Authorization: `Bearer ${accessToken}` });
+	const headers = new Headers({
+		Accept: "application/json",
+		Authorization: `Bearer ${accessToken}`,
+	});
 	if (conditional.etag) headers.set("If-None-Match", conditional.etag);
 	if (conditional.last_modified) headers.set("If-Modified-Since", conditional.last_modified);
 	let response: Response;
@@ -134,7 +137,10 @@ async function refreshAccessToken(
 	try {
 		response = await (input.fetch_impl ?? fetch)(GOOGLE_TOKEN_ENDPOINT, {
 			method: "POST",
-			headers: { Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" },
+			headers: {
+				Accept: "application/json",
+				"Content-Type": "application/x-www-form-urlencoded",
+			},
 			body: new URLSearchParams({
 				client_id: input.client_id,
 				client_secret: input.client_secret,
@@ -158,7 +164,11 @@ function validateTarget(target: HomeGoogleTarget): void {
 	if (!target.source_id || !target.section_id) throw new Error("google_source_identity_required");
 	if (!/^[A-Za-z0-9_-]{5,200}$/.test(target.file_id)) throw new Error("invalid_google_file_id");
 	if (target.source_type === "SHEET") {
-		if (!target.sheet_range || target.sheet_range.length > 200 || /[\r\n]/.test(target.sheet_range))
+		if (
+			!target.sheet_range ||
+			target.sheet_range.length > 200 ||
+			/[\r\n]/.test(target.sheet_range)
+		)
 			throw new Error("bounded_sheet_range_required");
 	}
 }
@@ -196,7 +206,10 @@ function documentContent(data: JsonRecord): unknown[] {
 	return Array.isArray(body.content) ? body.content : [];
 }
 
-function normalizeDocument(data: JsonRecord, fileId: string): { items: CollectorItem[]; title: string } {
+function normalizeDocument(
+	data: JsonRecord,
+	fileId: string,
+): { items: CollectorItem[]; title: string } {
 	const documentId = safeString(data.documentId, 200);
 	const title = safeString(data.title, 500);
 	const content = documentContent(data);
@@ -212,9 +225,10 @@ function normalizeDocument(data: JsonRecord, fileId: string): { items: Collector
 		totalChars += text.length;
 		if (totalChars > MAX_DOCUMENT_CHARS)
 			throw new GoogleCollectorError(200, "document_content_too_large");
-		const startIndex = isRecord(element) && typeof element.startIndex === "number"
-			? element.startIndex
-			: index;
+		const startIndex =
+			isRecord(element) && typeof element.startIndex === "number"
+				? element.startIndex
+				: index;
 		items.push({
 			item_id: `google-doc:${fileId}:${startIndex}`,
 			kind: "GOOGLE_DOC_BLOCK",
@@ -238,8 +252,10 @@ function normalizeSheet(
 		if (!Array.isArray(row)) throw new GoogleCollectorError(200, "malformed_sheet_response");
 		const values = row.map((value) => {
 			cells += 1;
-			if (cells > MAX_SHEET_CELLS) throw new GoogleCollectorError(200, "sheet_content_too_large");
-			if (["string", "number", "boolean"].includes(typeof value) || value === null) return value;
+			if (cells > MAX_SHEET_CELLS)
+				throw new GoogleCollectorError(200, "sheet_content_too_large");
+			if (["string", "number", "boolean"].includes(typeof value) || value === null)
+				return value;
 			throw new GoogleCollectorError(200, "malformed_sheet_cell");
 		});
 		if (!values.some((value) => value !== "" && value !== null)) return;
@@ -254,7 +270,15 @@ function normalizeSheet(
 }
 
 function healthStatus(error: GoogleCollectorError): CollectorHealthStatus {
-	if (error.status === 401 || ["invalid_grant", "unauthorized_client"].includes(error.code))
+	if (
+		error.status === 401 ||
+		[
+			"invalid_grant",
+			"unauthorized_client",
+			"grant_not_configured",
+			"grant_decryption_failed",
+		].includes(error.code)
+	)
 		return "AUTHENTICATION_UNAVAILABLE";
 	if (error.status === 403) return "AUTHORIZATION_BLOCKED";
 	if (error.status === 429) return "THROTTLED";
@@ -277,7 +301,10 @@ export async function collectHomeGoogle(input: HomeGoogleCollectorInput): Promis
 		if (!grant) throw new GoogleCollectorError(null, "grant_not_configured");
 		let refreshToken: string;
 		try {
-			refreshToken = await decryptCredential(grant.encrypted_refresh_token, input.token_encryption_key);
+			refreshToken = await decryptCredential(
+				grant.encrypted_refresh_token,
+				input.token_encryption_key,
+			);
 		} catch {
 			throw new GoogleCollectorError(null, "grant_decryption_failed");
 		}
@@ -293,17 +320,25 @@ export async function collectHomeGoogle(input: HomeGoogleCollectorInput): Promis
 			});
 		}
 
-		const metadataUrl = new URL(`${GOOGLE_DRIVE_ENDPOINT}/files/${encodeURIComponent(input.target.file_id)}`);
+		const metadataUrl = new URL(
+			`${GOOGLE_DRIVE_ENDPOINT}/files/${encodeURIComponent(input.target.file_id)}`,
+		);
 		metadataUrl.searchParams.set("fields", "id,name,mimeType,modifiedTime,version,webViewLink");
 		metadataUrl.searchParams.set("supportsAllDrives", "true");
-		const metadataResponse = await googleRequest(metadataUrl.toString(), tokens.accessToken, fetchImpl);
+		const metadataResponse = await googleRequest(
+			metadataUrl.toString(),
+			tokens.accessToken,
+			fetchImpl,
+		);
 		const metadata = metadataResponse.data;
 		if (safeString(metadata.id, 200) !== input.target.file_id || !safeString(metadata.name))
 			throw new GoogleCollectorError(200, "malformed_drive_metadata");
 
 		let normalized: { items: CollectorItem[]; details: Record<string, unknown> };
 		if (input.target.source_type === "DOC") {
-			const url = new URL(`${GOOGLE_DOCS_ENDPOINT}/documents/${encodeURIComponent(input.target.file_id)}`);
+			const url = new URL(
+				`${GOOGLE_DOCS_ENDPOINT}/documents/${encodeURIComponent(input.target.file_id)}`,
+			);
 			url.searchParams.set("includeTabsContent", "true");
 			const response = await googleRequest(url.toString(), tokens.accessToken, fetchImpl);
 			const document = normalizeDocument(response.data, input.target.file_id);
@@ -338,7 +373,9 @@ export async function collectHomeGoogle(input: HomeGoogleCollectorInput): Promis
 			health: {
 				status: "HEALTHY",
 				observed_at: observedAt,
-				fresh_until: new Date(Date.parse(observedAt) + freshnessSeconds * 1_000).toISOString(),
+				fresh_until: new Date(
+					Date.parse(observedAt) + freshnessSeconds * 1_000,
+				).toISOString(),
 				last_modified: lastModified,
 				etag,
 				retry_after_seconds: null,
@@ -347,9 +384,10 @@ export async function collectHomeGoogle(input: HomeGoogleCollectorInput): Promis
 			previous_fingerprint: input.previous_fingerprint,
 		});
 	} catch (error) {
-		const providerError = error instanceof GoogleCollectorError
-			? error
-			: new GoogleCollectorError(null, "unexpected_error");
+		const providerError =
+			error instanceof GoogleCollectorError
+				? error
+				: new GoogleCollectorError(null, "unexpected_error");
 		return createCollectorResult({
 			source,
 			observed_at: observedAt,
@@ -368,7 +406,9 @@ export async function collectHomeGoogle(input: HomeGoogleCollectorInput): Promis
 					collectorError(
 						providerError.code,
 						providerError.status,
-						providerError.status === null || providerError.status === 429 || providerError.status >= 500,
+						providerError.status === null ||
+							providerError.status === 429 ||
+							providerError.status >= 500,
 					),
 				],
 			},
