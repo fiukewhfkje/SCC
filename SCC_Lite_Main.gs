@@ -98,7 +98,7 @@ var SCC_LITE = Object.freeze({
 });
 
 
-/** Creates the active schema and exactly one hourly HOME refresh trigger. */
+/** Creates the compatibility schema and retires legacy routine HOME triggers. */
 function setupSccLite() {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(SCC_LITE.LOCK_WAIT_MS)) {
@@ -110,20 +110,42 @@ function setupSccLite() {
     sccEnsureWorkbook_(spreadsheet, true);
     sccEnsureLmsWorkbook_(spreadsheet);
     sccEnsureSystemDefaults_(spreadsheet);
-    sccEnsureSingleTrigger_('refreshSccLite');
+    sccRetireLegacyHomeTriggers_();
   } finally {
     lock.releaseLock();
   }
-  refreshSccLite();
 }
 
 
 /**
- * Hourly/manual HOME refresh. A course is committed only after discovery,
+ * Phase 8A tombstone for any trigger left behind by an older deployment.
+ */
+function refreshSccLite() {
+  throw new Error('Legacy HOME synchronization is retired. Use the Worker collector scheduler.');
+}
+
+
+/**
+ * Explicit one-shot operator recovery. Set the confirmation property immediately
+ * before a manual run; it is consumed before any provider or spreadsheet write.
+ */
+function runSccLiteHomeColdRecovery() {
+  var properties = PropertiesService.getScriptProperties();
+  var confirmation = properties.getProperty('SCC_COLD_RECOVERY_CONFIRMATION');
+  if (confirmation !== 'PHASE8A_OPERATOR_CONFIRMED') {
+    throw new Error('Cold recovery requires explicit operator confirmation.');
+  }
+  properties.deleteProperty('SCC_COLD_RECOVERY_CONFIRMATION');
+  return sccRunLegacyHomeRecovery_();
+}
+
+
+/**
+ * COLD / OPERATOR-ONLY / NON-ROUTINE HOME recovery. A course is committed only after discovery,
  * source reading, and dated-unit extraction have all succeeded. Existing
  * cache rows are never changed before a complete replacement is validated.
  */
-function refreshSccLite() {
+function sccRunLegacyHomeRecovery_() {
   var startedAtMs = Date.now();
   var attemptAt = new Date();
   var spreadsheet = sccOpenSpreadsheet_();
@@ -273,6 +295,17 @@ function sccHandlePrivateApi_(method, event, body) {
     var operation = String(parameters.op || '').trim();
     if (!sccVerifyApiRequest_(method, operation, parameters, body)) {
       return sccJsonResponse_({ok: false, error: 'Unauthorized.'});
+    }
+
+    // Phase 8A keeps only the downstream outbox adapter and cold snapshot readers.
+    // Context, course, provider-refresh, and Google-authoritative mutation operations
+    // remain below as historical recovery code but cannot be entered through the API.
+    if (['sqlite_backfill_snapshot', 'sqlite_mirror_snapshot', 'sqlite_manual_apply'].indexOf(operation) === -1) {
+      return sccJsonResponse_({
+        ok: false,
+        code: 'LEGACY_OPERATION_RETIRED',
+        error: 'Google operational authority is retired.'
+      });
     }
 
     var spreadsheetOpenStartedAtMs = Date.now();
@@ -2614,9 +2647,10 @@ function sccEnsureSystemDefaults_(spreadsheet) {
 }
 
 
-function sccEnsureSingleTrigger_(functionName) {
-  ScriptApp.getProjectTriggers().forEach(function(trigger) { if (trigger.getHandlerFunction() === functionName) ScriptApp.deleteTrigger(trigger); });
-  ScriptApp.newTrigger(functionName).timeBased().everyHours(1).create();
+function sccRetireLegacyHomeTriggers_() {
+  ScriptApp.getProjectTriggers().forEach(function(trigger) {
+    if (trigger.getHandlerFunction() === 'refreshSccLite') ScriptApp.deleteTrigger(trigger);
+  });
 }
 
 

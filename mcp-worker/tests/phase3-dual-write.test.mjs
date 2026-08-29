@@ -18,9 +18,9 @@ const baseEnv = {
 	SCHOOL_BRIDGE_SECRET: "school-shared-secret",
 };
 
-test("Phase 6 write authority is explicit and fail-closed to Google by default", () => {
-	assert.equal(writeAuthorityMode(undefined), "GOOGLE_PRIMARY");
-	assert.equal(writeAuthorityMode("typo"), "GOOGLE_PRIMARY");
+test("Phase 8A write authority cannot be switched back to Google", () => {
+	assert.equal(writeAuthorityMode(undefined), "SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX");
+	assert.equal(writeAuthorityMode("typo"), "SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX");
 	assert.equal(
 		writeAuthorityMode("SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX"),
 		"SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX",
@@ -457,7 +457,7 @@ test("legacy HOME snapshot notifications are disabled so collector ingestion has
 	assert.equal(stillDisabled.status, 410);
 });
 
-test("the authenticated SCHOOL relay ingests only after the Google bridge succeeds", async () => {
+test("the legacy SCHOOL relay is retired from normal operation", async () => {
 	const originalFetch = globalThis.fetch;
 	globalThis.fetch = async (input, init) => {
 		const url = new URL(String(input));
@@ -517,9 +517,8 @@ test("the authenticated SCHOOL relay ingests only after the Google bridge succee
 			}),
 			env,
 		);
-		assert.equal(response.status, 200);
-		assert.equal(ingested.source.provider, "SCHOOL_GOOGLE_BRIDGE");
-		assert.equal(ingested.source.source_id, "school-source");
+		assert.equal(response.status, 410);
+		assert.equal(ingested, undefined);
 		const unauthorized = await handleSchoolBridgeRelay(
 			new Request("https://worker.example/internal/school-refresh", {
 				method: "POST",
@@ -527,7 +526,7 @@ test("the authenticated SCHOOL relay ingests only after the Google bridge succee
 			}),
 			env,
 		);
-		assert.equal(unauthorized.status, 401);
+		assert.equal(unauthorized.status, 410);
 	} finally {
 		globalThis.fetch = originalFetch;
 	}

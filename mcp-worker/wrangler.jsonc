@@ -40,13 +40,8 @@
 	},
 	"upload_source_maps": true,
 	"vars": {
-		"SCHOOL_BRIDGE_RELAY_URL": "https://scc-mcp.example.workers.dev/internal/school-refresh",
 		"SCHOOL_BRIDGE_URL": "https://script.google.com/macros/s/SCHOOL_BRIDGE_DEPLOYMENT_ID_PLACEHOLDER/exec",
-		"SCC_PHASE4_SHADOW": "true",
-		"SCC_READ_AUTHORITY_MODE": "SQLITE_PRIMARY_WITH_GOOGLE_FALLBACK",
-		"SCC_SQLITE_CUTOVER_MIN_GENERATION": "2026-08-29T04:00:59.483Z",
-		"SCC_WRITE_AUTHORITY_MODE": "SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX",
-		"SCC_SPECULATIVE_SCHOOLOGY": "false",
+		"SCC_COLD_RECOVERY_ENABLED": "false",
 		"WRITE_BUDGET_PROFILE": "PAID_MIGRATION",
 	},
 	"triggers": {

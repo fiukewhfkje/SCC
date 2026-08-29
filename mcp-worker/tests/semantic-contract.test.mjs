@@ -7,6 +7,7 @@ import {
 	GET_CONTEXT_TOOL_DESCRIPTION,
 	SCC_TOOL_NAMES,
 	SET_MANUAL_NOTE_TOOL_DESCRIPTION,
+	dateInNewYork,
 	getProductionContext,
 } from "../src/index.ts";
 
@@ -105,43 +106,63 @@ test("the Physics regression fixture reaches the exact response with coverage se
 	const requests = [];
 	await withFetch(
 		async (value) => {
-			const url = new URL(String(value));
-			requests.push(`${url.hostname}${url.pathname}:${url.searchParams.get("op") || ""}`);
-			if (url.hostname === "script.google.com") {
-				if (url.searchParams.get("op") === "courses") {
-					return json({
-						ok: true,
-						courses: [{ course_name: "AP Physics 1", section_id: "physics" }],
-					});
-				}
-				return json({
-					ok: true,
-					context: {
-						source_context: physics.source_context,
-						source_health: physics.source_health,
-						source_system: {},
-						manual_done: physics.manual_done,
-						schoology: {
-							courses: [
-								{
-									course_name: "AP Physics 1",
-									section_id: "physics",
-									assignments: physics.schoology_assignments.map(
-										(assignment) => ({
-											title: assignment.title,
-										}),
-									),
-									events: [],
-								},
-							],
-						},
-					},
-				});
-			}
-			throw new Error(`Unexpected request: ${url.pathname}`);
+			requests.push(String(value));
+			throw new Error("Healthy get_context must not perform provider I/O");
 		},
 		async () => {
-			const response = await getProductionContext(workerEnv, "2026-08-18", "2026-09-01");
+			const response = await getProductionContext(
+				{
+					...workerEnv,
+					SCC_SQLITE: {
+						getByName() {
+							return {
+								fetch: async () =>
+									json({
+										context: {
+											target: {
+												today: dateInNewYork(),
+												requested_range: {
+													from: "2026-08-18",
+													to: "2026-09-01",
+												},
+											},
+											source_context: physics.source_context,
+											source_health: physics.source_health,
+											source_system: {},
+											manual_done: physics.manual_done,
+											configured_courses: [
+												{
+													course_name: "AP Physics 1",
+													section_id: "physics",
+												},
+											],
+											schoology: {
+												courses: [
+													{
+														course_name: "AP Physics 1",
+														section_id: "physics",
+														assignments: physics.schoology_assignments,
+														events: [],
+													},
+												],
+											},
+											college: {
+												courses: [],
+												sources: [],
+												work_items: [],
+												reconciliation: [],
+												integrity: { ok: true },
+											},
+										},
+										snapshot: {},
+									}),
+							};
+						},
+					},
+				},
+				"2026-08-18",
+				"2026-09-01",
+			);
 			assert.deepEqual(response.semantics, CONTEXT_SEMANTICS);
 			assert.equal(response.source_context.length, 1);
 			assert.equal(
@@ -165,14 +186,7 @@ test("the Physics regression fixture reaches the exact response with coverage se
 			assert.equal(response.manual_done[0].done, true);
 		},
 	);
-	assert.deepEqual(
-		requests,
-		[
-			"script.google.com/macros/s/test/exec:context",
-			"script.google.com/macros/s/test/exec:courses",
-		],
-		"healthy aggregation reads cached state and performs no Schoology request",
-	);
+	assert.deepEqual(requests, [], "healthy aggregation performs no provider request");
 });
 
 test("the Physics golden coverage plan cannot omit Kinematics or duplicate it", () => {

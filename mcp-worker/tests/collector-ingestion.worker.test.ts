@@ -137,7 +137,8 @@ describe("collector to canonical SQLite ingestion", () => {
 					String(evidenceBefore?.evidence_id),
 				),
 			).toEqual(evidenceBefore);
-			expect(unchanged.write_budget?.actual_sql_rows_written).toBeLessThanOrEqual(10);
+			expect(unchanged.write_budget?.actual_sql_rows_written).toBe(3);
+			expect(unchanged.write_budget?.accounting_rows_written).toBe(2);
 
 			const revisedEvent = event();
 			revisedEvent.content = {

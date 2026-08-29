@@ -31,7 +31,7 @@ var SCC_LITE_BRIDGE = Object.freeze({
 });
 
 
-/** Creates the SCHOOL cache and exactly one hourly bridge trigger. */
+/** Creates the compatibility cache and retires legacy routine SCHOOL triggers. */
 function setupSccLiteBridge() {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(SCC_LITE_BRIDGE.LOCK_WAIT_MS)) {
@@ -46,11 +46,9 @@ function setupSccLiteBridge() {
         ScriptApp.deleteTrigger(trigger);
       }
     });
-    ScriptApp.newTrigger('syncSccLiteBridge').timeBased().everyHours(1).create();
   } finally {
     lock.releaseLock();
   }
-  syncSccLiteBridge();
 }
 
 
@@ -80,8 +78,11 @@ function doPost(e) {
     }
   }
 
-  syncSccLiteBridge();
-  return ContentService.createTextOutput('OK');
+  return bridgeJsonOutput_({
+    ok: false,
+    code: 'LEGACY_SCHOOL_SYNC_RETIRED',
+    error: 'Use the Cloudflare collector scheduler and collect_source contract.'
+  });
 }
 
 
@@ -133,12 +134,30 @@ function bridgeJsonOutput_(value) {
 
 /** Compatibility entrypoint for a trigger created by the previous bridge. */
 function syncRestrictedSources() {
-  syncSccLiteBridge();
+  throw new Error('Legacy SCHOOL synchronization is retired.');
 }
 
 
-/** Mirrors SCHOOL-owned sources using complete failure-safe snapshots. */
+/** Phase 8A tombstone for any trigger left behind by an older deployment. */
 function syncSccLiteBridge() {
+  throw new Error('Legacy SCHOOL synchronization is retired. Use the Worker collector scheduler.');
+}
+
+
+/** Explicit one-shot COLD / OPERATOR-ONLY / NON-ROUTINE SCHOOL recovery. */
+function runSccLiteBridgeColdRecovery() {
+  var properties = PropertiesService.getScriptProperties();
+  var confirmation = properties.getProperty('SCC_COLD_RECOVERY_CONFIRMATION');
+  if (confirmation !== 'PHASE8A_OPERATOR_CONFIRMED') {
+    throw new Error('Cold recovery requires explicit operator confirmation.');
+  }
+  properties.deleteProperty('SCC_COLD_RECOVERY_CONFIRMATION');
+  return bridgeRunLegacySchoolRecovery_();
+}
+
+
+/** Legacy SCHOOL cache recovery retained outside normal trigger and HTTP paths. */
+function bridgeRunLegacySchoolRecovery_() {
   var startedAtMs = Date.now();
   var attemptAt = new Date();
   var lock = LockService.getScriptLock();

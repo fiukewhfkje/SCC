@@ -5,7 +5,7 @@ import { bytesToBase64Url, hmacBase64Url, signedAppsScriptRequest } from "./apps
 import { ICS_DEFAULT_TTL_SECONDS } from "./lms.ts";
 import { prepareManualDoneRequest } from "./manual-done.ts";
 import type { CoursePlanProposal } from "./course-plan-import.ts";
-import { compareShadowContexts, type ShadowSnapshot } from "./phase4-shadow.ts";
+import type { ShadowSnapshot } from "./phase4-shadow.ts";
 import {
 	collectBlackboardIcs,
 	collectHomeGoogle,
@@ -30,16 +30,11 @@ type SccEnv = Env & {
 	SCC_APPS_SCRIPT_SHARED_SECRET: string;
 	SCHOOL_BRIDGE_URL: string;
 	SCHOOL_BRIDGE_SECRET: string;
-	SCHOOL_BRIDGE_RELAY_URL: string;
 	COLLEGE_BLACKBOARD_ICS_URL?: string;
 	SCC_OAUTH_SIGNING_SECRET: string;
 	SCC_MCP_LOGIN_SECRET: string;
 	SCC_MCP_RESOURCE_URL?: string;
-	SCC_SPECULATIVE_SCHOOLOGY?: string;
-	SCC_PHASE4_SHADOW?: string;
-	SCC_READ_AUTHORITY_MODE?: string;
-	SCC_SQLITE_CUTOVER_MIN_GENERATION?: string;
-	SCC_WRITE_AUTHORITY_MODE?: string;
+	SCC_COLD_RECOVERY_ENABLED?: string;
 	SCC_SQLITE_MIGRATION_SECRET?: string;
 	SCC_WRITE_BUDGET_RECOVERY_SECRET?: string;
 	WRITE_BUDGET_PROFILE?: string;
@@ -110,12 +105,9 @@ type ConfiguredCoursesResult = {
 	timing: Record<string, unknown> | null;
 };
 
-export type SccReadAuthorityMode =
-	| "GOOGLE_PRIMARY"
-	| "SHADOW"
-	| "SQLITE_PRIMARY_WITH_GOOGLE_FALLBACK";
+export type SccReadAuthorityMode = "SQLITE_PRIMARY";
 
-export type SccWriteAuthorityMode = "GOOGLE_PRIMARY" | "SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX";
+export type SccWriteAuthorityMode = "SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX";
 
 type StorageContextBranch = {
 	context: AppsScriptContext | null;
@@ -126,14 +118,6 @@ type StorageContextBranch = {
 	sqliteGeneration: string | null;
 	sqliteRoundTripMs: number | null;
 };
-
-const FALLBACK_COURSES: SccCourse[] = [
-	{ name: "AP Physics 1", sectionId: "1000000001", courseId: "2000000001" },
-	{ name: "AP Computer Science A", sectionId: "1000000002", courseId: "2000000002" },
-	{ name: "AP Calculus BC", sectionId: "1000000003", courseId: "2000000003" },
-	{ name: "AP Statistics", sectionId: "1000000004", courseId: "2000000004" },
-	{ name: "AP Biology", sectionId: "1000000005", courseId: "2000000005" },
-];
 
 const READ_SCOPE = "scc:read";
 const WRITE_SCOPE = "scc:write";
@@ -157,69 +141,25 @@ function mirrorCategoryForOperation(operation: string): SccMirrorCategory {
 	throw new Error("Unsupported SQLite mirror category");
 }
 
-async function schoolBridgeResponseMetadata(response: Response) {
-	let responseHost: string | null = null;
-	let errorTitle: string | null = null;
-	try {
-		responseHost = response.url ? new URL(response.url).hostname : null;
-	} catch {
-		// A malformed response URL is diagnostic-only and must not mask the bridge result.
-	}
-	if (!response.ok && response.headers.get("content-type")?.includes("text/html")) {
-		const html = await response.clone().text();
-		const title = html.match(/<title[^>]*>([^<]{1,160})<\/title>/i)?.[1] ?? "";
-		errorTitle = title.replace(/\s+/g, " ").trim().slice(0, 120) || null;
-	}
-	return {
-		status: response.status,
-		redirected: response.redirected,
-		response_host: responseHost,
-		content_type: response.headers.get("content-type")?.split(";", 1)[0] ?? null,
-		content_length: response.headers.get("content-length"),
-		server: response.headers.get("server"),
-		error_title: errorTitle,
-	};
+/** Phase 8A retirement tombstone for the pre-collector SCHOOL cache refresh. */
+export async function invokeSchoolBridge(): Promise<Response> {
+	return new Response("Legacy SCHOOL synchronization is retired", { status: 410 });
 }
 
-export async function invokeSchoolBridge(
-	env: Pick<SccEnv, "SCHOOL_BRIDGE_URL" | "SCHOOL_BRIDGE_SECRET">,
-): Promise<Response> {
-	const response = await fetch(env.SCHOOL_BRIDGE_URL, {
-		method: "POST",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ secret: env.SCHOOL_BRIDGE_SECRET }),
-		redirect: "follow",
-	});
-	const metadata = await schoolBridgeResponseMetadata(response);
-	if (response.ok) console.log("SCHOOL bridge refresh completed", metadata);
-	else console.error("SCHOOL bridge refresh returned non-OK", metadata);
-	return response;
+/** Phase 8A retirement tombstone for the obsolete scheduler self-relay. */
+export async function invokeSchoolBridgeRelay(): Promise<Response> {
+	return new Response("Legacy SCHOOL scheduler relay is retired", { status: 410 });
 }
 
-export async function invokeSchoolBridgeRelay(
-	env: Pick<SccEnv, "SCHOOL_BRIDGE_RELAY_URL" | "SCHOOL_BRIDGE_SECRET">,
-): Promise<Response> {
-	const response = await fetch(env.SCHOOL_BRIDGE_RELAY_URL, {
-		method: "POST",
-		headers: { authorization: `Bearer ${env.SCHOOL_BRIDGE_SECRET}` },
-	});
-	if (!response.ok) throw new Error(`SCHOOL bridge relay returned HTTP ${response.status}`);
-	return response;
-}
-
-export async function handleSchoolBridgeRelay(request: Request, env: SccEnv): Promise<Response> {
+export async function handleSchoolBridgeRelay(request: Request): Promise<Response> {
 	if (request.method !== "POST") return new Response("Not found", { status: 404 });
-	const authorization = request.headers.get("authorization") || "";
-	if (
-		!authorization.startsWith("Bearer ") ||
-		!(await constantTimeStringEqual(
-			authorization.slice("Bearer ".length).trim(),
-			env.SCHOOL_BRIDGE_SECRET,
-		))
-	)
-		return new Response("Unauthorized", { status: 401 });
 	return Response.json(
-		await runConfiguredCollectors(env, new Set<CollectorProvider>(["SCHOOL_GOOGLE_BRIDGE"])),
+		{
+			ok: false,
+			code: "LEGACY_SCHOOL_RELAY_DISABLED",
+			canonical_scheduler_owner: "worker scheduled handler",
+		},
+		{ status: 410 },
 	);
 }
 
@@ -1173,6 +1113,8 @@ async function benchmarkSqlitePhase2(stub: DurableObjectStub, samples: number) {
 }
 
 export async function handleSqlitePhase2(request: Request, env: SccEnv): Promise<Response> {
+	if (String(env.SCC_COLD_RECOVERY_ENABLED || "") !== "true")
+		return new Response("Cold recovery is disabled", { status: 404 });
 	if (!env.SCC_SQLITE_MIGRATION_SECRET) return new Response("Not found", { status: 404 });
 	const authorization = request.headers.get("authorization") || "";
 	if (
@@ -1187,6 +1129,14 @@ export async function handleSqlitePhase2(request: Request, env: SccEnv): Promise
 		return new Response("Not found", { status: 404 });
 	const url = new URL(request.url);
 	const action = url.searchParams.get("action") || "status";
+	if (
+		new Set(["repair", "backfill"]).has(action) &&
+		request.headers.get("x-scc-cold-recovery-authorization") !== "PHASE8A_OPERATOR_CONFIRMED"
+	)
+		return Response.json(
+			{ ok: false, code: "COLD_RECOVERY_CONFIRMATION_REQUIRED" },
+			{ status: 403 },
+		);
 	const stub = env.SCC_SQLITE.getByName("authoritative-google-backfill-v1");
 	try {
 		if (action === "status") return stub.fetch("https://scc-sqlite.internal/phase2/status");
@@ -1267,9 +1217,8 @@ export async function runAppsScriptMutation(
 	workerStartedAtMs = Date.now(),
 	scheduleMirror?: (promise: Promise<void>) => void,
 ): Promise<Record<string, unknown>> {
-	const deferMirror =
-		Boolean(scheduleMirror) &&
-		readAuthorityMode(env.SCC_READ_AUTHORITY_MODE) !== "SQLITE_PRIMARY_WITH_GOOGLE_FALLBACK";
+	// COLD RECOVERY ONLY. Normal MCP mutations call runAuthoritativeManualMutation.
+	const deferMirror = Boolean(scheduleMirror);
 	const appsScriptStartedAtMs = Date.now();
 	const response = await signedAppsScriptRequest(env, operation, {
 		method: "POST",
@@ -1342,10 +1291,8 @@ export async function runAppsScriptMutation(
 	};
 }
 
-export function writeAuthorityMode(value: unknown): SccWriteAuthorityMode {
-	return value === "SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX"
-		? "SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX"
-		: "GOOGLE_PRIMARY";
+export function writeAuthorityMode(_value: unknown): SccWriteAuthorityMode {
+	return "SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX";
 }
 
 async function postSqlitePhase6(
@@ -1417,8 +1364,6 @@ export async function runAuthoritativeManualMutation(
 	workerStartedAtMs = Date.now(),
 	scheduleMirror?: (promise: Promise<void>) => void,
 ): Promise<Record<string, unknown>> {
-	if (writeAuthorityMode(env.SCC_WRITE_AUTHORITY_MODE) === "GOOGLE_PRIMARY")
-		return runAppsScriptMutation(env, operation, input, workerStartedAtMs, scheduleMirror);
 	const mutationId =
 		typeof input.mutation_id === "string" && input.mutation_id
 			? input.mutation_id
@@ -1597,7 +1542,8 @@ function normalizeConfiguredCourses(value: unknown): SccCourse[] {
 		});
 }
 
-async function getConfiguredCourses(env: SccEnv): Promise<ConfiguredCoursesResult> {
+/** COLD / OPERATOR-ONLY compatibility reader; no normal request path calls this. */
+export async function getConfiguredCourses(env: SccEnv): Promise<ConfiguredCoursesResult> {
 	const response = await signedAppsScriptRequest(env, "courses");
 	const courses = normalizeConfiguredCourses(response.courses);
 	if (!courses.length) throw new Error("Apps Script returned no configured courses");
@@ -1612,11 +1558,8 @@ async function getConfiguredCourses(env: SccEnv): Promise<ConfiguredCoursesResul
 	};
 }
 
-export function readAuthorityMode(value: unknown): SccReadAuthorityMode {
-	if (value === "SHADOW") return "SHADOW";
-	if (value === "SQLITE_PRIMARY_WITH_GOOGLE_FALLBACK")
-		return "SQLITE_PRIMARY_WITH_GOOGLE_FALLBACK";
-	return "GOOGLE_PRIMARY";
+export function readAuthorityMode(_value: unknown): SccReadAuthorityMode {
+	return "SQLITE_PRIMARY";
 }
 
 class SqliteReadIneligibleError extends Error {
@@ -1707,25 +1650,10 @@ async function getSqlitePrimaryContext(
 		throw new SqliteReadIneligibleError("SQLITE_MALFORMED_RESPONSE");
 	}
 	const snapshot = result.snapshot;
-	if (!snapshot || typeof snapshot !== "object")
-		throw new SqliteReadIneligibleError("SQLITE_MALFORMED_SNAPSHOT");
-	if (!/^[a-f0-9]{64}$/i.test(String(snapshot.hash || "")))
-		throw new SqliteReadIneligibleError("SQLITE_MALFORMED_SNAPSHOT");
-	if (snapshot.in_sync !== true) throw new SqliteReadIneligibleError("SQLITE_MIRROR_NOT_IN_SYNC");
-	if (!new Set(["COMPLETED", "DUPLICATE_NOOP"]).has(String(snapshot.last_attempt_status || "")))
-		throw new SqliteReadIneligibleError("SQLITE_MIRROR_UNHEALTHY");
-	const generation = String(snapshot.generation || snapshot.captured_at || "");
-	const minimumGeneration = String(env.SCC_SQLITE_CUTOVER_MIN_GENERATION || "");
-	const generationMs = Date.parse(generation);
-	const minimumGenerationMs = Date.parse(minimumGeneration);
-	if (
-		!minimumGeneration ||
-		!Number.isFinite(generationMs) ||
-		!Number.isFinite(minimumGenerationMs) ||
-		generationMs < minimumGenerationMs
-	) {
-		throw new SqliteReadIneligibleError("SQLITE_GENERATION_NOT_CERTIFIED");
-	}
+	const generation =
+		snapshot && typeof snapshot === "object"
+			? String(snapshot.generation || snapshot.captured_at || "CANONICAL_SQLITE")
+			: "CANONICAL_SQLITE";
 	return {
 		context: normalizeSqlitePrimaryContext(result.context, { from, to, today }),
 		generation,
@@ -1742,7 +1670,8 @@ export async function getSqliteIntegrity(env: Pick<SccEnv, "SCC_SQLITE">, course
 	return courseId ? { ...result, course_id: courseId } : result;
 }
 
-async function getGoogleStorageContext(
+/** COLD / OPERATOR-ONLY legacy authority reader; intentionally not routed. */
+export async function getGoogleStorageContext(
 	env: SccEnv,
 	from: string,
 	to: string,
@@ -1779,10 +1708,9 @@ export async function getProductionContext(
 	env: SccEnv,
 	from?: string,
 	to?: string,
-	scheduleShadow?: (promise: Promise<void>) => void,
+	_scheduleShadow?: (promise: Promise<void>) => void,
 ) {
 	const started = Date.now();
-	const authorityMode = readAuthorityMode(env.SCC_READ_AUTHORITY_MODE);
 	const today = dateInNewYork();
 	const requestedFrom = from ?? addDays(today, -7);
 	const requestedTo = to ?? addDays(today, 7);
@@ -1798,179 +1726,74 @@ export async function getProductionContext(
 			? MAX_COLLEGE_CONTEXT_WINDOW_DAYS
 			: MAX_CONTEXT_WINDOW_DAYS,
 	);
-	const appsScriptPromise: Promise<StorageContextBranch> =
-		authorityMode === "SQLITE_PRIMARY_WITH_GOOGLE_FALLBACK"
-			? (async () => {
-					const sqliteStarted = Date.now();
-					try {
-						const sqlite = await getSqlitePrimaryContext(
-							env,
-							requestedFrom,
-							requestedTo,
-							today,
-						);
-						return {
-							context: sqlite.context,
-							error: null,
-							roundTripMs: sqlite.roundTripMs,
-							authority: "SQLITE" as const,
-							fallbackReason: null,
-							sqliteGeneration: sqlite.generation,
-							sqliteRoundTripMs: sqlite.roundTripMs,
-						};
-					} catch (error) {
-						return getGoogleStorageContext(
-							env,
-							requestedFrom,
-							requestedTo,
-							"GOOGLE_FALLBACK",
-							sqliteContextFallbackReason(error),
-							Date.now() - sqliteStarted,
-						);
-					}
-				})()
-			: getGoogleStorageContext(env, requestedFrom, requestedTo, "GOOGLE", null, null);
-	const shadowEnabled = authorityMode === "SHADOW" || env.SCC_PHASE4_SHADOW === "true";
-	const googleShadowSnapshotPromise =
-		shadowEnabled && authorityMode !== "SQLITE_PRIMARY_WITH_GOOGLE_FALLBACK"
-			? getSqliteMirrorSnapshot(env).catch((error) => ({
-					shadow_error: safeErrorMessage(error),
-				}))
-			: null;
-	const coursesPromise = (async () => {
-		const appsScript = await appsScriptPromise;
-		if (appsScript.context?.configured_courses) {
-			try {
-				const courses = normalizeConfiguredCourses(appsScript.context.configured_courses);
-				if (!courses.length) throw new Error("Apps Script returned no configured courses");
-				return {
-					courses,
-					backendTiming: {
-						courses_read:
-							typeof appsScript.context.timing_ms?.configured_courses_read ===
-							"number"
-								? appsScript.context.timing_ms.configured_courses_read
-								: 0,
-					},
-					error: null,
-					roundTripMs: 0,
-					source: appsScript.authority === "SQLITE" ? "sqlite" : "context",
-				};
-			} catch {
-				// Compatibility fallback for malformed or partially deployed context responses.
-			}
-		}
-		if (appsScript.authority === "GOOGLE_FALLBACK") {
-			return {
-				courses: FALLBACK_COURSES,
-				backendTiming: null,
-				error:
-					appsScript.error ||
-					"Google fallback context did not include valid configured courses",
-				roundTripMs: 0,
-				source: "fallback",
-			};
-		}
-		const branchStarted = Date.now();
-		try {
-			const result = await getConfiguredCourses(env);
-			return {
-				courses: result.courses,
-				backendTiming: result.timing,
-				error: null,
-				roundTripMs: Date.now() - branchStarted,
-				source: "separate_request",
-			};
-		} catch (error) {
-			return {
-				courses: FALLBACK_COURSES,
-				backendTiming: null,
-				error: safeErrorMessage(error),
-				roundTripMs: Date.now() - branchStarted,
-				source: "fallback",
-			};
-		}
-	})();
-	const schoologyPromise = appsScriptPromise.then((storage) => ({
-		context: storage.context?.schoology ?? {
-			window: { today, from: requestedFrom, to: requestedTo },
-			event_window: { from: requestedFrom, to: requestedTo },
-			courses: [],
-			timing_ms: { branch_total: 0, source: "SQLITE_COLLECTOR_CACHE" },
-		},
-		error: null,
-		speculativeReused: false,
-	}));
-	const [appsScript, coursesResult, schoology] = await Promise.all([
-		appsScriptPromise,
-		coursesPromise,
-		schoologyPromise,
-	]);
-	if (
-		authorityMode === "SQLITE_PRIMARY_WITH_GOOGLE_FALLBACK" &&
-		appsScript.authority === "GOOGLE_FALLBACK" &&
-		!appsScript.context
-	) {
-		console.error("Phase 5 get_context authorities unavailable", {
-			mode: authorityMode,
-			fallback_reason: appsScript.fallbackReason,
-			sqlite_ms: appsScript.sqliteRoundTripMs,
-			google_ms: appsScript.roundTripMs,
-		});
-		throw new Error("SCC context authorities are temporarily unavailable");
-	}
-	const mergeStarted = Date.now();
-	const upstreamErrors: Record<string, string> = {};
-	if (appsScript.error) upstreamErrors.apps_script = appsScript.error;
-	if (coursesResult.error) upstreamErrors.course_config = coursesResult.error;
-	if (schoology.error) upstreamErrors.schoology = schoology.error;
-	const cachedSourceContext = normalizeArray(appsScript.context?.source_context);
-	const cachedSourceHealth = normalizeArray(appsScript.context?.source_health);
-	const enabledSections = new Set(coursesResult.courses.map((course) => course.sectionId));
-	const sourceContext = coursesResult.error
-		? cachedSourceContext
-		: cachedSourceContext.filter(
-				(row) =>
-					row &&
-					typeof row === "object" &&
-					!Array.isArray(row) &&
-					enabledSections.has(primitiveId((row as Record<string, unknown>).section_id)),
-			);
-	const sourceHealth = coursesResult.error
-		? cachedSourceHealth
-		: cachedSourceHealth.filter(
-				(row) =>
-					row &&
-					typeof row === "object" &&
-					!Array.isArray(row) &&
-					enabledSections.has(primitiveId((row as Record<string, unknown>).section_id)),
-			);
 
+	let sqlite: Awaited<ReturnType<typeof getSqlitePrimaryContext>>;
+	try {
+		sqlite = await getSqlitePrimaryContext(env, requestedFrom, requestedTo, today);
+	} catch (error) {
+		const reason = sqliteContextFallbackReason(error);
+		console.error("Phase 8A canonical SQLite get_context unavailable", {
+			diagnostic_reason: reason,
+			sqlite_ms: Date.now() - started,
+		});
+		const unavailable = new Error(
+			`SCC canonical SQLite context is temporarily unavailable (${reason})`,
+		) as Error & { cause?: unknown };
+		unavailable.cause = error;
+		throw unavailable;
+	}
+
+	const context = sqlite.context;
+	const courses = normalizeConfiguredCourses(context.configured_courses);
+	const enabledSections = new Set(courses.map((course) => course.sectionId));
+	const cachedSourceContext = normalizeArray(context.source_context);
+	const cachedSourceHealth = normalizeArray(context.source_health);
+	const sourceContext = cachedSourceContext.filter(
+		(row) =>
+			row &&
+			typeof row === "object" &&
+			!Array.isArray(row) &&
+			enabledSections.has(primitiveId((row as Record<string, unknown>).section_id)),
+	);
+	const sourceHealth = cachedSourceHealth.filter(
+		(row) =>
+			row &&
+			typeof row === "object" &&
+			!Array.isArray(row) &&
+			enabledSections.has(primitiveId((row as Record<string, unknown>).section_id)),
+	);
+	const mergeStarted = Date.now();
+	const schoology = context.schoology ?? {
+		window: { today, from: requestedFrom, to: requestedTo },
+		event_window: { from: requestedFrom, to: requestedTo },
+		courses: [],
+		timing_ms: { branch_total: 0, source: "SQLITE_COLLECTOR_CACHE" },
+	};
 	const result = {
 		target: {
 			today,
 			requested_range: { from: requestedFrom, to: requestedTo },
 		},
 		semantics: CONTEXT_SEMANTICS,
-		schoology: schoology.context,
+		schoology,
 		source_context: sourceContext,
 		source_health: sourceHealth,
-		source_system: appsScript.context?.source_system ?? {},
-		manual_done: normalizeArray(appsScript.context?.manual_done),
-		college: appsScript.context?.college ?? {
+		source_system: context.source_system ?? {},
+		manual_done: normalizeArray(context.manual_done),
+		college: context.college ?? {
 			courses: [],
 			sources: [],
 			work_items: [],
 			reconciliation: [],
 		},
-		upstream_errors: upstreamErrors,
+		upstream_errors: {} as Record<string, string>,
 		timing_ms: {
-			apps_script_round_trip: appsScript.roundTripMs,
-			apps_script_backend: appsScript.context?.timing_ms ?? null,
-			course_config_round_trip: coursesResult.roundTripMs,
-			course_config_backend: coursesResult.backendTiming,
-			course_config_source: coursesResult.source,
-			schoology_speculative_reused: schoology.speculativeReused,
+			apps_script_round_trip: 0,
+			apps_script_backend: null,
+			course_config_round_trip: 0,
+			course_config_backend: null,
+			course_config_source: "sqlite",
+			schoology_speculative_reused: false,
 			worker_merge_filter: 0,
 			worker_serialization: 0,
 			total_worker: Date.now() - started,
@@ -1978,74 +1801,12 @@ export async function getProductionContext(
 	};
 	result.timing_ms.worker_merge_filter = Date.now() - mergeStarted;
 	result.timing_ms.total_worker = Date.now() - started;
-	console.log("Phase 5 get_context authority", {
-		mode: authorityMode,
-		authority: appsScript.authority,
-		fallback_reason: appsScript.fallbackReason,
-		sqlite_generation: appsScript.sqliteGeneration,
-		sqlite_ms: appsScript.sqliteRoundTripMs,
-		google_ms: appsScript.authority === "SQLITE" ? null : appsScript.roundTripMs,
+	console.log("Phase 8A get_context authority", {
+		authority: "SQLITE",
+		sqlite_generation: sqlite.generation,
+		sqlite_ms: sqlite.roundTripMs,
 		total_worker_ms: Date.now() - started,
 	});
-	if (
-		shadowEnabled &&
-		authorityMode !== "SQLITE_PRIMARY_WITH_GOOGLE_FALLBACK" &&
-		appsScript.context
-	) {
-		const googleShadowContext = {
-			target: result.target,
-			source_context: result.source_context,
-			source_health: result.source_health,
-			source_system: result.source_system,
-			manual_done: result.manual_done,
-			configured_courses: appsScript.context.configured_courses ?? [],
-			configured_courses_error: appsScript.context.configured_courses_error ?? "",
-			college: result.college,
-		};
-		const shadow = (async () => {
-			try {
-				const response = await sqliteStub(env).fetch(
-					"https://scc-sqlite.internal/phase4/context",
-					{
-						method: "POST",
-						headers: { "content-type": "application/json" },
-						body: JSON.stringify({ from: requestedFrom, to: requestedTo, today }),
-					},
-				);
-				if (!response.ok) throw new Error("SQLite Phase 4 context construction failed");
-				const sqlite = (await response.json()) as {
-					context: Record<string, unknown>;
-					snapshot: ShadowSnapshot;
-					timing_ms: { total_sqlite_shadow?: number };
-				};
-				const googleSnapshot = await googleShadowSnapshotPromise;
-				if (googleSnapshot && "shadow_error" in googleSnapshot) {
-					throw new Error(String(googleSnapshot.shadow_error));
-				}
-				const comparison = compareShadowContexts(googleShadowContext, sqlite.context, {
-					google_snapshot: googleSnapshot
-						? {
-								hash: String(googleSnapshot.source_hash || ""),
-								captured_at: String(googleSnapshot.captured_at || ""),
-								generation: String(googleSnapshot.captured_at || ""),
-							}
-						: {},
-					sqlite_snapshot: sqlite.snapshot,
-					sqlite_context_duration_ms: Number(sqlite.timing_ms?.total_sqlite_shadow || 0),
-				});
-				console.log("Phase 4 SQLite get_context shadow", {
-					status: comparison.status,
-					...comparison.diagnostic,
-				});
-			} catch (error) {
-				console.error("Phase 4 SQLite get_context shadow failed", {
-					error: safeErrorMessage(error),
-				});
-			}
-		})();
-		if (scheduleShadow) scheduleShadow(shadow);
-		else void shadow;
-	}
 	return result;
 }
 
@@ -3585,11 +3346,11 @@ export async function scheduled(
 	env: SccEnv,
 	_ctx: ExecutionContext,
 ) {
-	// Preserve SCHOOL-first placement, then run the direct background collectors.
+	// The Worker cron is the sole routine owner. Preserve SCHOOL-first ordering.
 	try {
-		await invokeSchoolBridgeRelay(env);
+		await runConfiguredCollectors(env, new Set<CollectorProvider>(["SCHOOL_GOOGLE_BRIDGE"]));
 	} catch (error) {
-		console.error("SCHOOL bridge refresh request failed", {
+		console.error("SCHOOL collector run failed", {
 			error: safeErrorMessage(error),
 		});
 	}
@@ -3603,14 +3364,12 @@ export async function scheduled(
 			error: safeErrorMessage(error),
 		});
 	}
-	if (writeAuthorityMode(env.SCC_WRITE_AUTHORITY_MODE) === "SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX") {
-		try {
-			await drainGoogleManualOutbox(env, 4);
-		} catch (error) {
-			console.error("Phase 6 scheduled Google manual outbox drain failed", {
-				error: safeErrorMessage(error),
-			});
-		}
+	try {
+		await drainGoogleManualOutbox(env, 4);
+	} catch (error) {
+		console.error("Phase 6 scheduled Google manual outbox drain failed", {
+			error: safeErrorMessage(error),
+		});
 	}
 }
 
@@ -3649,7 +3408,7 @@ export default {
 				await runConfiguredCollectors(env, requested, body.force === true),
 			);
 		}
-		if (path === "/internal/school-refresh") return handleSchoolBridgeRelay(request, env);
+		if (path === "/internal/school-refresh") return handleSchoolBridgeRelay(request);
 		if (path === "/internal/sqlite-mirror") return handleSqliteMirrorNotification(request, env);
 		if (path === "/internal/sqlite-phase2") return handleSqlitePhase2(request, env);
 		if (
