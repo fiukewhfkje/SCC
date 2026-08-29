@@ -1822,6 +1822,30 @@ export class SccRepository {
 		return (context.college as JsonRecord).integrity;
 	}
 
+	integrityDiagnostics() {
+		const courses = this.sql
+			.exec<SqlRow>("SELECT course_id, lms, metadata_json FROM courses ORDER BY course_id")
+			.toArray();
+		const courseIds = new Set(courses.map((row) => textValue(row.course_id)));
+		return {
+			courses,
+			invalid_work_courses: this.sql
+				.exec<SqlRow>(
+					"SELECT work_id, course_id, primary_source_id FROM work_items ORDER BY work_id",
+				)
+				.toArray()
+				.filter((row) => !courseIds.has(textValue(row.course_id))),
+			conflicting_due_claims: this.sql
+				.exec<SqlRow>(
+					`SELECT e.work_id, w.title, e.source_id, e.source_item_id, e.observed_due_at
+					 FROM work_evidence e JOIN work_items w ON w.work_id = e.work_id
+					 WHERE e.active = 1 AND e.observed_due_at IS NOT NULL
+					 ORDER BY e.work_id, e.observed_due_at`,
+				)
+				.toArray(),
+		};
+	}
+
 	private authoritativeRowCount(): number {
 		let count = 0;
 		for (const table of SCC_BACKFILL_TABLES) {
@@ -3845,6 +3869,7 @@ export class SccDurableObject {
 					conflicts: this.repository.verifyHistoricalConflicts(),
 					unresolved_reconciliation: this.repository.unresolvedReconciliation(),
 					integrity: this.repository.currentIntegrity(),
+					integrity_diagnostics: this.repository.integrityDiagnostics(),
 				});
 			}
 			return new Response("Not found", { status: 404 });
