@@ -1851,10 +1851,34 @@ export class SccRepository {
 				.toArray()
 				.sort((left, right) => textValue(left[key]).localeCompare(textValue(right[key])));
 			if (stableJson(actual) !== stableJson(expected)) {
+				const firstDifference = actual.findIndex(
+					(row, index) => stableJson(row) !== stableJson(expected[index] ?? null),
+				);
+				const actualRow = actual[firstDifference] ?? {};
+				const expectedRow = expected[firstDifference] ?? {};
+				const differingColumns = columns.filter(
+					(column) => stableJson(actualRow[column]) !== stableJson(expectedRow[column]),
+				);
 				mismatches.push({
 					table,
 					expected_count: expected.length,
 					actual_count: actual.length,
+					first_difference: firstDifference,
+					key_matches: textValue(actualRow[key]) === textValue(expectedRow[key]),
+					differing_columns: differingColumns,
+					value_shapes: Object.fromEntries(
+						differingColumns.map((column) => [
+							column,
+							{
+								expected:
+									expectedRow[column] === null
+										? "null"
+										: typeof expectedRow[column],
+								actual:
+									actualRow[column] === null ? "null" : typeof actualRow[column],
+							},
+						]),
+					),
 				});
 			}
 		}
