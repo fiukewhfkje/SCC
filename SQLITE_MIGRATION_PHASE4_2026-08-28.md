@@ -78,6 +78,20 @@ Representative rich fixture, local Workers runtime, `n = 20`:
 
 The local workerd clock is millisecond-granularity, so sub-millisecond stages appear as zero. These values are only a local pathological-choice check; they are not compared with production Google latency. The assembler uses eleven bounded/batched queries (including ManualNotes and system metadata) and performs no per-work SQL queries.
 
+## Extended production qualification and 10:00 PM cron diagnosis
+
+The compressed qualification exercised 29 audited real comparisons across normal, exact-day, boundary, empty, nearest-upcoming, MM3, MM5, mutation, lag, and recovery cases. Caught-up reads had no critical or warning differences. The two MM regression IDs above remained stable. Benign differences were limited to normalized timestamp offsets and null/empty optional representations in `SOURCE_CONTEXT`, `SOURCE_HEALTH`, `LEGACY_MANUAL_DONE`, and relevant `EVIDENCE` rows.
+
+The reversible mutation qualification used only `benchmark:scc-lite-targeted-write`. Each Worker mutation changed one logical row and each differential mirror reported one update, 981 unchanged application rows, and 16 estimated total writes. The record was restored to `done=false`, `marked_at=2026-08-28T13:05:13Z`, and note `Safe disposable benchmark record.` A read taken after the exact Google restoration but before the next mirror correctly reported `MIRROR_NOT_CAUGHT_UP` with zero critical differences, one warning, and no affected work IDs.
+
+Cloudflare Observability confirms that the natural 10:00 PM ET event was dispatched for cron `0 * * * *` on version `1b02f9d1-cfc3-4cd2-9780-a415491a6626`. The authenticated request reached `/internal/school-refresh`; the pinned Worker path reached the SCHOOL Apps Script; `syncSccLiteBridge()` completed successfully at 22:00:10.062; and the internal relay returned HTTP 204. The first failed hop was the post-bridge HOME snapshot used for the `school_refresh` SQLite mirror. It recorded degradation at 22:00:18.805 and never called `/phase3/mirror` for that category.
+
+The root cause was the scheduled handler's `Promise.allSettled` concurrency. It started the SCHOOL relay and Blackboard refresh together even though both mutate the same Google workbook. The SCHOOL mirror deliberately uses a lock-free double-read and rejects a source that changes during that read; the concurrent Blackboard mutation could therefore invalidate the SCHOOL snapshot. The Blackboard branch subsequently completed its own full differential snapshot at 22:00:31.950 (`blackboard_ics`, 0 inserts, 130 updates, 0 deletes, 852 unchanged, 145 estimated total writes), which safely caught SQLite up without a repair or full replacement. A bounded post-cron public read at 22:15:38.527 reported `PARITY`, matching hash `9c91a4a0cf4b7718e6cc1fc27ba569058b9da2dec74b77dc62399bdf67a8561b`, `caught_up=true`, `sqlite_mirror_in_sync=true`, last attempt `COMPLETED`, zero critical differences, zero warnings, and the exact restored benchmark state.
+
+The minimal correction serializes the two existing scheduled branches: the authenticated SCHOOL relay and its mirror finish before Blackboard starts. Each branch still fails independently, the relay URL and bearer authentication are unchanged, the Worker remains pinned to `gcp:us-east4`, the cron remains `0 * * * *`, and sanitized error detail is now included in the two previously generic failure logs. A regression test holds the SCHOOL relay open and proves that Blackboard cannot start until it finishes.
+
+The recovery/catch-up gate is satisfied by the successful sibling differential mirror and the subsequent independent parity read. Certification of the corrected ordering still requires one later natural post-deployment hourly cron; no synthetic refresh substitutes for that gate.
+
 ## Future adjudication
 
 Before any read cutover consideration:

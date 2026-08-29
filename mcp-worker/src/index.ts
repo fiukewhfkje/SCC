@@ -184,8 +184,10 @@ export async function handleSchoolBridgeRelay(
 				status: mirror.status,
 				mirror_ms: mirror.mirror_ms,
 			});
-		} catch {
-			console.error("Google-authoritative SCHOOL refresh SQLite mirror failed");
+		} catch (error) {
+			console.error("Google-authoritative SCHOOL refresh SQLite mirror failed", {
+				error: safeErrorMessage(error),
+			});
 		}
 	}
 	return new Response(null, { status: response.ok ? 204 : 502 });
@@ -2894,12 +2896,22 @@ export async function scheduled(
 	env: SccEnv,
 	_ctx: ExecutionContext,
 ) {
-	const results = await Promise.allSettled([
-		invokeSchoolBridgeRelay(env),
-		refreshBlackboardIcs(env),
-	]);
-	if (results[0].status === "rejected") console.error("SCHOOL bridge refresh request failed");
-	if (results[1].status === "rejected") console.error("Blackboard ICS refresh request failed");
+	// Both branches mutate the same Google workbook. Run SCHOOL through its pinned
+	// relay and mirror before Blackboard can invalidate the mirror's double-read.
+	try {
+		await invokeSchoolBridgeRelay(env);
+	} catch (error) {
+		console.error("SCHOOL bridge refresh request failed", {
+			error: safeErrorMessage(error),
+		});
+	}
+	try {
+		await refreshBlackboardIcs(env);
+	} catch (error) {
+		console.error("Blackboard ICS refresh request failed", {
+			error: safeErrorMessage(error),
+		});
+	}
 }
 
 export default {

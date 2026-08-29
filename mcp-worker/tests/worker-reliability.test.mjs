@@ -115,7 +115,7 @@ test("the scheduled handler completes on a successful bridge response", async ()
 	await withFetch(
 		async () => {
 			calls += 1;
-			return new Response("", { status: 204 });
+			return new Response(null, { status: 204 });
 		},
 		async () => {
 			await assert.doesNotReject(
@@ -133,6 +133,44 @@ test("the scheduled handler completes on a successful bridge response", async ()
 		},
 	);
 	assert.equal(calls, 1);
+});
+
+test("the scheduled handler finishes the SCHOOL relay before starting Blackboard", async () => {
+	const order = [];
+	let releaseRelay;
+	const relayFinished = new Promise((resolve) => {
+		releaseRelay = resolve;
+	});
+	await withFetch(
+		async (url) => {
+			const requestUrl = new URL(String(url));
+			if (requestUrl.pathname === "/internal/school-refresh") {
+				order.push("school-start");
+				await relayFinished;
+				order.push("school-finish");
+				return new Response(null, { status: 204 });
+			}
+			assert.equal(requestUrl.searchParams.get("op"), "lms_status");
+			order.push("blackboard-start");
+			return json({ ok: true, result: {} });
+		},
+		async () => {
+			const job = scheduled(
+				{},
+				{
+					...workerEnv,
+					SCHOOL_BRIDGE_RELAY_URL: "https://scc-lite-mcp.example/internal/school-refresh",
+					SCHOOL_BRIDGE_SECRET: "test-only-secret",
+				},
+				{},
+			);
+			await new Promise((resolve) => setImmediate(resolve));
+			assert.deepEqual(order, ["school-start"]);
+			releaseRelay();
+			await job;
+		},
+	);
+	assert.deepEqual(order, ["school-start", "school-finish", "blackboard-start"]);
 });
 
 test("the SCHOOL bridge relay authenticates the scheduled request before forwarding", async () => {
@@ -177,8 +215,7 @@ test("the scheduled SCHOOL relay sends its secret only in an authorization heade
 		},
 		() =>
 			invokeSchoolBridgeRelay({
-				SCHOOL_BRIDGE_RELAY_URL:
-					"https://scc-lite-mcp.example/internal/school-refresh",
+				SCHOOL_BRIDGE_RELAY_URL: "https://scc-lite-mcp.example/internal/school-refresh",
 				SCHOOL_BRIDGE_SECRET: "test-only-secret",
 			}),
 	);
