@@ -1,13 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
-import {
-	bytesToBase64Url,
-	canonicalAppsScriptRequest,
-	hmacBase64Url,
-	sha256HexUtf8,
-	signedAppsScriptRequest,
-} from "./apps-script-client.ts";
+import { bytesToBase64Url, hmacBase64Url, signedAppsScriptRequest } from "./apps-script-client.ts";
 import { ICS_DEFAULT_TTL_SECONDS } from "./lms.ts";
 import { prepareManualDoneRequest } from "./manual-done.ts";
 import type { CoursePlanProposal } from "./course-plan-import.ts";
@@ -25,11 +19,7 @@ import {
 	type EncryptedGoogleGrant,
 	type GoogleGrantStore,
 } from "./collectors/index.ts";
-import type {
-	SccGoogleSnapshot,
-	SccManualMutationOperation,
-	SccMirrorCategory,
-} from "./scc-sqlite.ts";
+import type { SccManualMutationOperation, SccMirrorCategory } from "./scc-sqlite.ts";
 
 export { SccDurableObject } from "./scc-sqlite.ts";
 
@@ -51,12 +41,37 @@ type SccEnv = Env & {
 	SCC_SQLITE_CUTOVER_MIN_GENERATION?: string;
 	SCC_WRITE_AUTHORITY_MODE?: string;
 	SCC_SQLITE_MIGRATION_SECRET?: string;
+	SCC_WRITE_BUDGET_RECOVERY_SECRET?: string;
+	WRITE_BUDGET_PROFILE?: string;
 	GOOGLE_OAUTH_CLIENT_ID?: string;
 	GOOGLE_OAUTH_CLIENT_SECRET?: string;
 	GOOGLE_TOKEN_ENCRYPTION_KEY?: string;
 	SCC_AUTH_STATE: DurableObjectNamespace;
 	SCC_SQLITE: DurableObjectNamespace;
 };
+
+export async function handleWriteBudgetOperator(request: Request, env: SccEnv): Promise<Response> {
+	const secret = String(env.SCC_WRITE_BUDGET_RECOVERY_SECRET || "");
+	if (!secret) return new Response("Not found", { status: 404 });
+	const authorization = request.headers.get("authorization") || "";
+	if (
+		!authorization.startsWith("Bearer ") ||
+		!(await constantTimeStringEqual(authorization.slice(7), secret))
+	)
+		return new Response("Unauthorized", { status: 401 });
+	const stub = sqliteStub(env);
+	if (request.method === "GET")
+		return stub.fetch("https://scc-sqlite.internal/write-budget/status");
+	if (request.method !== "POST") return new Response("Not found", { status: 404 });
+	return stub.fetch("https://scc-sqlite.internal/write-budget/recovery", {
+		method: "POST",
+		headers: {
+			authorization,
+			"content-type": request.headers.get("content-type") || "application/json",
+		},
+		body: await request.text(),
+	});
+}
 
 type SccCourse = {
 	name: string;
@@ -131,17 +146,6 @@ const SCHOOLOGY_MAX_PAGES = 100;
 const MAX_CONTEXT_WINDOW_DAYS = 62;
 const MAX_COLLEGE_CONTEXT_WINDOW_DAYS = 370;
 const SCHOOLOGY_TIMEOUT_MS = 15_000;
-const SQLITE_MIRROR_CATEGORIES = new Set<SccMirrorCategory>([
-	"home_refresh",
-	"school_refresh",
-	"blackboard_ics",
-	"course_plan_import",
-	"manual_state",
-	"manual_note",
-	"legacy_manual_done",
-	"reconciliation",
-	"repair",
-]);
 
 function mirrorCategoryForOperation(operation: string): SccMirrorCategory {
 	if (operation === "mark_done" || operation === "unmark_done") return "legacy_manual_done";
@@ -1061,76 +1065,19 @@ async function mirrorFromGoogle(
 	}
 }
 
-async function verifyAppsScriptMirrorSignature(
-	request: Request,
-	secret: string,
-	body: string,
-): Promise<SccMirrorCategory | null> {
-	const url = new URL(request.url);
-	const operation = url.searchParams.get("op") || "";
-	const category = url.searchParams.get("from") || "";
-	const timestamp = url.searchParams.get("ts") || "";
-	const nonce = url.searchParams.get("nonce") || "";
-	const signature = url.searchParams.get("sig") || "";
-	if (
-		operation !== "sqlite_mirror_notify" ||
-		!SQLITE_MIRROR_CATEGORIES.has(category as SccMirrorCategory) ||
-		!/^[0-9]{10,}$/.test(timestamp) ||
-		!/^[A-Za-z0-9_-]{12,160}$/.test(nonce) ||
-		Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp)) > 300
-	)
-		return null;
-	const canonical = canonicalAppsScriptRequest(
-		"POST",
-		operation,
-		category,
-		url.searchParams.get("to") || "",
-		timestamp,
-		nonce,
-		await sha256HexUtf8(body),
-	);
-	return (await constantTimeStringEqual(await hmacBase64Url(secret, canonical), signature))
-		? (category as SccMirrorCategory)
-		: null;
-}
-
 export async function handleSqliteMirrorNotification(
 	request: Request,
-	env: SccEnv,
+	_env: SccEnv,
 ): Promise<Response> {
 	if (request.method !== "POST") return new Response("Not found", { status: 404 });
-	const authorization = request.headers.get("authorization") || "";
-	if (authorization.startsWith("Bearer ")) {
-		if (
-			!(await constantTimeStringEqual(
-				authorization.slice("Bearer ".length).trim(),
-				env.SCHOOL_BRIDGE_SECRET,
-			))
-		)
-			return new Response("Unauthorized", { status: 401 });
-		if (new URL(request.url).searchParams.get("category") !== "school_refresh")
-			return new Response("Bad request", { status: 400 });
-		try {
-			return Response.json(await mirrorFromGoogle(env, "school_refresh"));
-		} catch {
-			return Response.json({ ok: false, mirror: "DEGRADED" }, { status: 503 });
-		}
-	}
-	const bodyText = await request.text();
-	const category = await verifyAppsScriptMirrorSignature(
-		request,
-		env.SCC_APPS_SCRIPT_SHARED_SECRET,
-		bodyText,
+	return Response.json(
+		{
+			ok: false,
+			code: "LEGACY_ROUTINE_MIRROR_DISABLED",
+			canonical_ingestion_owner: "collector/read bridge -> canonical collector ingestion",
+		},
+		{ status: 410 },
 	);
-	if (!category) return new Response("Unauthorized", { status: 401 });
-	try {
-		const body = JSON.parse(bodyText) as { category?: string; snapshot?: SccGoogleSnapshot };
-		if (body.category !== category) return new Response("Bad request", { status: 400 });
-		return Response.json(await mirrorSnapshot(env, category, body.snapshot));
-	} catch (error) {
-		await recordMirrorDegradation(env, category, error);
-		return Response.json({ ok: false, mirror: "DEGRADED" }, { status: 503 });
-	}
 }
 
 function snapshotGoogleCounts(snapshot: Record<string, any>) {
@@ -3085,6 +3032,12 @@ type CollectorConfiguration = {
 	courses: Array<Record<string, unknown>>;
 	state: Array<Record<string, unknown>>;
 	health: Array<Record<string, unknown>>;
+	write_budget: {
+		profile: "PAID_MIGRATION" | "FREE";
+		period: string;
+		used_rows: number;
+		mode: "NORMAL" | "WARNING" | "DEGRADED" | "HARD_STOP";
+	};
 };
 
 async function collectorConfiguration(
@@ -3195,6 +3148,27 @@ export async function runConfiguredCollectors(
 ): Promise<{ ok: boolean; results: Array<Record<string, unknown>> }> {
 	const configuration = await collectorConfiguration(env);
 	const results: Array<Record<string, unknown>> = [];
+	if (
+		!configuration.write_budget ||
+		!new Set(["NORMAL", "WARNING"]).has(String(configuration.write_budget.mode))
+	) {
+		const mode = String(configuration.write_budget?.mode || "INVALID");
+		console.warn(mode === "HARD_STOP" ? "WRITE_BUDGET_EXHAUSTED" : "WRITE_BUDGET_DEGRADED", {
+			...configuration.write_budget,
+			operation_category: "scheduled_collector_orchestration",
+		});
+		return {
+			ok: false,
+			results: [
+				{
+					ok: false,
+					status: "SKIPPED_WRITE_BUDGET",
+					code: mode === "HARD_STOP" ? "WRITE_BUDGET_EXHAUSTED" : "WRITE_BUDGET_DEGRADED",
+					write_budget: configuration.write_budget ?? null,
+				},
+			],
+		};
+	}
 	const now = new Date();
 	const shouldRun = (provider: CollectorProvider, sourceId: string, interval: number) =>
 		providers.has(provider) &&
@@ -3465,11 +3439,33 @@ async function handleHomeGoogleAuthorizationCallback(
 	);
 }
 
+async function accountAuthStateWrites(
+	env: Pick<SccEnv, "SCC_SQLITE">,
+	category: string,
+	knownRows: number,
+	importance: "ESSENTIAL" | "BACKGROUND",
+): Promise<void> {
+	const response = await sqliteStub(env).fetch(
+		"https://scc-sqlite.internal/write-budget/account-known",
+		{
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ category, known_rows: knownRows, importance }),
+		},
+	);
+	if (!response.ok) {
+		const body = await response.json<Record<string, unknown>>().catch(() => ({}));
+		throw new Error(String("error" in body ? body.error : "WRITE_BUDGET_AUTH_STATE_BLOCKED"));
+	}
+}
+
 export class SccAuthState {
 	private readonly state: DurableObjectState;
+	private readonly env: SccEnv;
 
-	constructor(state: DurableObjectState) {
+	constructor(state: DurableObjectState, env: SccEnv) {
 		this.state = state;
+		this.env = env;
 	}
 
 	async fetch(request: Request): Promise<Response> {
@@ -3488,6 +3484,7 @@ export class SccAuthState {
 				!Array.isArray(grant.granted_scopes)
 			)
 				return new Response("Bad request", { status: 400 });
+			await accountAuthStateWrites(this.env, "auth_state_home_grant", 2, "ESSENTIAL");
 			await this.state.storage.put("collector:home-grant", grant);
 			return new Response(null, { status: 204 });
 		}
@@ -3500,6 +3497,7 @@ export class SccAuthState {
 			}>();
 			if (!body.state_hash || !body.verifier || !body.redirect_uri || !body.created_at)
 				return new Response("Bad request", { status: 400 });
+			await accountAuthStateWrites(this.env, "auth_state_google_flow", 4, "ESSENTIAL");
 			await this.state.storage.put(`collector:google-flow:${body.state_hash}`, body);
 			await this.state.storage.setAlarm(Date.now() + 600_000);
 			return new Response(null, { status: 204 });
@@ -3509,6 +3507,12 @@ export class SccAuthState {
 			const key = `collector:google-flow:${String(body.state_hash || "")}`;
 			const flow = await this.state.storage.get<Record<string, unknown>>(key);
 			if (!flow) return new Response("Not found", { status: 404 });
+			await accountAuthStateWrites(
+				this.env,
+				"auth_state_google_flow_consume",
+				2,
+				"ESSENTIAL",
+			);
 			await this.state.storage.delete(key);
 			return Response.json(flow);
 		}
@@ -3520,6 +3524,7 @@ export class SccAuthState {
 		const key = `used:${await sha256Base64Url(code)}`;
 		const alreadyUsed = await this.state.storage.get<boolean>(key);
 		if (alreadyUsed) return new Response("Already used", { status: 409 });
+		await accountAuthStateWrites(this.env, "auth_state_oauth_code", 4, "ESSENTIAL");
 		await this.state.storage.put(key, Date.now());
 		await this.state.storage.setAlarm(Date.now() + CODE_SECONDS * 1000);
 		return new Response(null, { status: 204 });
@@ -3529,8 +3534,9 @@ export class SccAuthState {
 		const cutoff = Date.now() - CODE_SECONDS * 1000;
 		const entries = await this.state.storage.list<number>({ prefix: "used:" });
 		let nextAlarm: number | null = null;
-		for (const [key, usedAt] of entries) {
-			if (usedAt <= cutoff) await this.state.storage.delete(key);
+		const expiredUsed = [...entries].filter(([, usedAt]) => usedAt <= cutoff);
+		for (const [, usedAt] of entries) {
+			if (usedAt <= cutoff) continue;
 			else
 				nextAlarm =
 					nextAlarm === null
@@ -3540,16 +3546,30 @@ export class SccAuthState {
 		const flows = await this.state.storage.list<{ created_at?: number }>({
 			prefix: "collector:google-flow:",
 		});
-		for (const [key, flow] of flows) {
-			if (Number(flow.created_at || 0) <= Date.now() - 600_000)
-				await this.state.storage.delete(key);
+		const expiredFlows = [...flows].filter(
+			([, flow]) => Number(flow.created_at || 0) <= Date.now() - 600_000,
+		);
+		for (const [, flow] of flows) {
+			if (Number(flow.created_at || 0) <= Date.now() - 600_000) continue;
 			else
 				nextAlarm =
 					nextAlarm === null
 						? Number(flow.created_at) + 600_000
 						: Math.min(nextAlarm, Number(flow.created_at) + 600_000);
 		}
-		if (nextAlarm !== null) await this.state.storage.setAlarm(nextAlarm);
+		const knownRows =
+			(expiredUsed.length + expiredFlows.length) * 2 + Number(nextAlarm !== null);
+		if (knownRows) {
+			await accountAuthStateWrites(
+				this.env,
+				"auth_state_alarm_cleanup",
+				knownRows,
+				"BACKGROUND",
+			);
+			for (const [key] of expiredUsed) await this.state.storage.delete(key);
+			for (const [key] of expiredFlows) await this.state.storage.delete(key);
+			if (nextAlarm !== null) await this.state.storage.setAlarm(nextAlarm);
+		}
 	}
 }
 
@@ -3594,6 +3614,7 @@ export default {
 			return handleHomeGoogleAuthorizationStart(request, env);
 		if (path === "/collector/google/callback" && request.method === "GET")
 			return handleHomeGoogleAuthorizationCallback(request, env);
+		if (path === "/internal/write-budget") return handleWriteBudgetOperator(request, env);
 		if (path === "/internal/collectors/run" && request.method === "POST") {
 			if (!env.SCC_SQLITE_MIGRATION_SECRET) return new Response("Not found", { status: 404 });
 			const authorization = request.headers.get("authorization") || "";

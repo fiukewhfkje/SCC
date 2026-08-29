@@ -3,8 +3,9 @@ import { signedAppsScriptRequest, type AppsScriptClientEnv } from "./apps-script
 import { CoursePlanImporter, type CoursePlanProposal } from "./course-plan-import.ts";
 import { CollectorIngestor } from "./collectors/ingestion.ts";
 import type { CollectorResult } from "./collectors/result.ts";
+import { WriteBudgetGuard, type WriteBudgetImportance } from "./write-budget.ts";
 
-export const SCC_SQLITE_SCHEMA_VERSION = 5;
+export const SCC_SQLITE_SCHEMA_VERSION = 6;
 export const SCC_SQLITE_BACKFILL_VERSION = 1;
 
 export type SccMirrorCategory =
@@ -342,6 +343,27 @@ const MIGRATIONS: readonly Migration[] = [
 			"CREATE INDEX collector_state_due ON collector_state (retry_after_at, last_observed_at)",
 		],
 	},
+	{
+		version: 6,
+		name: "add_fail_closed_write_budget",
+		statements: [
+			`CREATE TABLE write_budget_state (
+				singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+				profile TEXT NOT NULL CHECK (profile IN ('PAID_MIGRATION', 'FREE')),
+				period TEXT NOT NULL,
+				used_rows INTEGER NOT NULL CHECK (used_rows >= 0),
+				initialized_at TEXT NOT NULL,
+				updated_at TEXT NOT NULL,
+				last_recovery_at TEXT,
+				last_recovery_reason TEXT NOT NULL DEFAULT '',
+				last_recovery_actor TEXT NOT NULL DEFAULT ''
+			)`,
+			`INSERT INTO write_budget_state
+			 (singleton, profile, period, used_rows, initialized_at, updated_at)
+			 VALUES (1, 'PAID_MIGRATION', strftime('%Y-%m', 'now'), 0,
+			 strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
+		],
+	},
 ];
 
 function requiredText(value: string, field: string): string {
@@ -421,11 +443,15 @@ export function applySccMigrations(
 	) {
 		throw new Error(`Unsupported SCC schema target version: ${targetVersion}`);
 	}
-	storage.sql.exec(`CREATE TABLE IF NOT EXISTS _sql_schema_migrations (
+	let migrationRowsWritten = 0;
+	let initializedBudget = false;
+	migrationRowsWritten += Number(
+		storage.sql.exec(`CREATE TABLE IF NOT EXISTS _sql_schema_migrations (
 		version INTEGER PRIMARY KEY,
 		name TEXT NOT NULL UNIQUE,
 		applied_at TEXT NOT NULL
-	)`);
+	)`).rowsWritten || 0,
+	);
 	const applied = new Set(
 		storage.sql
 			.exec<{ version: number }>("SELECT version FROM _sql_schema_migrations")
@@ -435,22 +461,37 @@ export function applySccMigrations(
 	for (const migration of MIGRATIONS) {
 		if (migration.version > targetVersion || applied.has(migration.version)) continue;
 		storage.transactionSync(() => {
-			for (const statement of migration.statements) storage.sql.exec(statement);
+			for (const statement of migration.statements)
+				migrationRowsWritten += Number(storage.sql.exec(statement).rowsWritten || 0);
 			const appliedAt = now();
-			storage.sql.exec(
-				"INSERT INTO _sql_schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
-				migration.version,
-				migration.name,
-				appliedAt,
+			migrationRowsWritten += Number(
+				storage.sql.exec(
+					"INSERT INTO _sql_schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
+					migration.version,
+					migration.name,
+					appliedAt,
+				).rowsWritten || 0,
 			);
-			storage.sql.exec(
-				`INSERT INTO system_state (state_key, state_value, updated_at)
+			migrationRowsWritten += Number(
+				storage.sql.exec(
+					`INSERT INTO system_state (state_key, state_value, updated_at)
 				 VALUES ('schema_version', ?, ?)
 				 ON CONFLICT(state_key) DO UPDATE SET state_value = excluded.state_value, updated_at = excluded.updated_at`,
-				String(migration.version),
-				appliedAt,
+					String(migration.version),
+					appliedAt,
+				).rowsWritten || 0,
 			);
+			if (migration.version === 6) initializedBudget = true;
 		});
+	}
+	if (initializedBudget) {
+		const accounting = storage.sql.exec(
+			"UPDATE write_budget_state SET used_rows = used_rows + ?, updated_at = ? WHERE singleton = 1",
+			migrationRowsWritten + 1,
+			now(),
+		);
+		if (Number(accounting.rowsWritten) !== 1)
+			throw new Error("WRITE_BUDGET_BOOTSTRAP_ACCOUNTING_FAILED");
 	}
 	return Number(
 		one(
@@ -1179,13 +1220,48 @@ export function estimateMirrorRowsWritten(
 export class SccRepository {
 	private readonly sql: SccSql;
 	private readonly storage: SccSqlStorage;
+	private readonly writeBudget?: WriteBudgetGuard;
 
-	constructor(storage: SccSqlStorage) {
+	constructor(storage: SccSqlStorage, writeBudget?: WriteBudgetGuard) {
 		this.storage = storage;
 		this.sql = storage.sql;
+		this.writeBudget = writeBudget;
 	}
 
-	backfill(snapshot: SccGoogleSnapshot, now = () => new Date().toISOString()) {
+	private budgeted<T>(
+		category: string,
+		importance: WriteBudgetImportance,
+		estimatedRows: number,
+		callback: () => T,
+		source?: string | null,
+	): T {
+		if (!this.writeBudget || this.writeBudget.inMutationScope) return callback();
+		const guarded = this.writeBudget.runSync(
+			{ category, importance, estimatedRows, source },
+			callback,
+		);
+		if (guarded.value && typeof guarded.value === "object" && !Array.isArray(guarded.value))
+			return { ...guarded.value, write_budget: guarded.budget } as T;
+		return guarded.value;
+	}
+
+	backfill(
+		snapshot: SccGoogleSnapshot,
+		now = () => new Date().toISOString(),
+	): Record<string, unknown> {
+		if (this.writeBudget && !this.writeBudget.inMutationScope) {
+			const rows = Object.values(translateGoogleSnapshot(snapshot)).reduce(
+				(total, value) => total + value.length,
+				0,
+			);
+			return this.budgeted(
+				"operator_backfill_recovery",
+				"RECOVERY",
+				Math.min(250_000, rows * 4 + 100),
+				() => this.backfill(snapshot, now),
+				"google_snapshot",
+			);
+		}
 		if (this.systemStateValue("phase6:write_authority_enabled") === "true")
 			throw new Error(
 				"Full backfill is blocked while SQLite manual write authority is enabled",
@@ -1257,7 +1333,20 @@ export class SccRepository {
 		snapshot: SccGoogleSnapshot,
 		category: SccMirrorCategory,
 		now = () => new Date().toISOString(),
-	) {
+	): Record<string, unknown> {
+		if (this.writeBudget && !this.writeBudget.inMutationScope) {
+			const rows = Object.values(translateGoogleSnapshot(snapshot)).reduce(
+				(total, value) => total + value.length,
+				0,
+			);
+			return this.budgeted(
+				category === "repair" ? "operator_mirror_repair" : "legacy_snapshot_mirror",
+				category === "repair" ? "RECOVERY" : "BACKGROUND",
+				Math.min(250_000, rows * 4 + 100),
+				() => this.mirror(snapshot, category, now),
+				"google_snapshot",
+			);
+		}
 		const attemptedAt = now();
 		const safeCategory = requiredText(category, "mirror category");
 		assertSnapshot(snapshot);
@@ -1346,7 +1435,16 @@ export class SccRepository {
 		attemptedAt = new Date().toISOString(),
 		sourceHash = "",
 		snapshotAt = "",
-	) {
+	): Record<string, unknown> {
+		if (this.writeBudget && !this.writeBudget.inMutationScope)
+			return this.budgeted(
+				"mirror_failure_bookkeeping",
+				"BACKGROUND",
+				16,
+				() =>
+					this.recordMirrorFailure(category, error, attemptedAt, sourceHash, snapshotAt),
+				category,
+			);
 		const safeError = String(error || "SQLite mirror failed")
 			.replace(/https?:\/\/\S+/gi, "[redacted-url]")
 			.slice(0, 500);
@@ -2053,6 +2151,14 @@ export class SccRepository {
 	}
 
 	insertCourse(course: CourseRecord): void {
+		if (this.writeBudget && !this.writeBudget.inMutationScope)
+			return this.budgeted(
+				"direct_course_mutation",
+				"ESSENTIAL",
+				4,
+				() => this.insertCourse(course),
+				course.course_id,
+			);
 		this.sql.exec(
 			`INSERT INTO courses
 			 (course_id, institution, course_code, course_name, term, lms, timezone, active, metadata_json, created_at, updated_at)
@@ -2072,6 +2178,14 @@ export class SccRepository {
 	}
 
 	insertSource(source: SourceRecord): void {
+		if (this.writeBudget && !this.writeBudget.inMutationScope)
+			return this.budgeted(
+				"direct_source_mutation",
+				"ESSENTIAL",
+				4,
+				() => this.insertSource(source),
+				source.source_id,
+			);
 		this.sql.exec(
 			`INSERT INTO sources
 			 (source_id, course_id, source_type, source_title, owner, origin, refresh_mode, last_checked_at,
@@ -2094,6 +2208,14 @@ export class SccRepository {
 	}
 
 	insertSourceContext(context: SourceContextRecord): void {
+		if (this.writeBudget && !this.writeBudget.inMutationScope)
+			return this.budgeted(
+				"direct_source_context_mutation",
+				"ESSENTIAL",
+				5,
+				() => this.insertSourceContext(context),
+				context.source_id,
+			);
 		if (!/^\d{4}-\d{2}-\d{2}$/.test(context.context_date)) {
 			throw new Error("context_date must be YYYY-MM-DD");
 		}
@@ -2124,6 +2246,14 @@ export class SccRepository {
 	}
 
 	insertWorkItem(item: WorkItemRecord): void {
+		if (this.writeBudget && !this.writeBudget.inMutationScope)
+			return this.budgeted(
+				"direct_work_item_mutation",
+				"ESSENTIAL",
+				5,
+				() => this.insertWorkItem(item),
+				item.primary_source_id,
+			);
 		this.sql.exec(
 			`INSERT INTO work_items
 			 (work_id, course_id, title, work_type, requirement, due_mode, due_at, late_until,
@@ -2150,6 +2280,14 @@ export class SccRepository {
 	}
 
 	insertWorkEvidence(evidence: WorkEvidenceRecord): void {
+		if (this.writeBudget && !this.writeBudget.inMutationScope)
+			return this.budgeted(
+				"direct_work_evidence_mutation",
+				"ESSENTIAL",
+				5,
+				() => this.insertWorkEvidence(evidence),
+				evidence.source_id,
+			);
 		this.sql.exec(
 			`INSERT INTO work_evidence
 			 (evidence_id, work_id, course_id, source_id, source_item_id, observed_title, observed_due_at,
@@ -2184,6 +2322,14 @@ export class SccRepository {
 		updated_at: string;
 		updated_by: string;
 	}): void {
+		if (this.writeBudget && !this.writeBudget.inMutationScope)
+			return this.budgeted(
+				"direct_manual_state_mutation",
+				"ESSENTIAL",
+				4,
+				() => this.setManualState(input),
+				input.work_id,
+			);
 		this.sql.exec(
 			`INSERT INTO manual_state
 			 (work_id, status, status_set_at, due_override_at, requirement_override, title_override, manual_note, updated_at, updated_by)
@@ -2212,6 +2358,14 @@ export class SccRepository {
 		updated_at: string;
 		updated_by: string;
 	}): void {
+		if (this.writeBudget && !this.writeBudget.inMutationScope)
+			return this.budgeted(
+				"direct_manual_note_mutation",
+				"ESSENTIAL",
+				4,
+				() => this.setManualNote(input),
+				input.source_ref,
+			);
 		this.sql.exec(
 			`INSERT INTO manual_notes (source_ref, source_context_id, note, created_at, updated_at, updated_by)
 			 VALUES (?, ?, ?, ?, ?, ?)
@@ -2240,6 +2394,14 @@ export class SccRepository {
 		updated_at: string;
 		resolved_at?: string | null;
 	}): void {
+		if (this.writeBudget && !this.writeBudget.inMutationScope)
+			return this.budgeted(
+				"direct_reconciliation_mutation",
+				"ESSENTIAL",
+				5,
+				() => this.putReconciliation(input),
+				input.source_id,
+			);
 		this.sql.exec(
 			`INSERT INTO reconciliation
 			 (issue_id, course_id, work_id, source_id, source_item_id, issue_type, severity, details,
@@ -2279,6 +2441,14 @@ export class SccRepository {
 		metadata_json?: string;
 		updated_at: string;
 	}): void {
+		if (this.writeBudget && !this.writeBudget.inMutationScope)
+			return this.budgeted(
+				"direct_source_health_mutation",
+				"BACKGROUND",
+				5,
+				() => this.putSourceHealth(input),
+				input.source_id,
+			);
 		this.sql.exec(
 			`INSERT INTO source_health
 			 (health_id, source_id, owner, section_id, status, warning_code, last_attempt_at, last_success_at,
@@ -2317,6 +2487,14 @@ export class SccRepository {
 		title?: string;
 		updated_at: string;
 	}): void {
+		if (this.writeBudget && !this.writeBudget.inMutationScope)
+			return this.budgeted(
+				"direct_legacy_done_mutation",
+				"ESSENTIAL",
+				4,
+				() => this.setLegacyManualDone(input),
+				input.item_key,
+			);
 		this.sql.exec(
 			`INSERT INTO legacy_manual_done (item_key, done, marked_at, note, course_name, title, updated_at)
 			 VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -2338,6 +2516,14 @@ export class SccRepository {
 		now = () => new Date().toISOString(),
 		testHooks: { failAfterCanonicalWrite?: boolean } = {},
 	): Record<string, unknown> {
+		if (this.writeBudget && !this.writeBudget.inMutationScope)
+			return this.budgeted(
+				"manual_canonical_mutation",
+				"ESSENTIAL",
+				64,
+				() => this.mutateManual(request, now, testHooks),
+				request.operation,
+			);
 		const mutationId = boundedText(request.mutation_id, "mutation_id", 160, true);
 		if (!/^[A-Za-z0-9_-]{8,160}$/.test(mutationId)) throw new Error("mutation_id is invalid");
 		const operation = request.operation;
@@ -2520,44 +2706,51 @@ export class SccRepository {
 		});
 		const replay = this.mutationReplay(mutationId, requestHash);
 		if (replay) return replay;
-		const importer = new CoursePlanImporter(this.storage);
+		const importer = new CoursePlanImporter(this.storage, this.writeBudget);
 		const plan = await importer.prepareCommit(
 			request.proposal,
 			request.preview_token,
 			committedAt,
 		);
 		const entityKey = `course_plan:${plan.preview.course_id}:${plan.preview.source_id}`;
-		return this.commitCanonicalMutation(
-			mutationId,
-			"import_course_plan",
-			requestHash,
-			committedAt,
-			() => {
-				const priorEntityVersion = this.entityVersion(
-					entityKey,
-					optionalVersion(request.expected_version),
-				);
-				const committed = importer.applyPreparedCommit(
-					plan,
+		return this.budgeted(
+			"course_plan_canonical_commit",
+			"ESSENTIAL",
+			Math.min(250_000, 96 + plan.workRows.length * 12),
+			() =>
+				this.commitCanonicalMutation(
+					mutationId,
+					"import_course_plan",
+					requestHash,
 					committedAt,
-					testHooks.failAfterApplicationWrites,
-				);
-				const applicationRows = committed.changes.application_rows_written;
-				return {
-					changed: applicationRows > 0,
-					applicationRows,
-					entityKey,
-					domain: "course_plan",
-					recordKey: plan.preview.source_id,
-					priorEntityVersion,
-					result: committed,
-					outboxInput: {
-						course_id: plan.preview.course_id,
-						source_id: plan.preview.source_id,
+					() => {
+						const priorEntityVersion = this.entityVersion(
+							entityKey,
+							optionalVersion(request.expected_version),
+						);
+						const committed = importer.applyPreparedCommit(
+							plan,
+							committedAt,
+							testHooks.failAfterApplicationWrites,
+						);
+						const applicationRows = committed.changes.application_rows_written;
+						return {
+							changed: applicationRows > 0,
+							applicationRows,
+							entityKey,
+							domain: "course_plan",
+							recordKey: plan.preview.source_id,
+							priorEntityVersion,
+							result: committed,
+							outboxInput: {
+								course_id: plan.preview.course_id,
+								source_id: plan.preview.source_id,
+							},
+						};
 					},
-				};
-			},
-			{ failAfterCanonicalWrite: testHooks.failAfterCanonicalWrite },
+					{ failAfterCanonicalWrite: testHooks.failAfterCanonicalWrite },
+				),
+			plan.preview.source_id,
 		);
 	}
 
@@ -3115,7 +3308,15 @@ export class SccRepository {
 		deliveredGeneration = generation,
 		entityKey = "",
 		now = new Date().toISOString(),
-	) {
+	): Record<string, unknown> {
+		if (this.writeBudget && !this.writeBudget.inMutationScope)
+			return this.budgeted(
+				"google_outbox_ack",
+				"BACKGROUND",
+				16,
+				() => this.ackGoogleOutbox(generation, deliveredGeneration, entityKey, now),
+				entityKey,
+			);
 		if (!Number.isInteger(generation) || generation < 1)
 			throw new Error("outbox generation is invalid");
 		if (!Number.isInteger(deliveredGeneration) || deliveredGeneration < generation)
@@ -3177,7 +3378,19 @@ export class SccRepository {
 		};
 	}
 
-	failGoogleOutbox(generation: number, error: string, now = new Date().toISOString()) {
+	failGoogleOutbox(
+		generation: number,
+		error: string,
+		now = new Date().toISOString(),
+	): Record<string, unknown> {
+		if (this.writeBudget && !this.writeBudget.inMutationScope)
+			return this.budgeted(
+				"google_outbox_retry_failure",
+				"BACKGROUND",
+				12,
+				() => this.failGoogleOutbox(generation, error, now),
+				String(generation),
+			);
 		if (!Number.isInteger(generation) || generation < 1)
 			throw new Error("outbox generation is invalid");
 		const row = one(
@@ -3245,6 +3458,14 @@ export class SccRepository {
 		sourceId: string,
 		observedSourceItemIds: readonly string[],
 	): number {
+		if (this.writeBudget && !this.writeBudget.inMutationScope)
+			return this.budgeted(
+				"missing_evidence_maintenance",
+				"BACKGROUND",
+				Math.min(250_000, observedSourceItemIds.length * 2 + 16),
+				() => this.markMissingEvidenceInactive(sourceId, observedSourceItemIds),
+				sourceId,
+			);
 		const activeBefore = Number(
 			one(
 				this.sql.exec<{ count: number }>(
@@ -3328,18 +3549,30 @@ export class SccDurableObject {
 	readonly repository: SccRepository;
 	readonly coursePlanImporter: CoursePlanImporter;
 	readonly collectorIngestor: CollectorIngestor;
+	readonly writeBudget: WriteBudgetGuard;
 	private readonly state: DurableObjectState;
 	private readonly env: AppsScriptClientEnv;
+	private readonly recoverySecret: string;
 
-	constructor(ctx: DurableObjectState, env: Env & AppsScriptClientEnv) {
+	constructor(
+		ctx: DurableObjectState,
+		env: Env &
+			AppsScriptClientEnv & {
+				WRITE_BUDGET_PROFILE?: string;
+				SCC_WRITE_BUDGET_RECOVERY_SECRET?: string;
+			},
+	) {
 		this.state = ctx;
 		this.env = env;
-		this.repository = new SccRepository(ctx.storage);
-		this.coursePlanImporter = new CoursePlanImporter(ctx.storage);
-		this.collectorIngestor = new CollectorIngestor(ctx.storage);
-		ctx.blockConcurrencyWhile(async () => {
-			applySccMigrations(ctx.storage);
-		});
+		this.recoverySecret = String(env.SCC_WRITE_BUDGET_RECOVERY_SECRET || "");
+		this.writeBudget = new WriteBudgetGuard(ctx.storage, env.WRITE_BUDGET_PROFILE);
+		applySccMigrations(ctx.storage);
+		this.repository = new SccRepository(this.writeBudget.storage, this.writeBudget);
+		this.coursePlanImporter = new CoursePlanImporter(
+			this.writeBudget.storage,
+			this.writeBudget,
+		);
+		this.collectorIngestor = new CollectorIngestor(this.writeBudget.storage, this.writeBudget);
 	}
 
 	schemaInfo() {
@@ -3349,8 +3582,56 @@ export class SccDurableObject {
 	async fetch(request: Request): Promise<Response> {
 		const path = new URL(request.url).pathname;
 		try {
+			if (path === "/write-budget/status" && request.method === "GET")
+				return Response.json({ ok: true, write_budget: this.writeBudget.status() });
+			if (path === "/write-budget/account-known" && request.method === "POST") {
+				const body = await request.json<{
+					category?: string;
+					known_rows?: number;
+					importance?: "ESSENTIAL" | "BACKGROUND";
+				}>();
+				const category = String(body.category || "");
+				const knownRows = Number(body.known_rows);
+				if (
+					!/^auth_state_[a-z0-9_]{1,80}$/.test(category) ||
+					!Number.isSafeInteger(knownRows) ||
+					knownRows < 1 ||
+					knownRows > 10_000 ||
+					(body.importance !== "ESSENTIAL" && body.importance !== "BACKGROUND")
+				)
+					throw new Error("WRITE_BUDGET_KNOWN_ACCOUNTING_INVALID");
+				const accounted = await this.writeBudget.runKnownWrite(
+					{ category, importance: body.importance, source: "SCC_AUTH_STATE" },
+					knownRows,
+					async () => undefined,
+				);
+				return Response.json({ ok: true, write_budget: accounted.budget });
+			}
+			if (path === "/write-budget/recovery" && request.method === "POST") {
+				const authorization = request.headers.get("authorization") || "";
+				if (!this.recoverySecret || authorization !== `Bearer ${this.recoverySecret}`)
+					return new Response("Unauthorized", { status: 401 });
+				const body = await request.json<{
+					period?: string;
+					used_rows?: number;
+					reason?: string;
+					actor?: string;
+				}>();
+				return Response.json({
+					ok: true,
+					write_budget: this.writeBudget.repairState({
+						period: String(body.period || ""),
+						usedRows: Number(body.used_rows),
+						reason: String(body.reason || ""),
+						actor: String(body.actor || ""),
+					}),
+				});
+			}
 			if (path === "/collectors/config" && request.method === "GET")
-				return Response.json(this.repository.collectorConfigurations());
+				return Response.json({
+					...this.repository.collectorConfigurations(),
+					write_budget: this.writeBudget.status(),
+				});
 			if (path === "/collectors/ingest" && request.method === "POST") {
 				const body = await request.json<{ result: CollectorResult }>();
 				return Response.json(this.collectorIngestor.ingest(body.result));
@@ -3363,7 +3644,16 @@ export class SccDurableObject {
 				const body = await request.json<SccCoursePlanMutationRequest>();
 				const result = await this.repository.mutateCoursePlan(body);
 				const scheduledAlarm = result.changed === true && result.replay !== true;
-				if (scheduledAlarm) await this.state.storage.setAlarm(Date.now());
+				if (scheduledAlarm)
+					await this.writeBudget.runKnownWrite(
+						{
+							category: "course_plan_outbox_alarm",
+							importance: "BACKGROUND",
+							source: "google_outbox",
+						},
+						1,
+						() => this.state.storage.setAlarm(Date.now()),
+					);
 				return Response.json({
 					ok: true,
 					result,
@@ -3375,7 +3665,16 @@ export class SccDurableObject {
 				const body = await request.json<SccManualMutationRequest>();
 				const result = this.repository.mutateManual(body);
 				const scheduledAlarm = result.changed === true && result.replay !== true;
-				if (scheduledAlarm) await this.state.storage.setAlarm(Date.now());
+				if (scheduledAlarm)
+					await this.writeBudget.runKnownWrite(
+						{
+							category: "manual_outbox_alarm",
+							importance: "BACKGROUND",
+							source: "google_outbox",
+						},
+						1,
+						() => this.state.storage.setAlarm(Date.now()),
+					);
 				return Response.json({
 					ok: true,
 					result,
@@ -3466,18 +3765,39 @@ export class SccDurableObject {
 			}
 			return new Response("Not found", { status: 404 });
 		} catch (error) {
+			const message = error instanceof Error ? error.message : "SQLite operation failed";
+			let diagnostic: Record<string, unknown> | null = null;
+			try {
+				const parsed = JSON.parse(message);
+				if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+					diagnostic = parsed as Record<string, unknown>;
+			} catch {
+				// Non-budget errors retain the existing plain diagnostic.
+			}
+			const code = String(diagnostic?.code || "");
 			return Response.json(
 				{
 					ok: false,
-					error:
-						error instanceof Error ? error.message : "SQLite Phase 2 operation failed",
+					error: code || message,
+					...(diagnostic ?? {}),
 				},
-				{ status: 400 },
+				{ status: code.startsWith("WRITE_BUDGET_") ? 429 : 400 },
 			);
 		}
 	}
 
 	async alarm(): Promise<void> {
+		const status = this.writeBudget.status();
+		if (status.mode === "DEGRADED" || status.mode === "HARD_STOP") {
+			console.warn(
+				status.mode === "HARD_STOP" ? "WRITE_BUDGET_EXHAUSTED" : "WRITE_BUDGET_DEGRADED",
+				{
+					...status,
+					operation_category: "google_outbox_alarm",
+				},
+			);
+			return;
+		}
 		const pending = this.repository.pendingGoogleOutbox(4);
 		for (const rawEntry of pending.entries) {
 			const entry = rawEntry as Record<string, unknown>;
@@ -3507,6 +3827,15 @@ export class SccDurableObject {
 			}
 		}
 		const nextAlarm = this.repository.nextOutboxAlarmAt();
-		if (nextAlarm !== null) await this.state.storage.setAlarm(Math.max(Date.now(), nextAlarm));
+		if (nextAlarm !== null)
+			await this.writeBudget.runKnownWrite(
+				{
+					category: "google_outbox_retry_alarm",
+					importance: "BACKGROUND",
+					source: "google_outbox",
+				},
+				1,
+				() => this.state.storage.setAlarm(Math.max(Date.now(), nextAlarm)),
+			);
 	}
 }

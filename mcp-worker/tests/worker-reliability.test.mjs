@@ -54,7 +54,16 @@ function sqliteNamespace(handler) {
 function collectorNamespace(configuration, onIngest = () => ({ ok: true, status: "APPLIED" })) {
 	return sqliteNamespace(async (url, init) => {
 		const path = new URL(String(url)).pathname;
-		if (path === "/collectors/config") return json(configuration);
+		if (path === "/collectors/config")
+			return json({
+				...configuration,
+				write_budget: configuration.write_budget ?? {
+					profile: "PAID_MIGRATION",
+					period: "2026-08",
+					used_rows: 100,
+					mode: "NORMAL",
+				},
+			});
 		if (path === "/collectors/ingest") {
 			const body = JSON.parse(String(init?.body || "{}"));
 			return json(onIngest(body.result));
@@ -294,6 +303,59 @@ test("the scheduled handler finishes the SCHOOL relay before starting Blackboard
 		},
 	);
 	assert.deepEqual(order, ["school-start", "school-finish", "blackboard-start"]);
+});
+
+test("the scheduled collector path performs no provider or ingestion writes when degraded", async () => {
+	let relayCalls = 0;
+	let ingestions = 0;
+	await withFetch(
+		async (url) => {
+			assert.equal(new URL(String(url)).pathname, "/internal/school-refresh");
+			relayCalls += 1;
+			return new Response(null, { status: 204 });
+		},
+		async () => {
+			await scheduled(
+				{},
+				{
+					...workerEnv,
+					SCHOOL_BRIDGE_RELAY_URL: "https://scc-lite-mcp.example/internal/school-refresh",
+					SCHOOL_BRIDGE_SECRET: "test-only-secret",
+					COLLEGE_BLACKBOARD_ICS_URL: "https://blackboard.example/calendar.ics",
+					SCC_SQLITE: collectorNamespace(
+						{
+							sources: [
+								{
+									source_id: "blackboard-source",
+									course_id: "college-course",
+									source_type: "BLACKBOARD_ICS",
+									owner: "COLLEGE",
+									refresh_mode: "PT4H",
+									metadata_json: "{}",
+								},
+							],
+							courses: [],
+							state: [],
+							health: [],
+							write_budget: {
+								profile: "PAID_MIGRATION",
+								period: "2026-08",
+								used_rows: 10_000_000,
+								mode: "DEGRADED",
+							},
+						},
+						() => {
+							ingestions += 1;
+							return { ok: true };
+						},
+					),
+				},
+				{},
+			);
+		},
+	);
+	assert.equal(relayCalls, 1);
+	assert.equal(ingestions, 0);
 });
 
 test("the SCHOOL bridge relay authenticates the scheduled request before forwarding", async () => {

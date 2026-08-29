@@ -1,4 +1,5 @@
 import type { SccSqlStorage } from "../scc-sqlite.ts";
+import { WriteBudgetGuard, type WriteBudgetReport } from "../write-budget.ts";
 import {
 	stableJson,
 	type CollectorItem,
@@ -26,6 +27,7 @@ export type CollectorIngestionResult = {
 	inactivated_context: number;
 	upserted_reconciliation: number;
 	google_outbox_entries: 0;
+	write_budget?: WriteBudgetReport;
 };
 
 type WorkObservation = {
@@ -215,17 +217,43 @@ function changed(
 export class CollectorIngestor {
 	private readonly storage: SccSqlStorage;
 	private readonly sql: SccSqlStorage["sql"];
+	private readonly writeBudget?: WriteBudgetGuard;
 
-	constructor(storage: SccSqlStorage) {
+	constructor(storage: SccSqlStorage, writeBudget?: WriteBudgetGuard) {
 		this.storage = storage;
 		this.sql = storage.sql;
+		this.writeBudget = writeBudget;
 	}
 
 	ingest(result: CollectorResult): CollectorIngestionResult {
 		if (result.schema_version !== 1) throw new Error("unsupported_collector_schema_version");
 		if (!result.source.source_id || !Number.isFinite(Date.parse(result.observed_at)))
 			throw new Error("invalid_collector_result");
-		return this.storage.transactionSync(() => this.ingestTransaction(result));
+		if (!this.writeBudget)
+			return this.storage.transactionSync(() => this.ingestTransaction(result));
+		const guarded = this.writeBudget.runSync(
+			{
+				category: "collector_canonical_ingestion",
+				importance: "BACKGROUND",
+				estimatedRows: Math.min(250_000, 24 + result.items.length * 12),
+				source: `${result.source.provider}:${result.source.source_id}`,
+			},
+			() => this.storage.transactionSync(() => this.ingestTransaction(result)),
+			new Date(result.observed_at),
+		);
+		console.log("SCC_SQLITE_MUTATION", {
+			operation_category: "collector_canonical_ingestion",
+			provider: result.source.provider,
+			source_id: result.source.source_id,
+			semantic_changes: guarded.value.application_rows_written,
+			canonical_application_writes: guarded.value.application_rows_written,
+			actual_sql_rows_written: guarded.budget.actual_sql_rows_written,
+			write_budget_usage_before: guarded.budget.usage_before,
+			write_budget_usage_after: guarded.budget.usage_after,
+			breaker_state: guarded.budget.mode,
+			write_budget_profile: guarded.budget.profile,
+		});
+		return { ...guarded.value, write_budget: guarded.budget };
 	}
 
 	private ingestTransaction(result: CollectorResult): CollectorIngestionResult {

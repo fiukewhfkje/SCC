@@ -407,7 +407,7 @@ test("an authoritative Google failure causes no SQLite mutation", async () => {
 	}
 });
 
-test("HOME collector notifications require a valid HMAC and mirror the supplied snapshot", async () => {
+test("legacy HOME snapshot notifications are disabled so collector ingestion has one owner", async () => {
 	const category = "home_refresh";
 	const body = JSON.stringify({ category, snapshot: { normalized: true } });
 	const timestamp = String(Math.floor(Date.now() / 1000));
@@ -441,16 +441,20 @@ test("HOME collector notifications require a valid HMAC and mirror the supplied 
 		new Request(requestUrl, { method: "POST", body }),
 		env,
 	);
-	assert.equal(response.status, 200);
-	assert.equal(mirrored.category, category);
-	assert.deepEqual(mirrored.snapshot, { normalized: true });
+	assert.equal(response.status, 410);
+	assert.equal(mirrored, undefined);
+	assert.deepEqual(await response.json(), {
+		ok: false,
+		code: "LEGACY_ROUTINE_MIRROR_DISABLED",
+		canonical_ingestion_owner: "collector/read bridge -> canonical collector ingestion",
+	});
 
 	requestUrl.searchParams.set("sig", "invalid-signature");
-	const unauthorized = await handleSqliteMirrorNotification(
+	const stillDisabled = await handleSqliteMirrorNotification(
 		new Request(requestUrl, { method: "POST", body }),
 		env,
 	);
-	assert.equal(unauthorized.status, 401);
+	assert.equal(stillDisabled.status, 410);
 });
 
 test("the authenticated SCHOOL relay ingests only after the Google bridge succeeds", async () => {
@@ -491,6 +495,12 @@ test("the authenticated SCHOOL relay ingests only after the Google bridge succee
 					courses: [],
 					state: [],
 					health: [],
+					write_budget: {
+						profile: "PAID_MIGRATION",
+						period: "2026-08",
+						used_rows: 100,
+						mode: "NORMAL",
+					},
 				});
 			if (path === "/collectors/ingest") {
 				ingested = JSON.parse(String(init.body)).result;

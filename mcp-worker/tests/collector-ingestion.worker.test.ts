@@ -107,6 +107,11 @@ describe("collector to canonical SQLite ingestion", () => {
 				due_at: "2026-09-08T03:59:00.000Z",
 				canonical_status: "ACTIVE",
 			});
+			const evidenceBefore = repository.getById<Record<string, any>>(
+				"work_evidence",
+				"evidence_id",
+				"evidence:collector:src%3Acollege%3Apsy1100%3Ablackboard:blackboard%3Aone",
+			);
 
 			const identical = await result([event()], LATER, first.semantic_fingerprint);
 			const unchanged = object.collectorIngestor.ingest(identical);
@@ -117,7 +122,22 @@ describe("collector to canonical SQLite ingestion", () => {
 				created_work_items: 0,
 				upserted_evidence: 0,
 				google_outbox_entries: 0,
+				write_budget: {
+					profile: "PAID_MIGRATION",
+					operation_category: "collector_canonical_ingestion",
+				},
 			});
+			expect(repository.getById("work_items", "work_id", work!.work_id as string)).toEqual(
+				work,
+			);
+			expect(
+				repository.getById(
+					"work_evidence",
+					"evidence_id",
+					String(evidenceBefore?.evidence_id),
+				),
+			).toEqual(evidenceBefore);
+			expect(unchanged.write_budget?.actual_sql_rows_written).toBeLessThanOrEqual(10);
 
 			const revisedEvent = event();
 			revisedEvent.content = {

@@ -400,10 +400,15 @@ export function shouldAutomaticallySurfaceAssessment(
 export class CoursePlanImporter {
 	private readonly sql: Sql;
 	private readonly storage: CoursePlanStorage;
+	private readonly writeBudget?: import("./write-budget.ts").WriteBudgetGuard;
 
-	constructor(storage: CoursePlanStorage) {
+	constructor(
+		storage: CoursePlanStorage,
+		writeBudget?: import("./write-budget.ts").WriteBudgetGuard,
+	) {
 		this.storage = storage;
 		this.sql = storage.sql;
+		this.writeBudget = writeBudget;
 	}
 
 	async preview(
@@ -420,6 +425,20 @@ export class CoursePlanImporter {
 		testFailureAfterWrites?: number,
 	) {
 		const plan = await this.prepareCommit(input, previewToken, now);
+		if (this.writeBudget && !this.writeBudget.inMutationScope) {
+			return this.writeBudget.runSync(
+				{
+					category: "course_plan_commit",
+					importance: "ESSENTIAL",
+					estimatedRows: Math.min(250_000, 64 + plan.workRows.length * 10),
+					source: plan.preview.source_id,
+				},
+				() =>
+					this.storage.transactionSync(() =>
+						this.applyPreparedCommit(plan, now, testFailureAfterWrites),
+					),
+			).value;
+		}
 		return this.storage.transactionSync(() =>
 			this.applyPreparedCommit(plan, now, testFailureAfterWrites),
 		);

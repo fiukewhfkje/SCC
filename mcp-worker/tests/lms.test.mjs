@@ -93,6 +93,12 @@ test("refresh uses canonical SQLite ingestion and sends only structured events",
 									courses: [],
 									state: [],
 									health: [],
+									write_budget: {
+										profile: "PAID_MIGRATION",
+										period: "2026-08",
+										used_rows: 100,
+										mode: "NORMAL",
+									},
 								});
 							if (path === "/collectors/ingest") {
 								ingested = JSON.parse(String(init.body)).result;

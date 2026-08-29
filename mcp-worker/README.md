@@ -60,7 +60,14 @@ npx wrangler secret put SCC_APPS_SCRIPT_SHARED_SECRET
 npx wrangler secret put SCC_OAUTH_SIGNING_SECRET
 npx wrangler secret put SCC_MCP_LOGIN_SECRET
 npx wrangler secret put COLLEGE_BLACKBOARD_ICS_URL
+npx wrangler secret put SCC_WRITE_BUDGET_RECOVERY_SECRET
 ```
+
+`SCC_WRITE_BUDGET_RECOVERY_SECRET` protects the narrow `/internal/write-budget` operator status and
+counter-repair route. It is not used by collectors or ordinary application requests. The active
+write-budget profile is the non-secret Wrangler variable `WRITE_BUDGET_PROFILE`; it is currently
+`PAID_MIGRATION`. After downgrading to Workers Free, change that one value to `FREE`, run the complete
+validation gate, and redeploy. Unknown or missing profile values fail closed.
 
 Set `SCC_MCP_RESOURCE_URL` as a non-secret Worker variable to the exact deployed MCP URL, normally `https://<worker-host>/mcp`. If it is omitted, the Worker derives that URL from the request origin.
 

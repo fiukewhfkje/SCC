@@ -113,7 +113,11 @@ test("authorization codes are single-use and expired replay keys are cleaned", a
 			},
 		},
 	};
-	const authState = new SccAuthState(state);
+	const authState = new SccAuthState(state, {
+		SCC_SQLITE: {
+			getByName: () => ({ fetch: async () => Response.json({ ok: true }) }),
+		},
+	});
 	const request = () =>
 		new Request("https://scc-auth/consume", {
 			method: "POST",

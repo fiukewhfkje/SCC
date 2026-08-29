@@ -138,8 +138,6 @@ function refreshSccLite() {
     return;
   }
 
-  var mirrorSnapshot = null;
-  var mirrorSnapshotError = '';
   try {
     sccSetSystemValues_(spreadsheet, {
       source_discovery_last_attempt: sccIso_(attemptAt),
@@ -251,12 +249,7 @@ function refreshSccLite() {
     sccSetSystemValues_(spreadsheet, failed);
     try { sccPersistHomeHealthState_(spreadsheet, failed); } catch (ignored) {}
   } finally {
-    try { mirrorSnapshot = sccBuildSqliteMirrorSnapshotUnlocked_(spreadsheet); } catch (snapshotError) {
-      mirrorSnapshotError = sccSanitizeError_(snapshotError);
-      console.error('SQLite HOME mirror snapshot failed: ' + mirrorSnapshotError);
-    }
     lock.releaseLock();
-    sccNotifySqliteMirror_('home_refresh', mirrorSnapshot, mirrorSnapshotError);
   }
 }
 
@@ -806,39 +799,6 @@ function sccConstantTimeEqual_(left, right) {
     difference |= left.charCodeAt(index) ^ right.charCodeAt(index);
   }
   return difference === 0;
-}
-
-
-/** Sends only an HMAC-authenticated normalized snapshot to the existing Worker. */
-function sccNotifySqliteMirror_(category, snapshot, snapshotError) {
-  try {
-    var secret = PropertiesService.getScriptProperties().getProperty('SCC_MCP_SHARED_SECRET');
-    if (!secret) throw new Error('SQLite mirror authentication is not configured.');
-    var body = JSON.stringify({
-      category: String(category || ''),
-      snapshot: snapshot || null,
-      snapshot_error: String(snapshotError || '')
-    });
-    var timestamp = String(Math.floor(Date.now() / 1000));
-    var nonce = Utilities.getUuid().replace(/-/g, '');
-    var parameters = {from: String(category || ''), to: '', ts: timestamp, nonce: nonce};
-    var canonical = sccCanonicalApiRequest_('POST', 'sqlite_mirror_notify', parameters, body);
-    var url = SCC_LITE.SQLITE_MIRROR_URL + '?op=sqlite_mirror_notify&from=' +
-      encodeURIComponent(parameters.from) + '&to=&ts=' + encodeURIComponent(timestamp) +
-      '&nonce=' + encodeURIComponent(nonce) + '&sig=' +
-      encodeURIComponent(sccHmacBase64_(canonical, secret));
-    var response = UrlFetchApp.fetch(url, {
-      method: 'post',
-      contentType: 'application/json',
-      payload: body,
-      muteHttpExceptions: true
-    });
-    if (response.getResponseCode() < 200 || response.getResponseCode() >= 300) {
-      throw new Error('Worker mirror returned HTTP ' + response.getResponseCode() + '.');
-    }
-  } catch (error) {
-    console.error('SQLite mirror notification failed for ' + String(category || '') + ': ' + sccSanitizeError_(error));
-  }
 }
 
 
