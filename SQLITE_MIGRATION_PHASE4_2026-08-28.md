@@ -6,7 +6,7 @@
 - Worktree: `/Users/developer/Documents/SCC-Lite-phase4`
 - Original Phase 3 base: `a51207a7a0fc57d0d0a264a3fc71a29c78bdf328`
 - Final certified Phase 3 integration commit: `fc212f5a8552c7e83aefbdca884ea967a52984de`
-- Status: integrated after final Phase 3 production certification, locally validated, and deployed shadow-only; final post-fix production parity smoke remains pending.
+- Status: integrated after final Phase 3 production certification, locally validated, deployed shadow-only, and verified by a bounded post-fix production parity smoke.
 - The original Phase 4 branch performed no production operation. Final Phase 3 certification used one zero-application-write differential repair and one natural SCHOOL cron before integration.
 - Phase 4 is opt-in only through `SCC_PHASE4_SHADOW === "true"`; the integrated production-shadow configuration explicitly enables that value.
 - The Google/Schoology `get_context` object remains the only returned object. SQLite construction and comparison run as background shadow work and emit compact diagnostics only.
@@ -60,7 +60,9 @@ The integrated regression fixture also includes an enabled but unconfigured Scho
 
 The initial shadow-only deployment was Worker version `647ed872-d180-4648-a353-41f5b509a7cc`. One real public MCP `get_context` call returned the unchanged Google-authoritative result successfully for the normal 15-day window and performed no mutation or mirror write. Its background comparison classified `DIVERGED`: Google and SQLite had the same certified hash, the mirror was healthy and caught up, and the sole critical difference was source health.
 
-The diagnostic changed one local-fixture assumption. Production includes a health row for an enabled Schoology course with no configured HOME/SCHOOL teacher source; the backfill correctly stores that row with owner `SYSTEM`, but the Phase 4 assembler had filtered it out. The correction admits `SYSTEM` alongside `HOME` and `SCHOOL` for enabled Schoology sections while continuing to exclude `COLLEGE` from this array. A matching regression fixture now proves that behavior. The full integrated verification passes after the correction; the corrected deployment and parity smoke are recorded only after they occur.
+The diagnostic changed one local-fixture assumption. Production includes a health row for an enabled Schoology course with no configured HOME/SCHOOL teacher source; the backfill correctly stores that row with owner `SYSTEM`, but the Phase 4 assembler had filtered it out. The correction admits `SYSTEM` alongside `HOME` and `SCHOOL` for enabled Schoology sections while continuing to exclude `COLLEGE` from this array. A matching regression fixture now proves that behavior. The full integrated verification passes after the correction.
+
+The corrected shadow-only deployment is Worker version `1b02f9d1-cfc3-4cd2-9780-a415491a6626`. One second real public MCP `get_context` call for the normal 15-day window returned HTTP 200 with the unchanged Google-authoritative target (`2026-08-28`, range `2026-08-21` through `2026-09-04`). The background comparison reported `PARITY`, `caught_up=true`, `sqlite_mirror_in_sync=true`, last attempt `COMPLETED`, matching hash `022acbaac08013fbf101e41090a07527c09afd7f3c7b61ec8435b12a16852d5a`, zero critical differences, zero warnings, and 63 benign normalized representation differences. The call performed no mutation, mirror write, `ManualState` write, or legacy `ManualDone` write. The hourly cron, Durable Object placement, authentication, Google authority, and shadow-only flag remained intact.
 
 ## Local benchmark
 
@@ -78,10 +80,10 @@ The local workerd clock is millisecond-granularity, so sub-millisecond stages ap
 
 ## Future adjudication
 
-Before any Phase 4 deployment or cutover consideration:
+Before any read cutover consideration:
 
 1. Complete final bounded Phase 3 production certification in the original Phase 3 task.
 2. Incorporate every certified Phase 3 commit after `a51207a7...`; certified Phase 3 behavior wins every semantic conflict.
 3. Revalidate Phase 3 mirroring, stale rejection, repair, snapshot consistency, and write ordering.
 4. Rerun all Phase 4 context, comparator, lag, boundary, performance, type, lint, dry-run, and hygiene checks.
-5. Treat any caught-up divergence as a Phase 4 defect. Do not enable a read cutover as part of this phase.
+5. Treat any caught-up divergence as a Phase 4 defect. This phase did not enable a read cutover.
