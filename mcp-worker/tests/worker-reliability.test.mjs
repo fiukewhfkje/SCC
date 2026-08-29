@@ -10,6 +10,7 @@ import {
 	handleSchoolBridgeRelay,
 	invokeSchoolBridge,
 	invokeSchoolBridgeRelay,
+	readAuthorityMode,
 	runAppsScriptMutation,
 	schoologyGet,
 	schoologyJson,
@@ -39,6 +40,63 @@ function json(value, status = 200, headers = {}) {
 		status,
 		headers: { "content-type": "application/json", ...headers },
 	});
+}
+
+function sqliteNamespace(handler) {
+	return {
+		getByName(name) {
+			assert.equal(name, "authoritative-google-backfill-v1");
+			return { fetch: handler };
+		},
+	};
+}
+
+function currentNewYorkDate() {
+	const parts = new Intl.DateTimeFormat("en-US", {
+		timeZone: "America/New_York",
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+	}).formatToParts(new Date());
+	const value = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+	return `${value.year}-${value.month}-${value.day}`;
+}
+
+function eligibleSqliteContext(overrides = {}) {
+	return {
+		context: {
+			target: {
+				today: currentNewYorkDate(),
+				requested_range: { from: "2026-08-21", to: "2026-09-04" },
+			},
+			source_context: [
+				{ section_id: "section", date: "2026-08-28", text: "SQLite teacher evidence" },
+			],
+			source_health: [],
+			source_system: {},
+			manual_done: [{ item_key: "sqlite:item", done: false }],
+			configured_courses: [
+				{ course_name: "Course", section_id: "section", course_id: "course" },
+			],
+			college: {
+				courses: [],
+				sources: [],
+				work_items: [],
+				reconciliation: [],
+				integrity: { ok: true },
+			},
+			...(overrides.context || {}),
+		},
+		snapshot: {
+			hash: "a".repeat(64),
+			generation: "2026-08-29T02:32:42.849Z",
+			captured_at: "2026-08-29T02:32:42.849Z",
+			in_sync: true,
+			last_attempt_status: "COMPLETED",
+			...(overrides.snapshot || {}),
+		},
+		timing_ms: { total_sqlite_shadow: 1 },
+	};
 }
 
 test("the hourly SCHOOL bridge request posts the configured secret as JSON", async () => {
@@ -1142,6 +1200,173 @@ test("Schoology requests are GET-only and carry finite timeout signals", async (
 	);
 	assert.equal(requests[0].method, "GET");
 	assert.ok(requests[0].signal instanceof AbortSignal);
+});
+
+test("read authority mode fails closed to Google", () => {
+	assert.equal(readAuthorityMode(undefined), "GOOGLE_PRIMARY");
+	assert.equal(readAuthorityMode("typo"), "GOOGLE_PRIMARY");
+	assert.equal(readAuthorityMode(" shadow "), "GOOGLE_PRIMARY");
+	assert.equal(readAuthorityMode("SHADOW"), "SHADOW");
+	assert.equal(readAuthorityMode("sqlite_primary_with_google_fallback"), "GOOGLE_PRIMARY");
+	assert.equal(
+		readAuthorityMode("SQLITE_PRIMARY_WITH_GOOGLE_FALLBACK"),
+		"SQLITE_PRIMARY_WITH_GOOGLE_FALLBACK",
+	);
+});
+
+test("a healthy certified SQLite-primary read never calls Google storage", async () => {
+	const visited = [];
+	await withFetch(
+		async (url) => {
+			const parsed = new URL(String(url));
+			visited.push(parsed.hostname);
+			if (parsed.pathname === "/v1/users/me") return json({ uid: "student" });
+			if (parsed.pathname.endsWith("/events")) return json({ total: 0, event: [] });
+			if (parsed.pathname.endsWith("/assignments")) return json({ total: 0, assignment: [] });
+			throw new Error(`Unexpected URL: ${url}`);
+		},
+		async () => {
+			const result = await getProductionContext(
+				{
+					...workerEnv,
+					SCC_READ_AUTHORITY_MODE: "SQLITE_PRIMARY_WITH_GOOGLE_FALLBACK",
+					SCC_SQLITE_CUTOVER_MIN_GENERATION: "2026-08-29T02:32:42.849Z",
+					SCC_SQLITE: sqliteNamespace(async () => json(eligibleSqliteContext())),
+				},
+				"2026-08-21",
+				"2026-09-04",
+			);
+			assert.equal(result.source_context[0].text, "SQLite teacher evidence");
+			assert.equal(result.manual_done[0].item_key, "sqlite:item");
+			assert.equal(result.timing_ms.course_config_source, "sqlite");
+		},
+	);
+	assert.equal(visited.includes("script.google.com"), false);
+});
+
+test("an ineligible SQLite snapshot falls back to Google exactly once", async () => {
+	const appsScriptOperations = [];
+	await withFetch(
+		async (url) => {
+			const parsed = new URL(String(url));
+			if (parsed.hostname === "script.google.com") {
+				appsScriptOperations.push(parsed.searchParams.get("op"));
+				return json({
+					ok: true,
+					context: {
+						source_context: [
+							{ section_id: "section", date: "2026-08-28", text: "Google fallback" },
+						],
+						source_health: [],
+						manual_done: [],
+						configured_courses: [
+							{ course_name: "Course", section_id: "section", course_id: "course" },
+						],
+						college: { courses: [], sources: [], work_items: [], reconciliation: [] },
+					},
+				});
+			}
+			if (parsed.pathname === "/v1/users/me") return json({ uid: "student" });
+			if (parsed.pathname.endsWith("/events")) return json({ total: 0, event: [] });
+			if (parsed.pathname.endsWith("/assignments")) return json({ total: 0, assignment: [] });
+			throw new Error(`Unexpected URL: ${url}`);
+		},
+		async () => {
+			const result = await getProductionContext(
+				{
+					...workerEnv,
+					SCC_READ_AUTHORITY_MODE: "SQLITE_PRIMARY_WITH_GOOGLE_FALLBACK",
+					SCC_SQLITE_CUTOVER_MIN_GENERATION: "2026-08-29T02:32:42.849Z",
+					SCC_SQLITE: sqliteNamespace(async () =>
+						json(eligibleSqliteContext({ snapshot: { in_sync: false } })),
+					),
+				},
+				"2026-08-21",
+				"2026-09-04",
+			);
+			assert.equal(result.source_context[0].text, "Google fallback");
+		},
+	);
+	assert.deepEqual(appsScriptOperations, ["context"]);
+});
+
+test("SQLite-primary reports one explicit error when both authorities are unavailable", async () => {
+	await withFetch(
+		async (url) => {
+			const parsed = new URL(String(url));
+			if (parsed.hostname === "script.google.com")
+				return json({ ok: false, error: "Google unavailable" }, 503);
+			if (parsed.pathname === "/v1/users/me") return json({ uid: "student" });
+			if (parsed.pathname.endsWith("/events")) return json({ total: 0, event: [] });
+			if (parsed.pathname.endsWith("/assignments")) return json({ total: 0, assignment: [] });
+			throw new Error(`Unexpected URL: ${url}`);
+		},
+		() =>
+			assert.rejects(
+				getProductionContext(
+					{
+						...workerEnv,
+						SCC_READ_AUTHORITY_MODE: "SQLITE_PRIMARY_WITH_GOOGLE_FALLBACK",
+						SCC_SQLITE_CUTOVER_MIN_GENERATION: "2026-08-29T02:32:42.849Z",
+						SCC_SQLITE: sqliteNamespace(async () => {
+							throw new Error("DO unavailable");
+						}),
+					},
+					"2026-08-21",
+					"2026-09-04",
+				),
+				/SCC context authorities are temporarily unavailable/,
+			),
+	);
+});
+
+test("SQLite-primary mutations wait for the foreground mirror barrier", async () => {
+	let scheduledJobs = 0;
+	let mirrorRequests = 0;
+	await withFetch(
+		async (url) => {
+			const parsed = new URL(String(url));
+			assert.equal(parsed.searchParams.get("op"), "set_manual_note");
+			assert.equal(parsed.searchParams.get("to"), "");
+			return json({
+				ok: true,
+				result: {
+					source_ref: "source",
+					manual_note: "note",
+				},
+				mirror_snapshot: eligibleSqliteContext(),
+			});
+		},
+		async () => {
+			const result = await runAppsScriptMutation(
+				{
+					...workerEnv,
+					SCC_READ_AUTHORITY_MODE: "SQLITE_PRIMARY_WITH_GOOGLE_FALLBACK",
+					SCC_SQLITE: sqliteNamespace(async (url) => {
+						assert.equal(new URL(String(url)).pathname, "/phase3/mirror");
+						mirrorRequests += 1;
+						return json({
+							ok: true,
+							accepted: true,
+							status: "COMPLETED",
+							source_hash: "hash",
+							changes: { inserted: 0, updated: 1, deleted: 0, unchanged: 981 },
+							estimated_rows_written: 16,
+						});
+					}),
+				},
+				"set_manual_note",
+				{ source_ref: "source", note: "note" },
+				Date.now(),
+				() => {
+					scheduledJobs += 1;
+				},
+			);
+			assert.equal(result.mirror.status, "COMPLETED");
+		},
+	);
+	assert.equal(scheduledJobs, 0);
+	assert.equal(mirrorRequests, 1);
 });
 
 test("Apps Script failure preserves useful live Schoology output", async () => {

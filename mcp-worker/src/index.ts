@@ -22,6 +22,8 @@ type SccEnv = Env & {
 	SCC_MCP_RESOURCE_URL?: string;
 	SCC_SPECULATIVE_SCHOOLOGY?: string;
 	SCC_PHASE4_SHADOW?: string;
+	SCC_READ_AUTHORITY_MODE?: string;
+	SCC_SQLITE_CUTOVER_MIN_GENERATION?: string;
 	SCC_SQLITE_MIGRATION_SECRET?: string;
 	SCC_AUTH_STATE: DurableObjectNamespace;
 	SCC_SQLITE: DurableObjectNamespace;
@@ -61,6 +63,21 @@ type AppsScriptContextResult = {
 type ConfiguredCoursesResult = {
 	courses: SccCourse[];
 	timing: Record<string, unknown> | null;
+};
+
+export type SccReadAuthorityMode =
+	| "GOOGLE_PRIMARY"
+	| "SHADOW"
+	| "SQLITE_PRIMARY_WITH_GOOGLE_FALLBACK";
+
+type StorageContextBranch = {
+	context: AppsScriptContext | null;
+	error: string | null;
+	roundTripMs: number;
+	authority: "GOOGLE" | "SQLITE" | "GOOGLE_FALLBACK";
+	fallbackReason: string | null;
+	sqliteGeneration: string | null;
+	sqliteRoundTripMs: number | null;
 };
 
 const FALLBACK_COURSES: SccCourse[] = [
@@ -1018,11 +1035,17 @@ async function mirrorSnapshot(
 		body: JSON.stringify({ category, snapshot }),
 	});
 	const result = await response.json<Record<string, unknown>>();
-	if (!response.ok || result.ok !== true) {
+	const status = String(result.status || "");
+	if (
+		!response.ok ||
+		result.ok !== true ||
+		result.accepted !== true ||
+		!new Set(["COMPLETED", "DUPLICATE_NOOP"]).has(status)
+	) {
 		throw new Error(String(result.error || "SQLite mirror rejected the snapshot"));
 	}
 	const mirrorResult = {
-		status: String(result.status || "COMPLETED"),
+		status,
 		in_sync: true,
 		category,
 		mirror_ms: Math.round((performance.now() - startedAt) * 1000) / 1000,
@@ -1329,11 +1352,14 @@ export async function runAppsScriptMutation(
 	workerStartedAtMs = Date.now(),
 	scheduleMirror?: (promise: Promise<void>) => void,
 ): Promise<Record<string, unknown>> {
+	const deferMirror =
+		Boolean(scheduleMirror) &&
+		readAuthorityMode(env.SCC_READ_AUTHORITY_MODE) !== "SQLITE_PRIMARY_WITH_GOOGLE_FALLBACK";
 	const appsScriptStartedAtMs = Date.now();
 	const response = await signedAppsScriptRequest(env, operation, {
 		method: "POST",
 		body,
-		to: scheduleMirror ? "deferred_sqlite_mirror" : "",
+		to: deferMirror ? "deferred_sqlite_mirror" : "",
 	});
 	const appsScriptRoundTrip = Date.now() - appsScriptStartedAtMs;
 	if (!response.result || typeof response.result !== "object" || Array.isArray(response.result)) {
@@ -1342,7 +1368,7 @@ export async function runAppsScriptMutation(
 	const { timing_ms: appsScriptBackend, ...saved } = response.result as Record<string, unknown>;
 	const category = mirrorCategoryForOperation(operation);
 	let mirror: Record<string, unknown>;
-	if (scheduleMirror) {
+	if (deferMirror && scheduleMirror) {
 		const mirrorJob = mirrorFromGoogle(env, category)
 			.then((result) => {
 				console.log("Deferred Google-authoritative mutation mirror completed", {
@@ -1679,6 +1705,160 @@ async function getConfiguredCourses(env: SccEnv): Promise<ConfiguredCoursesResul
 	};
 }
 
+export function readAuthorityMode(value: unknown): SccReadAuthorityMode {
+	if (value === "SHADOW") return "SHADOW";
+	if (value === "SQLITE_PRIMARY_WITH_GOOGLE_FALLBACK")
+		return "SQLITE_PRIMARY_WITH_GOOGLE_FALLBACK";
+	return "GOOGLE_PRIMARY";
+}
+
+class SqliteReadIneligibleError extends Error {
+	readonly reason: string;
+
+	constructor(reason: string) {
+		super(reason);
+		this.reason = reason;
+	}
+}
+
+function sqliteContextFallbackReason(error: unknown): string {
+	return error instanceof SqliteReadIneligibleError ? error.reason : "SQLITE_UNAVAILABLE";
+}
+
+function normalizeSqlitePrimaryContext(
+	value: unknown,
+	expected: { from: string; to: string; today: string },
+): AppsScriptContext {
+	if (!value || typeof value !== "object" || Array.isArray(value))
+		throw new SqliteReadIneligibleError("SQLITE_MALFORMED_CONTEXT");
+	const context = value as Record<string, unknown>;
+	if (
+		!Array.isArray(context.source_context) ||
+		!Array.isArray(context.source_health) ||
+		!Array.isArray(context.manual_done) ||
+		!Array.isArray(context.configured_courses) ||
+		!context.college ||
+		typeof context.college !== "object" ||
+		Array.isArray(context.college)
+	) {
+		throw new SqliteReadIneligibleError("SQLITE_MALFORMED_CONTEXT");
+	}
+	const courses = normalizeConfiguredCourses(context.configured_courses);
+	if (!courses.length) throw new SqliteReadIneligibleError("SQLITE_MALFORMED_COURSES");
+	const target = context.target as Record<string, unknown> | undefined;
+	const requestedRange = target?.requested_range as Record<string, unknown> | undefined;
+	if (
+		!target ||
+		target.today !== expected.today ||
+		!requestedRange ||
+		requestedRange.from !== expected.from ||
+		requestedRange.to !== expected.to
+	) {
+		throw new SqliteReadIneligibleError("SQLITE_CONTEXT_RANGE_MISMATCH");
+	}
+	const college = context.college as Record<string, unknown>;
+	if (
+		!Array.isArray(college.courses) ||
+		!Array.isArray(college.sources) ||
+		!Array.isArray(college.work_items) ||
+		!Array.isArray(college.reconciliation)
+	) {
+		throw new SqliteReadIneligibleError("SQLITE_MALFORMED_CONTEXT");
+	}
+	const integrity = college.integrity;
+	if (
+		!integrity ||
+		typeof integrity !== "object" ||
+		Array.isArray(integrity) ||
+		(integrity as Record<string, unknown>).ok !== true
+	) {
+		throw new SqliteReadIneligibleError("SQLITE_INTEGRITY_FAILED");
+	}
+	return context as AppsScriptContext;
+}
+
+async function getSqlitePrimaryContext(
+	env: SccEnv,
+	from: string,
+	to: string,
+	today: string,
+): Promise<{ context: AppsScriptContext; generation: string; roundTripMs: number }> {
+	const started = Date.now();
+	const response = await sqliteStub(env).fetch("https://scc-sqlite.internal/phase4/context", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ from, to, today }),
+	});
+	if (!response.ok) throw new SqliteReadIneligibleError("SQLITE_CONTEXT_REJECTED");
+	let result: {
+		context?: unknown;
+		snapshot?: ShadowSnapshot;
+	};
+	try {
+		result = await response.json();
+	} catch {
+		throw new SqliteReadIneligibleError("SQLITE_MALFORMED_RESPONSE");
+	}
+	const snapshot = result.snapshot;
+	if (!snapshot || typeof snapshot !== "object")
+		throw new SqliteReadIneligibleError("SQLITE_MALFORMED_SNAPSHOT");
+	if (!/^[a-f0-9]{64}$/i.test(String(snapshot.hash || "")))
+		throw new SqliteReadIneligibleError("SQLITE_MALFORMED_SNAPSHOT");
+	if (snapshot.in_sync !== true) throw new SqliteReadIneligibleError("SQLITE_MIRROR_NOT_IN_SYNC");
+	if (!new Set(["COMPLETED", "DUPLICATE_NOOP"]).has(String(snapshot.last_attempt_status || "")))
+		throw new SqliteReadIneligibleError("SQLITE_MIRROR_UNHEALTHY");
+	const generation = String(snapshot.generation || snapshot.captured_at || "");
+	const minimumGeneration = String(env.SCC_SQLITE_CUTOVER_MIN_GENERATION || "");
+	const generationMs = Date.parse(generation);
+	const minimumGenerationMs = Date.parse(minimumGeneration);
+	if (
+		!minimumGeneration ||
+		!Number.isFinite(generationMs) ||
+		!Number.isFinite(minimumGenerationMs) ||
+		generationMs < minimumGenerationMs
+	) {
+		throw new SqliteReadIneligibleError("SQLITE_GENERATION_NOT_CERTIFIED");
+	}
+	return {
+		context: normalizeSqlitePrimaryContext(result.context, { from, to, today }),
+		generation,
+		roundTripMs: Date.now() - started,
+	};
+}
+
+async function getGoogleStorageContext(
+	env: SccEnv,
+	from: string,
+	to: string,
+	authority: "GOOGLE" | "GOOGLE_FALLBACK",
+	fallbackReason: string | null,
+	sqliteRoundTripMs: number | null,
+): Promise<StorageContextBranch> {
+	const started = Date.now();
+	try {
+		const result = await getAppsScriptContext(env, from, to);
+		return {
+			context: result.context,
+			error: result.validationError,
+			roundTripMs: Date.now() - started,
+			authority,
+			fallbackReason,
+			sqliteGeneration: null,
+			sqliteRoundTripMs,
+		};
+	} catch (error) {
+		return {
+			context: null,
+			error: safeErrorMessage(error),
+			roundTripMs: Date.now() - started,
+			authority,
+			fallbackReason,
+			sqliteGeneration: null,
+			sqliteRoundTripMs,
+		};
+	}
+}
+
 export async function getProductionContext(
 	env: SccEnv,
 	from?: string,
@@ -1686,6 +1866,7 @@ export async function getProductionContext(
 	scheduleShadow?: (promise: Promise<void>) => void,
 ) {
 	const started = Date.now();
+	const authorityMode = readAuthorityMode(env.SCC_READ_AUTHORITY_MODE);
 	const today = dateInNewYork();
 	const requestedFrom = from ?? addDays(today, -7);
 	const requestedTo = to ?? addDays(today, 7);
@@ -1721,25 +1902,41 @@ export async function getProductionContext(
 		}
 	};
 
-	const appsScriptPromise = (async () => {
-		const branchStarted = Date.now();
-		try {
-			const result = await getAppsScriptContext(env, requestedFrom, requestedTo);
-			return {
-				context: result.context,
-				error: result.validationError,
-				roundTripMs: Date.now() - branchStarted,
-			};
-		} catch (error) {
-			return {
-				context: null,
-				error: safeErrorMessage(error),
-				roundTripMs: Date.now() - branchStarted,
-			};
-		}
-	})();
+	const appsScriptPromise: Promise<StorageContextBranch> =
+		authorityMode === "SQLITE_PRIMARY_WITH_GOOGLE_FALLBACK"
+			? (async () => {
+					const sqliteStarted = Date.now();
+					try {
+						const sqlite = await getSqlitePrimaryContext(
+							env,
+							requestedFrom,
+							requestedTo,
+							today,
+						);
+						return {
+							context: sqlite.context,
+							error: null,
+							roundTripMs: sqlite.roundTripMs,
+							authority: "SQLITE" as const,
+							fallbackReason: null,
+							sqliteGeneration: sqlite.generation,
+							sqliteRoundTripMs: sqlite.roundTripMs,
+						};
+					} catch (error) {
+						return getGoogleStorageContext(
+							env,
+							requestedFrom,
+							requestedTo,
+							"GOOGLE_FALLBACK",
+							sqliteContextFallbackReason(error),
+							Date.now() - sqliteStarted,
+						);
+					}
+				})()
+			: getGoogleStorageContext(env, requestedFrom, requestedTo, "GOOGLE", null, null);
+	const shadowEnabled = authorityMode === "SHADOW" || env.SCC_PHASE4_SHADOW === "true";
 	const googleShadowSnapshotPromise =
-		env.SCC_PHASE4_SHADOW === "true"
+		shadowEnabled && authorityMode !== "SQLITE_PRIMARY_WITH_GOOGLE_FALLBACK"
 			? getSqliteMirrorSnapshot(env).catch((error) => ({
 					shadow_error: safeErrorMessage(error),
 				}))
@@ -1763,11 +1960,22 @@ export async function getProductionContext(
 					},
 					error: null,
 					roundTripMs: 0,
-					source: "context",
+					source: appsScript.authority === "SQLITE" ? "sqlite" : "context",
 				};
 			} catch {
 				// Compatibility fallback for malformed or partially deployed context responses.
 			}
+		}
+		if (appsScript.authority === "GOOGLE_FALLBACK") {
+			return {
+				courses: FALLBACK_COURSES,
+				backendTiming: null,
+				error:
+					appsScript.error ||
+					"Google fallback context did not include valid configured courses",
+				roundTripMs: 0,
+				source: "fallback",
+			};
 		}
 		const branchStarted = Date.now();
 		try {
@@ -1803,6 +2011,19 @@ export async function getProductionContext(
 		coursesPromise,
 		schoologyPromise,
 	]);
+	if (
+		authorityMode === "SQLITE_PRIMARY_WITH_GOOGLE_FALLBACK" &&
+		appsScript.authority === "GOOGLE_FALLBACK" &&
+		!appsScript.context
+	) {
+		console.error("Phase 5 get_context authorities unavailable", {
+			mode: authorityMode,
+			fallback_reason: appsScript.fallbackReason,
+			sqlite_ms: appsScript.sqliteRoundTripMs,
+			google_ms: appsScript.roundTripMs,
+		});
+		throw new Error("SCC context authorities are temporarily unavailable");
+	}
 	const mergeStarted = Date.now();
 	const upstreamErrors: Record<string, string> = {};
 	if (appsScript.error) upstreamErrors.apps_script = appsScript.error;
@@ -1862,7 +2083,20 @@ export async function getProductionContext(
 	};
 	result.timing_ms.worker_merge_filter = Date.now() - mergeStarted;
 	result.timing_ms.total_worker = Date.now() - started;
-	if (env.SCC_PHASE4_SHADOW === "true" && appsScript.context) {
+	console.log("Phase 5 get_context authority", {
+		mode: authorityMode,
+		authority: appsScript.authority,
+		fallback_reason: appsScript.fallbackReason,
+		sqlite_generation: appsScript.sqliteGeneration,
+		sqlite_ms: appsScript.sqliteRoundTripMs,
+		google_ms: appsScript.authority === "SQLITE" ? null : appsScript.roundTripMs,
+		total_worker_ms: Date.now() - started,
+	});
+	if (
+		shadowEnabled &&
+		authorityMode !== "SQLITE_PRIMARY_WITH_GOOGLE_FALLBACK" &&
+		appsScript.context
+	) {
 		const googleShadowContext = {
 			target: result.target,
 			source_context: result.source_context,

@@ -39,7 +39,12 @@ test("all Google mutation categories mirror only after an authoritative success"
 			const body = JSON.parse(String(init.body));
 			mirrored.push(body.category);
 			assert.deepEqual(body.snapshot, { exact: "authoritative-result" });
-			return Response.json({ ok: true, status: "COMPLETED", source_hash: "a".repeat(64) });
+			return Response.json({
+				ok: true,
+				accepted: true,
+				status: "COMPLETED",
+				source_hash: "a".repeat(64),
+			});
 		}),
 	};
 	try {
@@ -89,7 +94,12 @@ test("foreground writes queue a reliable post-response snapshot mirror", async (
 			assert.deepEqual(JSON.parse(String(init.body)).snapshot, {
 				exact: "post-write-google-state",
 			});
-			return Response.json({ ok: true, status: "COMPLETED", source_hash: "b".repeat(64) });
+			return Response.json({
+				ok: true,
+				accepted: true,
+				status: "COMPLETED",
+				source_hash: "b".repeat(64),
+			});
 		}),
 	};
 	try {
@@ -146,6 +156,40 @@ test("a SQLite failure preserves the confirmed Google result and records degrada
 			category: "manual_state",
 			error: "injected storage failure",
 		});
+		assert.deepEqual(paths, ["/phase3/mirror", "/phase3/degraded"]);
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test("a stale SQLite mirror rejection fails the foreground read-after-write barrier", async () => {
+	const originalFetch = globalThis.fetch;
+	globalThis.fetch = async () =>
+		Response.json({
+			ok: true,
+			result: { operation: "set_work_status", status: "DONE", changed: true },
+			mirror_snapshot: { exact: "saved-google-state" },
+		});
+	const paths = [];
+	const env = {
+		...baseEnv,
+		SCC_READ_AUTHORITY_MODE: "SQLITE_PRIMARY_WITH_GOOGLE_FALLBACK",
+		SCC_SQLITE: fakeSqlite(async (url) => {
+			paths.push(new URL(url).pathname);
+			if (String(url).endsWith("/phase3/mirror"))
+				return Response.json({
+					ok: true,
+					accepted: false,
+					status: "STALE_REJECTED",
+				});
+			return Response.json({ ok: true });
+		}),
+	};
+	try {
+		const result = await runAppsScriptMutation(env, "set_work_status", {});
+		assert.equal(result.status, "DONE");
+		assert.equal(result.mirror.status, "DEGRADED");
+		assert.equal(result.mirror.in_sync, false);
 		assert.deepEqual(paths, ["/phase3/mirror", "/phase3/degraded"]);
 	} finally {
 		globalThis.fetch = originalFetch;
@@ -244,7 +288,7 @@ test("HOME collector notifications require a valid HMAC and mirror the supplied 
 		...baseEnv,
 		SCC_SQLITE: fakeSqlite(async (_url, init) => {
 			mirrored = JSON.parse(String(init.body));
-			return Response.json({ ok: true, status: "COMPLETED" });
+			return Response.json({ ok: true, accepted: true, status: "COMPLETED" });
 		}),
 	};
 	const response = await handleSqliteMirrorNotification(
@@ -278,7 +322,7 @@ test("the authenticated SCHOOL relay mirrors only after the Google bridge succee
 		SCHOOL_BRIDGE_URL: "https://script.google.com/bridge/exec",
 		SCC_SQLITE: fakeSqlite(async (_url, init) => {
 			category = JSON.parse(String(init.body)).category;
-			return Response.json({ ok: true, status: "COMPLETED" });
+			return Response.json({ ok: true, accepted: true, status: "COMPLETED" });
 		}),
 	};
 	try {
