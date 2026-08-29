@@ -72,6 +72,30 @@ Important mutation logs include profile, period, operation category, provider/so
 semantic changes, canonical application writes, actual SQL `rowsWritten`, usage before/after, and
 breaker state. Telemetry is emitted to logs and is not persisted per operation.
 
+## Out-of-band alerts
+
+`WriteBudgetGuard` observes breaker state without writing alert state to SCC SQLite or KV. It
+publishes a structured alert for `NORMAL` to `WARNING`, `NORMAL`/`WARNING` to `DEGRADED`, any observed
+state to `HARD_STOP`, and `WRITE_BUDGET_STATE_INVALID`. Each event includes the active profile,
+breaker state, period, accounted usage, applicable threshold, operation category, provider/source
+when known, timestamp, and error/reason.
+
+The default `ConsoleWriteBudgetAlertTransport` emits one structured `WRITE_BUDGET_ALERT` record.
+This is deliberately not a deployed paging integration or a dependency on ChatGPT Scheduled Tasks.
+Cloudflare's log export/Tail Worker facilities can consume the record independently, and a future
+Reminder PWA/Web Push adapter can implement the narrow `WriteBudgetAlertTransport.publish(event)`
+interface. An asynchronous adapter must register its delivery promise with its runtime lifecycle
+before `publish` returns.
+
+Deduplication has two layers and adds no database writes: the Durable Object instance tracks the last
+observed mode so repeated checks do not republish, and each event has a stable idempotency key derived
+from profile, period, target state, and the persisted transition fingerprint. A future external
+transport must use `event_id` as its idempotency key across Durable Object restarts. Recovery to
+`NORMAL` resets transition tracking, so a later genuine warning emits a new event. Delivery is marked
+before the transport is invoked; a throwing or recursively re-entering transport cannot weaken the
+breaker, corrupt accounting, or create a notification retry loop. Transport failure falls back to a
+structured `WRITE_BUDGET_ALERT_TRANSPORT_FAILED` error containing the original event.
+
 ## Operator recovery
 
 `/internal/write-budget` is the only public Worker recovery surface. It is absent unless the dedicated

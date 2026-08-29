@@ -1,3 +1,5 @@
+import { WriteBudgetAlerter, type WriteBudgetAlertTransport } from "./write-budget-alerts.ts";
+
 export type WriteBudgetProfileName = "PAID_MIGRATION" | "FREE";
 
 export const WRITE_BUDGET_PROFILES = {
@@ -129,6 +131,7 @@ export class WriteBudgetGuard {
 	readonly storage: Pick<DurableObjectStorage, "sql" | "transactionSync">;
 	private readonly raw: Pick<DurableObjectStorage, "sql" | "transactionSync">;
 	private readonly profile: WriteBudgetProfileName;
+	private readonly alerter: WriteBudgetAlerter;
 	private scope: BudgetScope | null = null;
 
 	get inMutationScope(): boolean {
@@ -138,21 +141,25 @@ export class WriteBudgetGuard {
 	constructor(
 		storage: Pick<DurableObjectStorage, "sql" | "transactionSync">,
 		profileValue: unknown,
+		alertTransport?: WriteBudgetAlertTransport,
 	) {
 		this.raw = storage;
 		this.profile = parseWriteBudgetProfile(profileValue);
+		this.alerter = new WriteBudgetAlerter(this.profile, alertTransport);
 		const guardedSql = {
 			exec: <T extends Record<string, SqlValue> = Record<string, SqlValue>>(
 				query: string,
 				...bindings: SqlValue[]
 			): SqlStorageCursor<T> => {
 				if (isMutation(query) && !this.scope) {
-					throw budgetError(
+					const error = budgetError(
 						"WRITE_BUDGET_STATE_INVALID",
 						{},
 						undefined,
 						"UNSCOPED_SQLITE_MUTATION_REJECTED",
 					);
+					this.alertInvalid(error, undefined, new Date());
+					throw error;
 				}
 				const cursor = this.raw.sql.exec<T>(query, ...bindings);
 				if (this.scope) this.scope.rowsWritten += Number(cursor.rowsWritten || 0);
@@ -165,31 +172,38 @@ export class WriteBudgetGuard {
 		};
 	}
 
-	status(now = new Date()): WriteBudgetStatus {
-		const period = currentPeriod(this.profile, now);
-		let row = this.readRow();
-		this.assertValid(row, now);
-		if (row.profile !== this.profile || row.period < period) {
-			const updatedAt = now.toISOString();
-			const cursor = this.raw.sql.exec(
-				"UPDATE write_budget_state SET profile = ?, period = ?, used_rows = 1, updated_at = ? WHERE singleton = 1 AND profile = ? AND period = ?",
-				this.profile,
-				period,
-				updatedAt,
-				row.profile,
-				row.period,
-			);
-			if (Number(cursor.rowsWritten) !== 1)
-				throw budgetError(
-					"WRITE_BUDGET_STATE_INVALID",
-					{ period, used_rows: Number(row.used_rows) },
-					undefined,
-					"MONTH_ROLLOVER_WRITE_INCONSISTENT",
-				);
-			row = this.readRow();
+	status(now = new Date(), operation?: WriteBudgetOperation): WriteBudgetStatus {
+		try {
+			const period = currentPeriod(this.profile, now);
+			let row = this.readRow();
 			this.assertValid(row, now);
+			if (row.profile !== this.profile || row.period < period) {
+				const updatedAt = now.toISOString();
+				const cursor = this.raw.sql.exec(
+					"UPDATE write_budget_state SET profile = ?, period = ?, used_rows = 1, updated_at = ? WHERE singleton = 1 AND profile = ? AND period = ?",
+					this.profile,
+					period,
+					updatedAt,
+					row.profile,
+					row.period,
+				);
+				if (Number(cursor.rowsWritten) !== 1)
+					throw budgetError(
+						"WRITE_BUDGET_STATE_INVALID",
+						{ period, used_rows: Number(row.used_rows) },
+						undefined,
+						"MONTH_ROLLOVER_WRITE_INCONSISTENT",
+					);
+				row = this.readRow();
+				this.assertValid(row, now);
+			}
+			const status = this.toStatus(row);
+			this.alerter.observe(status, operation, now);
+			return status;
+		} catch (error) {
+			this.alertInvalid(error, operation, now);
+			throw error;
 		}
-		return this.toStatus(row);
 	}
 
 	runSync<T>(
@@ -202,7 +216,7 @@ export class WriteBudgetGuard {
 	} {
 		this.assertOperation(operation);
 		if (this.scope) return { value: callback(), budget: this.reportForNested(operation, now) };
-		const before = this.status(now);
+		const before = this.status(now, operation);
 		if (before.mode === "HARD_STOP")
 			throw budgetError("WRITE_BUDGET_EXHAUSTED", before, operation);
 		if (before.mode === "DEGRADED" && operation.importance === "BACKGROUND")
@@ -265,7 +279,7 @@ export class WriteBudgetGuard {
 				operation,
 				"POSTFLIGHT_RECONCILIATION_INCONSISTENT",
 			);
-		const after = this.status(new Date(reconciledAt));
+		const after = this.status(new Date(reconciledAt), operation);
 		const report: WriteBudgetReport = {
 			...after,
 			operation_category: operation.category,
@@ -462,5 +476,30 @@ export class WriteBudgetGuard {
 		if (failure !== undefined) console.error("WRITE_BUDGET_OPERATION_FAILED", payload);
 		else if (report.mode === "NORMAL") console.log("WRITE_BUDGET_USAGE", payload);
 		else console.warn("WRITE_BUDGET_WARNING", payload);
+	}
+
+	private alertInvalid(
+		error: unknown,
+		operation: WriteBudgetOperation | undefined,
+		now: Date,
+	): void {
+		if (!(error instanceof Error) || !error.message.includes("WRITE_BUDGET_STATE_INVALID"))
+			return;
+		let diagnostic: Record<string, unknown> = {};
+		try {
+			const parsed = JSON.parse(error.message);
+			if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) diagnostic = parsed;
+		} catch {
+			// Preserve the original error below when it is not structured JSON.
+		}
+		this.alerter.invalid({
+			period:
+				typeof diagnostic.current_period === "string" ? diagnostic.current_period : null,
+			usage: typeof diagnostic.usage === "number" ? diagnostic.usage : null,
+			operation,
+			reason: String(diagnostic.reason || "WRITE_BUDGET_STATE_INVALID"),
+			error: error.message,
+			timestamp: now,
+		});
 	}
 }
