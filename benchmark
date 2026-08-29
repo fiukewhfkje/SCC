@@ -418,9 +418,13 @@ async function main() {
 		console.log((tools?.tools ?? []).map((tool) => tool.name).sort().join("\n"));
 		return;
 	}
-	if (["import_course_plan", "resolve_blackboard_due_conflict"].includes(operation)) {
+	if (inputIndex !== -1 || ["import_course_plan", "resolve_blackboard_due_conflict"].includes(operation)) {
 		if (inputIndex === -1 || !args[inputIndex + 1]) throw new Error(`${operation} requires --input PATH`);
-		const inputPath = path.resolve(args[inputIndex + 1]);
+		if (["context", "check_integrity", "refresh_blackboard_ics", "tools", "verify"].includes(operation)) {
+			throw new Error(`${operation} does not accept --input`);
+		}
+		const inputArgument = args[inputIndex + 1];
+		const inputPath = inputArgument === "-" ? 0 : path.resolve(inputArgument);
 		let payload;
 		try {
 			payload = JSON.parse(fs.readFileSync(inputPath, "utf8"));
