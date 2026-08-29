@@ -412,6 +412,7 @@ export function buildSqliteGoogleContext(
 		(row) => text(row.lms).toUpperCase() === "SCHOOLOGY" && truthy(row.active),
 	);
 	const allCollegeCourses = courses.filter((row) => text(row.lms).toUpperCase() !== "SCHOOLOGY");
+	const allCollegeCourseIds = new Set(allCollegeCourses.map((row) => text(row.course_id)));
 	const collegeCourses = allCollegeCourses.filter((row) => truthy(row.active));
 	const configuredCourses = legacyCourses.map((course) => {
 		const metadata = json(course.metadata_json);
@@ -763,10 +764,18 @@ export function buildSqliteGoogleContext(
 			integrity: integrity(
 				allCollegeCourses,
 				sources.filter((row) => text(row.owner) === "COLLEGE"),
-				works,
-				evidences,
-				manuals,
-				issues,
+				works.filter((row) => allCollegeCourseIds.has(text(row.course_id))),
+				evidences.filter((row) => allCollegeCourseIds.has(text(row.course_id))),
+				manuals.filter((row) =>
+					works.some(
+						(work) =>
+							text(work.work_id) === text(row.work_id) &&
+							allCollegeCourseIds.has(text(work.course_id)),
+					),
+				),
+				issues.filter(
+					(row) => !text(row.course_id) || allCollegeCourseIds.has(text(row.course_id)),
+				),
 				now,
 			),
 			blackboard_ics: {

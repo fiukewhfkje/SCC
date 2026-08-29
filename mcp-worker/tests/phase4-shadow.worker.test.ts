@@ -458,6 +458,15 @@ describe("Phase 4 SQLite get_context assembly", () => {
 				),
 			);
 			object.repository.backfill(snapshot, () => NOW);
+			object.repository.insertWorkItem({
+				work_id: "work:schoology-cache-only",
+				course_id: "schoology-physics",
+				title: "Schoology cache item",
+				work_type: "ASSIGNMENT",
+				canonical_status: "ACTIVE",
+				created_at: NOW,
+				updated_at: NOW,
+			});
 			const result = object.repository.phase4Context(
 				"2026-09-01",
 				"2026-09-10",
@@ -465,6 +474,7 @@ describe("Phase 4 SQLite get_context assembly", () => {
 				new Date(NOW),
 			);
 			expect((result.context as any).college.integrity.source_conflicts).toBe(1);
+			expect((result.context as any).college.integrity.invalid_course_references).toEqual([]);
 		});
 	});
 
