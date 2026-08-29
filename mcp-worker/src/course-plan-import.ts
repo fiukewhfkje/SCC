@@ -114,7 +114,7 @@ export type CoursePlanPreview = {
 
 type DbRow = Record<string, SqlValue>;
 
-type PlannedWrite = {
+export type PreparedCoursePlanCommit = {
 	preview: CoursePlanPreview;
 	course: DbRow;
 	source: DbRow;
@@ -388,7 +388,12 @@ export function shouldAutomaticallySurfaceAssessment(
 		(Date.parse(`${assessment}T00:00:00.000Z`) - Date.parse(`${current}T00:00:00.000Z`)) /
 			86_400_000,
 	);
-	const threshold = workType === "QUIZ" || workType === "TEST" ? 14 : 30;
+	const threshold =
+		workType === "QUIZ" || workType === "TEST"
+			? 14
+			: ["MIDTERM", "EXAM", "FINAL_EXAM"].includes(workType)
+				? 30
+				: -1;
 	return days >= 0 && days <= threshold;
 }
 
@@ -414,6 +419,17 @@ export class CoursePlanImporter {
 		now = new Date().toISOString(),
 		testFailureAfterWrites?: number,
 	) {
+		const plan = await this.prepareCommit(input, previewToken, now);
+		return this.storage.transactionSync(() =>
+			this.applyPreparedCommit(plan, now, testFailureAfterWrites),
+		);
+	}
+
+	async prepareCommit(
+		input: CoursePlanProposal,
+		previewToken: string,
+		now = new Date().toISOString(),
+	): Promise<PreparedCoursePlanCommit> {
 		const plan = await this.plan(input, now);
 		if (previewToken !== plan.preview.preview_token) {
 			throw new Error("preview_token does not match this exact proposal");
@@ -423,6 +439,14 @@ export class CoursePlanImporter {
 				"proposal still has unresolved conflicts; preview and resolve them first",
 			);
 		}
+		return plan;
+	}
+
+	applyPreparedCommit(
+		plan: PreparedCoursePlanCommit,
+		now: string,
+		testFailureAfterWrites?: number,
+	) {
 		let writes = 0;
 		const execute = (query: string, ...values: SqlValue[]) => {
 			this.sql.exec(query, ...values);
@@ -431,7 +455,7 @@ export class CoursePlanImporter {
 				throw new Error("injected course-plan commit failure");
 			}
 		};
-		this.storage.transactionSync(() => {
+		{
 			if (plan.preview.changes.courses_inserted) {
 				execute(
 					`INSERT INTO courses (course_id, institution, course_code, course_name, term, lms, timezone, active, metadata_json, created_at, updated_at)
@@ -544,7 +568,7 @@ export class CoursePlanImporter {
 					] as SqlValue[]),
 				);
 			}
-		});
+		}
 		return {
 			ok: true,
 			mode: "commit" as const,
@@ -556,7 +580,7 @@ export class CoursePlanImporter {
 		};
 	}
 
-	private async plan(input: CoursePlanProposal, now: string): Promise<PlannedWrite> {
+	private async plan(input: CoursePlanProposal, now: string): Promise<PreparedCoursePlanCommit> {
 		isoTimestamp(now, "now");
 		const proposal = validateProposal(input);
 		const proposalHash = await coursePlanProposalHash(proposal);

@@ -30,6 +30,25 @@ export type SccManualMutationRequest = {
 	updated_by: string;
 };
 
+export type SccCoursePlanMutationRequest = {
+	mutation_id: string;
+	proposal: CoursePlanProposal;
+	preview_token: string;
+	expected_version?: number;
+	updated_by: string;
+};
+
+type CanonicalMutationApplied = {
+	changed: boolean;
+	applicationRows: number;
+	entityKey: string;
+	domain: string;
+	recordKey: string;
+	priorEntityVersion: number;
+	result: JsonRecord;
+	outboxInput: JsonRecord;
+};
+
 const BACKFILL_EPOCH = "1970-01-01T00:00:00.000Z";
 
 type SqlValue = string | number | ArrayBuffer | null;
@@ -542,6 +561,17 @@ function stableJson(value: unknown): string {
 	return JSON.stringify(value) ?? "null";
 }
 
+function jsonRecord(value: unknown): JsonRecord {
+	try {
+		const parsed = JSON.parse(textValue(value) || "{}");
+		return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+			? (parsed as JsonRecord)
+			: {};
+	} catch {
+		return {};
+	}
+}
+
 function statistics(values: number[]) {
 	const sorted = [...values].sort((left, right) => left - right);
 	const percentile = (fraction: number) => sorted[Math.ceil(fraction * sorted.length) - 1] ?? 0;
@@ -699,6 +729,9 @@ export function translateGoogleSnapshot(snapshot: SccGoogleSnapshot): SccBackfil
 	for (const row of data.course_sources) {
 		const sourceType = textValue(row.source_type).toUpperCase();
 		const metadata: JsonRecord = {
+			logical_source_key: row.logical_source_key,
+			version: row.source_version,
+			revision: row.source_revision,
 			source_locator: row.source_locator,
 			notes: row.notes,
 		};
@@ -777,9 +810,9 @@ export function translateGoogleSnapshot(snapshot: SccGoogleSnapshot): SccBackfil
 			due_mode: textValue(row.due_mode),
 			due_at: optionalTimestamp(row.due_at),
 			late_until: optionalTimestamp(row.late_until),
-			assessment_date: null,
-			available_from: null,
-			available_until: null,
+			assessment_date: textValue(row.assessment_date) || null,
+			available_from: optionalTimestamp(row.available_from),
+			available_until: optionalTimestamp(row.available_until),
 			canonical_status: textValue(row.canonical_status),
 			primary_source_id: textValue(row.primary_source_id) || null,
 			notes: textValue(row.notes),
@@ -796,9 +829,9 @@ export function translateGoogleSnapshot(snapshot: SccGoogleSnapshot): SccBackfil
 			source_item_id: textValue(row.source_item_id),
 			observed_title: textValue(row.observed_title),
 			observed_due_at: optionalTimestamp(row.observed_due_at),
-			observed_assessment_date: null,
-			observed_available_from: null,
-			observed_available_until: null,
+			observed_assessment_date: textValue(row.observed_assessment_date) || null,
+			observed_available_from: optionalTimestamp(row.observed_available_from),
+			observed_available_until: optionalTimestamp(row.observed_available_until),
 			source_anchor: textValue(row.source_anchor),
 			source_text: textValue(row.source_text),
 			observed_at: timestampOrEpoch(row.observed_at),
@@ -1253,7 +1286,7 @@ export class SccRepository {
 		try {
 			const dataset = translateGoogleSnapshot(snapshot);
 			if (this.systemStateValue("phase6:write_authority_enabled") === "true")
-				this.overlaySqliteManualAuthority(dataset);
+				this.overlaySqliteAuthority(dataset);
 			const validation = this.storage.transactionSync(() => {
 				const changes = this.syncDataset(dataset);
 				this.recordMirrorSuccess(safeCategory, snapshot, attemptedAt, "COMPLETED");
@@ -1445,7 +1478,7 @@ export class SccRepository {
 		return changes;
 	}
 
-	private overlaySqliteManualAuthority(dataset: SccBackfillDataset): void {
+	private overlaySqliteAuthority(dataset: SccBackfillDataset): void {
 		for (const table of ["manual_state", "manual_notes", "legacy_manual_done"] as const) {
 			const columns = TABLE_COLUMNS[table];
 			dataset[table] = this.sql
@@ -1490,6 +1523,83 @@ export class SccRepository {
 					textValue(left.issue_id).localeCompare(textValue(right.issue_id)),
 				);
 			}
+		}
+		const protectedPlans = this.sql
+			.exec<{ record_key: string }>(
+				"SELECT record_key FROM manual_entity_versions WHERE domain = 'course_plan'",
+			)
+			.toArray();
+		for (const protection of protectedPlans) {
+			const sourceId = protection.record_key;
+			const source = one(
+				this.sql.exec<SqlRow>(
+					`SELECT ${TABLE_COLUMNS.sources.join(", ")} FROM sources WHERE source_id = ?`,
+					sourceId,
+				),
+			);
+			if (!source) continue;
+			const courseId = textValue(source.course_id);
+			const course = one(
+				this.sql.exec<SqlRow>(
+					`SELECT ${TABLE_COLUMNS.courses.join(", ")} FROM courses WHERE course_id = ?`,
+					courseId,
+				),
+			);
+			if (course) {
+				dataset.courses = dataset.courses.filter((row) => row.course_id !== courseId);
+				dataset.courses.push(course);
+			}
+			dataset.sources = dataset.sources.filter((row) => row.source_id !== sourceId);
+			dataset.sources.push(source);
+			const planEvidence = this.sql
+				.exec<SqlRow>(
+					`SELECT ${TABLE_COLUMNS.work_evidence.join(", ")} FROM work_evidence WHERE source_id = ?`,
+					sourceId,
+				)
+				.toArray();
+			const evidenceIds = new Set(planEvidence.map((row) => textValue(row.evidence_id)));
+			dataset.work_evidence = dataset.work_evidence
+				.filter(
+					(row) =>
+						textValue(row.source_id) !== sourceId &&
+						!evidenceIds.has(textValue(row.evidence_id)),
+				)
+				.concat(planEvidence);
+			const workIds = new Set(
+				planEvidence.map((row) => textValue(row.work_id)).filter(Boolean),
+			);
+			for (const workId of workIds) {
+				const work = one(
+					this.sql.exec<SqlRow>(
+						`SELECT ${TABLE_COLUMNS.work_items.join(", ")} FROM work_items WHERE work_id = ?`,
+						workId,
+					),
+				);
+				if (!work) continue;
+				dataset.work_items = dataset.work_items.filter((row) => row.work_id !== workId);
+				dataset.work_items.push(work);
+			}
+			const planIssues = this.sql
+				.exec<SqlRow>(
+					`SELECT ${TABLE_COLUMNS.reconciliation.join(", ")} FROM reconciliation WHERE source_id = ?`,
+					sourceId,
+				)
+				.toArray();
+			dataset.reconciliation = dataset.reconciliation
+				.filter((row) => textValue(row.source_id) !== sourceId)
+				.concat(planIssues);
+		}
+		for (const table of [
+			"courses",
+			"sources",
+			"work_items",
+			"work_evidence",
+			"reconciliation",
+		] as const) {
+			const key = TABLE_KEYS[table];
+			dataset[table].sort((left, right) =>
+				textValue(left[key]).localeCompare(textValue(right[key])),
+			);
 		}
 	}
 
@@ -2182,30 +2292,34 @@ export class SccRepository {
 		const updatedBy = boundedText(request.updated_by || "chatgpt", "updated_by", 120, true);
 		const requestHash = stableJson({ operation, input, updated_by: updatedBy });
 		const committedAt = now();
+		return this.commitCanonicalMutation(
+			mutationId,
+			operation,
+			requestHash,
+			committedAt,
+			() => ({
+				...this.applyManualMutation(operation, input, updatedBy, committedAt),
+				outboxInput: input,
+			}),
+			testHooks,
+		);
+	}
 
+	private commitCanonicalMutation(
+		mutationId: string,
+		operation: string,
+		requestHash: string,
+		committedAt: string,
+		apply: () => CanonicalMutationApplied,
+		testHooks: { failAfterCanonicalWrite?: boolean } = {},
+	): Record<string, unknown> {
 		return this.storage.transactionSync(() => {
 			const authorityWasEnabled =
 				this.systemStateValue("phase6:write_authority_enabled") === "true";
-			const priorReceipt = one(
-				this.sql.exec<{
-					request_hash: string;
-					result_json: string;
-				}>(
-					"SELECT request_hash, result_json FROM mutation_receipts WHERE mutation_id = ?",
-					mutationId,
-				),
-			);
-			if (priorReceipt) {
-				if (priorReceipt.request_hash !== requestHash)
-					throw new Error("IDEMPOTENCY_CONFLICT");
-				return {
-					...JSON.parse(priorReceipt.result_json),
-					replay: true,
-					writes: { application_rows: 0, metadata_rows: 0, estimated_rows: 0 },
-				};
-			}
+			const replay = this.mutationReplay(mutationId, requestHash);
+			if (replay) return replay;
 
-			const applied = this.applyManualMutation(operation, input, updatedBy, committedAt);
+			const applied = apply();
 			if (applied.changed) {
 				const pendingOutbox = Number(
 					one(
@@ -2311,7 +2425,7 @@ export class SccRepository {
 						generation,
 						entity_key: applied.entityKey,
 						operation,
-						input,
+						input: applied.outboxInput,
 					}),
 					committedAt,
 					committedAt,
@@ -2321,6 +2435,84 @@ export class SccRepository {
 
 			return result;
 		});
+	}
+
+	async mutateCoursePlan(
+		request: SccCoursePlanMutationRequest,
+		now = () => new Date().toISOString(),
+		testHooks: { failAfterCanonicalWrite?: boolean; failAfterApplicationWrites?: number } = {},
+	): Promise<Record<string, unknown>> {
+		const mutationId = boundedText(request.mutation_id, "mutation_id", 160, true);
+		if (!/^[A-Za-z0-9_-]{8,160}$/.test(mutationId)) throw new Error("mutation_id is invalid");
+		const updatedBy = boundedText(request.updated_by || "chatgpt", "updated_by", 120, true);
+		const committedAt = now();
+		const requestHash = stableJson({
+			operation: "import_course_plan",
+			proposal: request.proposal,
+			preview_token: request.preview_token,
+			expected_version: request.expected_version ?? null,
+			updated_by: updatedBy,
+		});
+		const replay = this.mutationReplay(mutationId, requestHash);
+		if (replay) return replay;
+		const importer = new CoursePlanImporter(this.storage);
+		const plan = await importer.prepareCommit(
+			request.proposal,
+			request.preview_token,
+			committedAt,
+		);
+		const entityKey = `course_plan:${plan.preview.course_id}:${plan.preview.source_id}`;
+		return this.commitCanonicalMutation(
+			mutationId,
+			"import_course_plan",
+			requestHash,
+			committedAt,
+			() => {
+				const priorEntityVersion = this.entityVersion(
+					entityKey,
+					optionalVersion(request.expected_version),
+				);
+				const committed = importer.applyPreparedCommit(
+					plan,
+					committedAt,
+					testHooks.failAfterApplicationWrites,
+				);
+				const applicationRows = committed.changes.application_rows_written;
+				return {
+					changed: applicationRows > 0,
+					applicationRows,
+					entityKey,
+					domain: "course_plan",
+					recordKey: plan.preview.source_id,
+					priorEntityVersion,
+					result: committed,
+					outboxInput: {
+						course_id: plan.preview.course_id,
+						source_id: plan.preview.source_id,
+					},
+				};
+			},
+			{ failAfterCanonicalWrite: testHooks.failAfterCanonicalWrite },
+		);
+	}
+
+	private mutationReplay(
+		mutationId: string,
+		requestHash: string,
+	): Record<string, unknown> | null {
+		const prior = one(
+			this.sql.exec<{ request_hash: string; result_json: string }>(
+				"SELECT request_hash, result_json FROM mutation_receipts WHERE mutation_id = ?",
+				mutationId,
+			),
+		);
+		if (!prior) return null;
+		if (prior.request_hash !== requestHash) throw new Error("IDEMPOTENCY_CONFLICT");
+		return {
+			...JSON.parse(prior.result_json),
+			replay: true,
+			writes: { application_rows: 0, metadata_rows: 0, estimated_rows: 0 },
+		};
 	}
 
 	private applyManualMutation(
@@ -2758,6 +2950,8 @@ export class SccRepository {
 			);
 			if (!row) throw new Error("ManualState outbox state is missing");
 			state = row;
+		} else if (version.domain === "course_plan") {
+			state = this.coursePlanGoogleState(version.record_key);
 		} else {
 			const issueId = entityKey.replace(/^reconciliation:/, "");
 			const issue = one(
@@ -2779,6 +2973,75 @@ export class SccRepository {
 			domain: version.domain,
 			operation,
 			state,
+		};
+	}
+
+	private coursePlanGoogleState(sourceId: string): JsonRecord {
+		const source = one(
+			this.sql.exec<SqlRow>("SELECT * FROM sources WHERE source_id = ?", sourceId),
+		);
+		if (!source || textValue(source.source_type).toUpperCase() !== "COURSE_PLAN_PDF") {
+			throw new Error("Course-plan outbox source is missing");
+		}
+		const course = one(
+			this.sql.exec<SqlRow>("SELECT * FROM courses WHERE course_id = ?", source.course_id),
+		);
+		if (!course) throw new Error("Course-plan outbox course is missing");
+		const metadata = jsonRecord(source.metadata_json);
+		const evidences = this.sql
+			.exec<SqlRow>(
+				"SELECT * FROM work_evidence WHERE source_id = ? ORDER BY evidence_id",
+				sourceId,
+			)
+			.toArray();
+		const workIds = [
+			...new Set(evidences.map((row) => textValue(row.work_id)).filter(Boolean)),
+		];
+		const works = workIds
+			.map((workId) =>
+				one(this.sql.exec<SqlRow>("SELECT * FROM work_items WHERE work_id = ?", workId)),
+			)
+			.filter((row): row is SqlRow => Boolean(row));
+		const issues = this.sql
+			.exec<SqlRow>(
+				"SELECT * FROM reconciliation WHERE source_id = ? ORDER BY issue_id",
+				sourceId,
+			)
+			.toArray();
+		return {
+			course: {
+				course_id: course.course_id,
+				institution: course.institution,
+				course_code: course.course_code,
+				course_name: course.course_name,
+				term: course.term,
+				lms: course.lms,
+				lms_course_id: jsonRecord(course.metadata_json).lms_course_id ?? "",
+				timezone: course.timezone,
+				active: Number(course.active) === 1,
+				notes: jsonRecord(course.metadata_json).notes ?? "",
+				created_at: course.created_at,
+				updated_at: course.updated_at,
+			},
+			source: {
+				source_id: source.source_id,
+				course_id: source.course_id,
+				source_type: source.source_type,
+				source_name: source.source_title,
+				source_url: "",
+				source_locator: metadata.source_locator ?? "",
+				refresh_mode: source.refresh_mode,
+				imported_at: source.last_imported_at,
+				last_checked_at: source.last_checked_at,
+				active: Number(source.active) === 1,
+				notes: metadata.notes ?? "",
+				logical_source_key: metadata.logical_source_key ?? "",
+				source_version: metadata.version ?? "",
+				source_revision: metadata.revision ?? "",
+			},
+			work_items: works,
+			work_evidence: evidences.map(({ source_type: _sourceType, ...row }) => row),
+			reconciliation: issues,
 		};
 	}
 
@@ -3024,13 +3287,16 @@ export class SccDurableObject {
 				return Response.json(await this.coursePlanImporter.preview(body.proposal));
 			}
 			if (path === "/course-plan/commit" && request.method === "POST") {
-				const body = await request.json<{
-					proposal: CoursePlanProposal;
-					preview_token: string;
-				}>();
-				return Response.json(
-					await this.coursePlanImporter.commit(body.proposal, body.preview_token),
-				);
+				const body = await request.json<SccCoursePlanMutationRequest>();
+				const result = await this.repository.mutateCoursePlan(body);
+				const scheduledAlarm = result.changed === true && result.replay !== true;
+				if (scheduledAlarm) await this.state.storage.setAlarm(Date.now());
+				return Response.json({
+					ok: true,
+					result,
+					phase6_status: this.repository.phase6Status(),
+					delivery_scheduling: { alarm_rows: scheduledAlarm ? 1 : 0 },
+				});
 			}
 			if (path === "/phase6/mutate" && request.method === "POST") {
 				const body = await request.json<SccManualMutationRequest>();

@@ -6,7 +6,10 @@ import {
 	shouldAutomaticallySurfaceAssessment,
 	type CoursePlanProposal,
 } from "../src/course-plan-import.ts";
-import type { SccDurableObject, SccRepository } from "../src/scc-sqlite.ts";
+import type {
+	SccDurableObject,
+	SccRepository,
+} from "../src/scc-sqlite.ts";
 
 const NOW = "2026-08-28T18:00:00.000Z";
 const LATER = "2026-08-29T18:00:00.000Z";
@@ -122,7 +125,200 @@ function proposal(items?: CoursePlanProposal["items"]): CoursePlanProposal {
 	};
 }
 
+async function phase6Commit(
+	repository: SccRepository,
+	instance: SccDurableObject,
+	input: CoursePlanProposal,
+	mutationId: string,
+	expectedVersion?: number,
+	now = NOW,
+	testHooks: { failAfterCanonicalWrite?: boolean; failAfterApplicationWrites?: number } = {},
+) {
+	const preview = await instance.coursePlanImporter.preview(input, now);
+	const result = await repository.mutateCoursePlan(
+		{
+			mutation_id: mutationId,
+			proposal: input,
+			preview_token: preview.preview_token,
+			expected_version: expectedVersion,
+			updated_by: "course-plan-test",
+		},
+		() => now,
+		testHooks,
+	);
+	return { preview, result };
+}
+
 describe("AI-driven course-plan import", () => {
+	it("uses Phase 6 receipts, versions, generations, and the durable Google outbox", async () => {
+		await withImporter("phase6-envelope", async (instance, repository) => {
+			seedCourse(repository);
+			const committed = await phase6Commit(
+				repository,
+				instance,
+				proposal(),
+				"syllabus_phase6_first",
+			);
+			expect(committed.result).toMatchObject({
+				authority: "SQLITE",
+				changed: true,
+				generation: 1,
+				entity_version: 1,
+				writes: { application_rows: 3 },
+			});
+			expect(repository.count("mutation_receipts")).toBe(1);
+			expect(repository.count("manual_entity_versions")).toBe(1);
+			expect(repository.count("google_mirror_outbox")).toBe(1);
+			const pending = repository.pendingGoogleOutbox(4, NOW);
+			expect(pending.entries[0]).toMatchObject({
+				operation: "import_course_plan",
+				payload: {
+					generation: 1,
+					domain: "course_plan",
+					state: {
+						source: expect.objectContaining({
+							logical_source_key: "official-syllabus",
+							source_version: "2026-08-15",
+							source_revision: "1",
+						}),
+						work_items: [expect.objectContaining({ title: "Chapter 1 SmartBook" })],
+					},
+				},
+			});
+		});
+	});
+
+	it("replans at commit and blocks a conflict introduced after preview", async () => {
+		await withImporter("phase6-new-conflict", async (instance, repository, state) => {
+			seedCourse(repository);
+			seedBlackboard(repository);
+			const workId = seedBlackboardWork(repository);
+			const preview = await instance.coursePlanImporter.preview(proposal(), NOW);
+			expect(preview.ok).toBe(true);
+			state.storage.sql.exec(
+				"UPDATE work_evidence SET observed_due_at = ? WHERE work_id = ? AND source_id = ?",
+				"2026-09-19T23:59:00.000-04:00",
+				workId,
+				BLACKBOARD_SOURCE,
+			);
+			await expect(
+				repository.mutateCoursePlan(
+					{
+						mutation_id: "syllabus_conflict_after_preview",
+						proposal: proposal(),
+						preview_token: preview.preview_token,
+						updated_by: "course-plan-test",
+					},
+					() => LATER,
+				),
+			).rejects.toThrow("unresolved conflicts");
+			expect(repository.count("mutation_receipts")).toBe(0);
+			expect(repository.count("google_mirror_outbox")).toBe(0);
+			expect(repository.count("work_evidence")).toBe(1);
+		});
+	});
+
+	it("keeps exact Phase 6 reimport a true no-op with no generation or outbox", async () => {
+		await withImporter("phase6-noop", async (instance, repository) => {
+			seedCourse(repository);
+			const first = await phase6Commit(
+				repository,
+				instance,
+				proposal(),
+				"syllabus_phase6_change",
+			);
+			repository.ackGoogleOutbox(1, 1, `course_plan:${COURSE_ID}:${first.preview.source_id}`);
+			const second = await phase6Commit(
+				repository,
+				instance,
+				proposal(),
+				"syllabus_phase6_noop",
+				1,
+				LATER,
+			);
+			expect(second.result).toMatchObject({
+				changed: false,
+				generation: 1,
+				entity_version: 1,
+				writes: { application_rows: 0, metadata_rows: 1 },
+			});
+			expect(repository.count("google_mirror_outbox")).toBe(0);
+			expect(repository.phase6Status().authority_generation).toBe(1);
+			const replay = await repository.mutateCoursePlan(
+				{
+					mutation_id: "syllabus_phase6_noop",
+					proposal: proposal(),
+					preview_token: second.preview.preview_token,
+					expected_version: 1,
+					updated_by: "course-plan-test",
+				},
+				() => "2026-08-30T18:00:00.000Z",
+			);
+			expect(replay).toMatchObject({ replay: true, writes: { application_rows: 0 } });
+			expect(repository.count("google_mirror_outbox")).toBe(0);
+		});
+	});
+
+	it("bounds one changed item and delivers latest canonical state for older queued work", async () => {
+		await withImporter("phase6-bounded", async (instance, repository) => {
+			seedCourse(repository);
+			const original = proposal([
+				...proposal().items,
+				{
+					source_item_key: "week-02:reflection",
+					title: "Week 2 Reflection",
+					work_type: "REFLECTION",
+					requirement: "REQUIRED",
+					due_at: "2026-09-25T23:59:00.000-04:00",
+				},
+			]);
+			const first = await phase6Commit(
+				repository,
+				instance,
+				original,
+				"syllabus_bounded_first",
+			);
+			const revised = structuredClone(original);
+			revised.items[1].due_at = "2026-09-26T23:59:00.000-04:00";
+			const second = await phase6Commit(
+				repository,
+				instance,
+				revised,
+				"syllabus_bounded_second",
+				1,
+				LATER,
+			);
+			expect(second.result).toMatchObject({
+				generation: 2,
+				entity_version: 2,
+				writes: { application_rows: 2 },
+			});
+			expect(second.preview.items.map((item) => item.work_id)).toEqual(
+				first.preview.items.map((item) => item.work_id),
+			);
+			const pending = repository.pendingGoogleOutbox(4, LATER);
+			expect(pending.entries).toHaveLength(2);
+			expect(pending.entries[0]).toMatchObject({
+				generation: 1,
+				payload: { generation: 2 },
+			});
+		});
+	});
+
+	it("rejects stale Phase 6 course-plan versions without canonical or outbox changes", async () => {
+		await withImporter("phase6-stale", async (instance, repository) => {
+			seedCourse(repository);
+			await phase6Commit(repository, instance, proposal(), "syllabus_stale_first");
+			const revised = proposal();
+			revised.items[0].title = "Revised title";
+			await expect(
+				phase6Commit(repository, instance, revised, "syllabus_stale_rejected", 0, LATER),
+			).rejects.toThrow("STALE_VERSION");
+			expect(repository.phase6Status().authority_generation).toBe(1);
+			expect(repository.count("mutation_receipts")).toBe(1);
+			expect(repository.count("google_mirror_outbox")).toBe(1);
+		});
+	});
 	it("previews without mutation, then atomically imports a new plan", async () => {
 		await withImporter("new-import", async (instance, repository) => {
 			seedCourse(repository);
@@ -338,6 +534,71 @@ describe("AI-driven course-plan import", () => {
 		);
 	});
 
+	it("surfaces only inclusive assessment windows in SQLite get_context", async () => {
+		await withImporter("assessment-context", async (instance, repository) => {
+			seedCourse(repository);
+			const assessments = proposal([
+				{
+					source_item_key: "quiz-14",
+					title: "Quiz exactly 14 days away",
+					work_type: "QUIZ",
+					requirement: "REQUIRED",
+					assessment_date: "2026-09-11",
+				},
+				{
+					source_item_key: "test-15",
+					title: "Test 15 days away",
+					work_type: "TEST",
+					requirement: "REQUIRED",
+					assessment_date: "2026-09-12",
+				},
+				{
+					source_item_key: "exam-30",
+					title: "Exam exactly 30 days away",
+					work_type: "EXAM",
+					requirement: "REQUIRED",
+					assessment_date: "2026-09-27",
+				},
+				{
+					source_item_key: "final-31",
+					title: "Final 31 days away",
+					work_type: "FINAL_EXAM",
+					requirement: "REQUIRED",
+					assessment_date: "2026-09-28",
+				},
+			]);
+			await phase6Commit(repository, instance, assessments, "syllabus_assessment_context");
+			const context = repository.phase4Context(
+				"2026-08-21",
+				"2026-09-04",
+				"2026-08-28",
+				new Date(NOW),
+			).context;
+			const workItems = (context.college as { work_items: Array<Record<string, unknown>> })
+				.work_items;
+			expect(workItems.map((item) => item.title)).toEqual([
+				"Quiz exactly 14 days away",
+				"Exam exactly 30 days away",
+			]);
+			expect(workItems.every((item) => item.due_at === "")).toBe(true);
+			expect(workItems.every((item) => item.selection_mode === "ASSESSMENT_WINDOW")).toBe(
+				true,
+			);
+			expect(repository.count("work_items")).toBe(4);
+			const future = repository.phase4Context(
+				"2026-09-28",
+				"2026-09-28",
+				"2026-08-28",
+				new Date(NOW),
+			).context;
+			expect(
+				(future.college as { work_items: Array<Record<string, unknown>> }).work_items.map(
+					(item) => item.title,
+				),
+			).toContain("Final 31 days away");
+		});
+	});
+
 	it("keeps a major assessment outside the automatic window stored and queryable", async () => {
 		await withImporter("future-assessment", async (instance, repository) => {
 			seedCourse(repository);
@@ -500,6 +761,31 @@ describe("AI-driven course-plan import", () => {
 			expect(repository.count("work_items")).toBe(0);
 			expect(repository.count("work_evidence")).toBe(0);
 			expect(repository.count("reconciliation")).toBe(0);
+		});
+	});
+
+	it("rolls back Phase 6 receipt, version, generation, and outbox with the import", async () => {
+		await withImporter("phase6-rollback", async (instance, repository) => {
+			seedCourse(repository);
+			const preview = await instance.coursePlanImporter.preview(proposal(), NOW);
+			await expect(
+				repository.mutateCoursePlan(
+					{
+						mutation_id: "syllabus_phase6_rollback",
+						proposal: proposal(),
+						preview_token: preview.preview_token,
+						updated_by: "course-plan-test",
+					},
+					() => NOW,
+					{ failAfterCanonicalWrite: true },
+				),
+			).rejects.toThrow("INJECTED_FAILURE_AFTER_CANONICAL_WRITE");
+			expect(repository.count("work_items")).toBe(0);
+			expect(repository.count("work_evidence")).toBe(0);
+			expect(repository.count("mutation_receipts")).toBe(0);
+			expect(repository.count("manual_entity_versions")).toBe(0);
+			expect(repository.count("google_mirror_outbox")).toBe(0);
+			expect(repository.phase6Status().authority_generation).toBe(0);
 		});
 	});
 });

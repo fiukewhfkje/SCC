@@ -912,10 +912,14 @@ function sqliteStub(env: Pick<SccEnv, "SCC_SQLITE">): DurableObjectStub {
 }
 
 async function runCoursePlanImport(
-	env: Pick<SccEnv, "SCC_SQLITE">,
+	env: SccEnv,
 	mode: "preview" | "commit",
 	proposal: CoursePlanProposal,
 	previewToken?: string,
+	mutationId?: string,
+	expectedVersion?: number,
+	updatedBy = "chatgpt",
+	scheduleMirror?: (promise: Promise<void>) => void,
 ): Promise<Record<string, unknown>> {
 	if (mode === "commit" && !previewToken) {
 		throw new Error("preview_token is required for commit");
@@ -925,14 +929,49 @@ async function runCoursePlanImport(
 		{
 			method: "POST",
 			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ proposal, preview_token: previewToken }),
+			body: JSON.stringify({
+				proposal,
+				preview_token: previewToken,
+				mutation_id: mutationId || crypto.randomUUID(),
+				expected_version: expectedVersion,
+				updated_by: updatedBy,
+			}),
 		},
 	);
 	const result = await response.json<Record<string, unknown>>();
 	if (!response.ok || result.ok === false) {
 		throw new Error(String(result.error || `Course-plan ${mode} failed`));
 	}
-	return result;
+	if (mode === "preview") return result;
+	const saved = result.result;
+	if (!saved || typeof saved !== "object" || Array.isArray(saved)) {
+		throw new Error("Course-plan commit response was malformed");
+	}
+	const committed = saved as Record<string, unknown>;
+	if (committed.changed === true && committed.replay !== true && scheduleMirror) {
+		scheduleMirror(
+			drainGoogleManualOutbox(env, 4)
+				.then(() => undefined)
+				.catch((error) => {
+					console.error("Phase 6 deferred course-plan outbox drain failed", {
+						error: safeErrorMessage(error),
+					});
+				}),
+		);
+	}
+	return {
+		...committed,
+		phase6_status: result.phase6_status ?? null,
+		delivery_scheduling: result.delivery_scheduling ?? null,
+		google_mirror: {
+			status:
+				committed.replay === true
+					? "REPLAY_NO_NEW_OBLIGATION"
+					: committed.changed === true
+						? "QUEUED_DURABLE"
+						: "NOT_REQUIRED",
+		},
+	};
 }
 
 async function recordMirrorDegradation(
@@ -2851,6 +2890,8 @@ function createServer(
 			inputSchema: z.object({
 				mode: z.enum(["preview", "commit"]),
 				preview_token: z.string().max(160).optional(),
+				mutation_id: z.string().min(8).max(160).optional(),
+				expected_version: z.number().int().nonnegative().optional(),
 				proposal: z.object({
 					course: z.object({
 						course_id: z.string().min(3).max(180),
@@ -2946,6 +2987,10 @@ function createServer(
 									input.mode,
 									input.proposal,
 									input.preview_token,
+									input.mutation_id,
+									input.expected_version,
+									principal.sub,
+									scheduleMirror,
 								),
 							),
 						},

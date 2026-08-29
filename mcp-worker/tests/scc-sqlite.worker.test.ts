@@ -152,6 +152,20 @@ describe("SCC Durable Object SQLite foundation", () => {
 
 	it("upgrades certified Phase 6 schema version three with nullable assessment fields", async () => {
 		await withRepository("version-four-upgrade", (_repository, state) => {
+			state.storage.sql.exec("DROP INDEX work_items_assessment_date");
+			for (const column of ["available_until", "available_from", "assessment_date"])
+				state.storage.sql.exec(`ALTER TABLE work_items DROP COLUMN ${column}`);
+			for (const column of [
+				"observed_available_until",
+				"observed_available_from",
+				"observed_assessment_date",
+			])
+				state.storage.sql.exec(`ALTER TABLE work_evidence DROP COLUMN ${column}`);
+			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 4");
+			state.storage.sql.exec(
+				"UPDATE system_state SET state_value = '3' WHERE state_key = 'schema_version'",
+			);
+			expect(applySccMigrations(state.storage, 4, () => LATER)).toBe(4);
 			const indexes = state.storage.sql
 				.exec<{ name: string }>(
 					"SELECT name FROM sqlite_schema WHERE type = 'index' AND name = 'work_items_assessment_date'",
