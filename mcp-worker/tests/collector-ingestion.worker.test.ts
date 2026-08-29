@@ -327,4 +327,47 @@ describe("collector to canonical SQLite ingestion", () => {
 			expect(repository.count("reconciliation")).toBe(1);
 		});
 	});
+
+	it("does not reopen a due-date conflict that already has an explicit resolution", async () => {
+		await inObject("resolved-due-conflict", async (object, repository) => {
+			seed(repository);
+			repository.insertSource({
+				source_id: "source:syllabus",
+				course_id: COURSE_ID,
+				source_type: "COURSE_PLAN_PDF",
+				source_title: "Syllabus",
+				owner: "COLLEGE",
+				active: true,
+				created_at: NOW,
+				updated_at: NOW,
+			});
+			repository.insertWorkItem({
+				work_id: "work:resolved",
+				course_id: COURSE_ID,
+				title: "Chapter 1 SmartBook",
+				work_type: "ASSIGNMENT",
+				due_at: "2026-09-09T03:59:00.000Z",
+				canonical_status: "ACTIVE",
+				primary_source_id: "source:syllabus",
+				created_at: NOW,
+				updated_at: NOW,
+			});
+			repository.putReconciliation({
+				issue_id: "issue:resolved-due-conflict",
+				course_id: COURSE_ID,
+				work_id: "work:resolved",
+				issue_type: "CONFLICTING_DUE_DATE",
+				severity: "WARNING",
+				details: "Explicitly resolved",
+				status: "RESOLVED",
+				created_at: NOW,
+				updated_at: NOW,
+				resolved_at: NOW,
+			});
+
+			const applied = object.collectorIngestor.ingest(await result([event()], NOW));
+			expect(applied).toMatchObject({ upserted_reconciliation: 0, created_work_items: 0 });
+			expect(repository.count("reconciliation")).toBe(1);
+		});
+	});
 });

@@ -715,6 +715,23 @@ export class CollectorIngestor {
 		const prior = one(
 			this.sql.exec<SqlRow>("SELECT * FROM reconciliation WHERE issue_id = ?", issueId),
 		);
+		if (
+			issueType === "CONFLICTING_DUE_DATE" &&
+			workId &&
+			one(
+				this.sql.exec<SqlRow>(
+					"SELECT issue_id FROM reconciliation WHERE work_id = ? AND issue_type = 'CONFLICTING_DUE_DATE' AND status = 'RESOLVED' LIMIT 1",
+					workId,
+				),
+			)
+		) {
+			if (prior && text(prior.status) !== "RESOLVED") {
+				this.sql.exec("DELETE FROM reconciliation WHERE issue_id = ?", issueId);
+				counters.application += 1;
+				counters.reconciliation += 1;
+			}
+			return;
+		}
 		const details = stableJson({
 			provider: result.source.provider,
 			title: observation.title,

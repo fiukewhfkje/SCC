@@ -1770,6 +1770,32 @@ export class SccRepository {
 				textValue(left[key]).localeCompare(textValue(right[key])),
 			);
 		}
+		const resolvedDueWorkIds = new Set(
+			dataset.reconciliation
+				.filter(
+					(row) =>
+						textValue(row.issue_type) === "CONFLICTING_DUE_DATE" &&
+						textValue(row.status) === "RESOLVED",
+				)
+				.map((row) => textValue(row.work_id))
+				.filter(Boolean),
+		);
+		dataset.reconciliation = dataset.reconciliation.filter(
+			(row) =>
+				!textValue(row.issue_id).startsWith("issue:collector:") ||
+				textValue(row.issue_type) !== "CONFLICTING_DUE_DATE" ||
+				textValue(row.status) === "RESOLVED" ||
+				!resolvedDueWorkIds.has(textValue(row.work_id)),
+		);
+	}
+
+	unresolvedReconciliation() {
+		return this.sql
+			.exec<SqlRow>(
+				`SELECT issue_id, course_id, work_id, source_id, source_item_id, issue_type, severity, status
+				 FROM reconciliation WHERE status <> 'RESOLVED' ORDER BY created_at, issue_id LIMIT 100`,
+			)
+			.toArray();
 	}
 
 	private authoritativeRowCount(): number {
@@ -3793,6 +3819,7 @@ export class SccDurableObject {
 					schema: this.repository.schemaInfo(),
 					counts: this.repository.liveCounts(),
 					conflicts: this.repository.verifyHistoricalConflicts(),
+					unresolved_reconciliation: this.repository.unresolvedReconciliation(),
 				});
 			}
 			return new Response("Not found", { status: 404 });

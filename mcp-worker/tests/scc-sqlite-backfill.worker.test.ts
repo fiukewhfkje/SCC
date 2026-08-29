@@ -395,6 +395,23 @@ describe("SCC SQLite Phase 3 Google-authoritative mirroring", () => {
 				},
 			});
 			object.collectorIngestor.ingest(collected);
+			const redundantIssueId = "issue:collector:CONFLICTING_DUE_DATE:redundant";
+			object.repository.putReconciliation({
+				issue_id: redundantIssueId,
+				course_id: COURSE_ID,
+				work_id: WORKS[0][0],
+				source_id: ICS,
+				source_item_id: "collector-duplicate",
+				issue_type: "CONFLICTING_DUE_DATE",
+				severity: "WARNING",
+				details: "Duplicate of an explicitly resolved conflict",
+				status: "OPEN",
+				created_at: "2026-08-27T17:00:00.000Z",
+				updated_at: "2026-08-27T17:00:00.000Z",
+			});
+			expect(
+				object.repository.getById("reconciliation", "issue_id", redundantIssueId),
+			).not.toBeNull();
 			const liveWork = object.repository
 				.phase4Context("2026-09-01", "2026-09-12", "2026-08-27", new Date(NOW))
 				.context.college.work_items.find(
@@ -425,6 +442,9 @@ describe("SCC SQLite Phase 3 Google-authoritative mirroring", () => {
 			expect(
 				object.repository.getById("work_items", "work_id", String(liveWork?.work_id)),
 			).not.toBeNull();
+			expect(
+				object.repository.getById("reconciliation", "issue_id", redundantIssueId),
+			).toBeNull();
 		});
 	});
 
