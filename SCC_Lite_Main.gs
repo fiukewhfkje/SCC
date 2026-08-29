@@ -62,17 +62,20 @@ var SCC_LITE = Object.freeze({
     CourseSources: [
       'source_id', 'course_id', 'source_type', 'source_name', 'source_url',
       'source_locator', 'refresh_mode', 'imported_at', 'last_checked_at',
-      'active', 'notes'
+      'active', 'notes', 'logical_source_key', 'source_version',
+      'source_revision'
     ],
     WorkItems: [
       'work_id', 'course_id', 'title', 'work_type', 'requirement', 'due_mode',
       'due_at', 'late_until', 'canonical_status', 'primary_source_id',
-      'created_at', 'updated_at', 'notes'
+      'created_at', 'updated_at', 'notes', 'assessment_date', 'available_from',
+      'available_until'
     ],
     WorkEvidence: [
       'evidence_id', 'work_id', 'course_id', 'source_id', 'source_item_id',
       'observed_title', 'observed_due_at', 'source_anchor', 'source_text',
-      'observed_at', 'active'
+      'observed_at', 'active', 'observed_assessment_date',
+      'observed_available_from', 'observed_available_until'
     ],
     ManualState: [
       'work_id', 'status', 'status_set_at', 'due_override_at',
@@ -441,6 +444,8 @@ function sccApplySqliteManualState_(spreadsheet, request) {
     sccApplySqliteWorkStatusState_(spreadsheet, state);
   } else if (domain === 'reconciliation') {
     sccApplySqliteReconciliationState_(spreadsheet, state);
+  } else if (domain === 'course_plan') {
+    sccApplySqliteCoursePlanState_(spreadsheet, state);
   } else {
     throw new Error('Unsupported SQLite manual state domain.');
   }
@@ -451,6 +456,63 @@ function sccApplySqliteManualState_(spreadsheet, request) {
     properties.setProperty('SCC_SQLITE_MANUAL_MAX_GENERATION', String(generation));
   }
   return {status: 'APPLIED', generation: generation, entity_key: entityKey};
+}
+
+
+function sccApplySqliteCoursePlanState_(spreadsheet, state) {
+  if (!state.course || !state.source || !Array.isArray(state.work_items) ||
+      !Array.isArray(state.work_evidence) || !Array.isArray(state.reconciliation)) {
+    throw new Error('SQLite course-plan state payload is invalid.');
+  }
+  sccEnsureLmsWorkbook_(spreadsheet);
+  var courseId = sccLmsText_(state.course.course_id, 'course_id', 180, true);
+  var sourceId = sccLmsText_(state.source.source_id, 'source_id', 240, true);
+  if (String(state.source.course_id || '') !== courseId ||
+      String(state.source.source_type || '').toUpperCase() !== 'COURSE_PLAN_PDF') {
+    throw new Error('SQLite course-plan source identity is invalid.');
+  }
+  var specifications = [
+    {name: 'LmsCourses', id: 'course_id', rows: [state.course]},
+    {name: 'CourseSources', id: 'source_id', rows: [state.source]},
+    {name: 'WorkItems', id: 'work_id', rows: state.work_items},
+    {name: 'WorkEvidence', id: 'evidence_id', rows: state.work_evidence},
+    {name: 'Reconciliation', id: 'issue_id', rows: state.reconciliation}
+  ];
+  specifications.forEach(function(specification) {
+    var table = sccLmsTable_(spreadsheet, specification.name);
+    specification.rows.forEach(function(row) {
+      if (!row || typeof row !== 'object' || Array.isArray(row)) {
+        throw new Error('SQLite course-plan row is invalid.');
+      }
+      if (specification.name === 'WorkItems' && String(row.course_id || '') !== courseId) {
+        throw new Error('SQLite course-plan WorkItem course mismatch.');
+      }
+      if (specification.name === 'WorkEvidence' &&
+          (String(row.course_id || '') !== courseId || String(row.source_id || '') !== sourceId)) {
+        throw new Error('SQLite course-plan evidence identity mismatch.');
+      }
+      sccLmsApplyExactRow_(table, specification.id, row);
+    });
+  });
+}
+
+
+function sccLmsApplyExactRow_(table, idField, row) {
+  var id = sccLmsText_(row[idField], idField, 240, true);
+  var existing = sccLmsFindRow_(sccLmsRowsById_(table, idField), id);
+  var normalized = {};
+  table.header.forEach(function(field) {
+    normalized[field] = row[field] === null || row[field] === undefined ? '' : row[field];
+  });
+  if (existing) {
+    if (JSON.stringify(sccObjectToRow_(existing.data, table.header)) ===
+        JSON.stringify(sccObjectToRow_(normalized, table.header))) return false;
+    sccLmsSetRow_(table, existing.rowNumber, normalized);
+    existing.data = normalized;
+    return true;
+  }
+  sccLmsAppendRow_(table, normalized);
+  return true;
 }
 
 
@@ -2888,6 +2950,7 @@ var SCC_LITE_TEST_HOOKS = {
   mutationResponse: sccMutationResponse_,
   sqliteManualPropertyKey: sccSqliteManualPropertyKey_,
   applySqliteManualState: sccApplySqliteManualState_,
+  applySqliteCoursePlanState: sccApplySqliteCoursePlanState_,
   buildConsistentSqliteSnapshot: sccBuildConsistentSqliteSnapshot_,
   sqliteOperationalSystemState: sccSqliteOperationalSystemState_,
   sqliteJsonSafe: sccSqliteJsonSafe_,
@@ -2916,8 +2979,26 @@ function sccEnsureLmsWorkbook_(spreadsheet) {
     if (!sheet) sheet = spreadsheet.insertSheet(name);
     var header = SCC_LITE.HEADERS[name];
     if (sheet.getLastRow() === 0) sheet.getRange(1, 1, 1, header.length).setValues([header]);
-    else sccAssertHeader_(sheet, header);
+    else sccEnsureLmsHeader_(sheet, header);
   });
+}
+
+
+function sccEnsureLmsHeader_(sheet, expected) {
+  var existingWidth = Math.max(1, sheet.getLastColumn());
+  var existing = sheet.getRange(1, 1, 1, existingWidth).getValues()[0];
+  while (existing.length && String(existing[existing.length - 1] || '') === '') existing.pop();
+  if (existing.length > expected.length) throw new Error('Unexpected extra columns in ' + sheet.getName() + '.');
+  existing.forEach(function(value, index) {
+    if (String(value || '') !== String(expected[index] || '')) {
+      throw new Error('Unexpected header in ' + sheet.getName() + ' at column ' + (index + 1) + '.');
+    }
+  });
+  if (existing.length < expected.length) {
+    sheet.getRange(1, existing.length + 1, 1, expected.length - existing.length)
+      .setValues([expected.slice(existing.length)]);
+  }
+  sccAssertHeader_(sheet, expected);
 }
 
 
@@ -3136,6 +3217,18 @@ function sccLmsHash_(value) {
 }
 
 
+function sccLmsAssessmentSurfaces_(workType, assessmentDate, today) {
+  var type = String(workType || '').toUpperCase();
+  var threshold = type === 'QUIZ' || type === 'TEST' ? 14 :
+    ['MIDTERM', 'EXAM', 'FINAL_EXAM'].indexOf(type) !== -1 ? 30 : -1;
+  if (threshold < 0 || !sccIsDateKey_(String(assessmentDate || '')) ||
+      !sccIsDateKey_(String(today || ''))) return false;
+  var distance = Math.round((Date.parse(assessmentDate + 'T00:00:00Z') -
+    Date.parse(today + 'T00:00:00Z')) / 86400000);
+  return distance >= 0 && distance <= threshold;
+}
+
+
 function sccLmsRequiredEnum_(value, field, allowed) {
   var normalized = String(value || '').trim().toUpperCase();
   if (allowed.indexOf(normalized) === -1) throw new Error(field + ' has an unsupported value.');
@@ -3190,7 +3283,10 @@ function sccLmsValidateSource_(source, courseId, now) {
     imported_at: sccLmsNormalizeDateTime_(source.imported_at || now, 'source.imported_at', false),
     last_checked_at: sccLmsNormalizeDateTime_(source.last_checked_at || now, 'source.last_checked_at', false),
     active: source.active === undefined ? true : Boolean(source.active),
-    notes: source.notes === undefined ? undefined : sccLmsSafeSourceText_(source.notes, 1200)
+    notes: source.notes === undefined ? undefined : sccLmsSafeSourceText_(source.notes, 1200),
+    logical_source_key: sccLmsText_(source.logical_source_key, 'source.logical_source_key', 240, false),
+    source_version: sccLmsText_(source.source_version || source.version, 'source.source_version', 120, false),
+    source_revision: sccLmsText_(source.source_revision || source.revision, 'source.source_revision', 120, false)
   };
   if (source.notes === undefined) delete result.notes;
   return result;
@@ -3207,15 +3303,28 @@ function sccLmsValidatePlanItems_(items) {
     seen[sourceItemId] = true;
     var dueAt = sccLmsNormalizeDateTime_(item.due_at, 'items[' + index + '].due_at', true);
     var lateUntil = sccLmsNormalizeDateTime_(item.late_until, 'items[' + index + '].late_until', true);
+    var assessmentDate = String(item.assessment_date || '').trim();
+    if (assessmentDate && (!sccIsDateKey_(assessmentDate) ||
+        new Date(assessmentDate + 'T00:00:00Z').toISOString().slice(0, 10) !== assessmentDate)) {
+      throw new Error('items[' + index + '].assessment_date must be a real YYYY-MM-DD date.');
+    }
+    var availableFrom = sccLmsNormalizeDateTime_(item.available_from, 'items[' + index + '].available_from', true);
+    var availableUntil = sccLmsNormalizeDateTime_(item.available_until, 'items[' + index + '].available_until', true);
+    if (availableFrom && availableUntil && Date.parse(availableFrom) > Date.parse(availableUntil)) {
+      throw new Error('items[' + index + '] availability window is reversed.');
+    }
     if (dueAt && lateUntil && sccLmsDateKey_(lateUntil) < sccLmsDateKey_(dueAt)) throw new Error('items[' + index + '].late_until precedes due_at.');
     return {
       source_item_id: sourceItemId,
       title: sccLmsText_(item.title, 'items[' + index + '].title', 500, true),
-      work_type: sccLmsRequiredEnum_(item.work_type || 'ASSIGNMENT', 'items[' + index + '].work_type', ['ASSIGNMENT', 'READING', 'LAB', 'DISCUSSION', 'EXAM', 'QUIZ', 'REFLECTION', 'SUPPORT', 'OPTIONAL', 'CATCH_UP', 'OTHER']),
+      work_type: sccLmsRequiredEnum_(item.work_type || 'ASSIGNMENT', 'items[' + index + '].work_type', ['ASSIGNMENT', 'READING', 'LAB', 'DISCUSSION', 'QUIZ', 'TEST', 'MIDTERM', 'EXAM', 'FINAL_EXAM', 'REFLECTION', 'SUPPORT', 'OPTIONAL', 'CATCH_UP', 'OTHER']),
       requirement: sccLmsRequiredEnum_(item.requirement || 'REQUIRED', 'items[' + index + '].requirement', ['REQUIRED', 'OPTIONAL', 'CONDITIONAL', 'CATCH_UP']),
       due_mode: sccLmsRequiredEnum_(item.due_mode || (dueAt ? 'DUE' : 'NONE'), 'items[' + index + '].due_mode', ['DUE', 'WINDOW', 'NONE']),
       due_at: dueAt,
       late_until: lateUntil,
+      assessment_date: assessmentDate,
+      available_from: availableFrom,
+      available_until: availableUntil,
       source_locator: sccLmsSafeSourceText_(item.source_locator || item.source_anchor, 500),
       source_text: sccLmsSafeSourceText_(item.source_text, 4000),
       notes: sccLmsSafeSourceText_(item.notes, 1200)
@@ -3589,6 +3698,9 @@ function sccImportCoursePlan_(spreadsheet, request) {
           due_mode: item.due_mode,
           due_at: item.due_at,
           late_until: item.late_until,
+          assessment_date: item.assessment_date,
+          available_from: item.available_from,
+          available_until: item.available_until,
           canonical_status: 'ACTIVE',
           primary_source_id: source.source_id,
           created_at: now,
@@ -3615,6 +3727,9 @@ function sccImportCoursePlan_(spreadsheet, request) {
       due_mode: item.due_mode,
       due_at: manual && String(manual.due_override_at || '').trim() ? workRow.data.due_at : item.due_at,
       late_until: item.late_until,
+      assessment_date: item.assessment_date,
+      available_from: item.available_from,
+      available_until: item.available_until,
       canonical_status: 'ACTIVE',
       primary_source_id: source.source_id,
       updated_at: now,
@@ -3634,6 +3749,9 @@ function sccImportCoursePlan_(spreadsheet, request) {
       source_item_id: item.source_item_id,
       observed_title: item.title,
       observed_due_at: item.due_at,
+      observed_assessment_date: item.assessment_date,
+      observed_available_from: item.available_from,
+      observed_available_until: item.available_until,
       source_anchor: item.source_locator,
       source_text: item.source_text,
       observed_at: now,
@@ -4055,7 +4173,10 @@ function sccLmsSourcePublic_(source) {
     imported_at: sccApiValue_(source.imported_at),
     last_checked_at: sccApiValue_(source.last_checked_at),
     active: sccTruthy_(source.active),
-    notes: String(source.notes || '')
+    notes: String(source.notes || ''),
+    logical_source_key: String(source.logical_source_key || ''),
+    source_version: String(source.source_version || ''),
+    source_revision: String(source.source_revision || '')
   };
 }
 
@@ -4151,7 +4272,7 @@ function sccBuildCollegeContext_(spreadsheet, requestedFrom, requestedTo) {
         return String(entry.data.evidence_id || '') === selectedEvidenceId;
       }).slice(0, 1) : evidence.slice(0, 1);
     }
-    candidates.push({due_key: dueKey, item: {
+    candidates.push({due_key: dueKey, assessment_key: String(work.assessment_date || ''), item: {
       work_id: String(work.work_id),
       course_id: String(work.course_id),
       course_code: String(course.course_code || ''),
@@ -4164,6 +4285,9 @@ function sccBuildCollegeContext_(spreadsheet, requestedFrom, requestedTo) {
       due_mode: String(work.due_mode || (due.due_at ? 'DUE' : 'NONE')),
       due_at: due.due_at,
       late_until: String(work.late_until || ''),
+      assessment_date: String(work.assessment_date || ''),
+      available_from: String(work.available_from || ''),
+      available_until: String(work.available_until || ''),
       status: manual && String(manual.status || '').toUpperCase() === 'DONE' ? 'DONE' : 'NOT_DONE',
       canonical_status: String(work.canonical_status || 'ACTIVE'),
       primary_source_id: String(work.primary_source_id || sccLmsChoosePrimarySource_(sourceTable.rows, evidenceTable.rows, work.course_id)),
@@ -4176,7 +4300,7 @@ function sccBuildCollegeContext_(spreadsheet, requestedFrom, requestedTo) {
         title_override: String(manual.title_override || '')
       } : {due_override_at: '', requirement_override: '', title_override: ''},
       evidence: selectedEvidence.slice(0, 20).map(function(entry) {
-        return {evidence_id: String(entry.data.evidence_id), source_id: String(entry.data.source_id), source_type: sourceTypes[String(entry.data.source_id)] || '', source_item_id: String(entry.data.source_item_id), observed_title: String(entry.data.observed_title || ''), observed_due_at: String(entry.data.observed_due_at || ''), source_anchor: String(entry.data.source_anchor || ''), source_text: String(entry.data.source_text || ''), observed_at: sccApiValue_(entry.data.observed_at), active: true};
+        return {evidence_id: String(entry.data.evidence_id), source_id: String(entry.data.source_id), source_type: sourceTypes[String(entry.data.source_id)] || '', source_item_id: String(entry.data.source_item_id), observed_title: String(entry.data.observed_title || ''), observed_due_at: String(entry.data.observed_due_at || ''), observed_assessment_date: String(entry.data.observed_assessment_date || ''), observed_available_from: String(entry.data.observed_available_from || ''), observed_available_until: String(entry.data.observed_available_until || ''), source_anchor: String(entry.data.source_anchor || ''), source_text: String(entry.data.source_text || ''), observed_at: sccApiValue_(entry.data.observed_at), active: true};
       }),
       notes: String(work.notes || '')
     }});
@@ -4188,7 +4312,9 @@ function sccBuildCollegeContext_(spreadsheet, requestedFrom, requestedTo) {
     var courseId = String(course.course_id);
     var courseCandidates = candidates.filter(function(candidate) { return String(candidate.item.course_id) === courseId; });
     var selected = courseCandidates.filter(function(candidate) {
-      return candidate.due_key && candidate.due_key >= from && candidate.due_key <= to;
+      return (candidate.due_key && candidate.due_key >= from && candidate.due_key <= to) ||
+        (candidate.assessment_key && candidate.assessment_key >= from && candidate.assessment_key <= to) ||
+        sccLmsAssessmentSurfaces_(candidate.item.work_type, candidate.assessment_key, today);
     });
     var selectionMode = 'REQUESTED_RANGE';
     if (!selected.length) {
@@ -4205,12 +4331,15 @@ function sccBuildCollegeContext_(spreadsheet, requestedFrom, requestedTo) {
       });
     }
     selected.forEach(function(candidate) {
-      candidate.item.selection_mode = selectionMode;
+      candidate.item.selection_mode = selectionMode === 'REQUESTED_RANGE' &&
+        candidate.assessment_key && !(candidate.assessment_key >= from && candidate.assessment_key <= to) &&
+        !(candidate.due_key && candidate.due_key >= from && candidate.due_key <= to) ?
+        'ASSESSMENT_WINDOW' : selectionMode;
       workItems.push(candidate.item);
       returnedWorkIds[candidate.item.work_id] = true;
     });
   });
-  workItems.sort(function(left, right) { return String(left.due_at || '9999').localeCompare(String(right.due_at || '9999')) || left.course_name.localeCompare(right.course_name) || left.title.localeCompare(right.title); });
+  workItems.sort(function(left, right) { return String(left.due_at || left.assessment_date || '9999').localeCompare(String(right.due_at || right.assessment_date || '9999')) || left.course_name.localeCompare(right.course_name) || left.title.localeCompare(right.title); });
   var unresolvedIssues = sccLmsData_(issueTable).filter(function(issue) {
     return String(issue.status || '').toUpperCase() !== 'RESOLVED' && (!issue.course_id || courses.some(function(course) { return String(course.course_id) === String(issue.course_id); }));
   });
@@ -4239,6 +4368,7 @@ function sccBuildCollegeContext_(spreadsheet, requestedFrom, requestedTo) {
     upcoming_fallbacks: upcomingFallbacks,
     selection_policy: {
       requested_range_items: true,
+      assessment_windows: {quiz_test_days: 14, major_exam_days: 30},
       nearest_upcoming_when_course_empty: 3,
       full_evidence_only_for_conflicts: true
     },

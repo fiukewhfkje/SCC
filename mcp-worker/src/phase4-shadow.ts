@@ -1,4 +1,8 @@
 import type { SccSql } from "./scc-sqlite.ts";
+import {
+	shouldAutomaticallySurfaceAssessment,
+	type CoursePlanWorkType,
+} from "./course-plan-import.ts";
 
 type Json = Record<string, unknown>;
 type SqlRow = Record<string, string | number | ArrayBuffer | null>;
@@ -462,7 +466,7 @@ export function buildSqliteGoogleContext(
 				notes: text(metadata.notes),
 			};
 		});
-	const workCandidates: { due_key: string; item: Json }[] = [];
+	const workCandidates: { due_key: string; assessment_key: string; item: Json }[] = [];
 	let evidenceSelectionMs = 0;
 	for (const work of works) {
 		const course = collegeCourses.find((row) => text(row.course_id) === text(work.course_id));
@@ -481,6 +485,7 @@ export function buildSqliteGoogleContext(
 		evidenceSelectionMs += performance.now() - evidenceStarted;
 		workCandidates.push({
 			due_key: dateKey(due.due_at),
+			assessment_key: text(work.assessment_date),
 			item: {
 				work_id: text(work.work_id),
 				course_id: text(work.course_id),
@@ -497,6 +502,9 @@ export function buildSqliteGoogleContext(
 				due_mode: text(work.due_mode) || (due.due_at ? "DUE" : "NONE"),
 				due_at: due.due_at,
 				late_until: text(work.late_until),
+				assessment_date: text(work.assessment_date),
+				available_from: text(work.available_from),
+				available_until: text(work.available_until),
 				status: text(manual?.status).toUpperCase() === "DONE" ? "DONE" : "NOT_DONE",
 				canonical_status: text(work.canonical_status) || "ACTIVE",
 				primary_source_id: primarySource(work, evidences, sourceById),
@@ -515,6 +523,9 @@ export function buildSqliteGoogleContext(
 					source_item_id: text(row.source_item_id),
 					observed_title: text(row.observed_title),
 					observed_due_at: text(row.observed_due_at),
+					observed_assessment_date: text(row.observed_assessment_date),
+					observed_available_from: text(row.observed_available_from),
+					observed_available_until: text(row.observed_available_until),
 					source_anchor: text(row.source_anchor),
 					source_text: text(row.source_text),
 					observed_at: apiValue(row.observed_at),
@@ -534,7 +545,16 @@ export function buildSqliteGoogleContext(
 		);
 		let selected = candidates.filter(
 			(candidate) =>
-				candidate.due_key && candidate.due_key >= from && candidate.due_key <= to,
+				(candidate.due_key && candidate.due_key >= from && candidate.due_key <= to) ||
+				(candidate.assessment_key &&
+					candidate.assessment_key >= from &&
+					candidate.assessment_key <= to) ||
+				(candidate.assessment_key &&
+					shouldAutomaticallySurfaceAssessment(
+						text(candidate.item.work_type) as CoursePlanWorkType,
+						candidate.assessment_key,
+						today,
+					)),
 		);
 		let selectionMode = "REQUESTED_RANGE";
 		if (!selected.length) {
@@ -560,14 +580,22 @@ export function buildSqliteGoogleContext(
 				});
 		}
 		for (const candidate of selected) {
-			candidate.item.selection_mode = selectionMode;
+			candidate.item.selection_mode =
+				selectionMode === "REQUESTED_RANGE" &&
+				candidate.assessment_key &&
+				!(candidate.assessment_key >= from && candidate.assessment_key <= to) &&
+				!(candidate.due_key && candidate.due_key >= from && candidate.due_key <= to)
+					? "ASSESSMENT_WINDOW"
+					: selectionMode;
 			workItems.push(candidate.item);
 			returnedWorkIds.add(text(candidate.item.work_id));
 		}
 	}
 	workItems.sort(
 		(left, right) =>
-			text(left.due_at || "9999").localeCompare(text(right.due_at || "9999")) ||
+			text(left.due_at || left.assessment_date || "9999").localeCompare(
+				text(right.due_at || right.assessment_date || "9999"),
+			) ||
 			text(left.course_name).localeCompare(text(right.course_name)) ||
 			text(left.title).localeCompare(text(right.title)),
 	);
@@ -641,6 +669,7 @@ export function buildSqliteGoogleContext(
 			upcoming_fallbacks: upcomingFallbacks,
 			selection_policy: {
 				requested_range_items: true,
+				assessment_windows: { quiz_test_days: 14, major_exam_days: 30 },
 				nearest_upcoming_when_course_empty: 3,
 				full_evidence_only_for_conflicts: true,
 			},
@@ -906,6 +935,9 @@ export function compareShadowContexts(
 			"due_mode",
 			"due_at",
 			"late_until",
+			"assessment_date",
+			"available_from",
+			"available_until",
 			"canonical_status",
 			"primary_source_id",
 			"due_source",
@@ -946,6 +978,9 @@ export function compareShadowContexts(
 				"source_item_id",
 				"observed_title",
 				"observed_due_at",
+				"observed_assessment_date",
+				"observed_available_from",
+				"observed_available_until",
 				"source_anchor",
 				"source_text",
 				"active",

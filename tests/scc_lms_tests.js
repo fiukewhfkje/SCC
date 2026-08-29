@@ -6,9 +6,9 @@ const vm = require('vm');
 
 const HEADERS = {
   LmsCourses: ['course_id', 'institution', 'course_code', 'course_name', 'term', 'lms', 'lms_course_id', 'timezone', 'active', 'notes', 'created_at', 'updated_at'],
-  CourseSources: ['source_id', 'course_id', 'source_type', 'source_name', 'source_url', 'source_locator', 'refresh_mode', 'imported_at', 'last_checked_at', 'active', 'notes'],
-  WorkItems: ['work_id', 'course_id', 'title', 'work_type', 'requirement', 'due_mode', 'due_at', 'late_until', 'canonical_status', 'primary_source_id', 'created_at', 'updated_at', 'notes'],
-  WorkEvidence: ['evidence_id', 'work_id', 'course_id', 'source_id', 'source_item_id', 'observed_title', 'observed_due_at', 'source_anchor', 'source_text', 'observed_at', 'active'],
+  CourseSources: ['source_id', 'course_id', 'source_type', 'source_name', 'source_url', 'source_locator', 'refresh_mode', 'imported_at', 'last_checked_at', 'active', 'notes', 'logical_source_key', 'source_version', 'source_revision'],
+  WorkItems: ['work_id', 'course_id', 'title', 'work_type', 'requirement', 'due_mode', 'due_at', 'late_until', 'canonical_status', 'primary_source_id', 'created_at', 'updated_at', 'notes', 'assessment_date', 'available_from', 'available_until'],
+  WorkEvidence: ['evidence_id', 'work_id', 'course_id', 'source_id', 'source_item_id', 'observed_title', 'observed_due_at', 'source_anchor', 'source_text', 'observed_at', 'active', 'observed_assessment_date', 'observed_available_from', 'observed_available_until'],
   ManualState: ['work_id', 'status', 'status_set_at', 'due_override_at', 'requirement_override', 'title_override', 'manual_note', 'updated_at', 'updated_by'],
   Reconciliation: ['issue_id', 'course_id', 'work_id', 'source_id', 'source_item_id', 'issue_type', 'severity', 'details', 'status', 'created_at', 'resolved_at'],
   LmsDataModel: ['area', 'rule', 'notes'],
@@ -50,6 +50,7 @@ function sheet(name, header, rows = []) {
   return {
     getName: () => name,
     getLastRow: () => values.length,
+    getLastColumn: () => Math.max(...values.map((row) => row.length)),
     getRange: (row, column, rowCount = 1, columnCount = 1) => ({
       getValues: () => values.slice(row - 1, row - 1 + rowCount).map((source) => source.slice(column - 1, column - 1 + columnCount)),
       getDisplayValues: () => values.slice(row - 1, row - 1 + rowCount).map((source) => source.slice(column - 1, column - 1 + columnCount).map(String)),
@@ -531,5 +532,64 @@ assert.throws(() => hooks.importCoursePlan(bulkBook, { course: bulkCourse, sourc
 assert.deepStrictEqual(bulkTables.WorkItems._values, bulkBeforeInvalid, 'wrong source ID must not mutate the course');
 assert.throws(() => hooks.importCoursePlan(bulkBook, { course: { ...bulkCourse, course_name: 'Wrong course' }, source: bulkSource, items: modifiedBulkItems }), /does not match/);
 assert.deepStrictEqual(bulkTables.WorkItems._values, bulkBeforeInvalid, 'wrong course identity must not mutate the course');
+
+const downstreamTables = {
+  LmsCourses: sheet('LmsCourses', HEADERS.LmsCourses),
+  CourseSources: sheet('CourseSources', HEADERS.CourseSources),
+  WorkItems: sheet('WorkItems', HEADERS.WorkItems),
+  WorkEvidence: sheet('WorkEvidence', HEADERS.WorkEvidence),
+  ManualState: sheet('ManualState', HEADERS.ManualState),
+  Reconciliation: sheet('Reconciliation', HEADERS.Reconciliation),
+  LmsDataModel: sheet('LmsDataModel', HEADERS.LmsDataModel),
+};
+const downstreamBook = workbook(downstreamTables);
+const downstreamState = {
+  course: { ...course, active: true, created_at: '2026-08-29T05:00:00Z', updated_at: '2026-08-29T05:00:00Z' },
+  source: {
+    ...source, course_id: courseId, active: true, imported_at: '2026-08-29T05:00:00Z',
+    logical_source_key: 'official-syllabus', source_version: '2026-08-15', source_revision: '1',
+  },
+  work_items: [{
+    work_id: 'work:sqlite:quiz-1', course_id: courseId, title: 'Quiz 1', work_type: 'QUIZ',
+    requirement: 'REQUIRED', due_mode: 'NONE', due_at: '', late_until: '',
+    canonical_status: 'ACTIVE', primary_source_id: pdfSource,
+    created_at: '2026-08-29T05:00:00Z', updated_at: '2026-08-29T05:00:00Z', notes: '',
+    assessment_date: '2026-09-18', available_from: '', available_until: '',
+  }],
+  work_evidence: [{
+    evidence_id: 'evidence:sqlite:quiz-1', work_id: 'work:sqlite:quiz-1', course_id: courseId,
+    source_id: pdfSource, source_item_id: 'quiz-1', observed_title: 'Quiz 1', observed_due_at: '',
+    source_anchor: 'page 5', source_text: 'In-class quiz', observed_at: '2026-08-29T05:00:00Z',
+    active: true, observed_assessment_date: '2026-09-18', observed_available_from: '',
+    observed_available_until: '',
+  }],
+  reconciliation: [],
+};
+hooks.applySqliteCoursePlanState(downstreamBook, downstreamState);
+assert.strictEqual(downstreamTables.WorkItems._values.length, 2);
+assert.strictEqual(downstreamTables.WorkItems._values[1][13], '2026-09-18', 'Google mirror preserves a date-only assessment without inventing time');
+assert.strictEqual(downstreamTables.WorkEvidence._values[1][11], '2026-09-18');
+assert.deepStrictEqual(
+  downstreamTables.CourseSources._values[1].slice(11, 14),
+  ['official-syllabus', '2026-08-15', '1'],
+  'Google mirror preserves logical source identity and version metadata',
+);
+const exactDownstreamRows = clone(downstreamTables.WorkItems._values);
+hooks.applySqliteCoursePlanState(downstreamBook, clone(downstreamState));
+assert.deepStrictEqual(downstreamTables.WorkItems._values, exactDownstreamRows, 'exact downstream replay is differential and stable');
+
+const phase6HeaderTables = {
+  LmsCourses: sheet('LmsCourses', HEADERS.LmsCourses),
+  CourseSources: sheet('CourseSources', HEADERS.CourseSources.slice(0, 11)),
+  WorkItems: sheet('WorkItems', HEADERS.WorkItems.slice(0, 13)),
+  WorkEvidence: sheet('WorkEvidence', HEADERS.WorkEvidence.slice(0, 11)),
+  ManualState: sheet('ManualState', HEADERS.ManualState),
+  Reconciliation: sheet('Reconciliation', HEADERS.Reconciliation),
+  LmsDataModel: sheet('LmsDataModel', HEADERS.LmsDataModel),
+};
+hooks.ensureLmsWorkbook(workbook(phase6HeaderTables));
+assert.deepStrictEqual(phase6HeaderTables.WorkItems._values[0], HEADERS.WorkItems, 'schema upgrade appends assessment columns to the certified Phase 6 WorkItems header');
+assert.deepStrictEqual(phase6HeaderTables.WorkEvidence._values[0], HEADERS.WorkEvidence, 'schema upgrade appends assessment columns to the certified Phase 6 WorkEvidence header');
+assert.deepStrictEqual(phase6HeaderTables.CourseSources._values[0], HEADERS.CourseSources, 'schema upgrade appends source metadata columns to the certified Phase 6 CourseSources header');
 
 console.log('SCC Lite LMS storage tests: PASS');

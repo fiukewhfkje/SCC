@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
+import type { CoursePlanProposal } from "../src/course-plan-import.ts";
 import {
 	estimateMirrorRowsWritten,
 	translateGoogleSnapshot,
@@ -359,6 +360,66 @@ describe("SCC SQLite Phase 3 Google-authoritative mirroring", () => {
 			expect(
 				object.repository.getById("legacy_manual_done", "item_key", itemKey),
 			).toMatchObject({ done: 1, note: "Preserve false" });
+			expect(object.repository.count("google_mirror_outbox")).toBe(1);
+		});
+	});
+
+	it("cannot overwrite a pending SQLite-authoritative course plan with a stale Google snapshot", async () => {
+		await inObject("phase6-course-plan-refresh-isolation", async (object) => {
+			const initial = snapshot();
+			object.repository.mirror(initial, "repair", () => NOW);
+			const plan: CoursePlanProposal = {
+				course: {
+					course_id: COURSE_ID,
+					institution: "COLLEGE",
+					course_code: "PSY 1100",
+					course_name: "Introduction to Psychology",
+					term: "AU26",
+					lms: "BLACKBOARD",
+					timezone: "America/New_York",
+				},
+				source: {
+					logical_source_key: "phase6-overlay-plan",
+					source_type: "COURSE_PLAN_PDF",
+					source_title: "Phase 6 overlay plan",
+					version: "2026-08-28",
+					revision: "1",
+					source_locator: "uploaded PDF",
+				},
+				items: [
+					{
+						source_item_key: "quiz-overlay",
+						title: "Phase 6 overlay quiz",
+						work_type: "QUIZ",
+						requirement: "REQUIRED",
+						assessment_date: "2026-09-11",
+					},
+				],
+			};
+			const preview = await object.coursePlanImporter.preview(plan, NOW);
+			await object.repository.mutateCoursePlan(
+				{
+					mutation_id: "course_plan_refresh_isolation",
+					proposal: plan,
+					preview_token: preview.preview_token,
+					updated_by: "test",
+				},
+				() => "2026-08-27T16:01:00.000Z",
+			);
+			const staleGoogle = structuredClone(initial);
+			staleGoogle.source_hash = "e".repeat(64);
+			staleGoogle.captured_at = "2026-08-27T16:02:00.000Z";
+			object.repository.mirror(
+				staleGoogle,
+				"course_plan_import",
+				() => staleGoogle.captured_at,
+			);
+			expect(
+				object.repository.getById("sources", "source_id", preview.source_id),
+			).not.toBeNull();
+			expect(
+				object.repository.getById("work_items", "work_id", preview.items[0].work_id),
+			).not.toBeNull();
 			expect(object.repository.count("google_mirror_outbox")).toBe(1);
 		});
 	});

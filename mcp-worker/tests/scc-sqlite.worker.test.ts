@@ -80,10 +80,10 @@ describe("SCC Durable Object SQLite foundation", () => {
 			expect(repository.schemaInfo().version).toBe(SCC_SQLITE_SCHEMA_VERSION);
 			expect(
 				repository.schemaInfo().migrations.map((migration) => migration.version),
-			).toEqual([1, 2, 3]);
+			).toEqual([1, 2, 3, 4]);
 			expect(repository.count("work_items")).toBe(0);
 			expect(applySccMigrations(state.storage)).toBe(SCC_SQLITE_SCHEMA_VERSION);
-			expect(repository.schemaInfo().migrations).toHaveLength(3);
+			expect(repository.schemaInfo().migrations).toHaveLength(4);
 			const tables = state.storage.sql
 				.exec<{ name: string }>(
 					"SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE '_cf_%' ORDER BY name",
@@ -147,6 +147,49 @@ describe("SCC Durable Object SQLite foundation", () => {
 					.toArray()
 					.map((row) => row.version),
 			).toEqual([1, 2]);
+		});
+	});
+
+	it("upgrades certified Phase 6 schema version three with nullable assessment fields", async () => {
+		await withRepository("version-four-upgrade", (_repository, state) => {
+			state.storage.sql.exec("DROP INDEX work_items_assessment_date");
+			for (const column of ["available_until", "available_from", "assessment_date"])
+				state.storage.sql.exec(`ALTER TABLE work_items DROP COLUMN ${column}`);
+			for (const column of [
+				"observed_available_until",
+				"observed_available_from",
+				"observed_assessment_date",
+			])
+				state.storage.sql.exec(`ALTER TABLE work_evidence DROP COLUMN ${column}`);
+			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 4");
+			state.storage.sql.exec(
+				"UPDATE system_state SET state_value = '3' WHERE state_key = 'schema_version'",
+			);
+			expect(applySccMigrations(state.storage, 4, () => LATER)).toBe(4);
+			const indexes = state.storage.sql
+				.exec<{ name: string }>(
+					"SELECT name FROM sqlite_schema WHERE type = 'index' AND name = 'work_items_assessment_date'",
+				)
+				.toArray();
+			expect(indexes).toHaveLength(1);
+			const workColumns = state.storage.sql
+				.exec<{ name: string }>("PRAGMA table_info(work_items)")
+				.toArray()
+				.map((column) => column.name);
+			expect(workColumns).toEqual(
+				expect.arrayContaining(["assessment_date", "available_from", "available_until"]),
+			);
+			const evidenceColumns = state.storage.sql
+				.exec<{ name: string }>("PRAGMA table_info(work_evidence)")
+				.toArray()
+				.map((column) => column.name);
+			expect(evidenceColumns).toEqual(
+				expect.arrayContaining([
+					"observed_assessment_date",
+					"observed_available_from",
+					"observed_available_until",
+				]),
+			);
 		});
 	});
 

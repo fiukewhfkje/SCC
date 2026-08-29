@@ -10,6 +10,7 @@ import {
 } from "./apps-script-client.ts";
 import { ICS_DEFAULT_TTL_SECONDS, parseBlackboardIcs, redactIcsText } from "./lms.ts";
 import { prepareManualDoneRequest } from "./manual-done.ts";
+import type { CoursePlanProposal } from "./course-plan-import.ts";
 import { compareShadowContexts, type ShadowSnapshot } from "./phase4-shadow.ts";
 import type {
 	SccGoogleSnapshot,
@@ -227,7 +228,7 @@ export const GET_CONTEXT_TOOL_DESCRIPTION =
 	"Primary SCC Lite read tool for ordinary schoolwork questions such as what do I have to do tonight, what else do I still need to do, what homework do I have, what do I need to work on, am I done for tonight, what's due tomorrow, what should I work on next, or what's coming up. Returns live formal Schoology assignment facts, the additive college LMS work_items/evidence model when configured, Schoology section events as agenda evidence (not automatically homework), dated raw teacher-source rows, each row's stable source_ref and raw manual_note when present, machine-readable source health/warnings, and the legacy ManualDone overlay. College work uses one stable work_id, separate evidence, manual overrides, and source precedence manual override > live Blackboard ICS > course-plan PDF > optional REST. When a college course has no work in the requested ordinary window, college.work_items includes up to three nearest unfinished upcoming items marked selection_mode NEAREST_UPCOMING, so the course must not be treated as empty or omitted. Ordinary non-conflicting college items carry only the selected authoritative evidence; conflicting items retain their full evidence set. Do not infer that an absent source item was deleted; inspect reconciliation, reconciliation_summary, integrity, and source health. Pass source_ref directly to set_manual_note when the user supplies timing or other context for that legacy source row; no spreadsheet lookup is needed. Schoology is not the sole source of work: teacher-source rows are first-class evidence, and manual_note is first-class evidence alongside Schoology. The manual_note is opaque, unstructured natural-language context from the spreadsheet; ChatGPT interprets it itself. For every broad current-schoolwork answer, inspect the relevant teacher-source rows for every course, including courses with no Schoology assignment, and account for every distinct plausibly actionable item. Split rows containing multiple actions and semantically deduplicate repeated mentions. A source item does not need a due date, an HW/homework label, or a matching Schoology assignment. Surface ambiguous plausible work with a clear qualification instead of silently discarding it; explicitly classify genuinely non-actionable items. Distinguish facts from interpretation and tonight/tomorrow/upcoming timing. Reconcile ManualDone and confirmed Schoology submissions so completed items are not presented as unfinished, without letting one completed item hide other source work. Treat stale, failed, pending-rollover, unavailable, or missing teacher sources as incomplete evidence rather than proof that no work exists. The source row date is only an anchor date, not necessarily a due date; teacher text and manual_note must be interpreted by ChatGPT. For broad current-work questions, make one get_context call spanning 7 days before today through 7 days after today. Do not split that window across multiple calls unless the user specifically asks about a date outside it.";
 
 export const IMPORT_COURSE_PLAN_TOOL_DESCRIPTION =
-	"Import a ChatGPT-parsed course-plan PDF as structured records into the existing college LMS model. The model, not Apps Script or the Worker, parses the PDF. Send one canonical course, one COURSE_PLAN_PDF source, and validated items with stable source_item_key values, titles, work types, requirements, due dates, and source anchors. This operation is additive and idempotent: it preserves stable work_id values, stores separate evidence, retains work when a later import omits a source item, and records ambiguity in Reconciliation. Never send a bearer URL, secret, raw Blackboard feed, or unparsed PDF prose.";
+	"Preview or atomically commit a ChatGPT-interpreted course-plan proposal. ChatGPT, not TypeScript, reads the PDF and must resolve semantic ambiguity before preview. Always call mode=preview first. SCC deterministically validates course/source identity, stable WorkItem matching, assessment dates/windows, provenance, duplicates, and database/source conflicts without writing. If preview reports conflicts, ask the user and include explicit conflict_resolutions in a new preview. Commit requires the exact preview_token and revalidates the proposal against current SQLite state before differential transactional writes. Never send PDF bytes, secrets, bearer URLs, or unresolved guesses.";
 
 export const SET_WORK_STATUS_TOOL_DESCRIPTION =
 	"Set the explicit manual state for one canonical college LMS work_id to DONE or NOT_DONE. ManualState is user authority and is preserved separately from live source evidence. Optional due, requirement, title, and note fields are attached to that work_id; exact retries are idempotent. This never edits Blackboard or Schoology and never uses the legacy ManualDone table.";
@@ -908,6 +909,69 @@ async function getSqliteMirrorSnapshot(env: SccEnv): Promise<Record<string, unkn
 
 function sqliteStub(env: Pick<SccEnv, "SCC_SQLITE">): DurableObjectStub {
 	return env.SCC_SQLITE.getByName("authoritative-google-backfill-v1");
+}
+
+async function runCoursePlanImport(
+	env: SccEnv,
+	mode: "preview" | "commit",
+	proposal: CoursePlanProposal,
+	previewToken?: string,
+	mutationId?: string,
+	expectedVersion?: number,
+	updatedBy = "chatgpt",
+	scheduleMirror?: (promise: Promise<void>) => void,
+): Promise<Record<string, unknown>> {
+	if (mode === "commit" && !previewToken) {
+		throw new Error("preview_token is required for commit");
+	}
+	const response = await sqliteStub(env).fetch(
+		`https://scc-sqlite.internal/course-plan/${mode}`,
+		{
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				proposal,
+				preview_token: previewToken,
+				mutation_id: mutationId || crypto.randomUUID(),
+				expected_version: expectedVersion,
+				updated_by: updatedBy,
+			}),
+		},
+	);
+	const result = await response.json<Record<string, unknown>>();
+	if (!response.ok || result.ok === false) {
+		throw new Error(String(result.error || `Course-plan ${mode} failed`));
+	}
+	if (mode === "preview") return result;
+	const saved = result.result;
+	if (!saved || typeof saved !== "object" || Array.isArray(saved)) {
+		throw new Error("Course-plan commit response was malformed");
+	}
+	const committed = saved as Record<string, unknown>;
+	if (committed.changed === true && committed.replay !== true && scheduleMirror) {
+		scheduleMirror(
+			drainGoogleManualOutbox(env, 4)
+				.then(() => undefined)
+				.catch((error) => {
+					console.error("Phase 6 deferred course-plan outbox drain failed", {
+						error: safeErrorMessage(error),
+					});
+				}),
+		);
+	}
+	return {
+		...committed,
+		phase6_status: result.phase6_status ?? null,
+		delivery_scheduling: result.delivery_scheduling ?? null,
+		google_mirror: {
+			status:
+				committed.replay === true
+					? "REPLAY_NO_NEW_OBLIGATION"
+					: committed.changed === true
+						? "QUEUED_DURABLE"
+						: "NOT_REQUIRED",
+		},
+	};
 }
 
 async function recordMirrorDegradation(
@@ -2824,65 +2888,78 @@ function createServer(
 		{
 			description: IMPORT_COURSE_PLAN_TOOL_DESCRIPTION,
 			inputSchema: z.object({
-				course: z.object({
-					course_id: z.string().min(3).max(180),
-					institution: z.string().min(1).max(240),
-					course_code: z.string().min(1).max(120),
-					course_name: z.string().min(1).max(240),
-					term: z.string().min(1).max(80),
-					lms: z.string().min(1).max(100),
-					lms_course_id: z.string().max(180).optional(),
-					timezone: z.string().min(1).max(80),
-					active: z.boolean().optional(),
-					notes: z.string().max(1200).optional(),
+				mode: z.enum(["preview", "commit"]),
+				preview_token: z.string().max(160).optional(),
+				mutation_id: z.string().min(8).max(160).optional(),
+				expected_version: z.number().int().nonnegative().optional(),
+				proposal: z.object({
+					course: z.object({
+						course_id: z.string().min(3).max(180),
+						institution: z.string().min(1).max(240),
+						course_code: z.string().min(1).max(120),
+						course_name: z.string().min(1).max(240),
+						term: z.string().min(1).max(80),
+						lms: z.string().min(1).max(100),
+						timezone: z.string().min(1).max(80),
+					}),
+					source: z.object({
+						logical_source_key: z.string().min(1).max(180),
+						source_type: z.literal("COURSE_PLAN_PDF"),
+						source_title: z.string().min(1).max(300),
+						version: z.string().max(120).optional(),
+						revision: z.string().max(120).optional(),
+						source_locator: z.string().max(500).optional(),
+					}),
+					items: z
+						.array(
+							z.object({
+								source_item_key: z.string().min(1).max(200),
+								title: z.string().min(1).max(500),
+								work_type: z.enum([
+									"ASSIGNMENT",
+									"READING",
+									"LAB",
+									"DISCUSSION",
+									"QUIZ",
+									"TEST",
+									"MIDTERM",
+									"EXAM",
+									"FINAL_EXAM",
+									"REFLECTION",
+									"SUPPORT",
+									"OPTIONAL",
+									"CATCH_UP",
+									"OTHER",
+								]),
+								requirement: z.enum([
+									"REQUIRED",
+									"OPTIONAL",
+									"CONDITIONAL",
+									"CATCH_UP",
+								]),
+								due_at: z.string().max(40).optional(),
+								assessment_date: z.string().max(10).optional(),
+								available_from: z.string().max(40).optional(),
+								available_until: z.string().max(40).optional(),
+								late_until: z.string().max(40).optional(),
+								source_anchor: z.string().max(500).optional(),
+								provenance_text: z.string().max(4000).optional(),
+								notes: z.string().max(1200).optional(),
+							}),
+						)
+						.min(1)
+						.max(2500),
+					conflict_resolutions: z
+						.array(
+							z.object({
+								source_item_key: z.string().min(1).max(200),
+								work_id: z.string().min(1).max(240).optional(),
+								preserve_due_precedence: z.boolean().optional(),
+							}),
+						)
+						.max(2500)
+						.optional(),
 				}),
-				source: z.object({
-					source_id: z.string().min(8).max(240),
-					source_type: z.literal("COURSE_PLAN_PDF"),
-					source_name: z.string().min(1).max(300),
-					source_url: z.string().max(0).optional(),
-					source_locator: z.string().max(500).optional(),
-					refresh_mode: z.string().max(40).optional(),
-					imported_at: z.string().max(40).optional(),
-					last_checked_at: z.string().max(40).optional(),
-					active: z.boolean().optional(),
-					notes: z.string().max(1200).optional(),
-				}),
-				items: z
-					.array(
-						z.object({
-							source_item_key: z.string().min(1).max(200),
-							title: z.string().min(1).max(500),
-							work_type: z.enum([
-								"ASSIGNMENT",
-								"READING",
-								"LAB",
-								"DISCUSSION",
-								"EXAM",
-								"QUIZ",
-								"REFLECTION",
-								"SUPPORT",
-								"OPTIONAL",
-								"CATCH_UP",
-								"OTHER",
-							]),
-							requirement: z.enum([
-								"REQUIRED",
-								"OPTIONAL",
-								"CONDITIONAL",
-								"CATCH_UP",
-							]),
-							due_mode: z.enum(["DUE", "WINDOW", "NONE"]),
-							due_at: z.string().max(40).optional(),
-							late_until: z.string().max(40).optional(),
-							source_locator: z.string().max(500).optional(),
-							source_anchor: z.string().max(500).optional(),
-							source_text: z.string().max(4000).optional(),
-							notes: z.string().max(1200).optional(),
-						}),
-					)
-					.min(1)
-					.max(2500),
 			}),
 			annotations: {
 				title: "Import College Course Plan",
@@ -2905,11 +2982,14 @@ function createServer(
 						{
 							type: "text",
 							text: JSON.stringify(
-								await runAppsScriptMutation(
+								await runCoursePlanImport(
 									env,
-									"import_course_plan",
-									input,
-									Date.now(),
+									input.mode,
+									input.proposal,
+									input.preview_token,
+									input.mutation_id,
+									input.expected_version,
+									principal.sub,
 									scheduleMirror,
 								),
 							),
