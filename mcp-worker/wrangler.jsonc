@@ -42,6 +42,7 @@
 	"vars": {
 		"SCHOOL_BRIDGE_RELAY_URL": "https://scc-mcp.example.workers.dev/internal/school-refresh",
 		"SCHOOL_BRIDGE_URL": "https://script.google.com/macros/s/SCHOOL_BRIDGE_DEPLOYMENT_ID_PLACEHOLDER/exec",
+		"SCC_PHASE4_SHADOW": "true",
 		"SCC_SPECULATIVE_SCHOOLOGY": "true",
 	},
 	"triggers": {

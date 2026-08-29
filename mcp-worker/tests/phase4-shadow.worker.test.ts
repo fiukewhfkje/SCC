@@ -654,4 +654,28 @@ describe("Phase 4 semantic comparator", () => {
 		expect(caughtUp.status).toBe("DIVERGED");
 		expect(caughtUp.caught_up).toBe(true);
 	});
+
+	it("never treats an explicitly degraded mirror as caught up when hashes and contexts match", () => {
+		const context: any = {
+			configured_courses: [],
+			source_context: [],
+			source_health: [],
+			manual_done: [],
+			target: {},
+			college: {},
+		};
+		const comparison = compareShadowContexts(context, structuredClone(context), {
+			google_snapshot: { hash: "same" },
+			sqlite_snapshot: {
+				hash: "same",
+				in_sync: false,
+				last_attempt_status: "FAILED",
+			},
+		});
+		expect(comparison.status).toBe("MIRROR_NOT_CAUGHT_UP");
+		expect(comparison.parity).toBe(true);
+		expect(comparison.caught_up).toBe(false);
+		expect(comparison.diagnostic.sqlite_mirror_in_sync).toBe(false);
+		expect(comparison.diagnostic.sqlite_mirror_last_attempt_status).toBe("FAILED");
+	});
 });

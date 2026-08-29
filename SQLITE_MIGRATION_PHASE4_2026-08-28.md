@@ -4,13 +4,14 @@
 
 - Branch: `codex/scc-sqlite-phase4-shadow`
 - Worktree: `/Users/developer/Documents/SCC-Lite-phase4`
-- Exact Phase 3 base: `a51207a7a0fc57d0d0a264a3fc71a29c78bdf328`
-- Status: local-only and speculative pending final Phase 3 production certification
-- No Worker or Apps Script deployment was performed. No production Durable Object, backfill, secret, configuration, cron, or write was used.
-- Phase 4 is opt-in only through `SCC_PHASE4_SHADOW === "true"`; that variable is intentionally absent from `wrangler.jsonc`.
+- Original Phase 3 base: `a51207a7a0fc57d0d0a264a3fc71a29c78bdf328`
+- Final certified Phase 3 integration commit: `fc212f5a8552c7e83aefbdca884ea967a52984de`
+- Status: integrated after final Phase 3 production certification; pending local validation and bounded shadow deployment.
+- The original Phase 4 branch performed no production operation. Final Phase 3 certification used one zero-application-write differential repair and one natural SCHOOL cron before integration.
+- Phase 4 is opt-in only through `SCC_PHASE4_SHADOW === "true"`; the integrated production-shadow configuration explicitly enables that value.
 - The Google/Schoology `get_context` object remains the only returned object. SQLite construction and comparison run as background shadow work and emit compact diagnostics only.
 
-Final certified Phase 3 state must be incorporated and both Phase 3 and Phase 4 suites rerun before this branch can be considered for deployment.
+Phase 3 and Phase 4 were integrated without rewriting either branch's shared history. Certified Phase 3 differential writes, health, placement, cron, and Google-authority behavior control every overlap.
 
 ## Contract inventory
 
@@ -38,7 +39,7 @@ Structured differences are assigned to `COURSES`, `SOURCES`, `SOURCE_CONTEXT`, `
 - `WARNING`: meaningful freshness/timestamp metadata and user-visible work ordering mismatches.
 - `BENIGN`: explicitly normalized equivalent timestamps or empty optional representations.
 
-When the independently captured Google snapshot is demonstrably newer than SQLite, a non-parity result is `MIRROR_NOT_CAUGHT_UP`. Equal hashes/generations never receive that classification: any remaining semantic difference is `DIVERGED`.
+When the independently captured Google snapshot is demonstrably newer than SQLite, a non-parity result is `MIRROR_NOT_CAUGHT_UP`. Equal healthy hashes/generations never hide a semantic difference: any remaining semantic difference is `DIVERGED`. Final Phase 3 evidence added one stricter eligibility rule: explicit `mirror:in_sync=false` is never caught up even when the last successful hash still equals Google. It is classified `MIRROR_NOT_CAUGHT_UP`, with semantic parity reported separately, until a successful mirror/repair restores health.
 
 Diagnostics contain only timestamp, snapshot hash/generation, caught-up/parity status, severity counts, bounded affected IDs, categories, and durations. Payloads, source documents, URLs, credentials, and tokens are not logged or persisted.
 

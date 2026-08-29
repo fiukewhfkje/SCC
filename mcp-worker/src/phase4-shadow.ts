@@ -29,7 +29,13 @@ export type ShadowDiff = {
 	sqlite?: unknown;
 };
 
-export type ShadowSnapshot = { hash?: string; captured_at?: string; generation?: string };
+export type ShadowSnapshot = {
+	hash?: string;
+	captured_at?: string;
+	generation?: string;
+	in_sync?: boolean;
+	last_attempt_status?: string;
+};
 
 export type ShadowComparison = {
 	status: "PARITY" | "DIVERGED" | "MIRROR_NOT_CAUGHT_UP";
@@ -42,6 +48,8 @@ export type ShadowComparison = {
 		google_snapshot_generation: string;
 		sqlite_mirror_hash: string;
 		sqlite_mirror_generation: string;
+		sqlite_mirror_in_sync: boolean | null;
+		sqlite_mirror_last_attempt_status: string;
 		caught_up: boolean;
 		parity: boolean;
 		critical_diff_count: number;
@@ -674,6 +682,13 @@ export function buildSqliteGoogleContext(
 				system["mirror:last_success_snapshot_at"] || system["backfill:source_snapshot_at"],
 			generation:
 				system["mirror:last_success_snapshot_at"] || system["backfill:source_snapshot_at"],
+			in_sync:
+				system["mirror:in_sync"] === "true"
+					? true
+					: system["mirror:in_sync"] === "false"
+						? false
+						: undefined,
+			last_attempt_status: system["mirror:last_attempt_status"] || "",
 		},
 		timing_ms: {
 			sqlite_retrieval: retrievalMs,
@@ -1029,13 +1044,15 @@ export function compareShadowContexts(
 	const googleSnapshot = options.google_snapshot ?? {};
 	const sqliteSnapshot = options.sqlite_snapshot ?? {};
 	const hashKnown = Boolean(googleSnapshot.hash && sqliteSnapshot.hash);
-	const caughtUp = hashKnown
+	const snapshotMatches = hashKnown
 		? googleSnapshot.hash === sqliteSnapshot.hash
 		: Boolean(
 				googleSnapshot.generation &&
 				sqliteSnapshot.generation &&
 				googleSnapshot.generation === sqliteSnapshot.generation,
 			);
+	const mirrorHealthy = sqliteSnapshot.in_sync !== false;
+	const caughtUp = snapshotMatches && mirrorHealthy;
 	const googleTime = Date.parse(googleSnapshot.captured_at || googleSnapshot.generation || "");
 	const sqliteTime = Date.parse(sqliteSnapshot.captured_at || sqliteSnapshot.generation || "");
 	const demonstrablyBehind =
@@ -1043,7 +1060,13 @@ export function compareShadowContexts(
 		((Number.isFinite(googleTime) && Number.isFinite(sqliteTime) && googleTime > sqliteTime) ||
 			(hashKnown && Boolean(googleSnapshot.captured_at) && !sqliteSnapshot.captured_at));
 	const parity = diffs.every((diff) => diff.severity === "BENIGN");
-	const status = parity ? "PARITY" : demonstrablyBehind ? "MIRROR_NOT_CAUGHT_UP" : "DIVERGED";
+	const status = !mirrorHealthy
+		? "MIRROR_NOT_CAUGHT_UP"
+		: parity
+			? "PARITY"
+			: demonstrablyBehind
+				? "MIRROR_NOT_CAUGHT_UP"
+				: "DIVERGED";
 	const affectedWorkIds = [
 		...new Set(
 			diffs
@@ -1084,6 +1107,8 @@ export function compareShadowContexts(
 				googleSnapshot.generation ?? googleSnapshot.captured_at ?? "",
 			sqlite_mirror_hash: sqliteSnapshot.hash ?? "",
 			sqlite_mirror_generation: sqliteSnapshot.generation ?? sqliteSnapshot.captured_at ?? "",
+			sqlite_mirror_in_sync: sqliteSnapshot.in_sync ?? null,
+			sqlite_mirror_last_attempt_status: sqliteSnapshot.last_attempt_status ?? "",
 			caught_up: caughtUp,
 			parity,
 			critical_diff_count: diffs.filter((diff) => diff.severity === "CRITICAL").length,

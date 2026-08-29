@@ -48,7 +48,7 @@ Parse fail-closed to `GOOGLE_PRIMARY`. Keep the configuration in Worker deployme
 
 Refactor `getProductionContext` into: (a) shared request/window validation, (b) one selected normalized storage-context provider, (c) the existing live Schoology fetch/merge, and (d) one response serializer. Do not duplicate the assembly rules in two branches.
 
-SQLite eligibility should use data already stored with the local snapshot: schema supported, result valid, certified cutover generation, mirror `IN_SYNC`, no pending mirror, no unresolved blocking divergence, and acceptable source-health rules. Do not fetch a Google hash on each SQLite read.
+SQLite eligibility should use data already stored with the local snapshot: schema supported, result valid, certified cutover generation, mirror `IN_SYNC`, no pending mirror, no unresolved blocking divergence, and acceptable source-health rules. Final Phase 3 production certification confirmed coherent hash/status/`in_sync` metadata after bounded differential repair and SCHOOL refresh. Phase 4 therefore treats explicit `in_sync=false` as ineligible even when the last successful hash still matches. Do not fetch a Google hash on each SQLite read.
 
 ### Read-after-write barrier required before cutover
 

@@ -134,7 +134,7 @@ test("Phase 4 has no default read cutover or SQLite-first mutation surface", () 
 	const worker = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
 	const durableObject = readFileSync(new URL("../src/scc-sqlite.ts", import.meta.url), "utf8");
 	const wrangler = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
-	assert.doesNotMatch(wrangler, /SCC_PHASE4_SHADOW/);
+	assert.match(wrangler, /"SCC_PHASE4_SHADOW": "true"/);
 	assert.match(worker, /SCC_PHASE4_SHADOW === "true"/);
 	assert.doesNotMatch(worker, /SCC_PHASE5|SQLITE_FIRST|return sqlite\.context/);
 	assert.match(durableObject, /path === "\/phase4\/context" && request\.method === "POST"/);
