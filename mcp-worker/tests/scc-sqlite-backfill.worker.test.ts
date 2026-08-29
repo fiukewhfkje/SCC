@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
+import { createCollectorResult } from "../src/collectors/result.ts";
 import type { CoursePlanProposal } from "../src/course-plan-import.ts";
 import {
 	estimateMirrorRowsWritten,
@@ -337,6 +338,85 @@ describe("SCC SQLite Phase 2 backfill", () => {
 });
 
 describe("SCC SQLite Phase 3 Google-authoritative mirroring", () => {
+	it("repairs legacy mirror state without rejecting collector-owned canonical rows", async () => {
+		await inObject("collector-overlay-repair", async (object) => {
+			const initial = snapshot();
+			object.repository.mirror(initial, "repair", () => NOW);
+			object.repository.mutateManual(
+				{
+					mutation_id: "collector_overlay_phase6_activation",
+					operation: "mark_done",
+					input: { item_key: initial.data.manual_done[0].item_key },
+					updated_by: "test",
+				},
+				() => "2026-08-27T16:30:00.000Z",
+			);
+			const collected = await createCollectorResult({
+				source: {
+					provider: "BLACKBOARD_ICS",
+					source_id: ICS,
+					scope_id: COURSE_ID,
+					source_type: "BLACKBOARD_ICS",
+				},
+				observed_at: "2026-08-27T17:00:00.000Z",
+				complete: true,
+				disappeared: false,
+				items: [
+					{
+						item_id: "ics:new-live-item",
+						kind: "BLACKBOARD_ICS_EVENT",
+						content: {
+							title: "Live collector item",
+							due_at: "2026-09-08T03:59:00.000Z",
+						},
+						provider_metadata: { source_anchor: "VEVENT:new" },
+					},
+				],
+				provider_metadata: { ttl_seconds: 14_400 },
+				health: {
+					status: "HEALTHY",
+					observed_at: "2026-08-27T17:00:00.000Z",
+					fresh_until: "2026-08-27T21:00:00.000Z",
+					last_modified: null,
+					etag: null,
+					retry_after_seconds: null,
+					errors: [],
+				},
+			});
+			object.collectorIngestor.ingest(collected);
+			const liveWork = object.repository
+				.phase4Context("2026-09-01", "2026-09-12", "2026-08-27", new Date(NOW))
+				.context.college.work_items.find(
+					(row: Record<string, unknown>) => row.title === "Live collector item",
+				);
+			expect(liveWork).toBeDefined();
+			expect(liveWork?.work_id).toBe(
+				"work:collector:src%3Apsy%3Ablackboard-ics:ics%3Anew-live-item",
+			);
+			const repairedSnapshot = structuredClone(initial);
+			repairedSnapshot.captured_at = "2026-08-27T18:00:00.000Z";
+			repairedSnapshot.source_hash = "b".repeat(64);
+			const merged = translateGoogleSnapshot(repairedSnapshot);
+			(
+				object.repository as unknown as {
+					overlaySqliteAuthority: (dataset: typeof merged) => void;
+				}
+			).overlaySqliteAuthority(merged);
+			expect(
+				merged.work_items.find((row) => row.work_id === liveWork?.work_id),
+			).toBeDefined();
+			const repaired = object.repository.mirror(
+				repairedSnapshot,
+				"repair",
+				() => repairedSnapshot.captured_at,
+			);
+			expect(repaired).toMatchObject({ ok: true, accepted: true, status: "COMPLETED" });
+			expect(
+				object.repository.getById("work_items", "work_id", String(liveWork?.work_id)),
+			).not.toBeNull();
+		});
+	});
+
 	it("cannot overwrite SQLite-authoritative manual state after Phase 6 activation", async () => {
 		await inObject("phase6-refresh-isolation", (object) => {
 			const initial = snapshot();

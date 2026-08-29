@@ -1407,7 +1407,13 @@ export class SccRepository {
 					attemptedAt,
 				);
 				const validation = this.validateBackfill(snapshot, dataset);
-				if (!validation.ok) throw new Error("Post-mirror parity validation failed");
+				if (!validation.ok)
+					throw new Error(
+						`Post-mirror parity validation failed: ${stableJson({
+							mismatches: validation.mismatches,
+							conflicts_ok: validation.conflicts.ok,
+						})}`,
+					);
 				return { ...validation, changes };
 			});
 			return {
