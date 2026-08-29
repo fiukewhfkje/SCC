@@ -453,22 +453,50 @@ test("HOME collector notifications require a valid HMAC and mirror the supplied 
 	assert.equal(unauthorized.status, 401);
 });
 
-test("the authenticated SCHOOL relay mirrors only after the Google bridge succeeds", async () => {
+test("the authenticated SCHOOL relay ingests only after the Google bridge succeeds", async () => {
 	const originalFetch = globalThis.fetch;
-	globalThis.fetch = async (input) => {
+	globalThis.fetch = async (input, init) => {
 		const url = new URL(String(input));
-		if (url.pathname === "/bridge/exec") return new Response("OK");
-		assert.equal(url.hostname, "script.google.com");
-		assert.equal(url.searchParams.get("op"), "sqlite_mirror_snapshot");
-		return Response.json({ ok: true, snapshot: { normalized: "school" } });
+		assert.equal(url.pathname, "/bridge/exec");
+		const body = JSON.parse(String(init.body));
+		assert.equal(body.action, "collect_source");
+		return Response.json({
+			ok: true,
+			contract_version: 1,
+			items: [],
+			provider_metadata: {},
+		});
 	};
-	let category;
+	let ingested;
 	const env = {
 		...baseEnv,
 		SCHOOL_BRIDGE_URL: "https://script.google.com/bridge/exec",
-		SCC_SQLITE: fakeSqlite(async (_url, init) => {
-			category = JSON.parse(String(init.body)).category;
-			return Response.json({ ok: true, accepted: true, status: "COMPLETED" });
+		SCC_SQLITE: fakeSqlite(async (url, init) => {
+			const path = new URL(String(url)).pathname;
+			if (path === "/collectors/config")
+				return Response.json({
+					sources: [
+						{
+							source_id: "school-source",
+							course_id: "school-course",
+							source_type: "GOOGLE_DOC",
+							owner: "SCHOOL",
+							refresh_mode: "PT1H",
+							metadata_json: JSON.stringify({
+								source_url: "https://docs.google.com/document/d/school-file/edit",
+								section_id: "school-section",
+							}),
+						},
+					],
+					courses: [],
+					state: [],
+					health: [],
+				});
+			if (path === "/collectors/ingest") {
+				ingested = JSON.parse(String(init.body)).result;
+				return Response.json({ ok: true, status: "APPLIED" });
+			}
+			throw new Error(`unexpected SQLite path ${path}`);
 		}),
 	};
 	try {
@@ -479,8 +507,9 @@ test("the authenticated SCHOOL relay mirrors only after the Google bridge succee
 			}),
 			env,
 		);
-		assert.equal(response.status, 204);
-		assert.equal(category, "school_refresh");
+		assert.equal(response.status, 200);
+		assert.equal(ingested.source.provider, "SCHOOL_GOOGLE_BRIDGE");
+		assert.equal(ingested.source.source_id, "school-source");
 		const unauthorized = await handleSchoolBridgeRelay(
 			new Request("https://worker.example/internal/school-refresh", {
 				method: "POST",

@@ -68,8 +68,66 @@ function doPost(e) {
     return ContentService.createTextOutput('Unauthorized');
   }
 
+  if (body.action === 'collect_source' && Number(body.contract_version) === 1) {
+    try {
+      return bridgeJsonOutput_(bridgeCollectSource_(body.target || {}));
+    } catch (error) {
+      return bridgeJsonOutput_({
+        ok: false,
+        contract_version: 1,
+        error: bridgeSanitizeError_(error)
+      });
+    }
+  }
+
   syncSccLiteBridge();
   return ContentService.createTextOutput('OK');
+}
+
+
+/** Permission/read-only endpoint; it never writes the SCC workbook or source files. */
+function bridgeCollectSource_(target) {
+  var sourceId = String(target.source_id || '');
+  var sectionId = String(target.section_id || '');
+  var fileId = String(target.file_id || '');
+  var sourceType = String(target.source_type || '').toUpperCase();
+  if (!sourceId || !sectionId || !/^[A-Za-z0-9_-]{5,200}$/.test(fileId) ||
+      ['DOC', 'SHEET'].indexOf(sourceType) === -1) {
+    throw new Error('Invalid collect_source target.');
+  }
+  var extracted = bridgeExtractSource_(fileId, sourceType);
+  var items = (extracted.blocks || []).slice(0, 2000).map(function(block, index) {
+    var cells = Array.isArray(block.cells) ? block.cells.slice(0, 200) : null;
+    return {
+      item_id: 'school-google:' + fileId + ':' + index,
+      kind: cells ? 'GOOGLE_SHEET_ROW' : 'GOOGLE_DOC_BLOCK',
+      content: cells ? {cells: cells} : {text: String(block.text || '')},
+      provider_metadata: {
+        block_kind: String(block.kind || ''),
+        anchor: String(block.anchor || ''),
+        row_index: block.rowIndex == null ? null : Number(block.rowIndex),
+        sheet_name: String(block.sheetName || '')
+      }
+    };
+  }).filter(function(item) {
+    return item.content.cells ? item.content.cells.length : item.content.text;
+  });
+  return {
+    ok: true,
+    contract_version: 1,
+    items: items,
+    provider_metadata: {
+      file_id: fileId,
+      title: String(extracted.title || ''),
+      source_type: String(extracted.googleType || sourceType)
+    }
+  };
+}
+
+
+function bridgeJsonOutput_(value) {
+  return ContentService.createTextOutput(JSON.stringify(value))
+    .setMimeType(ContentService.MimeType.JSON);
 }
 
 
@@ -931,6 +989,7 @@ function bridgeSanitizeError_(error) {
 
 
 var SCC_LITE_BRIDGE_TEST_HOOKS = {
+  collectSource: bridgeCollectSource_,
   extractDatedUnits: bridgeExtractDatedUnits_,
   extractStructuralUnits: bridgeExtractStructuralUnits_,
   extractCalendarGridUnits: bridgeExtractCalendarGridUnits_,

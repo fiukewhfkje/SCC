@@ -80,6 +80,43 @@ let schoolProbeCalls = 0;
 const restrictedHome = loadHooks(path.join(root, 'SCC_Lite_Main.gs'), 'SCC_LITE_TEST_HOOKS', {
   DocumentApp: { openById: () => { schoolProbeCalls += 1; throw new Error('Action not allowed'); } },
 });
+const bridgeCollector = loadHooks(path.join(root, 'SCC_Lite_Bridge.gs'), 'SCC_LITE_BRIDGE_TEST_HOOKS', {
+  DocumentApp: {
+    ElementType: {TABLE: 'TABLE', PARAGRAPH: 'PARAGRAPH', LIST_ITEM: 'LIST_ITEM'},
+    openById: (fileId) => ({
+      getName: () => `Teacher plan ${fileId}`,
+      getTabs: () => [],
+      getBody: () => ({
+        getNumChildren: () => 1,
+        getChild: () => ({
+          getType: () => 'PARAGRAPH',
+          asText: () => ({getText: () => '2026-08-31 Momentum practice'}),
+        }),
+      }),
+    }),
+  },
+});
+const bridgePayload = JSON.parse(JSON.stringify(bridgeCollector.collectSource({
+  source_id: 'school-source',
+  section_id: 'physics-section',
+  file_id: 'teacher-file',
+  source_type: 'DOC',
+})));
+assert.deepStrictEqual(bridgePayload, {
+  ok: true,
+  contract_version: 1,
+  items: [{
+    item_id: 'school-google:teacher-file:0',
+    kind: 'GOOGLE_DOC_BLOCK',
+    content: {text: '2026-08-31 Momentum practice'},
+    provider_metadata: {block_kind: 'DOC_PARAGRAPH', anchor: '2026-08-31 Momentum practice', row_index: null, sheet_name: ''},
+  }],
+  provider_metadata: {file_id: 'teacher-file', title: 'Teacher plan teacher-file', source_type: 'DOC'},
+});
+assert.throws(
+  () => bridgeCollector.collectSource({source_id: 'school-source', section_id: 'physics-section', file_id: '../bad', source_type: 'DOC'}),
+  /Invalid collect_source target/
+);
 
 // SQLite-authoritative Google delivery rejects an older/equal entity generation before Sheet access.
 let sqliteMirrorSheetReads = 0;

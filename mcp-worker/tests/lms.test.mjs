@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {
-	filterIcsEvents,
-	icsDateKey,
-	parseBlackboardIcs,
-} from "../src/lms.ts";
+import { filterIcsEvents, icsDateKey, parseBlackboardIcs } from "../src/lms.ts";
 import { refreshBlackboardIcs } from "../src/index.ts";
 
 const feed = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nX-PUBLISHED-TTL:PT4H\r\nBEGIN:VEVENT\r\nUID:gradebook:ch1-smartbook\r\nDTSTART;TZID=America/New_York:20260907T235900\r\nDTEND;TZID=America/New_York:20260908T005900\r\nSUMMARY:Chapter 1 SmartBook\r\nDESCRIPTION:Read chapter 1 and join https://example.test/meeting?password=secret\r\nLOCATION:https://example.test/zoom?pwd=abc123\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:discussion:db1\r\nDTSTART:20260910T180000Z\r\nSUMMARY:DB #1 Introductions\r\nDESCRIPTION:Post your introduction.\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:calendar:exam-window\r\nDTSTART;VALUE=DATE:20261011\r\nSUMMARY:Exam 1\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`;
@@ -26,15 +22,29 @@ test("parses Blackboard ICS into safe structured evidence", () => {
 });
 
 test("rejects malformed and conflicting feeds before storage mutation", () => {
-	assert.throws(() => parseBlackboardIcs("BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:missing-fields\nEND:VEVENT\nEND:VCALENDAR"), /missing UID, SUMMARY, or DTSTART/i);
 	assert.throws(
-		() => parseBlackboardIcs(feed.replace("END:VCALENDAR", "BEGIN:VEVENT\r\nUID:calendar:exam-window\r\nDTSTART;VALUE=DATE:20261011\r\nSUMMARY:Exam 1 changed\r\nEND:VEVENT\r\nEND:VCALENDAR")),
+		() =>
+			parseBlackboardIcs(
+				"BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:missing-fields\nEND:VEVENT\nEND:VCALENDAR",
+			),
+		/missing UID, SUMMARY, or DTSTART/i,
+	);
+	assert.throws(
+		() =>
+			parseBlackboardIcs(
+				feed.replace(
+					"END:VCALENDAR",
+					"BEGIN:VEVENT\r\nUID:calendar:exam-window\r\nDTSTART;VALUE=DATE:20261011\r\nSUMMARY:Exam 1 changed\r\nEND:VEVENT\r\nEND:VCALENDAR",
+				),
+			),
 		/conflicting duplicate UIDs/i,
 	);
 });
 
 test("retains only bounded explicit course metadata as structured hints", () => {
-	const parsed = parseBlackboardIcs(`BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:gradebook:hinted\r\nDTSTART:20260907T235900Z\r\nSUMMARY:Chapter 1 SmartBook\r\nCATEGORIES:PSY 1100\r\nX-BLACKBOARD-COURSE-ID:college:psy1100:au26\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`);
+	const parsed = parseBlackboardIcs(
+		`BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:gradebook:hinted\r\nDTSTART:20260907T235900Z\r\nSUMMARY:Chapter 1 SmartBook\r\nCATEGORIES:PSY 1100\r\nX-BLACKBOARD-COURSE-ID:college:psy1100:au26\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n`,
+	);
 	assert.deepEqual(parsed.events[0].course_hints, [
 		"CATEGORIES=PSY 1100",
 		"X-BLACKBOARD-COURSE-ID=college:psy1100:au26",
@@ -42,43 +52,64 @@ test("retains only bounded explicit course metadata as structured hints", () => 
 });
 
 function json(value, status = 200) {
-	return new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
+	return new Response(JSON.stringify(value), {
+		status,
+		headers: { "content-type": "application/json" },
+	});
 }
 
-test("refresh respects the Apps Script TTL and sends only structured events", async () => {
+test("refresh uses canonical SQLite ingestion and sends only structured events", async () => {
 	const requests = [];
+	let ingested;
 	const originalFetch = globalThis.fetch;
 	globalThis.fetch = async (input, init) => {
 		const url = new URL(String(input));
 		requests.push({ url, init });
-		if (url.hostname === "script.google.com" && url.searchParams.get("op") === "lms_status") {
-			return json({
-				ok: true,
-				result: {
-					sources: [{ source_id: "src:college:psy1100:au26:blackboard-ics", course_id: "college:psy1100:au26", source_type: "BLACKBOARD_ICS", refresh_mode: "PT4H" }],
-					blackboard_ics: {},
-				},
-			});
-		}
-		if (url.hostname === "private.example") return new Response(feed, { headers: { "content-type": "text/calendar" } });
-		if (url.hostname === "script.google.com" && url.searchParams.get("op") === "sync_ics") {
-				const body = JSON.parse(String(init?.body || "{}"));
-				assert.equal(body.events[0].location, "[location redacted]");
-				assert.equal(body.events[0].description.includes("password=secret"), false);
-				assert.deepEqual(body.events[0].course_hints, []);
-				return json({ ok: true, result: { operation: "sync_ics", event_count: body.events.length } });
-		}
+		if (url.hostname === "private.example")
+			return new Response(feed, { headers: { "content-type": "text/calendar" } });
 		throw new Error(`Unexpected fetch ${url}`);
 	};
 	try {
 		const result = await refreshBlackboardIcs({
-			SCC_APPS_SCRIPT_URL: "https://script.google.com/macros/s/test/exec",
-			SCC_APPS_SCRIPT_SHARED_SECRET: "test-secret",
 			COLLEGE_BLACKBOARD_ICS_URL: "https://private.example/blackboard.ics",
+			SCC_SQLITE: {
+				getByName(name) {
+					assert.equal(name, "authoritative-google-backfill-v1");
+					return {
+						async fetch(input, init) {
+							const path = new URL(String(input)).pathname;
+							if (path === "/collectors/config")
+								return json({
+									sources: [
+										{
+											source_id: "src:college:psy1100:au26:blackboard-ics",
+											course_id: "college:psy1100:au26",
+											source_type: "BLACKBOARD_ICS",
+											owner: "COLLEGE",
+											refresh_mode: "PT4H",
+											metadata_json: "{}",
+										},
+									],
+									courses: [],
+									state: [],
+									health: [],
+								});
+							if (path === "/collectors/ingest") {
+								ingested = JSON.parse(String(init.body)).result;
+								return json({ ok: true, status: "APPLIED" });
+							}
+							throw new Error(`Unexpected SQLite path ${path}`);
+						},
+					};
+				},
+			},
 		});
 		assert.equal(result.status, "OK");
-		assert.equal(result.event_count, 3);
-		assert.equal(requests.length, 3);
+		assert.equal(requests.length, 1);
+		assert.equal(ingested.items.length, 3);
+		assert.equal(ingested.items[0].content.location, "");
+		assert.equal(ingested.items[0].content.description.includes("password=secret"), false);
+		assert.equal(ingested.items[0].content.course_hints, undefined);
 	} finally {
 		globalThis.fetch = originalFetch;
 	}

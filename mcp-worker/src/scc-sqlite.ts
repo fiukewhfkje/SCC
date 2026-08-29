@@ -1,8 +1,10 @@
 import { buildSqliteGoogleContext, compareShadowContexts } from "./phase4-shadow.ts";
 import { signedAppsScriptRequest, type AppsScriptClientEnv } from "./apps-script-client.ts";
 import { CoursePlanImporter, type CoursePlanProposal } from "./course-plan-import.ts";
+import { CollectorIngestor } from "./collectors/ingestion.ts";
+import type { CollectorResult } from "./collectors/result.ts";
 
-export const SCC_SQLITE_SCHEMA_VERSION = 4;
+export const SCC_SQLITE_SCHEMA_VERSION = 5;
 export const SCC_SQLITE_BACKFILL_VERSION = 1;
 
 export type SccMirrorCategory =
@@ -318,6 +320,26 @@ const MIGRATIONS: readonly Migration[] = [
 			"ALTER TABLE work_evidence ADD COLUMN observed_available_from TEXT",
 			"ALTER TABLE work_evidence ADD COLUMN observed_available_until TEXT",
 			"CREATE INDEX work_items_assessment_date ON work_items (course_id, assessment_date, work_type, canonical_status)",
+		],
+	},
+	{
+		version: 5,
+		name: "add_collector_observation_state",
+		statements: [
+			`CREATE TABLE collector_state (
+				source_id TEXT PRIMARY KEY REFERENCES sources(source_id) ON DELETE CASCADE,
+				provider TEXT NOT NULL,
+				last_observed_at TEXT NOT NULL,
+				last_complete_at TEXT,
+				semantic_fingerprint TEXT,
+				item_count INTEGER NOT NULL DEFAULT 0,
+				etag TEXT,
+				last_modified TEXT,
+				retry_after_at TEXT,
+				result_json TEXT NOT NULL DEFAULT '',
+				updated_at TEXT NOT NULL
+			)`,
+			"CREATE INDEX collector_state_due ON collector_state (retry_after_at, last_observed_at)",
 		],
 	},
 ];
@@ -1352,6 +1374,23 @@ export class SccRepository {
 		};
 	}
 
+	collectorConfigurations() {
+		return {
+			sources: this.sql
+				.exec<SqlRow>("SELECT * FROM sources WHERE active = 1 ORDER BY source_id")
+				.toArray(),
+			courses: this.sql
+				.exec<SqlRow>("SELECT * FROM courses WHERE active = 1 ORDER BY course_id")
+				.toArray(),
+			state: this.sql
+				.exec<SqlRow>("SELECT * FROM collector_state ORDER BY source_id")
+				.toArray(),
+			health: this.sql
+				.exec<SqlRow>("SELECT * FROM source_health ORDER BY health_id")
+				.toArray(),
+		};
+	}
+
 	phase4Context(from: string, to: string, today: string, now = new Date()) {
 		return buildSqliteGoogleContext(this.sql, from, to, today, now);
 	}
@@ -1524,13 +1563,19 @@ export class SccRepository {
 				);
 			}
 		}
-		const protectedPlans = this.sql
-			.exec<{ record_key: string }>(
-				"SELECT record_key FROM manual_entity_versions WHERE domain = 'course_plan'",
-			)
-			.toArray();
-		for (const protection of protectedPlans) {
-			const sourceId = protection.record_key;
+		const protectedSourceIds = new Set(
+			this.sql
+				.exec<{ record_key: string }>(
+					"SELECT record_key FROM manual_entity_versions WHERE domain = 'course_plan'",
+				)
+				.toArray()
+				.map((row) => row.record_key),
+		);
+		for (const row of this.sql
+			.exec<{ source_id: string }>("SELECT source_id FROM collector_state")
+			.toArray())
+			protectedSourceIds.add(row.source_id);
+		for (const sourceId of protectedSourceIds) {
 			const source = one(
 				this.sql.exec<SqlRow>(
 					`SELECT ${TABLE_COLUMNS.sources.join(", ")} FROM sources WHERE source_id = ?`,
@@ -1588,10 +1633,30 @@ export class SccRepository {
 			dataset.reconciliation = dataset.reconciliation
 				.filter((row) => textValue(row.source_id) !== sourceId)
 				.concat(planIssues);
+			const contexts = this.sql
+				.exec<SqlRow>(
+					`SELECT ${TABLE_COLUMNS.source_context.join(", ")} FROM source_context WHERE source_id = ?`,
+					sourceId,
+				)
+				.toArray();
+			dataset.source_context = dataset.source_context
+				.filter((row) => textValue(row.source_id) !== sourceId)
+				.concat(contexts);
+			const health = this.sql
+				.exec<SqlRow>(
+					`SELECT ${TABLE_COLUMNS.source_health.join(", ")} FROM source_health WHERE source_id = ?`,
+					sourceId,
+				)
+				.toArray();
+			dataset.source_health = dataset.source_health
+				.filter((row) => textValue(row.source_id) !== sourceId)
+				.concat(health);
 		}
 		for (const table of [
 			"courses",
 			"sources",
+			"source_context",
+			"source_health",
 			"work_items",
 			"work_evidence",
 			"reconciliation",
@@ -3262,6 +3327,7 @@ export class SccRepository {
 export class SccDurableObject {
 	readonly repository: SccRepository;
 	readonly coursePlanImporter: CoursePlanImporter;
+	readonly collectorIngestor: CollectorIngestor;
 	private readonly state: DurableObjectState;
 	private readonly env: AppsScriptClientEnv;
 
@@ -3270,6 +3336,7 @@ export class SccDurableObject {
 		this.env = env;
 		this.repository = new SccRepository(ctx.storage);
 		this.coursePlanImporter = new CoursePlanImporter(ctx.storage);
+		this.collectorIngestor = new CollectorIngestor(ctx.storage);
 		ctx.blockConcurrencyWhile(async () => {
 			applySccMigrations(ctx.storage);
 		});
@@ -3282,6 +3349,12 @@ export class SccDurableObject {
 	async fetch(request: Request): Promise<Response> {
 		const path = new URL(request.url).pathname;
 		try {
+			if (path === "/collectors/config" && request.method === "GET")
+				return Response.json(this.repository.collectorConfigurations());
+			if (path === "/collectors/ingest" && request.method === "POST") {
+				const body = await request.json<{ result: CollectorResult }>();
+				return Response.json(this.collectorIngestor.ingest(body.result));
+			}
 			if (path === "/course-plan/preview" && request.method === "POST") {
 				const body = await request.json<{ proposal: CoursePlanProposal }>();
 				return Response.json(await this.coursePlanImporter.preview(body.proposal));

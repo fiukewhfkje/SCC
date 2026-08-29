@@ -1,0 +1,854 @@
+import type { SccSqlStorage } from "../scc-sqlite.ts";
+import {
+	stableJson,
+	type CollectorItem,
+	type CollectorProvider,
+	type CollectorResult,
+} from "./result.ts";
+
+type SqlValue = string | number | ArrayBuffer | null;
+type SqlRow = Record<string, SqlValue>;
+
+export type CollectorIngestionStatus = "APPLIED" | "UNCHANGED" | "HEALTH_ONLY" | "STALE_REJECTED";
+
+export type CollectorIngestionResult = {
+	ok: true;
+	status: CollectorIngestionStatus;
+	source_id: string;
+	observed_at: string;
+	application_rows_written: number;
+	observability_rows_written: number;
+	created_work_items: number;
+	updated_work_items: number;
+	upserted_evidence: number;
+	inactivated_evidence: number;
+	upserted_context: number;
+	inactivated_context: number;
+	upserted_reconciliation: number;
+	google_outbox_entries: 0;
+};
+
+type WorkObservation = {
+	item: CollectorItem;
+	courseId: string | null;
+	title: string;
+	dueAt: string | null;
+	workType: string;
+	anchor: string;
+	text: string;
+};
+
+type ContextUnit = { date: string; text: string };
+
+function one<T extends SqlRow>(cursor: SqlStorageCursor<T>): T | null {
+	return cursor.toArray()[0] ?? null;
+}
+
+function text(value: unknown): string {
+	return value == null ? "" : String(value).trim();
+}
+
+function record(value: unknown): Record<string, unknown> {
+	return value && typeof value === "object" && !Array.isArray(value)
+		? (value as Record<string, unknown>)
+		: {};
+}
+
+function json(value: unknown): Record<string, unknown> {
+	try {
+		return record(JSON.parse(text(value) || "{}"));
+	} catch {
+		return {};
+	}
+}
+
+function iso(value: unknown): string | null {
+	const candidate = text(value);
+	if (!candidate || !Number.isFinite(Date.parse(candidate))) return null;
+	return new Date(candidate).toISOString();
+}
+
+function normalizedTitle(value: unknown): string {
+	return text(value)
+		.normalize("NFKC")
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, " ")
+		.trim();
+}
+
+function deterministicId(prefix: string, ...parts: unknown[]): string {
+	return `${prefix}:${parts.map((part) => encodeURIComponent(text(part))).join(":")}`;
+}
+
+function ownerFor(provider: CollectorProvider): "HOME" | "SCHOOL" | "COLLEGE" {
+	if (provider === "HOME_GOOGLE") return "HOME";
+	if (provider === "SCHOOLOGY" || provider === "SCHOOL_GOOGLE_BRIDGE") return "SCHOOL";
+	return "COLLEGE";
+}
+
+function healthError(result: CollectorResult): string {
+	return result.health.errors
+		.map((error) => error.code)
+		.filter(Boolean)
+		.slice(0, 8)
+		.join(" | ")
+		.slice(0, 500);
+}
+
+function dateKey(value: unknown, observedAt: string): string | null {
+	const candidate = text(value);
+	const exact = /^(\d{4})-(\d{2})-(\d{2})$/.exec(candidate);
+	if (exact) {
+		const parsed = new Date(`${candidate}T12:00:00Z`);
+		return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== candidate
+			? null
+			: candidate;
+	}
+	const short = /^(\d{1,2})\/(\d{1,2})(?:\/(\d{2}|\d{4}))?$/.exec(candidate);
+	if (!short) return null;
+	let year = short[3] ? Number(short[3]) : new Date(observedAt).getUTCFullYear();
+	if (year < 100) year += 2000;
+	const month = Number(short[1]);
+	const day = Number(short[2]);
+	const result = `${year.toString().padStart(4, "0")}-${month.toString().padStart(2, "0")}-${day.toString().padStart(2, "0")}`;
+	const parsed = new Date(`${result}T12:00:00Z`);
+	return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== result
+		? null
+		: result;
+}
+
+function contextUnits(item: CollectorItem, observedAt: string): ContextUnit[] {
+	const content = record(item.content);
+	const explicitDate = dateKey(content.date, observedAt);
+	if (explicitDate) {
+		const explicitText = text(content.text || content.context_text);
+		return explicitText ? [{ date: explicitDate, text: explicitText }] : [];
+	}
+	const cells = Array.isArray(content.cells) ? content.cells.map((cell) => text(cell)) : [];
+	if (cells.length) {
+		const dateIndex = cells.slice(0, 3).findIndex((cell) => Boolean(dateKey(cell, observedAt)));
+		const date = dateIndex >= 0 ? dateKey(cells[dateIndex], observedAt) : null;
+		const unitText = cells.filter((cell, index) => index !== dateIndex && cell).join(" | ");
+		return date && unitText ? [{ date, text: unitText }] : [];
+	}
+	const block = text(content.text);
+	if (!block) return [];
+	const units: ContextUnit[] = [];
+	let current: ContextUnit | null = null;
+	for (const rawLine of block.split(/\r?\n/)) {
+		const line = rawLine.trim();
+		if (!line) continue;
+		const match =
+			/^(\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\b\s*[:\-–—]?\s*(.*)$/.exec(line);
+		const parsedDate = match ? dateKey(match[1], observedAt) : null;
+		if (parsedDate) {
+			if (current?.text) units.push(current);
+			current = { date: parsedDate, text: text(match?.[2]) };
+		} else if (current) {
+			current.text = `${current.text}\n${line}`.trim();
+		}
+	}
+	if (current?.text) units.push(current);
+	return units;
+}
+
+function workObservation(
+	item: CollectorItem,
+	provider: CollectorProvider,
+	courseId: string | null,
+): WorkObservation | null {
+	const content = record(item.content);
+	if (provider === "BLACKBOARD_ICS" || provider === "CANVAS") {
+		const title = text(content.title);
+		if (!title) return null;
+		return {
+			item,
+			courseId,
+			title,
+			dueAt: iso(content.due_at),
+			workType: "ASSIGNMENT",
+			anchor: text(item.provider_metadata?.source_anchor),
+			text: text(content.description),
+		};
+	}
+	if (provider !== "SCHOOLOGY") return null;
+	if (item.kind === "SCHOOLOGY_ASSIGNMENT") {
+		const title = text(content.title);
+		if (!title) return null;
+		return {
+			item,
+			courseId,
+			title,
+			dueAt: iso(content.due),
+			workType: "ASSIGNMENT",
+			anchor: item.item_id,
+			text: stableJson(content),
+		};
+	}
+	if (item.kind === "SCHOOLOGY_EVENT") {
+		const title = text(content.title);
+		if (!title) return null;
+		return {
+			item,
+			courseId,
+			title,
+			dueAt: iso(content.start),
+			workType: "EVENT",
+			anchor: item.item_id,
+			text: stableJson(content),
+		};
+	}
+	return null;
+}
+
+function changed(
+	row: SqlRow | null,
+	next: Record<string, SqlValue>,
+	ignored: string[] = [],
+): boolean {
+	if (!row) return true;
+	return Object.entries(next).some(
+		([key, value]) => !ignored.includes(key) && (row[key] ?? null) !== (value ?? null),
+	);
+}
+
+export class CollectorIngestor {
+	private readonly storage: SccSqlStorage;
+	private readonly sql: SccSqlStorage["sql"];
+
+	constructor(storage: SccSqlStorage) {
+		this.storage = storage;
+		this.sql = storage.sql;
+	}
+
+	ingest(result: CollectorResult): CollectorIngestionResult {
+		if (result.schema_version !== 1) throw new Error("unsupported_collector_schema_version");
+		if (!result.source.source_id || !Number.isFinite(Date.parse(result.observed_at)))
+			throw new Error("invalid_collector_result");
+		return this.storage.transactionSync(() => this.ingestTransaction(result));
+	}
+
+	private ingestTransaction(result: CollectorResult): CollectorIngestionResult {
+		const state = one(
+			this.sql.exec<SqlRow>(
+				"SELECT * FROM collector_state WHERE source_id = ?",
+				result.source.source_id,
+			),
+		);
+		if (state && Date.parse(result.observed_at) <= Date.parse(text(state.last_observed_at))) {
+			return this.response(result, "STALE_REJECTED");
+		}
+
+		const counters = {
+			application: 0,
+			observability: 0,
+			createdWork: 0,
+			updatedWork: 0,
+			evidence: 0,
+			inactiveEvidence: 0,
+			context: 0,
+			inactiveContext: 0,
+			reconciliation: 0,
+		};
+		const owner = ownerFor(result.source.provider);
+		const semanticNoChange =
+			result.changed === false ||
+			(Boolean(result.semantic_fingerprint) &&
+				result.semantic_fingerprint === text(state?.semantic_fingerprint));
+		const configuredSource = one(
+			this.sql.exec<SqlRow>(
+				"SELECT source_id FROM sources WHERE source_id = ?",
+				result.source.source_id,
+			),
+		);
+		if (!configuredSource) this.upsertSource(result, owner, counters);
+
+		if (result.complete && !semanticNoChange) {
+			if (configuredSource) this.upsertSource(result, owner, counters);
+			if (
+				result.source.provider === "HOME_GOOGLE" ||
+				result.source.provider === "SCHOOL_GOOGLE_BRIDGE"
+			)
+				this.applyContext(result, owner as "HOME" | "SCHOOL", counters);
+			else this.applyWork(result, counters);
+		}
+
+		this.upsertHealth(result, owner, state, counters);
+		this.upsertState(result, state, counters, result.complete && !semanticNoChange);
+
+		const status: CollectorIngestionStatus = !result.complete
+			? "HEALTH_ONLY"
+			: semanticNoChange
+				? "UNCHANGED"
+				: "APPLIED";
+		return this.response(result, status, counters);
+	}
+
+	private response(
+		result: CollectorResult,
+		status: CollectorIngestionStatus,
+		counters = {
+			application: 0,
+			observability: 0,
+			createdWork: 0,
+			updatedWork: 0,
+			evidence: 0,
+			inactiveEvidence: 0,
+			context: 0,
+			inactiveContext: 0,
+			reconciliation: 0,
+		},
+	): CollectorIngestionResult {
+		return {
+			ok: true,
+			status,
+			source_id: result.source.source_id,
+			observed_at: result.observed_at,
+			application_rows_written: counters.application,
+			observability_rows_written: counters.observability,
+			created_work_items: counters.createdWork,
+			updated_work_items: counters.updatedWork,
+			upserted_evidence: counters.evidence,
+			inactivated_evidence: counters.inactiveEvidence,
+			upserted_context: counters.context,
+			inactivated_context: counters.inactiveContext,
+			upserted_reconciliation: counters.reconciliation,
+			google_outbox_entries: 0,
+		};
+	}
+
+	private upsertSource(
+		result: CollectorResult,
+		owner: "HOME" | "SCHOOL" | "COLLEGE",
+		counters: { application: number },
+	): void {
+		const prior = one(
+			this.sql.exec<SqlRow>(
+				"SELECT * FROM sources WHERE source_id = ?",
+				result.source.source_id,
+			),
+		);
+		const courseId = text(prior?.course_id) || this.courseForScope(result.source.scope_id);
+		const metadata = {
+			...json(prior?.metadata_json),
+			collector_provider: result.source.provider,
+			collector_scope_id: result.source.scope_id,
+			...result.provider_metadata,
+		};
+		const next: Record<string, SqlValue> = {
+			source_id: result.source.source_id,
+			course_id: courseId || null,
+			source_type: result.source.source_type,
+			source_title: text(result.provider_metadata.name || prior?.source_title),
+			owner,
+			origin: "CLOUDFLARE_COLLECTOR",
+			refresh_mode: text(prior?.refresh_mode),
+			last_checked_at: result.observed_at,
+			last_imported_at: result.observed_at,
+			active: 1,
+			metadata_json: stableJson(metadata),
+			created_at: text(prior?.created_at) || result.observed_at,
+			updated_at: result.observed_at,
+		};
+		if (!changed(prior, next, ["last_checked_at", "last_imported_at", "updated_at"])) return;
+		this.sql.exec(
+			`INSERT INTO sources (source_id, course_id, source_type, source_title, owner, origin,
+			 refresh_mode, last_checked_at, last_imported_at, active, metadata_json, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT(source_id) DO UPDATE SET course_id = excluded.course_id,
+			 source_type = excluded.source_type, source_title = excluded.source_title, owner = excluded.owner,
+			 origin = excluded.origin, last_checked_at = excluded.last_checked_at,
+			 last_imported_at = excluded.last_imported_at, active = 1,
+			 metadata_json = excluded.metadata_json, updated_at = excluded.updated_at`,
+			...Object.values(next),
+		);
+		counters.application += 1;
+	}
+
+	private courseForScope(scopeId: string): string | null {
+		for (const course of this.sql
+			.exec<SqlRow>("SELECT course_id, metadata_json FROM courses WHERE active = 1")
+			.toArray()) {
+			const metadata = json(course.metadata_json);
+			if (text(metadata.section_id || metadata.lms_course_id) === scopeId)
+				return text(course.course_id);
+		}
+		return null;
+	}
+
+	private applyContext(
+		result: CollectorResult,
+		owner: "HOME" | "SCHOOL",
+		counters: {
+			application: number;
+			context: number;
+			inactiveContext: number;
+			reconciliation: number;
+		},
+	): void {
+		const source = one(
+			this.sql.exec<SqlRow>(
+				"SELECT * FROM sources WHERE source_id = ?",
+				result.source.source_id,
+			),
+		);
+		const course = source?.course_id
+			? one(
+					this.sql.exec<SqlRow>(
+						"SELECT * FROM courses WHERE course_id = ?",
+						source.course_id,
+					),
+				)
+			: null;
+		const byDate = new Map<string, string[]>();
+		for (const item of result.items) {
+			for (const unit of contextUnits(item, result.observed_at)) {
+				const values = byDate.get(unit.date) ?? [];
+				if (!values.includes(unit.text)) values.push(unit.text);
+				byDate.set(unit.date, values);
+			}
+		}
+		const expected = new Set<string>();
+		for (const [date, texts] of byDate) {
+			const sourceRef = `SCCSRC2|${owner}|${result.source.scope_id}|${date}`;
+			expected.add(sourceRef);
+			const prior = one(
+				this.sql.exec<SqlRow>(
+					"SELECT * FROM source_context WHERE source_ref = ?",
+					sourceRef,
+				),
+			);
+			const next: Record<string, SqlValue> = {
+				source_context_id:
+					text(prior?.source_context_id) || deterministicId("context", sourceRef),
+				source_ref: sourceRef,
+				source_id: result.source.source_id,
+				course_id: text(source?.course_id) || null,
+				section_id: result.source.scope_id,
+				course_name: text(course?.course_name),
+				context_date: date,
+				source_title: text(source?.source_title),
+				source_locator: text(result.provider_metadata.file_id),
+				context_text: texts.join("\n"),
+				owner,
+				origin: "CLOUDFLARE_COLLECTOR",
+				observed_at: result.observed_at,
+				last_success_at: result.observed_at,
+				active: 1,
+				created_at: text(prior?.created_at) || result.observed_at,
+				updated_at: result.observed_at,
+			};
+			if (!changed(prior, next, ["observed_at", "last_success_at", "updated_at"])) continue;
+			this.sql.exec(
+				`INSERT INTO source_context (source_context_id, source_ref, source_id, course_id, section_id,
+				 course_name, context_date, source_title, source_locator, context_text, owner, origin,
+				 observed_at, last_success_at, active, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				 ON CONFLICT(source_ref) DO UPDATE SET source_id = excluded.source_id,
+				 course_id = excluded.course_id, course_name = excluded.course_name,
+				 source_title = excluded.source_title, source_locator = excluded.source_locator,
+				 context_text = excluded.context_text, origin = excluded.origin,
+				 observed_at = excluded.observed_at, last_success_at = excluded.last_success_at,
+				 active = 1, updated_at = excluded.updated_at`,
+				...Object.values(next),
+			);
+			counters.application += 1;
+			counters.context += 1;
+		}
+		const existing = this.sql
+			.exec<SqlRow>(
+				"SELECT source_ref FROM source_context WHERE source_id = ? AND active = 1",
+				result.source.source_id,
+			)
+			.toArray();
+		for (const row of existing) {
+			const sourceRef = text(row.source_ref);
+			if (expected.has(sourceRef)) continue;
+			this.sql.exec(
+				"UPDATE source_context SET active = 0, updated_at = ? WHERE source_ref = ? AND active = 1",
+				result.observed_at,
+				sourceRef,
+			);
+			counters.application += 1;
+			counters.inactiveContext += 1;
+		}
+		if (result.disappeared) this.putSourceDisappearance(result, counters);
+	}
+
+	private applyWork(
+		result: CollectorResult,
+		counters: {
+			application: number;
+			createdWork: number;
+			updatedWork: number;
+			evidence: number;
+			inactiveEvidence: number;
+			reconciliation: number;
+		},
+	): void {
+		const source = one(
+			this.sql.exec<SqlRow>(
+				"SELECT * FROM sources WHERE source_id = ?",
+				result.source.source_id,
+			),
+		);
+		const expected = new Set<string>();
+		for (const item of result.items) {
+			const sectionId = text(item.provider_metadata?.section_id || item.content.section_id);
+			const courseId = sectionId
+				? this.courseForScope(sectionId)
+				: text(source?.course_id) || null;
+			const observation = workObservation(item, result.source.provider, courseId);
+			if (!observation) continue;
+			if (!observation.courseId) {
+				this.putIssue(
+					result,
+					observation,
+					null,
+					"UNRESOLVED_SOURCE_SCOPE",
+					"WARNING",
+					counters,
+				);
+				continue;
+			}
+			expected.add(item.item_id);
+			const existingEvidence = one(
+				this.sql.exec<SqlRow>(
+					"SELECT * FROM work_evidence WHERE source_id = ? AND source_item_id = ?",
+					result.source.source_id,
+					item.item_id,
+				),
+			);
+			let workId = text(existingEvidence?.work_id);
+			let ambiguity = false;
+			if (!workId) {
+				const titleMatches = this.sql
+					.exec<SqlRow>(
+						"SELECT * FROM work_items WHERE course_id = ? AND canonical_status <> 'ARCHIVED'",
+						observation.courseId,
+					)
+					.toArray()
+					.filter(
+						(work) =>
+							normalizedTitle(work.title) === normalizedTitle(observation.title),
+					);
+				const exact = titleMatches.filter(
+					(work) => (iso(work.due_at) ?? null) === observation.dueAt,
+				);
+				if (exact.length === 1) workId = text(exact[0].work_id);
+				else if (titleMatches.length === 1) workId = text(titleMatches[0].work_id);
+				else if (titleMatches.length > 1) ambiguity = true;
+			}
+			if (!workId) {
+				workId = deterministicId("work:collector", result.source.source_id, item.item_id);
+				this.sql.exec(
+					`INSERT INTO work_items (work_id, course_id, title, work_type, requirement, due_mode,
+					 due_at, late_until, assessment_date, available_from, available_until, canonical_status,
+					 primary_source_id, notes, created_at, updated_at)
+					 VALUES (?, ?, ?, ?, 'REQUIRED', ?, ?, NULL, NULL, NULL, NULL, 'ACTIVE', ?, '', ?, ?)`,
+					workId,
+					observation.courseId,
+					observation.title,
+					observation.workType,
+					observation.dueAt ? "DUE_AT" : "",
+					observation.dueAt,
+					result.source.source_id,
+					result.observed_at,
+					result.observed_at,
+				);
+				counters.application += 1;
+				counters.createdWork += 1;
+			}
+			const work = one(
+				this.sql.exec<SqlRow>("SELECT * FROM work_items WHERE work_id = ?", workId),
+			);
+			const otherDueClaims = this.sql
+				.exec<SqlRow>(
+					"SELECT observed_due_at FROM work_evidence WHERE work_id = ? AND active = 1 AND source_id <> ? AND observed_due_at IS NOT NULL",
+					workId,
+					result.source.source_id,
+				)
+				.toArray()
+				.map((row) => iso(row.observed_due_at))
+				.filter(Boolean);
+			const dueConflict = Boolean(
+				observation.dueAt &&
+				((otherDueClaims.length &&
+					otherDueClaims.some((due) => due !== observation.dueAt)) ||
+					(text(work?.due_at) &&
+						iso(work?.due_at) !== observation.dueAt &&
+						text(work?.primary_source_id) !== result.source.source_id)),
+			);
+			if (work && text(work.primary_source_id) === result.source.source_id && !dueConflict) {
+				if (
+					text(work.title) !== observation.title ||
+					(iso(work.due_at) ?? null) !== observation.dueAt
+				) {
+					this.sql.exec(
+						"UPDATE work_items SET title = ?, work_type = ?, due_mode = ?, due_at = ?, updated_at = ? WHERE work_id = ?",
+						observation.title,
+						observation.workType,
+						observation.dueAt ? "DUE_AT" : "",
+						observation.dueAt,
+						result.observed_at,
+						workId,
+					);
+					counters.application += 1;
+					counters.updatedWork += 1;
+				}
+			}
+			const evidenceId =
+				text(existingEvidence?.evidence_id) ||
+				deterministicId("evidence:collector", result.source.source_id, item.item_id);
+			const nextEvidence: Record<string, SqlValue> = {
+				evidence_id: evidenceId,
+				work_id: workId,
+				course_id: observation.courseId,
+				source_id: result.source.source_id,
+				source_item_id: item.item_id,
+				observed_title: observation.title,
+				observed_due_at: observation.dueAt,
+				observed_assessment_date: null,
+				observed_available_from: null,
+				observed_available_until: null,
+				source_anchor: observation.anchor,
+				source_text: observation.text,
+				observed_at: result.observed_at,
+				active: 1,
+			};
+			if (changed(existingEvidence, nextEvidence, ["observed_at"])) {
+				this.sql.exec(
+					`INSERT INTO work_evidence (evidence_id, work_id, course_id, source_id, source_item_id,
+					 observed_title, observed_due_at, observed_assessment_date, observed_available_from,
+					 observed_available_until, source_anchor, source_text, observed_at, active)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+					 ON CONFLICT(source_id, source_item_id) DO UPDATE SET work_id = excluded.work_id,
+					 course_id = excluded.course_id, observed_title = excluded.observed_title,
+					 observed_due_at = excluded.observed_due_at, source_anchor = excluded.source_anchor,
+					 source_text = excluded.source_text, observed_at = excluded.observed_at, active = 1`,
+					...Object.values(nextEvidence),
+				);
+				counters.application += 1;
+				counters.evidence += 1;
+			}
+			if (ambiguity)
+				this.putIssue(
+					result,
+					observation,
+					workId,
+					"AMBIGUOUS_WORK_IDENTITY",
+					"WARNING",
+					counters,
+				);
+			if (dueConflict)
+				this.putIssue(
+					result,
+					observation,
+					workId,
+					"CONFLICTING_DUE_DATE",
+					"WARNING",
+					counters,
+				);
+		}
+		for (const evidence of this.sql
+			.exec<SqlRow>(
+				"SELECT source_item_id FROM work_evidence WHERE source_id = ? AND active = 1",
+				result.source.source_id,
+			)
+			.toArray()) {
+			const sourceItemId = text(evidence.source_item_id);
+			if (expected.has(sourceItemId)) continue;
+			this.sql.exec(
+				"UPDATE work_evidence SET active = 0, observed_at = ? WHERE source_id = ? AND source_item_id = ? AND active = 1",
+				result.observed_at,
+				result.source.source_id,
+				sourceItemId,
+			);
+			counters.application += 1;
+			counters.inactiveEvidence += 1;
+		}
+		if (result.disappeared) this.putSourceDisappearance(result, counters);
+	}
+
+	private putIssue(
+		result: CollectorResult,
+		observation: WorkObservation,
+		workId: string | null,
+		issueType: string,
+		severity: string,
+		counters: { application: number; reconciliation: number },
+	): void {
+		const issueId = deterministicId(
+			"issue:collector",
+			issueType,
+			result.source.source_id,
+			observation.item.item_id,
+		);
+		const prior = one(
+			this.sql.exec<SqlRow>("SELECT * FROM reconciliation WHERE issue_id = ?", issueId),
+		);
+		const details = stableJson({
+			provider: result.source.provider,
+			title: observation.title,
+			due_at: observation.dueAt,
+			reason: issueType,
+		});
+		if (prior && text(prior.details) === details && text(prior.status) === "OPEN") return;
+		this.sql.exec(
+			`INSERT INTO reconciliation (issue_id, course_id, work_id, source_id, source_item_id,
+			 issue_type, severity, details, status, created_at, updated_at, resolved_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, NULL)
+			 ON CONFLICT(issue_id) DO UPDATE SET course_id = excluded.course_id, work_id = excluded.work_id,
+			 details = excluded.details, status = 'OPEN', updated_at = excluded.updated_at, resolved_at = NULL`,
+			issueId,
+			observation.courseId,
+			workId,
+			result.source.source_id,
+			observation.item.item_id,
+			issueType,
+			severity,
+			details,
+			text(prior?.created_at) || result.observed_at,
+			result.observed_at,
+		);
+		counters.application += 1;
+		counters.reconciliation += 1;
+	}
+
+	private putSourceDisappearance(
+		result: CollectorResult,
+		counters: { application: number; reconciliation: number },
+	): void {
+		const issueId = deterministicId(
+			"issue:collector",
+			"SOURCE_DISAPPEARED",
+			result.source.source_id,
+		);
+		const prior = one(
+			this.sql.exec<SqlRow>("SELECT * FROM reconciliation WHERE issue_id = ?", issueId),
+		);
+		if (prior && text(prior.status) === "OPEN") return;
+		this.sql.exec(
+			`INSERT INTO reconciliation (issue_id, course_id, work_id, source_id, source_item_id,
+			 issue_type, severity, details, status, created_at, updated_at, resolved_at)
+			 VALUES (?, NULL, NULL, ?, NULL, 'SOURCE_DISAPPEARED', 'WARNING', ?, 'OPEN', ?, ?, NULL)
+			 ON CONFLICT(issue_id) DO UPDATE SET status = 'OPEN', details = excluded.details,
+			 updated_at = excluded.updated_at, resolved_at = NULL`,
+			issueId,
+			result.source.source_id,
+			stableJson({ provider: result.source.provider, preserved_history: true }),
+			text(prior?.created_at) || result.observed_at,
+			result.observed_at,
+		);
+		counters.application += 1;
+		counters.reconciliation += 1;
+	}
+
+	private upsertHealth(
+		result: CollectorResult,
+		owner: "HOME" | "SCHOOL" | "COLLEGE",
+		state: SqlRow | null,
+		counters: { observability: number },
+	): void {
+		const healthId = deterministicId("health:collector", result.source.source_id);
+		const prior = one(
+			this.sql.exec<SqlRow>("SELECT * FROM source_health WHERE health_id = ?", healthId),
+		);
+		const success = result.complete && ["HEALTHY", "UNCHANGED"].includes(result.health.status);
+		const lastSuccess = success ? result.observed_at : text(prior?.last_success_at) || null;
+		const retryAfterAt = result.health.retry_after_seconds
+			? new Date(
+					Date.parse(result.observed_at) + result.health.retry_after_seconds * 1_000,
+				).toISOString()
+			: result.health.fresh_until;
+		this.sql.exec(
+			`INSERT INTO source_health (health_id, source_id, owner, section_id, status, warning_code,
+			 last_attempt_at, last_success_at, last_error, last_known_good_at, has_last_known_good,
+			 ttl_seconds, refresh_after_at, metadata_json, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT(health_id) DO UPDATE SET owner = excluded.owner, section_id = excluded.section_id,
+			 status = excluded.status, warning_code = excluded.warning_code,
+			 last_attempt_at = excluded.last_attempt_at, last_success_at = excluded.last_success_at,
+			 last_error = excluded.last_error, last_known_good_at = excluded.last_known_good_at,
+			 has_last_known_good = excluded.has_last_known_good, ttl_seconds = excluded.ttl_seconds,
+			 refresh_after_at = excluded.refresh_after_at, metadata_json = excluded.metadata_json,
+			 updated_at = excluded.updated_at`,
+			healthId,
+			result.source.source_id,
+			owner,
+			result.source.scope_id,
+			result.health.status,
+			result.health.errors[0]?.code ?? "",
+			result.observed_at,
+			lastSuccess,
+			healthError(result),
+			lastSuccess,
+			lastSuccess ? 1 : 0,
+			result.health.fresh_until
+				? Math.max(
+						60,
+						Math.round(
+							(Date.parse(result.health.fresh_until) -
+								Date.parse(result.observed_at)) /
+								1_000,
+						),
+					)
+				: null,
+			retryAfterAt,
+			stableJson({
+				provider: result.source.provider,
+				etag: result.health.etag,
+				last_modified: result.health.last_modified,
+				prior_complete_at: state?.last_complete_at ?? null,
+			}),
+			result.observed_at,
+		);
+		counters.observability += 1;
+	}
+
+	private upsertState(
+		result: CollectorResult,
+		state: SqlRow | null,
+		counters: { observability: number },
+		acceptedSemanticChange: boolean,
+	): void {
+		const lastCompleteAt = result.complete
+			? result.observed_at
+			: text(state?.last_complete_at) || null;
+		const fingerprint = result.complete
+			? result.semantic_fingerprint
+			: text(state?.semantic_fingerprint) || null;
+		const itemCount = result.complete ? result.items.length : Number(state?.item_count ?? 0);
+		const resultJson =
+			result.complete && acceptedSemanticChange
+				? stableJson(result)
+				: text(state?.result_json) || (result.complete ? stableJson(result) : "");
+		this.sql.exec(
+			`INSERT INTO collector_state (source_id, provider, last_observed_at, last_complete_at,
+			 semantic_fingerprint, item_count, etag, last_modified, retry_after_at, result_json, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT(source_id) DO UPDATE SET provider = excluded.provider,
+			 last_observed_at = excluded.last_observed_at, last_complete_at = excluded.last_complete_at,
+			 semantic_fingerprint = excluded.semantic_fingerprint, item_count = excluded.item_count,
+			 etag = excluded.etag, last_modified = excluded.last_modified,
+			 retry_after_at = excluded.retry_after_at, result_json = excluded.result_json,
+			 updated_at = excluded.updated_at`,
+			result.source.source_id,
+			result.source.provider,
+			result.observed_at,
+			lastCompleteAt,
+			fingerprint,
+			itemCount,
+			result.health.etag ?? (text(state?.etag) || null),
+			result.health.last_modified ?? (text(state?.last_modified) || null),
+			result.health.retry_after_seconds
+				? new Date(
+						Date.parse(result.observed_at) + result.health.retry_after_seconds * 1_000,
+					).toISOString()
+				: null,
+			resultJson,
+			result.observed_at,
+		);
+		counters.observability += 1;
+	}
+}

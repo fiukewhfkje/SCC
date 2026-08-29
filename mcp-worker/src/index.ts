@@ -8,10 +8,23 @@ import {
 	sha256HexUtf8,
 	signedAppsScriptRequest,
 } from "./apps-script-client.ts";
-import { ICS_DEFAULT_TTL_SECONDS, parseBlackboardIcs, redactIcsText } from "./lms.ts";
+import { ICS_DEFAULT_TTL_SECONDS } from "./lms.ts";
 import { prepareManualDoneRequest } from "./manual-done.ts";
 import type { CoursePlanProposal } from "./course-plan-import.ts";
 import { compareShadowContexts, type ShadowSnapshot } from "./phase4-shadow.ts";
+import {
+	collectBlackboardIcs,
+	collectHomeGoogle,
+	collectSchoolGoogleBridge,
+	collectSchoology,
+	collectorDue,
+	encryptCredential,
+	HOME_GOOGLE_SCOPES,
+	type CollectorProvider,
+	type CollectorResult,
+	type EncryptedGoogleGrant,
+	type GoogleGrantStore,
+} from "./collectors/index.ts";
 import type {
 	SccGoogleSnapshot,
 	SccManualMutationOperation,
@@ -38,6 +51,9 @@ type SccEnv = Env & {
 	SCC_SQLITE_CUTOVER_MIN_GENERATION?: string;
 	SCC_WRITE_AUTHORITY_MODE?: string;
 	SCC_SQLITE_MIGRATION_SECRET?: string;
+	GOOGLE_OAUTH_CLIENT_ID?: string;
+	GOOGLE_OAUTH_CLIENT_SECRET?: string;
+	GOOGLE_TOKEN_ENCRYPTION_KEY?: string;
 	SCC_AUTH_STATE: DurableObjectNamespace;
 	SCC_SQLITE: DurableObjectNamespace;
 };
@@ -64,6 +80,7 @@ type AppsScriptContext = {
 	manual_done: unknown[];
 	configured_courses?: unknown[];
 	configured_courses_error?: string;
+	schoology?: Record<string, unknown>;
 	college?: Record<string, unknown>;
 	timing_ms?: Record<string, unknown>;
 };
@@ -186,17 +203,7 @@ export async function invokeSchoolBridgeRelay(
 	return response;
 }
 
-export async function handleSchoolBridgeRelay(
-	request: Request,
-	env: Pick<
-		SccEnv,
-		| "SCHOOL_BRIDGE_URL"
-		| "SCHOOL_BRIDGE_SECRET"
-		| "SCC_APPS_SCRIPT_URL"
-		| "SCC_APPS_SCRIPT_SHARED_SECRET"
-		| "SCC_SQLITE"
-	>,
-): Promise<Response> {
+export async function handleSchoolBridgeRelay(request: Request, env: SccEnv): Promise<Response> {
 	if (request.method !== "POST") return new Response("Not found", { status: 404 });
 	const authorization = request.headers.get("authorization") || "";
 	if (
@@ -207,21 +214,9 @@ export async function handleSchoolBridgeRelay(
 		))
 	)
 		return new Response("Unauthorized", { status: 401 });
-	const response = await invokeSchoolBridge(env);
-	if (response.ok) {
-		try {
-			const mirror = await mirrorFromGoogle(env as SccEnv, "school_refresh");
-			console.log("Google-authoritative SCHOOL refresh mirrored", {
-				status: mirror.status,
-				mirror_ms: mirror.mirror_ms,
-			});
-		} catch (error) {
-			console.error("Google-authoritative SCHOOL refresh SQLite mirror failed", {
-				error: safeErrorMessage(error),
-			});
-		}
-	}
-	return new Response(null, { status: response.ok ? 204 : 502 });
+	return Response.json(
+		await runConfiguredCollectors(env, new Set<CollectorProvider>(["SCHOOL_GOOGLE_BRIDGE"])),
+	);
 }
 
 export const GET_CONTEXT_TOOL_DESCRIPTION =
@@ -1535,13 +1530,6 @@ export async function runAuthoritativeManualMutation(
 	};
 }
 
-export async function getLmsStatus(env: SccEnv): Promise<Record<string, unknown>> {
-	const response = await signedAppsScriptRequest(env, "lms_status");
-	if (!response.result || typeof response.result !== "object" || Array.isArray(response.result))
-		throw new Error("Apps Script LMS status response was malformed");
-	return response.result as Record<string, unknown>;
-}
-
 function parseRefreshSeconds(refreshMode: unknown): number {
 	const value = String(refreshMode || "").toUpperCase();
 	const hours = /^PT(\d+(?:\.\d+)?)H$/.exec(value);
@@ -1553,146 +1541,21 @@ function parseRefreshSeconds(refreshMode: unknown): number {
 	return ICS_DEFAULT_TTL_SECONDS;
 }
 
-function configuredIcsSource(status: Record<string, unknown>): {
-	course_id: string;
-	source_id: string;
-	refresh_seconds: number;
-} | null {
-	const sources = Array.isArray(status.sources) ? status.sources : [];
-	for (const source of sources) {
-		if (!source || typeof source !== "object" || Array.isArray(source)) continue;
-		const value = source as Record<string, unknown>;
-		if (String(value.source_type || "").toUpperCase() !== "BLACKBOARD_ICS") continue;
-		if (!value.course_id || !value.source_id) continue;
-		return {
-			course_id: String(value.course_id),
-			source_id: String(value.source_id),
-			refresh_seconds: parseRefreshSeconds(value.refresh_mode),
-		};
-	}
-	return null;
-}
-
-function safeIcsError(error: unknown): string {
-	return redactIcsText(
-		error instanceof Error ? error.message : "Blackboard ICS refresh failed",
-		500,
-	);
-}
-
 export async function refreshBlackboardIcs(
 	env: SccEnv,
 	force = false,
-	scheduleMirror?: (promise: Promise<void>) => void,
 ): Promise<Record<string, unknown>> {
 	const startedAt = Date.now();
-	const status = await getLmsStatus(env);
-	const source = configuredIcsSource(status);
-	if (!source)
-		return {
-			status: "NO_SOURCE",
-			changed: false,
-			timing_ms: { worker_total: Date.now() - startedAt },
-		};
-	const blackboardStatus =
-		status.blackboard_ics &&
-		typeof status.blackboard_ics === "object" &&
-		!Array.isArray(status.blackboard_ics)
-			? (status.blackboard_ics as Record<string, unknown>)
-			: {};
-	const lastSuccess = String(blackboardStatus.last_success_at || "");
-	const lastSuccessMs = lastSuccess ? Date.parse(lastSuccess) : NaN;
-	if (
-		!force &&
-		Number.isFinite(lastSuccessMs) &&
-		Date.now() - lastSuccessMs < source.refresh_seconds * 1000
-	) {
-		return {
-			status: "SKIPPED_TTL",
-			course_id: source.course_id,
-			source_id: source.source_id,
-			changed: false,
-			timing_ms: { worker_total: Date.now() - startedAt },
-		};
-	}
-	if (!env.COLLEGE_BLACKBOARD_ICS_URL) {
-		const result = await runAppsScriptMutation(
-			env,
-			"record_ics_health",
-			{
-				course_id: source.course_id,
-				source_id: source.source_id,
-				status: "NOT_CONFIGURED",
-				checked_at: new Date().toISOString(),
-				error: "Blackboard ICS secret is not configured.",
-			},
-			Date.now(),
-			scheduleMirror,
-		);
-		return {
-			status: "NOT_CONFIGURED",
-			...result,
-			timing_ms: { worker_total: Date.now() - startedAt },
-		};
-	}
-	try {
-		const response = await fetch(env.COLLEGE_BLACKBOARD_ICS_URL, {
-			headers: { accept: "text/calendar,text/plain;q=0.9" },
-			signal: AbortSignal.timeout(20_000),
-		});
-		if (!response.ok) throw new Error(`Blackboard ICS returned HTTP ${response.status}`);
-		const parsed = parseBlackboardIcs(await response.text());
-		const result = await runAppsScriptMutation(
-			env,
-			"sync_ics",
-			{
-				course_id: source.course_id,
-				source_id: source.source_id,
-				feed_fetched_at: new Date().toISOString(),
-				ttl_seconds: parsed.ttl_seconds,
-				events: parsed.events,
-			},
-			Date.now(),
-			scheduleMirror,
-		);
-		return {
-			status: "OK",
-			course_id: source.course_id,
-			source_id: source.source_id,
-			...result,
-			event_count: parsed.events.length,
-			parsed_event_count: parsed.events.length,
-			timing_ms: { ...(result.timing_ms || {}), worker_total: Date.now() - startedAt },
-		};
-	} catch (error) {
-		try {
-			await runAppsScriptMutation(
-				env,
-				"record_ics_health",
-				{
-					course_id: source.course_id,
-					source_id: source.source_id,
-					status: "ERROR",
-					checked_at: new Date().toISOString(),
-					error: safeIcsError(error),
-				},
-				Date.now(),
-				scheduleMirror,
-			);
-		} catch (healthError) {
-			console.error("Blackboard ICS health record failed", {
-				error: safeIcsError(healthError),
-			});
-		}
-		return {
-			status: "ERROR",
-			course_id: source.course_id,
-			source_id: source.source_id,
-			changed: false,
-			error: safeIcsError(error),
-			timing_ms: { worker_total: Date.now() - startedAt },
-		};
-	}
+	const run = await runConfiguredCollectors(
+		env,
+		new Set<CollectorProvider>(["BLACKBOARD_ICS"]),
+		force,
+	);
+	return {
+		status: run.results.length ? (run.ok ? "OK" : "ERROR") : "SKIPPED_TTL_OR_NO_SOURCE",
+		...run,
+		timing_ms: { worker_total: Date.now() - startedAt },
+	};
 }
 
 async function getAppsScriptContext(
@@ -1785,17 +1648,6 @@ function normalizeConfiguredCourses(value: unknown): SccCourse[] {
 			seen.add(course.sectionId);
 			return true;
 		});
-}
-
-function sameConfiguredCourses(left: SccCourse[], right: SccCourse[]): boolean {
-	if (left.length !== right.length) return false;
-	const normalized = (courses: SccCourse[]) =>
-		courses
-			.map((course) => `${course.sectionId}\n${course.courseId || ""}\n${course.name}`)
-			.sort();
-	const leftValues = normalized(left);
-	const rightValues = normalized(right);
-	return leftValues.every((value, index) => value === rightValues[index]);
 }
 
 async function getConfiguredCourses(env: SccEnv): Promise<ConfiguredCoursesResult> {
@@ -1990,26 +1842,6 @@ export async function getProductionContext(
 			? MAX_COLLEGE_CONTEXT_WINDOW_DAYS
 			: MAX_CONTEXT_WINDOW_DAYS,
 	);
-	const schoologyBranch = async (courses: SccCourse[]) => {
-		const branchStarted = Date.now();
-		try {
-			return {
-				context: await getSchoologyContext(env, courses, requestedFrom, requestedTo),
-				error: null,
-			};
-		} catch (error) {
-			return {
-				context: {
-					window: { today, from: requestedFrom, to: requestedTo },
-					courses: [],
-					error: safeErrorMessage(error),
-					timing_ms: { branch_total: Date.now() - branchStarted },
-				},
-				error: safeErrorMessage(error),
-			};
-		}
-	};
-
 	const appsScriptPromise: Promise<StorageContextBranch> =
 		authorityMode === "SQLITE_PRIMARY_WITH_GOOGLE_FALLBACK"
 			? (async () => {
@@ -2049,8 +1881,6 @@ export async function getProductionContext(
 					shadow_error: safeErrorMessage(error),
 				}))
 			: null;
-	const speculativeSchoologyPromise =
-		env.SCC_SPECULATIVE_SCHOOLOGY === "true" ? schoologyBranch(FALLBACK_COURSES) : null;
 	const coursesPromise = (async () => {
 		const appsScript = await appsScriptPromise;
 		if (appsScript.context?.configured_courses) {
@@ -2105,15 +1935,16 @@ export async function getProductionContext(
 			};
 		}
 	})();
-	const schoologyPromise = coursesPromise.then(async (coursesResult) => {
-		if (
-			speculativeSchoologyPromise &&
-			sameConfiguredCourses(coursesResult.courses, FALLBACK_COURSES)
-		) {
-			return { ...(await speculativeSchoologyPromise), speculativeReused: true };
-		}
-		return { ...(await schoologyBranch(coursesResult.courses)), speculativeReused: false };
-	});
+	const schoologyPromise = appsScriptPromise.then((storage) => ({
+		context: storage.context?.schoology ?? {
+			window: { today, from: requestedFrom, to: requestedTo },
+			event_window: { from: requestedFrom, to: requestedTo },
+			courses: [],
+			timing_ms: { branch_total: 0, source: "SQLITE_COLLECTOR_CACHE" },
+		},
+		error: null,
+		speculativeReused: false,
+	}));
 	const [appsScript, coursesResult, schoology] = await Promise.all([
 		appsScriptPromise,
 		coursesPromise,
@@ -3177,7 +3008,7 @@ function createServer(
 		SCC_TOOL_NAMES.REFRESH_BLACKBOARD_ICS,
 		{
 			description:
-				"Refresh the configured Blackboard ICS feed through the Worker’s secret-only bearer URL. The feed is parsed into structured events, cached in the existing Apps Script evidence model, and never returned as a raw URL or raw feed. The configured X-PUBLISHED-TTL is respected unless force is true; failed refreshes preserve last-known-good evidence and record health.",
+				"Run the configured Blackboard ICS background collector through canonical SQLite ingestion. The secret feed is parsed into structured evidence and never returned as a raw URL or raw feed. Provider TTL is respected unless force is true; failed refreshes preserve last-known-good evidence and record health.",
 			inputSchema: z.object({ force: z.boolean().optional() }),
 			annotations: {
 				title: "Refresh Blackboard ICS",
@@ -3199,9 +3030,7 @@ function createServer(
 					content: [
 						{
 							type: "text",
-							text: JSON.stringify(
-								await refreshBlackboardIcs(env, force, scheduleMirror),
-							),
+							text: JSON.stringify(await refreshBlackboardIcs(env, force)),
 						},
 					],
 				};
@@ -3228,6 +3057,414 @@ async function sha256Base64Url(value: string): Promise<string> {
 	);
 }
 
+function authStateStub(env: Pick<SccEnv, "SCC_AUTH_STATE">): DurableObjectStub {
+	return env.SCC_AUTH_STATE.getByName("scc-oauth");
+}
+
+function homeGrantStore(env: Pick<SccEnv, "SCC_AUTH_STATE">): GoogleGrantStore {
+	const stub = authStateStub(env);
+	return {
+		async loadHomeGrant() {
+			const response = await stub.fetch("https://scc-auth.internal/collector/home-grant");
+			if (!response.ok) throw new Error("home_grant_store_unavailable");
+			return response.json<EncryptedGoogleGrant | null>();
+		},
+		async saveHomeGrant(grant) {
+			const response = await stub.fetch("https://scc-auth.internal/collector/home-grant", {
+				method: "PUT",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify(grant),
+			});
+			if (!response.ok) throw new Error("home_grant_store_unavailable");
+		},
+	};
+}
+
+type CollectorConfiguration = {
+	sources: Array<Record<string, unknown>>;
+	courses: Array<Record<string, unknown>>;
+	state: Array<Record<string, unknown>>;
+	health: Array<Record<string, unknown>>;
+};
+
+async function collectorConfiguration(
+	env: Pick<SccEnv, "SCC_SQLITE">,
+): Promise<CollectorConfiguration> {
+	const response = await sqliteStub(env).fetch("https://scc-sqlite.internal/collectors/config");
+	if (!response.ok) throw new Error("collector_configuration_unavailable");
+	return response.json<CollectorConfiguration>();
+}
+
+async function ingestCollectorResult(
+	env: Pick<SccEnv, "SCC_SQLITE">,
+	result: CollectorResult,
+): Promise<Record<string, unknown>> {
+	const response = await sqliteStub(env).fetch("https://scc-sqlite.internal/collectors/ingest", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ result }),
+	});
+	const body = await response.json<Record<string, unknown>>();
+	if (!response.ok || body.ok !== true)
+		throw new Error(String(body.error || "collector_ingestion_failed"));
+	return body;
+}
+
+function configurationJson(value: unknown): Record<string, unknown> {
+	try {
+		const parsed = JSON.parse(String(value || "{}"));
+		return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+			? (parsed as Record<string, unknown>)
+			: {};
+	} catch {
+		return {};
+	}
+}
+
+function googleFileId(value: unknown): string | null {
+	const candidate = String(value || "");
+	const match = /\/(?:document|spreadsheets)\/d\/([A-Za-z0-9_-]{5,200})/.exec(candidate);
+	if (match) return match[1];
+	return /^[A-Za-z0-9_-]{5,200}$/.test(candidate) ? candidate : null;
+}
+
+function sourceSectionId(
+	configuration: CollectorConfiguration,
+	source: Record<string, unknown>,
+	metadata: Record<string, unknown>,
+): string {
+	const explicit = String(metadata.collector_scope_id || metadata.section_id || "");
+	if (explicit) return explicit;
+	const course = configuration.courses.find(
+		(candidate) => String(candidate.course_id || "") === String(source.course_id || ""),
+	);
+	return String(configurationJson(course?.metadata_json).section_id || source.course_id || "");
+}
+
+function refreshSeconds(source: Record<string, unknown>, fallback: number): number {
+	if (!String(source.refresh_mode || "").trim()) return fallback;
+	const configured = parseRefreshSeconds(source.refresh_mode);
+	return Number.isFinite(configured) ? configured : fallback;
+}
+
+function googleSourceType(value: unknown): "DOC" | "SHEET" | null {
+	const normalized = String(value || "")
+		.trim()
+		.toUpperCase();
+	if (normalized === "DOC" || normalized === "GOOGLE_DOC") return "DOC";
+	if (normalized === "SHEET" || normalized === "GOOGLE_SHEET") return "SHEET";
+	return null;
+}
+
+function collectorRunState(
+	configuration: CollectorConfiguration,
+	sourceId: string,
+): {
+	last_attempt_at: string | null;
+	last_success_at: string | null;
+	retry_after_at: string | null;
+} {
+	const state = configuration.state.find((row) => String(row.source_id || "") === sourceId);
+	const health = configuration.health.find((row) => String(row.source_id || "") === sourceId);
+	return {
+		last_attempt_at: state ? String(state.last_observed_at || "") || null : null,
+		last_success_at: state ? String(state.last_complete_at || "") || null : null,
+		retry_after_at: String(state?.retry_after_at || health?.refresh_after_at || "") || null,
+	};
+}
+
+function previousCollectorState(configuration: CollectorConfiguration, sourceId: string) {
+	const state = configuration.state.find((row) => String(row.source_id || "") === sourceId);
+	return {
+		fingerprint: state ? String(state.semantic_fingerprint || "") || null : null,
+		itemCount: Number(state?.item_count || 0),
+		etag: state ? String(state.etag || "") || null : null,
+		lastModified: state ? String(state.last_modified || "") || null : null,
+	};
+}
+
+export async function runConfiguredCollectors(
+	env: SccEnv,
+	providers = new Set<CollectorProvider>([
+		"HOME_GOOGLE",
+		"SCHOOLOGY",
+		"SCHOOL_GOOGLE_BRIDGE",
+		"BLACKBOARD_ICS",
+	]),
+	force = false,
+): Promise<{ ok: boolean; results: Array<Record<string, unknown>> }> {
+	const configuration = await collectorConfiguration(env);
+	const results: Array<Record<string, unknown>> = [];
+	const now = new Date();
+	const shouldRun = (provider: CollectorProvider, sourceId: string, interval: number) =>
+		providers.has(provider) &&
+		(force ||
+			collectorDue(
+				{
+					provider,
+					source_id: sourceId,
+					minimum_interval_seconds: Math.max(60, interval),
+					freshness_target_seconds: Math.max(60, interval),
+					enabled: provider !== "CANVAS",
+				},
+				collectorRunState(configuration, sourceId),
+				now,
+			).due);
+
+	for (const source of configuration.sources) {
+		const sourceId = String(source.source_id || "");
+		const owner = String(source.owner || "").toUpperCase();
+		const sourceType = String(source.source_type || "").toUpperCase();
+		const workspaceType = googleSourceType(sourceType);
+		const metadata = configurationJson(source.metadata_json);
+		const prior = previousCollectorState(configuration, sourceId);
+		if ((owner === "HOME" || owner === "SCHOOL") && workspaceType) {
+			const provider: CollectorProvider =
+				owner === "HOME" ? "HOME_GOOGLE" : "SCHOOL_GOOGLE_BRIDGE";
+			if (!shouldRun(provider, sourceId, refreshSeconds(source, 3_600))) continue;
+			const fileId = googleFileId(metadata.file_id || metadata.source_url);
+			if (!fileId) continue;
+			const sectionId = sourceSectionId(configuration, source, metadata);
+			if (!sectionId) continue;
+			let collected: CollectorResult;
+			if (provider === "HOME_GOOGLE") {
+				collected = await collectHomeGoogle({
+					target: {
+						source_id: sourceId,
+						section_id: sectionId,
+						file_id: fileId,
+						source_type: workspaceType,
+						...(workspaceType === "SHEET"
+							? { sheet_range: String(metadata.sheet_range || "A:ZZ") }
+							: {}),
+					},
+					grant_store: homeGrantStore(env),
+					client_id: String(env.GOOGLE_OAUTH_CLIENT_ID || ""),
+					client_secret: String(env.GOOGLE_OAUTH_CLIENT_SECRET || ""),
+					token_encryption_key: String(env.GOOGLE_TOKEN_ENCRYPTION_KEY || ""),
+					previous_fingerprint: prior.fingerprint,
+					previous_item_count: prior.itemCount,
+				});
+			} else {
+				collected = await collectSchoolGoogleBridge({
+					bridge_url: env.SCHOOL_BRIDGE_URL,
+					bridge_secret: env.SCHOOL_BRIDGE_SECRET,
+					target: {
+						source_id: sourceId,
+						section_id: sectionId,
+						file_id: fileId,
+						source_type: workspaceType,
+						...(workspaceType === "SHEET"
+							? { sheet_range: String(metadata.sheet_range || "A:ZZ") }
+							: {}),
+					},
+					previous_fingerprint: prior.fingerprint,
+					previous_item_count: prior.itemCount,
+				});
+			}
+			results.push({
+				provider,
+				source_id: sourceId,
+				...(await ingestCollectorResult(env, collected)),
+			});
+		}
+		if (sourceType === "BLACKBOARD_ICS" && env.COLLEGE_BLACKBOARD_ICS_URL) {
+			if (
+				!shouldRun(
+					"BLACKBOARD_ICS",
+					sourceId,
+					refreshSeconds(source, ICS_DEFAULT_TTL_SECONDS),
+				)
+			)
+				continue;
+			const collected = await collectBlackboardIcs({
+				source_id: sourceId,
+				course_id: String(source.course_id || ""),
+				feed_url: env.COLLEGE_BLACKBOARD_ICS_URL,
+				previous_fingerprint: prior.fingerprint,
+				previous_item_count: prior.itemCount,
+				previous_etag: prior.etag,
+				previous_last_modified: prior.lastModified,
+			});
+			results.push({
+				provider: "BLACKBOARD_ICS",
+				source_id: sourceId,
+				...(await ingestCollectorResult(env, collected)),
+			});
+		}
+	}
+
+	const schoologySourceId = "collector:schoology";
+	if (shouldRun("SCHOOLOGY", schoologySourceId, 1_800)) {
+		const schoologyCourses = configuration.courses
+			.filter((course) => String(course.lms || "").toUpperCase() === "SCHOOLOGY")
+			.map((course) => configurationJson(course.metadata_json))
+			.map((metadata) => String(metadata.section_id || ""))
+			.filter(Boolean);
+		const prior = previousCollectorState(configuration, schoologySourceId);
+		const today = dateInNewYork(now);
+		const collected = await collectSchoology({
+			source_id: schoologySourceId,
+			scope_id: "all-active-sections",
+			consumer_key: env.SCHOOLOGY_CONSUMER_KEY,
+			consumer_secret: env.SCHOOLOGY_CONSUMER_SECRET,
+			section_ids: schoologyCourses,
+			events_from: addDays(today, -7),
+			events_to: addDays(today, 30),
+			previous_fingerprint: prior.fingerprint,
+		});
+		results.push({
+			provider: "SCHOOLOGY",
+			source_id: schoologySourceId,
+			...(await ingestCollectorResult(env, collected)),
+		});
+	}
+	return { ok: results.every((result) => result.ok === true), results };
+}
+
+function randomBase64Url(length: number): string {
+	return bytesToBase64Url(crypto.getRandomValues(new Uint8Array(length)));
+}
+
+async function handleHomeGoogleAuthorizationStart(
+	request: Request,
+	env: SccEnv,
+): Promise<Response> {
+	if (request.method !== "POST" || !env.SCC_SQLITE_MIGRATION_SECRET)
+		return new Response("Not found", { status: 404 });
+	const authorization = request.headers.get("authorization") || "";
+	if (
+		!authorization.startsWith("Bearer ") ||
+		!(await constantTimeStringEqual(authorization.slice(7), env.SCC_SQLITE_MIGRATION_SECRET))
+	)
+		return new Response("Unauthorized", { status: 401 });
+	if (
+		!env.GOOGLE_OAUTH_CLIENT_ID ||
+		!env.GOOGLE_OAUTH_CLIENT_SECRET ||
+		!env.GOOGLE_TOKEN_ENCRYPTION_KEY
+	)
+		return Response.json({ ok: false, error: "google_oauth_not_configured" }, { status: 503 });
+	const state = randomBase64Url(32);
+	const verifier = randomBase64Url(64);
+	const redirectUri = `${new URL(request.url).origin}/collector/google/callback`;
+	await authStateStub(env).fetch("https://scc-auth.internal/collector/google-flow", {
+		method: "PUT",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({
+			state_hash: await sha256Base64Url(state),
+			verifier,
+			redirect_uri: redirectUri,
+			created_at: Date.now(),
+		}),
+	});
+	const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+	url.searchParams.set("client_id", env.GOOGLE_OAUTH_CLIENT_ID);
+	url.searchParams.set("redirect_uri", redirectUri);
+	url.searchParams.set("response_type", "code");
+	url.searchParams.set("scope", HOME_GOOGLE_SCOPES.join(" "));
+	url.searchParams.set("access_type", "offline");
+	url.searchParams.set("prompt", "consent");
+	url.searchParams.set("state", state);
+	url.searchParams.set("code_challenge", await sha256Base64Url(verifier));
+	url.searchParams.set("code_challenge_method", "S256");
+	return Response.json({
+		ok: true,
+		authorization_url: url.toString(),
+		redirect_uri: redirectUri,
+	});
+}
+
+async function handleHomeGoogleAuthorizationCallback(
+	request: Request,
+	env: SccEnv,
+): Promise<Response> {
+	const url = new URL(request.url);
+	const state = url.searchParams.get("state") || "";
+	const code = url.searchParams.get("code") || "";
+	if (
+		!state ||
+		!code ||
+		!env.GOOGLE_OAUTH_CLIENT_ID ||
+		!env.GOOGLE_OAUTH_CLIENT_SECRET ||
+		!env.GOOGLE_TOKEN_ENCRYPTION_KEY
+	)
+		return new Response("Invalid authorization callback", { status: 400 });
+	const flowResponse = await authStateStub(env).fetch(
+		"https://scc-auth.internal/collector/google-flow/consume",
+		{
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ state_hash: await sha256Base64Url(state) }),
+		},
+	);
+	if (!flowResponse.ok)
+		return new Response("Invalid or replayed authorization state", { status: 400 });
+	const flow = await flowResponse.json<{
+		verifier: string;
+		redirect_uri: string;
+		created_at: number;
+	}>();
+	if (Date.now() - Number(flow.created_at) > 600_000)
+		return new Response("Authorization state expired", { status: 400 });
+	const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
+		method: "POST",
+		headers: {
+			"content-type": "application/x-www-form-urlencoded",
+			accept: "application/json",
+		},
+		body: new URLSearchParams({
+			client_id: env.GOOGLE_OAUTH_CLIENT_ID,
+			client_secret: env.GOOGLE_OAUTH_CLIENT_SECRET,
+			code,
+			code_verifier: flow.verifier,
+			redirect_uri: flow.redirect_uri,
+			grant_type: "authorization_code",
+		}).toString(),
+	});
+	const token = await tokenResponse.json<Record<string, unknown>>();
+	if (
+		!tokenResponse.ok ||
+		typeof token.refresh_token !== "string" ||
+		typeof token.access_token !== "string"
+	)
+		return new Response("Google did not issue the required offline grant", { status: 502 });
+	const grantedScopes = String(token.scope || "")
+		.split(/\s+/)
+		.filter(Boolean)
+		.map((scope) =>
+			scope === "https://www.googleapis.com/auth/userinfo.email" ? "email" : scope,
+		);
+	const grantedScopeSet = new Set(grantedScopes);
+	if (
+		grantedScopeSet.size !== HOME_GOOGLE_SCOPES.length ||
+		!HOME_GOOGLE_SCOPES.every((scope) => grantedScopeSet.has(scope))
+	)
+		return new Response("Google did not grant the complete bounded read-only scope set", {
+			status: 403,
+		});
+	const identityResponse = await fetch("https://openidconnect.googleapis.com/v1/userinfo", {
+		headers: { authorization: `Bearer ${token.access_token}`, accept: "application/json" },
+	});
+	const identity = await identityResponse.json<Record<string, unknown>>();
+	if (!identityResponse.ok || typeof identity.email !== "string" || !identity.email)
+		return new Response("Google account identity could not be verified", { status: 502 });
+	await homeGrantStore(env).saveHomeGrant({
+		encrypted_refresh_token: await encryptCredential(
+			token.refresh_token,
+			env.GOOGLE_TOKEN_ENCRYPTION_KEY,
+		),
+		account_email: identity.email,
+		granted_scopes: grantedScopes,
+		updated_at: new Date().toISOString(),
+	});
+	return new Response(
+		"SCC Lite HOME Google read-only authorization is complete. You may close this window.",
+		{
+			headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+		},
+	);
+}
+
 export class SccAuthState {
 	private readonly state: DurableObjectState;
 
@@ -3236,7 +3473,46 @@ export class SccAuthState {
 	}
 
 	async fetch(request: Request): Promise<Response> {
-		if (new URL(request.url).pathname !== "/consume" || request.method !== "POST")
+		const path = new URL(request.url).pathname;
+		if (path === "/collector/home-grant" && request.method === "GET") {
+			return Response.json(
+				(await this.state.storage.get<EncryptedGoogleGrant>("collector:home-grant")) ??
+					null,
+			);
+		}
+		if (path === "/collector/home-grant" && request.method === "PUT") {
+			const grant = await request.json<EncryptedGoogleGrant>();
+			if (
+				!grant.encrypted_refresh_token ||
+				!grant.account_email ||
+				!Array.isArray(grant.granted_scopes)
+			)
+				return new Response("Bad request", { status: 400 });
+			await this.state.storage.put("collector:home-grant", grant);
+			return new Response(null, { status: 204 });
+		}
+		if (path === "/collector/google-flow" && request.method === "PUT") {
+			const body = await request.json<{
+				state_hash?: string;
+				verifier?: string;
+				redirect_uri?: string;
+				created_at?: number;
+			}>();
+			if (!body.state_hash || !body.verifier || !body.redirect_uri || !body.created_at)
+				return new Response("Bad request", { status: 400 });
+			await this.state.storage.put(`collector:google-flow:${body.state_hash}`, body);
+			await this.state.storage.setAlarm(Date.now() + 600_000);
+			return new Response(null, { status: 204 });
+		}
+		if (path === "/collector/google-flow/consume" && request.method === "POST") {
+			const body = await request.json<{ state_hash?: string }>();
+			const key = `collector:google-flow:${String(body.state_hash || "")}`;
+			const flow = await this.state.storage.get<Record<string, unknown>>(key);
+			if (!flow) return new Response("Not found", { status: 404 });
+			await this.state.storage.delete(key);
+			return Response.json(flow);
+		}
+		if (path !== "/consume" || request.method !== "POST")
 			return new Response("Not found", { status: 404 });
 		const body = await request.json<{ code?: string }>();
 		const code = String(body.code || "");
@@ -3261,6 +3537,18 @@ export class SccAuthState {
 						? usedAt + CODE_SECONDS * 1000
 						: Math.min(nextAlarm, usedAt + CODE_SECONDS * 1000);
 		}
+		const flows = await this.state.storage.list<{ created_at?: number }>({
+			prefix: "collector:google-flow:",
+		});
+		for (const [key, flow] of flows) {
+			if (Number(flow.created_at || 0) <= Date.now() - 600_000)
+				await this.state.storage.delete(key);
+			else
+				nextAlarm =
+					nextAlarm === null
+						? Number(flow.created_at) + 600_000
+						: Math.min(nextAlarm, Number(flow.created_at) + 600_000);
+		}
 		if (nextAlarm !== null) await this.state.storage.setAlarm(nextAlarm);
 	}
 }
@@ -3270,8 +3558,7 @@ export async function scheduled(
 	env: SccEnv,
 	_ctx: ExecutionContext,
 ) {
-	// Both branches mutate the same Google workbook. Run SCHOOL through its pinned
-	// relay and mirror before Blackboard can invalidate the mirror's double-read.
+	// Preserve SCHOOL-first placement, then run the direct background collectors.
 	try {
 		await invokeSchoolBridgeRelay(env);
 	} catch (error) {
@@ -3280,9 +3567,12 @@ export async function scheduled(
 		});
 	}
 	try {
-		await refreshBlackboardIcs(env);
+		await runConfiguredCollectors(
+			env,
+			new Set<CollectorProvider>(["HOME_GOOGLE", "SCHOOLOGY", "BLACKBOARD_ICS"]),
+		);
 	} catch (error) {
-		console.error("Blackboard ICS refresh request failed", {
+		console.error("Direct collector run failed", {
 			error: safeErrorMessage(error),
 		});
 	}
@@ -3300,6 +3590,37 @@ export async function scheduled(
 export default {
 	async fetch(request: Request, env: SccEnv, ctx: ExecutionContext) {
 		const path = new URL(request.url).pathname;
+		if (path === "/collector/google/start")
+			return handleHomeGoogleAuthorizationStart(request, env);
+		if (path === "/collector/google/callback" && request.method === "GET")
+			return handleHomeGoogleAuthorizationCallback(request, env);
+		if (path === "/internal/collectors/run" && request.method === "POST") {
+			if (!env.SCC_SQLITE_MIGRATION_SECRET) return new Response("Not found", { status: 404 });
+			const authorization = request.headers.get("authorization") || "";
+			if (
+				!authorization.startsWith("Bearer ") ||
+				!(await constantTimeStringEqual(
+					authorization.slice(7),
+					env.SCC_SQLITE_MIGRATION_SECRET,
+				))
+			)
+				return new Response("Unauthorized", { status: 401 });
+			const body: { providers?: CollectorProvider[]; force?: boolean } = await request
+				.json<{ providers?: CollectorProvider[]; force?: boolean }>()
+				.catch(() => ({}));
+			const allowed = new Set<CollectorProvider>([
+				"HOME_GOOGLE",
+				"SCHOOLOGY",
+				"SCHOOL_GOOGLE_BRIDGE",
+				"BLACKBOARD_ICS",
+			]);
+			const requested = Array.isArray(body.providers)
+				? new Set(body.providers.filter((provider) => allowed.has(provider)))
+				: allowed;
+			return Response.json(
+				await runConfiguredCollectors(env, requested, body.force === true),
+			);
+		}
 		if (path === "/internal/school-refresh") return handleSchoolBridgeRelay(request, env);
 		if (path === "/internal/sqlite-mirror") return handleSqliteMirrorNotification(request, env);
 		if (path === "/internal/sqlite-phase2") return handleSqlitePhase2(request, env);

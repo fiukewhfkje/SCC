@@ -51,6 +51,46 @@ function sqliteNamespace(handler) {
 	};
 }
 
+function collectorNamespace(configuration, onIngest = () => ({ ok: true, status: "APPLIED" })) {
+	return sqliteNamespace(async (url, init) => {
+		const path = new URL(String(url)).pathname;
+		if (path === "/collectors/config") return json(configuration);
+		if (path === "/collectors/ingest") {
+			const body = JSON.parse(String(init?.body || "{}"));
+			return json(onIngest(body.result));
+		}
+		throw new Error(`Unexpected SQLite request: ${path}`);
+	});
+}
+
+function recentSchoologyState() {
+	return {
+		source_id: "collector:schoology",
+		last_observed_at: new Date().toISOString(),
+	};
+}
+
+function schoolBridgeConfiguration() {
+	return {
+		sources: [
+			{
+				source_id: "school-source",
+				course_id: "school-course",
+				source_type: "GOOGLE_DOC",
+				owner: "SCHOOL",
+				refresh_mode: "PT1H",
+				metadata_json: JSON.stringify({
+					source_url: "https://docs.google.com/document/d/school-file/edit",
+					section_id: "school-section",
+				}),
+			},
+		],
+		courses: [],
+		state: [],
+		health: [],
+	};
+}
+
 function currentNewYorkDate() {
 	const parts = new Intl.DateTimeFormat("en-US", {
 		timeZone: "America/New_York",
@@ -184,6 +224,12 @@ test("the scheduled handler completes on a successful bridge response", async ()
 							"https://scc-lite-mcp.example/internal/school-refresh",
 						SCHOOL_BRIDGE_URL: "https://script.google.com/macros/s/bridge/exec",
 						SCHOOL_BRIDGE_SECRET: "test-only-secret",
+						SCC_SQLITE: collectorNamespace({
+							sources: [],
+							courses: [],
+							state: [recentSchoologyState()],
+							health: [],
+						}),
 					},
 					{},
 				),
@@ -208,9 +254,12 @@ test("the scheduled handler finishes the SCHOOL relay before starting Blackboard
 				order.push("school-finish");
 				return new Response(null, { status: 204 });
 			}
-			assert.equal(requestUrl.searchParams.get("op"), "lms_status");
+			assert.equal(requestUrl.hostname, "blackboard.example");
 			order.push("blackboard-start");
-			return json({ ok: true, result: {} });
+			return new Response(
+				"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//SCC test//EN\r\nEND:VCALENDAR\r\n",
+				{ headers: { "content-type": "text/calendar" } },
+			);
 		},
 		async () => {
 			const job = scheduled(
@@ -219,6 +268,22 @@ test("the scheduled handler finishes the SCHOOL relay before starting Blackboard
 					...workerEnv,
 					SCHOOL_BRIDGE_RELAY_URL: "https://scc-lite-mcp.example/internal/school-refresh",
 					SCHOOL_BRIDGE_SECRET: "test-only-secret",
+					COLLEGE_BLACKBOARD_ICS_URL: "https://blackboard.example/calendar.ics",
+					SCC_SQLITE: collectorNamespace({
+						sources: [
+							{
+								source_id: "blackboard-source",
+								course_id: "college-course",
+								source_type: "BLACKBOARD_ICS",
+								owner: "COLLEGE",
+								refresh_mode: "PT4H",
+								metadata_json: "{}",
+							},
+						],
+						courses: [],
+						state: [recentSchoologyState()],
+						health: [],
+					}),
 				},
 				{},
 			);
@@ -235,12 +300,16 @@ test("the SCHOOL bridge relay authenticates the scheduled request before forward
 	const env = {
 		SCHOOL_BRIDGE_URL: "https://script.google.com/macros/s/bridge/exec",
 		SCHOOL_BRIDGE_SECRET: "test-only-secret",
+		SCC_SQLITE: collectorNamespace(schoolBridgeConfiguration()),
 	};
 	let calls = 0;
 	await withFetch(
-		async () => {
+		async (_url, init) => {
 			calls += 1;
-			return new Response("OK", { status: 200 });
+			const body = JSON.parse(String(init.body));
+			assert.equal(body.action, "collect_source");
+			assert.equal(body.contract_version, 1);
+			return json({ ok: true, contract_version: 1, items: [], provider_metadata: {} });
 		},
 		async () => {
 			const rejected = await handleSchoolBridgeRelay(
@@ -258,7 +327,7 @@ test("the SCHOOL bridge relay authenticates the scheduled request before forward
 				}),
 				env,
 			);
-			assert.equal(accepted.status, 204);
+			assert.equal(accepted.status, 200);
 		},
 	);
 	assert.equal(calls, 1);
@@ -283,8 +352,9 @@ test("the scheduled SCHOOL relay sends its secret only in an authorization heade
 	assert.equal(requests[0].init.body, undefined);
 });
 
-test("a failed bridge response is logged without exposing the secret or body", async () => {
+test("a failed bridge response becomes health-only without exposing the secret or body", async () => {
 	const errors = [];
+	let ingested;
 	const originalError = console.error;
 	console.error = (...args) => errors.push(args);
 	try {
@@ -303,19 +373,22 @@ test("a failed bridge response is logged without exposing the secret or body", a
 					{
 						SCHOOL_BRIDGE_URL: "https://script.google.com/macros/s/bridge/exec",
 						SCHOOL_BRIDGE_SECRET: "test-only-secret",
+						SCC_SQLITE: collectorNamespace(schoolBridgeConfiguration(), (result) => {
+							ingested = result;
+							return { ok: true, status: "HEALTH_ONLY" };
+						}),
 					},
 				);
-				assert.equal(response.status, 502);
+				assert.equal(response.status, 200);
 			},
 		);
 	} finally {
 		console.error = originalError;
 	}
+	assert.equal(ingested.complete, false);
+	assert.equal(ingested.health.status, "PROVIDER_UNAVAILABLE");
+	assert.equal(ingested.health.errors[0].status, 503);
 	const logText = JSON.stringify(errors);
-	assert.match(logText, /503/);
-	assert.match(logText, /response_host/);
-	assert.match(logText, /content_type/);
-	assert.match(logText, /Safe diagnostic title/);
 	assert.doesNotMatch(logText, /test-only-secret|response body must not be logged/);
 });
 
@@ -992,7 +1065,8 @@ test("one course event failure cannot erase assignments or another course's even
 	);
 });
 
-test("event endpoint failure preserves source context and ManualDone in production aggregation", async () => {
+test("cached Schoology event failure preserves source context and ManualDone without provider I/O", async () => {
+	let schoologyRequests = 0;
 	await withFetch(
 		async (url) => {
 			const parsed = new URL(String(url));
@@ -1010,23 +1084,32 @@ test("event endpoint failure preserves source context and ManualDone in producti
 							{ section_id: "section", date: "2026-08-24", text: "Teacher evidence" },
 						],
 						manual_done: [{ item_key: "source:key", done: true }],
+						schoology: {
+							courses: [
+								{
+									course_name: "Course",
+									section_id: "section",
+									assignments: [],
+									events: [],
+									event_error: "events unavailable (cached collector health)",
+								},
+							],
+						},
 					},
 				});
 			}
-			if (parsed.pathname === "/v1/users/me") return json({ uid: "student" });
-			if (parsed.pathname.endsWith("/assignments")) return json({ total: 0, assignment: [] });
-			if (parsed.pathname.endsWith("/events"))
-				return json({ error: "events unavailable" }, 503);
+			if (parsed.hostname === "api.schoology.com") schoologyRequests += 1;
 			throw new Error(`Unexpected URL: ${url}`);
 		},
 		async () => {
 			const result = await getProductionContext(workerEnv, "2026-08-24", "2026-08-27");
 			assert.equal(result.source_context[0].text, "Teacher evidence");
 			assert.equal(result.manual_done[0].done, true);
-			assert.match(result.schoology.courses[0].event_error, /503/);
+			assert.match(result.schoology.courses[0].event_error, /cached collector health/);
 			assert.deepEqual(result.upstream_errors, {});
 		},
 	);
+	assert.equal(schoologyRequests, 0);
 });
 
 test("an event timeout is supplemental and preserves assignment and submission output", async () => {
@@ -1369,25 +1452,25 @@ test("SQLite-primary mutations wait for the foreground mirror barrier", async ()
 	assert.equal(mirrorRequests, 1);
 });
 
-test("Apps Script failure preserves useful live Schoology output", async () => {
+test("storage failure does not trigger synchronous Schoology fallback", async () => {
+	let schoologyRequests = 0;
 	await withFetch(
 		async (url) => {
 			const parsed = new URL(String(url));
 			if (parsed.hostname === "script.google.com")
 				return json({ ok: false, error: "cache unavailable" }, 500);
-			if (parsed.pathname === "/v1/users/me") return json({ uid: "student" });
-			if (parsed.pathname.endsWith("/events")) return json({ total: 0, event: [] });
-			if (parsed.pathname.endsWith("/assignments")) return json({ total: 0, assignment: [] });
+			if (parsed.hostname === "api.schoology.com") schoologyRequests += 1;
 			throw new Error(`Unexpected URL: ${url}`);
 		},
 		async () => {
 			const result = await getProductionContext(workerEnv, "2026-08-16", "2026-08-30");
-			assert.equal(result.schoology.courses.length, 5);
+			assert.equal(result.schoology.courses.length, 0);
 			assert.deepEqual(result.source_context, []);
 			assert.deepEqual(result.manual_done, []);
 			assert.match(result.upstream_errors.apps_script, /cache unavailable/);
 		},
 	);
+	assert.equal(schoologyRequests, 0);
 });
 
 test("an unsafe configured Apps Script URL is rejected before any request is sent", async () => {
@@ -1396,9 +1479,6 @@ test("an unsafe configured Apps Script URL is rejected before any request is sen
 		async (url) => {
 			const parsed = new URL(String(url));
 			visitedHosts.push(parsed.hostname);
-			if (parsed.pathname === "/v1/users/me") return json({ uid: "student" });
-			if (parsed.pathname.endsWith("/events")) return json({ total: 0, event: [] });
-			if (parsed.pathname.endsWith("/assignments")) return json({ total: 0, assignment: [] });
 			throw new Error(`Unexpected URL: ${url}`);
 		},
 		async () => {
@@ -1409,7 +1489,7 @@ test("an unsafe configured Apps Script URL is rejected before any request is sen
 			);
 			assert.match(result.upstream_errors.apps_script, /unsafe/);
 			assert.match(result.upstream_errors.course_config, /unsafe/);
-			assert.equal(result.schoology.courses.length, 5);
+			assert.equal(result.schoology.courses.length, 0);
 		},
 	);
 	assert.equal(visitedHosts.includes("attacker.example"), false);
@@ -1455,7 +1535,8 @@ test("a standard production Apps Script URL with safe boundary forms remains acc
 	assert.ok(appsUrls.every((url) => url.searchParams.get("deployment") === "prod"));
 });
 
-test("Schoology failure preserves cached source and ManualDone output", async () => {
+test("cached Schoology failure state preserves cached source and ManualDone output", async () => {
+	let schoologyRequests = 0;
 	await withFetch(
 		async (url) => {
 			const parsed = new URL(String(url));
@@ -1482,19 +1563,25 @@ test("Schoology failure preserves cached source and ManualDone output", async ()
 							},
 						],
 						manual_done: [{ item_key: "source:key", done: true }],
+						schoology: {
+							courses: [],
+							error: "Schoology HTTP 503 from the background collector",
+						},
 					},
 				});
 			}
-			if (parsed.pathname === "/v1/users/me") return json({ error: "down" }, 503);
+			if (parsed.hostname === "api.schoology.com") schoologyRequests += 1;
 			throw new Error(`Unexpected URL: ${url}`);
 		},
 		async () => {
 			const result = await getProductionContext(workerEnv, "2026-08-16", "2026-08-30");
 			assert.equal(result.source_context[0].text, "Raw teacher evidence");
 			assert.equal(result.manual_done[0].done, true);
-			assert.match(result.upstream_errors.schoology, /503/);
+			assert.match(result.schoology.error, /503/);
+			assert.equal(result.upstream_errors.schoology, undefined);
 		},
 	);
+	assert.equal(schoologyRequests, 0);
 });
 
 test("machine-readable source health survives the Apps Script to Worker boundary", async () => {
@@ -1541,44 +1628,42 @@ test("machine-readable source health survives the Apps Script to Worker boundary
 	);
 });
 
-test("a Schoology timeout degrades to cached output instead of hanging or erasing it", async () => {
-	const originalTimeout = AbortSignal.timeout;
-	AbortSignal.timeout = () => AbortSignal.abort(new DOMException("timed out", "TimeoutError"));
-	try {
-		await withFetch(
-			async (url, init) => {
-				const parsed = new URL(String(url));
-				if (parsed.hostname === "script.google.com") {
-					if (parsed.searchParams.get("op") === "courses") {
-						return json({
-							ok: true,
-							courses: [{ course_name: "Course", section_id: "section" }],
-						});
-					}
+test("a healthy cached query never starts a Schoology request", async () => {
+	let schoologyRequests = 0;
+	await withFetch(
+		async (url) => {
+			const parsed = new URL(String(url));
+			if (parsed.hostname === "script.google.com") {
+				if (parsed.searchParams.get("op") === "courses") {
 					return json({
 						ok: true,
-						context: {
-							source_context: [
-								{ section_id: "section", date: "2026-08-23", text: "cached" },
-							],
-							manual_done: [],
-						},
+						courses: [{ course_name: "Course", section_id: "section" }],
 					});
 				}
-				if (parsed.hostname === "api.schoology.com" && init?.signal?.aborted) {
-					throw init.signal.reason;
-				}
-				throw new Error(`Unexpected URL: ${url}`);
-			},
-			async () => {
-				const result = await getProductionContext(workerEnv, "2026-08-16", "2026-08-30");
-				assert.equal(result.source_context[0].text, "cached");
-				assert.match(result.upstream_errors.schoology, /timed out/i);
-			},
-		);
-	} finally {
-		AbortSignal.timeout = originalTimeout;
-	}
+				return json({
+					ok: true,
+					context: {
+						source_context: [
+							{ section_id: "section", date: "2026-08-23", text: "cached" },
+						],
+						manual_done: [],
+						schoology: {
+							courses: [],
+							error: "timed out during the prior background attempt",
+						},
+					},
+				});
+			}
+			if (parsed.hostname === "api.schoology.com") schoologyRequests += 1;
+			throw new Error(`Unexpected URL: ${url}`);
+		},
+		async () => {
+			const result = await getProductionContext(workerEnv, "2026-08-16", "2026-08-30");
+			assert.equal(result.source_context[0].text, "cached");
+			assert.match(result.schoology.error, /timed out/i);
+		},
+	);
+	assert.equal(schoologyRequests, 0);
 });
 
 test("malformed Apps Script arrays become an explicit partial failure", async () => {
@@ -1605,7 +1690,7 @@ test("malformed Apps Script arrays become an explicit partial failure", async ()
 		async () => {
 			const result = await getProductionContext(workerEnv, "2026-08-16", "2026-08-30");
 			assert.deepEqual(result.source_context, []);
-			assert.equal(result.schoology.courses.length, 1);
+			assert.equal(result.schoology.courses.length, 0);
 			assert.match(result.upstream_errors.apps_script, /source_context array was malformed/);
 		},
 	);
@@ -1699,27 +1784,24 @@ test("ManualDone false is preserved separately and never changes a genuine submi
 					context: {
 						source_context: [],
 						manual_done: [{ item_key: itemKey, done: false }],
+						schoology: {
+							courses: [
+								{
+									course_name: "Course",
+									section_id: "section",
+									assignments: [
+										{
+											item_key: itemKey,
+											title: "Submitted work",
+											submission_state: "SUBMITTED",
+										},
+									],
+									events: [],
+								},
+							],
+						},
 					},
 				});
-			}
-			if (parsed.pathname === "/v1/users/me") return json({ uid: "student" });
-			if (parsed.pathname.endsWith("/events")) return json({ total: 0, event: [] });
-			if (parsed.pathname.endsWith("/assignments")) {
-				return json({
-					total: 1,
-					assignment: [
-						{
-							id: "assignment",
-							grade_item_id: "grade",
-							title: "Submitted work",
-							due: "2026-08-24",
-							allow_dropbox: "1",
-						},
-					],
-				});
-			}
-			if (parsed.pathname.includes("/submissions/grade/student")) {
-				return json({ revision: { draft: "0", created: "1787544000", late: "0" } });
 			}
 			throw new Error(`Unexpected URL: ${url}`);
 		},
@@ -1732,7 +1814,7 @@ test("ManualDone false is preserved separately and never changes a genuine submi
 	);
 });
 
-test("production reuses speculative Schoology reads when context carries the expected courses", async () => {
+test("production reuses cached Schoology state when context carries the expected courses", async () => {
 	const appsScriptOperations = [];
 	const configuredCourses = [
 		{ course_name: "AP Physics 1", section_id: "1000000001", course_id: "2000000001" },
@@ -1772,13 +1854,18 @@ test("production reuses speculative Schoology reads when context carries the exp
 						],
 						manual_done: [],
 						configured_courses: configuredCourses,
+						schoology: {
+							courses: configuredCourses.map((course) => ({
+								course_name: course.course_name,
+								section_id: course.section_id,
+								assignments: [],
+								events: [],
+							})),
+						},
 						timing_ms: { configured_courses_read: 7 },
 					},
 				});
 			}
-			if (parsed.pathname === "/v1/users/me") return json({ uid: "student" });
-			if (parsed.pathname.endsWith("/events")) return json({ total: 0, event: [] });
-			if (parsed.pathname.endsWith("/assignments")) return json({ total: 0, assignment: [] });
 			throw new Error(`Unexpected URL: ${url}`);
 		},
 		async () => {
@@ -1795,7 +1882,8 @@ test("production reuses speculative Schoology reads when context carries the exp
 				courses_read: 7,
 			});
 			assert.equal(result.timing_ms.course_config_source, "context");
-			assert.equal(result.timing_ms.schoology_speculative_reused, true);
+			assert.equal(result.timing_ms.schoology_speculative_reused, false);
+			assert.equal(result.schoology.courses.length, 5);
 		},
 	);
 	assert.deepEqual(appsScriptOperations, ["context"]);

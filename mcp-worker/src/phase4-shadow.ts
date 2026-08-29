@@ -101,6 +101,7 @@ function truthy(value: unknown): boolean {
 }
 
 function json(value: unknown): Json {
+	if (value && typeof value === "object" && !Array.isArray(value)) return value as Json;
 	try {
 		const parsed = JSON.parse(text(value) || "{}");
 		return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
@@ -381,6 +382,10 @@ export function buildSqliteGoogleContext(
 		"SELECT state_key, state_value FROM system_state ORDER BY state_key",
 	);
 	const noteRows = rows(sql, "SELECT source_ref, note FROM manual_notes ORDER BY source_ref");
+	const collectorRows = rows(
+		sql,
+		"SELECT source_id, provider, result_json FROM collector_state ORDER BY source_id",
+	);
 	const retrievalMs = performance.now() - retrievalStarted;
 
 	const assemblyStarted = performance.now();
@@ -449,6 +454,71 @@ export function buildSqliteGoogleContext(
 		course_name: text(row.course_name),
 		title: text(row.title),
 	}));
+	const schoologyBySection = new Map<
+		string,
+		{
+			course_name: string;
+			section_id: string;
+			error: null;
+			warnings: string[];
+			assignments: Json[];
+			events: Json[];
+		}
+	>();
+	for (const course of configuredCourses) {
+		schoologyBySection.set(course.section_id, {
+			course_name: course.course_name,
+			section_id: course.section_id,
+			error: null,
+			warnings: [],
+			assignments: [],
+			events: [],
+		});
+	}
+	for (const state of collectorRows.filter((row) => text(row.provider) === "SCHOOLOGY")) {
+		const snapshot = json(state.result_json);
+		const items = Array.isArray(snapshot.items) ? (snapshot.items as Json[]) : [];
+		for (const item of items) {
+			const metadata = json(item.provider_metadata);
+			const content = json(item.content);
+			const sectionId = text(metadata.section_id || content.section_id);
+			const course = schoologyBySection.get(sectionId);
+			if (!course) continue;
+			if (text(item.kind) === "SCHOOLOGY_ASSIGNMENT") {
+				course.assignments.push({
+					item_key: text(item.item_id),
+					assignment_id: text(metadata.provider_id),
+					title: text(content.title),
+					due: text(content.due),
+					published: content.published ?? null,
+					available: content.available ?? null,
+					submission_state: "NOT_COLLECTED",
+					submitted_at: null,
+					late: null,
+				});
+			} else if (text(item.kind) === "SCHOOLOGY_EVENT") {
+				course.events.push({
+					event_id: text(metadata.provider_id),
+					title: text(content.title),
+					start: text(content.start),
+					end: text(content.end),
+					type: text(content.type) || "event",
+				});
+			}
+		}
+	}
+	for (const course of schoologyBySection.values()) {
+		course.assignments.sort(
+			(left, right) =>
+				text(left.due).localeCompare(text(right.due)) ||
+				text(left.title).localeCompare(text(right.title)),
+		);
+		course.events.sort(
+			(left, right) =>
+				text(left.start).localeCompare(text(right.start)) ||
+				text(left.title).localeCompare(text(right.title)),
+		);
+	}
 	const collegeSources = sources
 		.filter((row) => text(row.owner) === "COLLEGE")
 		.map((row) => {
@@ -628,6 +698,12 @@ export function buildSqliteGoogleContext(
 	);
 	const context: Json = {
 		target: { today, requested_range: { from, to } },
+		schoology: {
+			window: { today, from, to },
+			event_window: { from, to },
+			courses: [...schoologyBySection.values()],
+			timing_ms: { branch_total: 0, source: "SQLITE_COLLECTOR_CACHE" },
+		},
 		source_context: sourceContext,
 		source_health: sourceHealth,
 		source_system: Object.fromEntries(
