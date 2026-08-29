@@ -1812,6 +1812,16 @@ export class SccRepository {
 			.toArray();
 	}
 
+	currentIntegrity(now = new Date()) {
+		const context = this.phase4Context(
+			now.toISOString().slice(0, 10),
+			now.toISOString().slice(0, 10),
+			now.toISOString().slice(0, 10),
+			now,
+		).context;
+		return (context.college as JsonRecord).integrity;
+	}
+
 	private authoritativeRowCount(): number {
 		let count = 0;
 		for (const table of SCC_BACKFILL_TABLES) {
@@ -3834,6 +3844,7 @@ export class SccDurableObject {
 					counts: this.repository.liveCounts(),
 					conflicts: this.repository.verifyHistoricalConflicts(),
 					unresolved_reconciliation: this.repository.unresolvedReconciliation(),
+					integrity: this.repository.currentIntegrity(),
 				});
 			}
 			return new Response("Not found", { status: 404 });
