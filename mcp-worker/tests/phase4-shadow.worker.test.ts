@@ -81,6 +81,12 @@ function richSnapshot(): SccGoogleSnapshot {
 					section_id: "calculus",
 					course_id: "schoology-calculus",
 				},
+				{
+					enabled: true,
+					course_name: "AP Statistics",
+					section_id: "statistics",
+					course_id: "schoology-statistics",
+				},
 			],
 			source_targets: [
 				{
@@ -100,6 +106,15 @@ function richSnapshot(): SccGoogleSnapshot {
 					source_type: "GOOGLE_SHEET",
 					source_title: "Calculus plan",
 					source_url: "https://example.invalid/calculus",
+				},
+				{
+					enabled: false,
+					section_id: "statistics",
+					course_name: "AP Statistics",
+					owner: "",
+					source_type: "UNCONFIGURED",
+					source_title: "",
+					source_url: "",
 				},
 			],
 			source_context: [
@@ -176,6 +191,21 @@ function richSnapshot(): SccGoogleSnapshot {
 					},
 					last_attempt_at: NOW,
 					last_success_at: NOW,
+				},
+				{
+					section_id: "statistics",
+					course_name: "AP Statistics",
+					status: "UNCONFIGURED",
+					warning_code: "SOURCE_NOT_CONFIGURED",
+					warning_detail: "No source is configured.",
+					current_target: {
+						owner: "",
+						source_title: "",
+						source_url: "",
+					},
+					cached_source: {},
+					last_attempt_at: NOW,
+					last_success_at: "",
 				},
 			],
 			manual_done: [
@@ -424,7 +454,11 @@ describe("Phase 4 SQLite get_context assembly", () => {
 				Object.fromEntries(
 					context.source_health.map((row: any) => [row.section_id, row.status]),
 				),
-			).toEqual({ physics: "STALE", calculus: "REFRESH_FAILED" });
+			).toEqual({
+				physics: "STALE",
+				calculus: "REFRESH_FAILED",
+				statistics: "UNCONFIGURED",
+			});
 			expect(context.manual_done).toEqual([
 				expect.objectContaining({
 					item_key: "schoology:physics:assignment-1",

@@ -6,7 +6,7 @@
 - Worktree: `/Users/developer/Documents/SCC-Lite-phase4`
 - Original Phase 3 base: `a51207a7a0fc57d0d0a264a3fc71a29c78bdf328`
 - Final certified Phase 3 integration commit: `fc212f5a8552c7e83aefbdca884ea967a52984de`
-- Status: integrated after final Phase 3 production certification; pending local validation and bounded shadow deployment.
+- Status: integrated after final Phase 3 production certification, locally validated, and deployed shadow-only; final post-fix production parity smoke remains pending.
 - The original Phase 4 branch performed no production operation. Final Phase 3 certification used one zero-application-write differential repair and one natural SCHOOL cron before integration.
 - Phase 4 is opt-in only through `SCC_PHASE4_SHADOW === "true"`; the integrated production-shadow configuration explicitly enables that value.
 - The Google/Schoology `get_context` object remains the only returned object. SQLite construction and comparison run as background shadow work and emit compact diagnostics only.
@@ -20,7 +20,7 @@ The authoritative contract was traced through `sccBuildContext_`, `sccBuildColle
 The SQLite assembler preserves:
 
 - enabled Schoology course configuration and bounded, date-sorted HOME/SCHOOL source context;
-- stable `source_ref`, opaque `ManualNote`, source ownership and captured source-health/LKG state;
+- stable `source_ref`, opaque `ManualNote`, source ownership and captured source-health/LKG state, including enabled Schoology courses whose source owner is `SYSTEM` because no teacher source is configured;
 - separate legacy `ManualDone`, including explicit `false`;
 - active college courses/sources and non-archived canonical WorkItems;
 - active evidence only, source-active filtering, source precedence, compact ordinary evidence, and full conflict evidence;
@@ -53,6 +53,14 @@ The two existing MM regression IDs are retained exactly:
 - `work:1df3dc68:7db4b892-d2d4-41ed-be95-aaa9581a2afb`
 
 Tests verify their Blackboard-selected canonical dates, both retained evidence claims, and resolved-conflict accounting without special-casing their IDs in implementation logic.
+
+The integrated regression fixture also includes an enabled but unconfigured Schoology course. Its `SYSTEM` source-health row must survive SQLite assembly; `COLLEGE` health remains represented only through the existing Blackboard health path.
+
+## First production shadow smoke and correction
+
+The initial shadow-only deployment was Worker version `647ed872-d180-4648-a353-41f5b509a7cc`. One real public MCP `get_context` call returned the unchanged Google-authoritative result successfully for the normal 15-day window and performed no mutation or mirror write. Its background comparison classified `DIVERGED`: Google and SQLite had the same certified hash, the mirror was healthy and caught up, and the sole critical difference was source health.
+
+The diagnostic changed one local-fixture assumption. Production includes a health row for an enabled Schoology course with no configured HOME/SCHOOL teacher source; the backfill correctly stores that row with owner `SYSTEM`, but the Phase 4 assembler had filtered it out. The correction admits `SYSTEM` alongside `HOME` and `SCHOOL` for enabled Schoology sections while continuing to exclude `COLLEGE` from this array. A matching regression fixture now proves that behavior. The full integrated verification passes after the correction; the corrected deployment and parity smoke are recorded only after they occur.
 
 ## Local benchmark
 

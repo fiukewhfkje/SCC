@@ -420,7 +420,7 @@ export function buildSqliteGoogleContext(
 	const sourceHealth = healthRows
 		.filter(
 			(row) =>
-				(text(row.owner) === "HOME" || text(row.owner) === "SCHOOL") &&
+				["HOME", "SCHOOL", "SYSTEM"].includes(text(row.owner)) &&
 				enabledSections.has(text(row.section_id)),
 		)
 		.map((row) => {
