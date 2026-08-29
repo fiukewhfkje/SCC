@@ -341,6 +341,26 @@ function sccHandlePrivateApi_(method, event, body) {
         }
       });
     }
+    if (operation === 'sqlite_manual_apply') {
+      if (method !== 'POST') return sccJsonResponse_({ok: false, error: 'POST required.'});
+      var sqliteManualLock = LockService.getScriptLock();
+      if (!sqliteManualLock.tryLock(SCC_LITE.LOCK_WAIT_MS)) {
+        return sccJsonResponse_({ok: false, error: 'SQLite manual mirror is busy.'});
+      }
+      try {
+        var sqliteManualResult = sccApplySqliteManualState_(
+          spreadsheet, sccParseApiBody_(body)
+        );
+        return sccJsonResponse_({
+          ok: true,
+          status: sqliteManualResult.status,
+          generation: sqliteManualResult.generation,
+          entity_key: sqliteManualResult.entity_key
+        });
+      } finally {
+        sqliteManualLock.releaseLock();
+      }
+    }
     if (operation === 'mark_done' || operation === 'unmark_done') {
       if (method !== 'POST') return sccJsonResponse_({ok: false, error: 'POST required.'});
       var request = sccParseApiBody_(body);
@@ -382,6 +402,143 @@ function sccHandlePrivateApi_(method, event, body) {
   } catch (error) {
     return sccJsonResponse_({ok: false, error: sccSanitizeError_(error)});
   }
+}
+
+
+function sccSqliteManualPropertyKey_(entityKey) {
+  var bytes = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256, entityKey, Utilities.Charset.UTF_8
+  );
+  return 'SCC_SQLITE_ENTITY_GEN_' + bytes.map(function(value) {
+    return ('0' + ((value + 256) % 256).toString(16)).slice(-2);
+  }).join('');
+}
+
+
+function sccApplySqliteManualState_(spreadsheet, request) {
+  var generation = Number(request.generation);
+  var entityKey = String(request.entity_key || '').trim();
+  var domain = String(request.domain || '').trim();
+  var state = request.state;
+  if (!Number.isInteger(generation) || generation < 1) {
+    throw new Error('SQLite manual generation is invalid.');
+  }
+  if (!entityKey || entityKey.length > 500 || !state || typeof state !== 'object') {
+    throw new Error('SQLite manual state payload is invalid.');
+  }
+  var properties = PropertiesService.getScriptProperties();
+  var propertyKey = sccSqliteManualPropertyKey_(entityKey);
+  var priorGeneration = Number(properties.getProperty(propertyKey) || 0);
+  if (generation <= priorGeneration) {
+    return {status: 'STALE_REJECTED', generation: priorGeneration, entity_key: entityKey};
+  }
+
+  if (domain === 'legacy_manual_done') {
+    sccApplySqliteManualDoneState_(spreadsheet, state);
+  } else if (domain === 'manual_notes') {
+    sccApplySqliteManualNoteState_(spreadsheet, state);
+  } else if (domain === 'manual_state') {
+    sccApplySqliteWorkStatusState_(spreadsheet, state);
+  } else if (domain === 'reconciliation') {
+    sccApplySqliteReconciliationState_(spreadsheet, state);
+  } else {
+    throw new Error('Unsupported SQLite manual state domain.');
+  }
+
+  properties.setProperty(propertyKey, String(generation));
+  var priorGlobal = Number(properties.getProperty('SCC_SQLITE_MANUAL_MAX_GENERATION') || 0);
+  if (generation > priorGlobal) {
+    properties.setProperty('SCC_SQLITE_MANUAL_MAX_GENERATION', String(generation));
+  }
+  return {status: 'APPLIED', generation: generation, entity_key: entityKey};
+}
+
+
+function sccApplySqliteManualDoneState_(spreadsheet, state) {
+  var itemKey = sccLmsText_(state.item_key, 'item_key', 240, true);
+  var sheet = spreadsheet.getSheetByName('ManualDone');
+  if (!sheet) throw new Error('Missing required sheet: ManualDone.');
+  sccAssertHeader_(sheet, SCC_LITE.HEADERS.ManualDone);
+  var targetRow = 0;
+  var lastRow = sheet.getLastRow();
+  if (lastRow >= 2) {
+    sheet.getRange(2, 1, lastRow - 1, 1).getValues().forEach(function(row, index) {
+      if (String(row[0] || '').trim() === itemKey) targetRow = index + 2;
+    });
+  }
+  var replacement = {
+    item_key: itemKey,
+    done: Boolean(state.done),
+    marked_at: String(state.marked_at || ''),
+    note: sccLmsText_(state.note, 'note', 1000, false),
+    course_name: sccLmsText_(state.course_name, 'course_name', 240, false),
+    title: sccLmsText_(state.title, 'title', 500, false)
+  };
+  var rowValues = sccObjectToRow_(replacement, SCC_LITE.HEADERS.ManualDone)
+    .map(sccSheetInputValue_);
+  if (targetRow) sheet.getRange(targetRow, 1, 1, rowValues.length).setValues([rowValues]);
+  else sheet.getRange(Math.max(2, lastRow + 1), 1, 1, rowValues.length).setValues([rowValues]);
+}
+
+
+function sccApplySqliteManualNoteState_(spreadsheet, state) {
+  var identity = sccParseSourceRef_(state.source_ref);
+  var note = String(state.note || '');
+  if (!note || note.length > SCC_LITE.MAX_MANUAL_NOTE_CHARS) {
+    throw new Error('SQLite ManualNote state is invalid.');
+  }
+  var sheetName = identity.owner === 'HOME' ? 'HomeSourceCache' : 'SchoolSourceCache';
+  var header = SCC_LITE.HEADERS[sheetName];
+  var sheet = spreadsheet.getSheetByName(sheetName);
+  if (!sheet) throw new Error('Missing required sheet: ' + sheetName + '.');
+  sccAssertHeader_(sheet, header);
+  var matches = [];
+  var lastRow = sheet.getLastRow();
+  if (lastRow >= 2) {
+    sheet.getRange(2, 1, lastRow - 1, 3).getValues().forEach(function(row, index) {
+      if (String(row[0] || '').trim() === identity.section_id &&
+          sccDateKeyFromValue_(row[2]) === identity.date) matches.push(index + 2);
+    });
+  }
+  if (matches.length !== 1) throw new Error('SQLite ManualNote source_ref is not unique.');
+  sheet.getRange(matches[0], header.indexOf('ManualNote') + 1, 1, 1)
+    .setValue(sccSheetInputValue_(note));
+}
+
+
+function sccApplySqliteWorkStatusState_(spreadsheet, state) {
+  sccEnsureLmsWorkbook_(spreadsheet);
+  var table = sccLmsTable_(spreadsheet, 'ManualState');
+  var workId = sccLmsText_(state.work_id, 'work_id', 240, true);
+  var existing = sccLmsFindRow_(sccLmsRowsById_(table, 'work_id'), workId);
+  var next = {
+    work_id: workId,
+    status: sccLmsRequiredEnum_(state.status, 'status', ['DONE', 'NOT_DONE']),
+    status_set_at: String(state.status_set_at || ''),
+    due_override_at: String(state.due_override_at || ''),
+    requirement_override: String(state.requirement_override || ''),
+    title_override: String(state.title_override || ''),
+    manual_note: String(state.manual_note || ''),
+    updated_at: String(state.updated_at || ''),
+    updated_by: sccLmsText_(state.updated_by || 'chatgpt', 'updated_by', 120, false)
+  };
+  if (existing) sccLmsSetRow_(table, existing.rowNumber, next);
+  else sccLmsAppendRow_(table, next);
+}
+
+
+function sccApplySqliteReconciliationState_(spreadsheet, state) {
+  sccEnsureLmsWorkbook_(spreadsheet);
+  if (!state.work || !state.issue) throw new Error('SQLite reconciliation state is invalid.');
+  var workTable = sccLmsTable_(spreadsheet, 'WorkItems');
+  var issueTable = sccLmsTable_(spreadsheet, 'Reconciliation');
+  var workId = sccLmsText_(state.work.work_id, 'work_id', 240, true);
+  var issueId = sccLmsText_(state.issue.issue_id, 'issue_id', 240, true);
+  var workRow = sccLmsFindRow_(sccLmsRowsById_(workTable, 'work_id'), workId);
+  var issueRow = sccLmsFindRow_(sccLmsRowsById_(issueTable, 'issue_id'), issueId);
+  if (!workRow || !issueRow) throw new Error('SQLite reconciliation target is missing.');
+  sccLmsSetRow_(workTable, workRow.rowNumber, state.work);
+  sccLmsSetRow_(issueTable, issueRow.rowNumber, state.issue);
 }
 
 
@@ -2729,6 +2886,8 @@ var SCC_LITE_TEST_HOOKS = {
   hmacBase64: sccHmacBase64_,
   constantTimeEqual: sccConstantTimeEqual_,
   mutationResponse: sccMutationResponse_,
+  sqliteManualPropertyKey: sccSqliteManualPropertyKey_,
+  applySqliteManualState: sccApplySqliteManualState_,
   buildConsistentSqliteSnapshot: sccBuildConsistentSqliteSnapshot_,
   sqliteOperationalSystemState: sccSqliteOperationalSystemState_,
   sqliteJsonSafe: sccSqliteJsonSafe_,

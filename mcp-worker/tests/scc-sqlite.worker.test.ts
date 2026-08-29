@@ -80,10 +80,10 @@ describe("SCC Durable Object SQLite foundation", () => {
 			expect(repository.schemaInfo().version).toBe(SCC_SQLITE_SCHEMA_VERSION);
 			expect(
 				repository.schemaInfo().migrations.map((migration) => migration.version),
-			).toEqual([1, 2]);
+			).toEqual([1, 2, 3]);
 			expect(repository.count("work_items")).toBe(0);
 			expect(applySccMigrations(state.storage)).toBe(SCC_SQLITE_SCHEMA_VERSION);
-			expect(repository.schemaInfo().migrations).toHaveLength(2);
+			expect(repository.schemaInfo().migrations).toHaveLength(3);
 			const tables = state.storage.sql
 				.exec<{ name: string }>(
 					"SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE '_cf_%' ORDER BY name",
@@ -93,9 +93,12 @@ describe("SCC Durable Object SQLite foundation", () => {
 			expect(tables).toEqual([
 				"_sql_schema_migrations",
 				"courses",
+				"google_mirror_outbox",
 				"legacy_manual_done",
+				"manual_entity_versions",
 				"manual_notes",
 				"manual_state",
+				"mutation_receipts",
 				"reconciliation",
 				"source_context",
 				"source_health",

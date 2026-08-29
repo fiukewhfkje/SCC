@@ -336,6 +336,33 @@ describe("SCC SQLite Phase 2 backfill", () => {
 });
 
 describe("SCC SQLite Phase 3 Google-authoritative mirroring", () => {
+	it("cannot overwrite SQLite-authoritative manual state after Phase 6 activation", async () => {
+		await inObject("phase6-refresh-isolation", (object) => {
+			const initial = snapshot();
+			object.repository.mirror(initial, "repair", () => NOW);
+			const itemKey = initial.data.manual_done[0].item_key;
+			object.repository.mutateManual(
+				{
+					mutation_id: "mutation_refresh_isolation",
+					operation: "mark_done",
+					updated_by: "test",
+					input: { item_key: itemKey },
+				},
+				() => "2026-08-27T16:01:00.000Z",
+			);
+			const staleGoogle = structuredClone(initial);
+			staleGoogle.source_hash = "d".repeat(64);
+			staleGoogle.captured_at = "2026-08-27T16:02:00.000Z";
+			staleGoogle.data.manual_done[0].done = false;
+			staleGoogle.data.manual_done[0].note = "stale Google value";
+			object.repository.mirror(staleGoogle, "school_refresh", () => staleGoogle.captured_at);
+			expect(
+				object.repository.getById("legacy_manual_done", "item_key", itemKey),
+			).toMatchObject({ done: 1, note: "Preserve false" });
+			expect(object.repository.count("google_mirror_outbox")).toBe(1);
+		});
+	});
+
 	it("applies every modeled category through one transactional normalized snapshot", async () => {
 		await inObject("phase3-categories", (object) => {
 			const categories = [

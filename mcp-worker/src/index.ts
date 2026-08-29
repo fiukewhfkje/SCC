@@ -1,10 +1,21 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
+import {
+	bytesToBase64Url,
+	canonicalAppsScriptRequest,
+	hmacBase64Url,
+	sha256HexUtf8,
+	signedAppsScriptRequest,
+} from "./apps-script-client.ts";
 import { ICS_DEFAULT_TTL_SECONDS, parseBlackboardIcs, redactIcsText } from "./lms.ts";
 import { prepareManualDoneRequest } from "./manual-done.ts";
 import { compareShadowContexts, type ShadowSnapshot } from "./phase4-shadow.ts";
-import type { SccGoogleSnapshot, SccMirrorCategory } from "./scc-sqlite.ts";
+import type {
+	SccGoogleSnapshot,
+	SccManualMutationOperation,
+	SccMirrorCategory,
+} from "./scc-sqlite.ts";
 
 export { SccDurableObject } from "./scc-sqlite.ts";
 
@@ -24,6 +35,7 @@ type SccEnv = Env & {
 	SCC_PHASE4_SHADOW?: string;
 	SCC_READ_AUTHORITY_MODE?: string;
 	SCC_SQLITE_CUTOVER_MIN_GENERATION?: string;
+	SCC_WRITE_AUTHORITY_MODE?: string;
 	SCC_SQLITE_MIGRATION_SECRET?: string;
 	SCC_AUTH_STATE: DurableObjectNamespace;
 	SCC_SQLITE: DurableObjectNamespace;
@@ -70,6 +82,8 @@ export type SccReadAuthorityMode =
 	| "SHADOW"
 	| "SQLITE_PRIMARY_WITH_GOOGLE_FALLBACK";
 
+export type SccWriteAuthorityMode = "GOOGLE_PRIMARY" | "SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX";
+
 type StorageContextBranch = {
 	context: AppsScriptContext | null;
 	error: string | null;
@@ -99,7 +113,6 @@ const SCHOOLOGY_MAX_PAGES = 100;
 const MAX_CONTEXT_WINDOW_DAYS = 62;
 const MAX_COLLEGE_CONTEXT_WINDOW_DAYS = 370;
 const SCHOOLOGY_TIMEOUT_MS = 15_000;
-const APPS_SCRIPT_TIMEOUT_MS = 30_000;
 const SQLITE_MIRROR_CATEGORIES = new Set<SccMirrorCategory>([
 	"home_refresh",
 	"school_refresh",
@@ -862,43 +875,6 @@ export async function getSchoologyContext(
 	};
 }
 
-function canonicalAppsScriptRequest(
-	method: string,
-	operation: string,
-	from: string,
-	to: string,
-	timestamp: string,
-	nonce: string,
-	bodyDigest: string,
-): string {
-	return [method.toUpperCase(), operation, from, to, timestamp, nonce, bodyDigest].join("\n");
-}
-
-async function sha256HexUtf8(value: string): Promise<string> {
-	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-	let hex = "";
-	for (const byte of new Uint8Array(digest)) hex += byte.toString(16).padStart(2, "0");
-	return hex;
-}
-
-async function hmacBase64Url(secret: string, value: string): Promise<string> {
-	const key = await crypto.subtle.importKey(
-		"raw",
-		new TextEncoder().encode(secret),
-		{ name: "HMAC", hash: "SHA-256" },
-		false,
-		["sign"],
-	);
-	const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(value));
-	return bytesToBase64Url(new Uint8Array(signature));
-}
-
-function bytesToBase64Url(bytes: Uint8Array): string {
-	let binary = "";
-	for (const byte of bytes) binary += String.fromCharCode(byte);
-	return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-}
-
 function base64UrlToBytes(value: string): Uint8Array {
 	const padded =
 		value.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((value.length + 3) % 4);
@@ -906,73 +882,6 @@ function base64UrlToBytes(value: string): Uint8Array {
 	const bytes = new Uint8Array(binary.length);
 	for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
 	return bytes;
-}
-
-async function signedAppsScriptRequest(
-	env: SccEnv,
-	operation: string,
-	options: {
-		from?: string;
-		to?: string;
-		method?: "GET" | "POST";
-		body?: unknown;
-	} = {},
-): Promise<any> {
-	if (!env.SCC_APPS_SCRIPT_URL || !env.SCC_APPS_SCRIPT_SHARED_SECRET) {
-		throw new Error("Apps Script production bridge is not configured");
-	}
-	const method = options.method ?? "GET";
-	const from = options.from ?? "";
-	const to = options.to ?? "";
-	const body = options.body === undefined ? "" : JSON.stringify(options.body);
-	const bodyDigest = await sha256HexUtf8(body);
-	const timestamp = String(Math.floor(Date.now() / 1000));
-	const nonce = crypto.randomUUID().replace(/-/g, "");
-	const canonical = canonicalAppsScriptRequest(
-		method,
-		operation,
-		from,
-		to,
-		timestamp,
-		nonce,
-		bodyDigest,
-	);
-	const signature = await hmacBase64Url(env.SCC_APPS_SCRIPT_SHARED_SECRET, canonical);
-	const url = new URL(env.SCC_APPS_SCRIPT_URL);
-	if (
-		url.protocol !== "https:" ||
-		url.hostname.toLowerCase() !== "script.google.com" ||
-		Boolean(url.port && url.port !== "443") ||
-		!/^\/macros\/s\/[A-Za-z0-9_-]+\/exec$/i.test(url.pathname)
-	) {
-		throw new Error("Apps Script production bridge URL is unsafe");
-	}
-	url.searchParams.set("op", operation);
-	url.searchParams.set("from", from);
-	url.searchParams.set("to", to);
-	url.searchParams.set("ts", timestamp);
-	url.searchParams.set("nonce", nonce);
-	url.searchParams.set("sig", signature);
-
-	const response = await fetch(url.toString(), {
-		method,
-		headers: method === "POST" ? { "content-type": "application/json" } : undefined,
-		body: method === "POST" ? body : undefined,
-		signal: AbortSignal.timeout(APPS_SCRIPT_TIMEOUT_MS),
-	});
-	const raw = await response.text();
-	let payload: any;
-	try {
-		payload = JSON.parse(raw);
-	} catch {
-		throw new Error(`Apps Script bridge returned HTTP ${response.status}`);
-	}
-	if (!response.ok || payload?.ok !== true) {
-		throw new Error(
-			String(payload?.error || `Apps Script bridge returned HTTP ${response.status}`),
-		);
-	}
-	return payload;
 }
 
 async function getSqliteBackfillSnapshot(env: SccEnv): Promise<Record<string, unknown>> {
@@ -1423,6 +1332,141 @@ export async function runAppsScriptMutation(
 				!Array.isArray(appsScriptBackend)
 					? appsScriptBackend
 					: null,
+		},
+	};
+}
+
+export function writeAuthorityMode(value: unknown): SccWriteAuthorityMode {
+	return value === "SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX"
+		? "SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX"
+		: "GOOGLE_PRIMARY";
+}
+
+async function postSqlitePhase6(
+	env: Pick<SccEnv, "SCC_SQLITE">,
+	path: string,
+	body: unknown,
+): Promise<Record<string, unknown>> {
+	const response = await sqliteStub(env).fetch(`https://scc-sqlite.internal${path}`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+	const result = await response.json<Record<string, unknown>>();
+	if (!response.ok || result.ok !== true)
+		throw new Error(String(result.error || "SQLite manual mutation failed"));
+	return result;
+}
+
+export async function drainGoogleManualOutbox(env: SccEnv, limit = 4) {
+	const response = await sqliteStub(env).fetch(
+		`https://scc-sqlite.internal/phase6/outbox/next?limit=${Math.max(1, Math.min(20, limit))}`,
+	);
+	const pending = await response.json<{ ok?: boolean; entries?: unknown[] }>();
+	if (!response.ok || pending.ok !== true || !Array.isArray(pending.entries))
+		throw new Error("SQLite manual outbox query failed");
+	let delivered = 0;
+	for (const rawEntry of pending.entries) {
+		if (!rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) continue;
+		const entry = rawEntry as Record<string, unknown>;
+		const generation = Number(entry.generation);
+		const payload = entry.payload as Record<string, unknown>;
+		try {
+			const google = await signedAppsScriptRequest(env, "sqlite_manual_apply", {
+				method: "POST",
+				body: payload,
+			});
+			await postSqlitePhase6(env, "/phase6/outbox/ack", {
+				generation,
+				delivered_generation: Number(payload.generation),
+				entity_key: String(payload.entity_key || ""),
+			});
+			delivered += 1;
+			console.log("Phase 6 Google manual outbox delivered", {
+				generation,
+				operation: entry.operation,
+				google_status: google.status || google.result?.status || "APPLIED",
+			});
+		} catch (error) {
+			await postSqlitePhase6(env, "/phase6/outbox/fail", {
+				generation,
+				error: safeErrorMessage(error),
+			});
+			console.error("Phase 6 Google manual outbox delivery failed", {
+				generation,
+				operation: entry.operation,
+				error: safeErrorMessage(error),
+			});
+			break;
+		}
+	}
+	return { pending: pending.entries.length, delivered };
+}
+
+export async function runAuthoritativeManualMutation(
+	env: SccEnv,
+	operation: SccManualMutationOperation,
+	input: Record<string, unknown>,
+	updatedBy: string,
+	workerStartedAtMs = Date.now(),
+	scheduleMirror?: (promise: Promise<void>) => void,
+): Promise<Record<string, unknown>> {
+	if (writeAuthorityMode(env.SCC_WRITE_AUTHORITY_MODE) === "GOOGLE_PRIMARY")
+		return runAppsScriptMutation(env, operation, input, workerStartedAtMs, scheduleMirror);
+	const mutationId =
+		typeof input.mutation_id === "string" && input.mutation_id
+			? input.mutation_id
+			: crypto.randomUUID();
+	const sqliteInput = { ...input };
+	delete sqliteInput.mutation_id;
+	const started = performance.now();
+	const response = await postSqlitePhase6(env, "/phase6/mutate", {
+		mutation_id: mutationId,
+		operation,
+		input: sqliteInput,
+		updated_by: updatedBy || "chatgpt",
+	});
+	const result = response.result;
+	if (!result || typeof result !== "object" || Array.isArray(result))
+		throw new Error("SQLite manual mutation response was malformed");
+	const saved = result as Record<string, unknown>;
+	if (saved.changed === true && saved.replay !== true && scheduleMirror) {
+		scheduleMirror(
+			drainGoogleManualOutbox(env, 4)
+				.then(() => undefined)
+				.catch((error) => {
+					console.error("Phase 6 deferred Google outbox drain failed", {
+						error: safeErrorMessage(error),
+					});
+				}),
+		);
+	}
+	const sqliteMs = Math.round((performance.now() - started) * 1000) / 1000;
+	console.log("Phase 6 SQLite-authoritative mutation committed", {
+		operation,
+		mutation_id: mutationId,
+		generation: saved.generation,
+		entity_version: saved.entity_version,
+		changed: saved.changed,
+		replay: saved.replay,
+		sqlite_ms: sqliteMs,
+	});
+	return {
+		...saved,
+		phase6_status: response.phase6_status ?? null,
+		delivery_scheduling: response.delivery_scheduling ?? null,
+		google_mirror: {
+			status:
+				saved.replay === true
+					? "REPLAY_NO_NEW_OBLIGATION"
+					: saved.changed === true
+						? "QUEUED_DURABLE"
+						: "NOT_REQUIRED",
+		},
+		timing_ms: {
+			worker_total: Date.now() - workerStartedAtMs,
+			sqlite_commit: sqliteMs,
+			google_mirror: null,
 		},
 	};
 }
@@ -2575,6 +2619,8 @@ function createServer(
 				"Mark one explicitly identified school item complete in the authenticated ManualDone overlay. Use only after the user says they finished it. For a Schoology assignment, pass its exact item_key from get_context. For a task found only in source_context, omit item_key and pass source_task using the row's exact section_id, a concise task-specific title interpreted from the teacher text, and the ISO due_date when the teacher gives one. Do not use an entire source row as the title because one row may contain multiple tasks. This never writes to Schoology and cannot erase a real Schoology submission.",
 			inputSchema: z
 				.object({
+					mutation_id: z.string().min(8).max(160).optional(),
+					expected_version: z.number().int().nonnegative().optional(),
 					item_key: z
 						.string()
 						.min(1)
@@ -2634,10 +2680,11 @@ function createServer(
 			try {
 				const workerStartedAtMs = Date.now();
 				const request = await prepareManualDoneRequest(input);
-				const result = await runAppsScriptMutation(
+				const result = await runAuthoritativeManualMutation(
 					env,
 					"mark_done",
 					request,
+					principal.sub,
 					workerStartedAtMs,
 					scheduleMirror,
 				);
@@ -2662,6 +2709,9 @@ function createServer(
 			description:
 				"Remove an SCC Lite manual completion overlay by setting ManualDone false. Use only when the user explicitly says the item should no longer be treated as manually complete. This does not undo a Schoology submission.",
 			inputSchema: z.object({
+				mutation_id: z.string().min(8).max(160).optional(),
+				expected_version: z.number().int().nonnegative().optional(),
+				restore_marked_at: z.string().datetime().optional(),
 				item_key: z
 					.string()
 					.min(1)
@@ -2687,10 +2737,11 @@ function createServer(
 					isError: true,
 				};
 			try {
-				const result = await runAppsScriptMutation(
+				const result = await runAuthoritativeManualMutation(
 					env,
 					"unmark_done",
 					input,
+					principal.sub,
 					Date.now(),
 					scheduleMirror,
 				);
@@ -2714,6 +2765,8 @@ function createServer(
 		{
 			description: SET_MANUAL_NOTE_TOOL_DESCRIPTION,
 			inputSchema: z.object({
+				mutation_id: z.string().min(8).max(160).optional(),
+				expected_version: z.number().int().nonnegative().optional(),
 				source_ref: z
 					.string()
 					.min(1)
@@ -2743,10 +2796,11 @@ function createServer(
 					isError: true,
 				};
 			try {
-				const result = await runAppsScriptMutation(
+				const result = await runAuthoritativeManualMutation(
 					env,
 					"set_manual_note",
 					input,
+					principal.sub,
 					Date.now(),
 					scheduleMirror,
 				);
@@ -2881,6 +2935,8 @@ function createServer(
 		{
 			description: SET_WORK_STATUS_TOOL_DESCRIPTION,
 			inputSchema: z.object({
+				mutation_id: z.string().min(8).max(160).optional(),
+				expected_version: z.number().int().nonnegative().optional(),
 				work_id: z.string().min(1).max(240),
 				status: z.enum(["DONE", "NOT_DONE"]),
 				due_override_at: z.string().max(40).nullable().optional(),
@@ -2913,10 +2969,11 @@ function createServer(
 						{
 							type: "text",
 							text: JSON.stringify(
-								await runAppsScriptMutation(
+								await runAuthoritativeManualMutation(
 									env,
 									"set_work_status",
 									input,
+									principal.sub,
 									Date.now(),
 									scheduleMirror,
 								),
@@ -2943,6 +3000,8 @@ function createServer(
 		{
 			description: RESOLVE_BLACKBOARD_DUE_CONFLICT_TOOL_DESCRIPTION,
 			inputSchema: z.object({
+				mutation_id: z.string().min(8).max(160).optional(),
+				expected_version: z.number().int().nonnegative().optional(),
 				course_id: z.string().min(1).max(180),
 				title: z.string().min(1).max(500),
 				expected_pdf_due_at: z.string().min(1).max(40),
@@ -2969,10 +3028,11 @@ function createServer(
 						{
 							type: "text",
 							text: JSON.stringify(
-								await runAppsScriptMutation(
+								await runAuthoritativeManualMutation(
 									env,
 									"resolve_blackboard_due_conflict",
 									input,
+									principal.sub,
 									Date.now(),
 									scheduleMirror,
 								),
@@ -3145,6 +3205,15 @@ export async function scheduled(
 		console.error("Blackboard ICS refresh request failed", {
 			error: safeErrorMessage(error),
 		});
+	}
+	if (writeAuthorityMode(env.SCC_WRITE_AUTHORITY_MODE) === "SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX") {
+		try {
+			await drainGoogleManualOutbox(env, 4);
+		} catch (error) {
+			console.error("Phase 6 scheduled Google manual outbox drain failed", {
+				error: safeErrorMessage(error),
+			});
+		}
 	}
 }
 

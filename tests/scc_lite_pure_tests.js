@@ -1,4 +1,5 @@
 const assert = require('assert');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -24,6 +25,9 @@ function loadHooks(file, hookName, overrides = {}) {
     Utilities: {
       formatDate,
       getUuid: () => '11111111-2222-3333-4444-555555555555',
+      Charset: {UTF_8: 'UTF_8'},
+      DigestAlgorithm: {SHA_256: 'SHA_256'},
+      computeDigest: (_algorithm, value) => Array.from(crypto.createHash('sha256').update(String(value), 'utf8').digest()),
     },
   }, overrides);
   vm.createContext(context);
@@ -76,6 +80,30 @@ let schoolProbeCalls = 0;
 const restrictedHome = loadHooks(path.join(root, 'SCC_Lite_Main.gs'), 'SCC_LITE_TEST_HOOKS', {
   DocumentApp: { openById: () => { schoolProbeCalls += 1; throw new Error('Action not allowed'); } },
 });
+
+// SQLite-authoritative Google delivery rejects an older/equal entity generation before Sheet access.
+let sqliteMirrorSheetReads = 0;
+const sqliteMirrorProperties = new Map();
+const sqliteMirrorHome = loadHooks(path.join(root, 'SCC_Lite_Main.gs'), 'SCC_LITE_TEST_HOOKS', {
+  PropertiesService: {
+    getScriptProperties: () => ({
+      getProperty: (key) => sqliteMirrorProperties.get(key) || '',
+      setProperty: (key, value) => sqliteMirrorProperties.set(key, value),
+    }),
+  },
+});
+const sqliteEntityKey = 'legacy_manual_done:phase6:fixture';
+sqliteMirrorProperties.set(sqliteMirrorHome.sqliteManualPropertyKey(sqliteEntityKey), '7');
+assert.deepStrictEqual(
+  JSON.parse(JSON.stringify(sqliteMirrorHome.applySqliteManualState({getSheetByName() { sqliteMirrorSheetReads += 1; }}, {
+    generation: 7,
+    entity_key: sqliteEntityKey,
+    domain: 'legacy_manual_done',
+    state: {item_key: 'phase6:fixture', done: true},
+  }))),
+  {status: 'STALE_REJECTED', generation: 7, entity_key: sqliteEntityKey}
+);
+assert.strictEqual(sqliteMirrorSheetReads, 0);
 
 // The lock-free snapshot is accepted only when two independent normalized reads match.
 let consistentReads = 0;

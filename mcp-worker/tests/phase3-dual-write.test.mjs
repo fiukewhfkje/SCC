@@ -4,9 +4,12 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
+	drainGoogleManualOutbox,
 	handleSchoolBridgeRelay,
 	handleSqliteMirrorNotification,
+	runAuthoritativeManualMutation,
 	runAppsScriptMutation,
+	writeAuthorityMode,
 } from "../src/index.ts";
 
 const baseEnv = {
@@ -14,6 +17,149 @@ const baseEnv = {
 	SCC_APPS_SCRIPT_SHARED_SECRET: "home-shared-secret",
 	SCHOOL_BRIDGE_SECRET: "school-shared-secret",
 };
+
+test("Phase 6 write authority is explicit and fail-closed to Google by default", () => {
+	assert.equal(writeAuthorityMode(undefined), "GOOGLE_PRIMARY");
+	assert.equal(writeAuthorityMode("typo"), "GOOGLE_PRIMARY");
+	assert.equal(
+		writeAuthorityMode("SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX"),
+		"SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX",
+	);
+});
+
+test("SQLite-first mutation returns the durable commit and never calls Google first", async () => {
+	const originalFetch = globalThis.fetch;
+	let googleCalls = 0;
+	let scheduled;
+	const paths = [];
+	globalThis.fetch = async () => {
+		googleCalls += 1;
+		return Response.json({ ok: true });
+	};
+	const env = {
+		...baseEnv,
+		SCC_WRITE_AUTHORITY_MODE: "SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX",
+		SCC_SQLITE: fakeSqlite(async (url) => {
+			const path = new URL(url).pathname;
+			paths.push(path);
+			if (path === "/phase6/mutate")
+				return Response.json({
+					ok: true,
+					result: {
+						authority: "SQLITE",
+						changed: true,
+						generation: 9,
+						entity_version: 3,
+						writes: { application_rows: 1, metadata_rows: 5, estimated_rows: 6 },
+					},
+				});
+			if (path === "/phase6/outbox/next") return Response.json({ ok: true, entries: [] });
+			throw new Error(`unexpected SQLite path ${path}`);
+		}),
+	};
+	try {
+		const result = await runAuthoritativeManualMutation(
+			env,
+			"mark_done",
+			{ mutation_id: "mutation_worker_0001", item_key: "phase6:item" },
+			"principal",
+			Date.now(),
+			(job) => {
+				scheduled = job;
+			},
+		);
+		assert.equal(result.authority, "SQLITE");
+		assert.equal(result.google_mirror.status, "QUEUED_DURABLE");
+		assert.equal(googleCalls, 0, "foreground response must not wait for or write Google");
+		await scheduled;
+		assert.equal(googleCalls, 0);
+		assert.deepEqual(paths, ["/phase6/mutate", "/phase6/outbox/next"]);
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test("SQLite-first failure never falls back to a Google mutation", async () => {
+	const originalFetch = globalThis.fetch;
+	let googleCalls = 0;
+	globalThis.fetch = async () => {
+		googleCalls += 1;
+		return Response.json({ ok: true });
+	};
+	const env = {
+		...baseEnv,
+		SCC_WRITE_AUTHORITY_MODE: "SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX",
+		SCC_SQLITE: fakeSqlite(async () =>
+			Response.json({ ok: false, error: "injected SQLite outage" }, { status: 503 }),
+		),
+	};
+	try {
+		await assert.rejects(
+			runAuthoritativeManualMutation(
+				env,
+				"mark_done",
+				{ item_key: "phase6:item" },
+				"principal",
+			),
+			/injected SQLite outage/,
+		);
+		assert.equal(googleCalls, 0);
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test("Phase 6 outbox delivery applies Google state then acknowledges the exact entity generation", async () => {
+	const originalFetch = globalThis.fetch;
+	const sqliteCalls = [];
+	const googleBodies = [];
+	globalThis.fetch = async (_input, init) => {
+		googleBodies.push(JSON.parse(String(init.body)));
+		return Response.json({ ok: true, status: "APPLIED", generation: 12 });
+	};
+	const env = {
+		...baseEnv,
+		SCC_SQLITE: fakeSqlite(async (url, init) => {
+			const path = new URL(url).pathname;
+			sqliteCalls.push([path, init?.body ? JSON.parse(String(init.body)) : null]);
+			if (path === "/phase6/outbox/next")
+				return Response.json({
+					ok: true,
+					entries: [
+						{
+							generation: 11,
+							operation: "mark_done",
+							payload: {
+								mutation_id: "mutation_delivery_01",
+								generation: 12,
+								entity_key: "legacy_manual_done:phase6:item",
+								domain: "legacy_manual_done",
+								operation: "unmark_done",
+								state: { item_key: "phase6:item", done: false },
+							},
+						},
+					],
+				});
+			if (path === "/phase6/outbox/ack") return Response.json({ ok: true });
+			throw new Error(`unexpected SQLite path ${path}`);
+		}),
+	};
+	try {
+		assert.deepEqual(await drainGoogleManualOutbox(env, 4), { pending: 1, delivered: 1 });
+		assert.equal(googleBodies[0].generation, 12);
+		assert.equal(googleBodies[0].state.done, false);
+		assert.deepEqual(sqliteCalls[1], [
+			"/phase6/outbox/ack",
+			{
+				generation: 11,
+				delivered_generation: 12,
+				entity_key: "legacy_manual_done:phase6:item",
+			},
+		]);
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
+});
 
 function fakeSqlite(handler) {
 	return { getByName: () => ({ fetch: handler }) };

@@ -1,6 +1,7 @@
 import { buildSqliteGoogleContext, compareShadowContexts } from "./phase4-shadow.ts";
+import { signedAppsScriptRequest, type AppsScriptClientEnv } from "./apps-script-client.ts";
 
-export const SCC_SQLITE_SCHEMA_VERSION = 2;
+export const SCC_SQLITE_SCHEMA_VERSION = 3;
 export const SCC_SQLITE_BACKFILL_VERSION = 1;
 
 export type SccMirrorCategory =
@@ -13,6 +14,20 @@ export type SccMirrorCategory =
 	| "legacy_manual_done"
 	| "reconciliation"
 	| "repair";
+
+export type SccManualMutationOperation =
+	| "mark_done"
+	| "unmark_done"
+	| "set_manual_note"
+	| "set_work_status"
+	| "resolve_blackboard_due_conflict";
+
+export type SccManualMutationRequest = {
+	mutation_id: string;
+	operation: SccManualMutationOperation;
+	input: JsonRecord;
+	updated_by: string;
+};
 
 const BACKFILL_EPOCH = "1970-01-01T00:00:00.000Z";
 
@@ -235,11 +250,92 @@ const MIGRATIONS: readonly Migration[] = [
 			"CREATE INDEX source_health_source ON source_health (source_id)",
 		],
 	},
+	{
+		version: 3,
+		name: "add_sqlite_manual_authority",
+		statements: [
+			`CREATE TABLE mutation_receipts (
+				mutation_id TEXT PRIMARY KEY,
+				request_hash TEXT NOT NULL,
+				operation TEXT NOT NULL,
+				result_json TEXT NOT NULL,
+				committed_at TEXT NOT NULL,
+				generation INTEGER NOT NULL
+			)`,
+			`CREATE TABLE manual_entity_versions (
+				entity_key TEXT PRIMARY KEY,
+				domain TEXT NOT NULL,
+				record_key TEXT NOT NULL,
+				entity_version INTEGER NOT NULL,
+				generation INTEGER NOT NULL,
+				updated_at TEXT NOT NULL
+			)`,
+			`CREATE TABLE google_mirror_outbox (
+				generation INTEGER PRIMARY KEY,
+				mutation_id TEXT NOT NULL UNIQUE REFERENCES mutation_receipts(mutation_id),
+				operation TEXT NOT NULL,
+				entity_key TEXT NOT NULL,
+				payload_json TEXT NOT NULL,
+				status TEXT NOT NULL CHECK (status IN ('PENDING', 'FAILED')),
+				attempts INTEGER NOT NULL DEFAULT 0,
+				next_attempt_at TEXT NOT NULL,
+				last_error TEXT NOT NULL DEFAULT '',
+				created_at TEXT NOT NULL,
+				updated_at TEXT NOT NULL
+			)`,
+			"CREATE INDEX mutation_receipts_committed ON mutation_receipts (committed_at)",
+			"CREATE INDEX google_mirror_outbox_due ON google_mirror_outbox (next_attempt_at, generation)",
+		],
+	},
 ];
 
 function requiredText(value: string, field: string): string {
 	if (!value) throw new Error(`${field} is required`);
 	return value;
+}
+
+function boundedText(value: unknown, field: string, maximum: number, required = false): string {
+	const text = String(value ?? "").trim();
+	if (required && !text) throw new Error(`${field} is required`);
+	if (text.length > maximum) throw new Error(`${field} is too long`);
+	return text;
+}
+
+function optionalVersion(value: unknown): number | null {
+	if (value === undefined || value === null || value === "") return null;
+	const version = Number(value);
+	if (!Number.isInteger(version) || version < 0) throw new Error("expected_version is invalid");
+	return version;
+}
+
+function normalizeLine(value: unknown, field: string, maximum: number): string {
+	return boundedText(value, field, maximum, true).replace(/\s+/g, " ");
+}
+
+function appendUniqueLine(existing: string, addition: string, maximum: number): string {
+	if (!addition) return existing;
+	const lines = existing ? existing.split("\n") : [];
+	if (!lines.includes(addition)) lines.push(addition);
+	const combined = lines.join("\n");
+	if (combined.length > maximum) throw new Error("combined manual note is too long");
+	return combined;
+}
+
+function normalizedTitle(value: unknown): string {
+	return String(value ?? "")
+		.normalize("NFKC")
+		.toLowerCase()
+		.replace(/[^a-z0-9]+/g, " ")
+		.trim();
+}
+
+function lmsHash(value: string): string {
+	let hash = 2_166_136_261;
+	for (let index = 0; index < value.length; index += 1) {
+		hash ^= value.charCodeAt(index);
+		hash = (hash * 16_777_619) >>> 0;
+	}
+	return hash.toString(16).padStart(8, "0");
 }
 
 function isoTimestamp(value: string | null | undefined, field: string): string | null {
@@ -1003,6 +1099,10 @@ export class SccRepository {
 	}
 
 	backfill(snapshot: SccGoogleSnapshot, now = () => new Date().toISOString()) {
+		if (this.systemStateValue("phase6:write_authority_enabled") === "true")
+			throw new Error(
+				"Full backfill is blocked while SQLite manual write authority is enabled",
+			);
 		const dataset = translateGoogleSnapshot(snapshot);
 		const attemptedAt = now();
 		this.putSystemState("backfill:last_attempt_at", attemptedAt, attemptedAt);
@@ -1120,6 +1220,8 @@ export class SccRepository {
 
 		try {
 			const dataset = translateGoogleSnapshot(snapshot);
+			if (this.systemStateValue("phase6:write_authority_enabled") === "true")
+				this.overlaySqliteManualAuthority(dataset);
 			const validation = this.storage.transactionSync(() => {
 				const changes = this.syncDataset(dataset);
 				this.recordMirrorSuccess(safeCategory, snapshot, attemptedAt, "COMPLETED");
@@ -1309,6 +1411,54 @@ export class SccRepository {
 			}
 		}
 		return changes;
+	}
+
+	private overlaySqliteManualAuthority(dataset: SccBackfillDataset): void {
+		for (const table of ["manual_state", "manual_notes", "legacy_manual_done"] as const) {
+			const columns = TABLE_COLUMNS[table];
+			dataset[table] = this.sql
+				.exec<SqlRow>(
+					`SELECT ${columns.join(", ")} FROM ${table} ORDER BY ${TABLE_KEYS[table]}`,
+				)
+				.toArray();
+		}
+		const protectedConflicts = this.sql
+			.exec<{ entity_key: string; record_key: string }>(
+				"SELECT entity_key, record_key FROM manual_entity_versions WHERE domain = 'reconciliation'",
+			)
+			.toArray();
+		for (const protection of protectedConflicts) {
+			const workId = protection.record_key;
+			const issueId = protection.entity_key.replace(/^reconciliation:/, "");
+			const work = one(
+				this.sql.exec<SqlRow>(
+					`SELECT ${TABLE_COLUMNS.work_items.join(", ")} FROM work_items WHERE work_id = ?`,
+					workId,
+				),
+			);
+			if (work) {
+				dataset.work_items = dataset.work_items.filter((row) => row.work_id !== workId);
+				dataset.work_items.push(work);
+				dataset.work_items.sort((left, right) =>
+					textValue(left.work_id).localeCompare(textValue(right.work_id)),
+				);
+			}
+			const issue = one(
+				this.sql.exec<SqlRow>(
+					`SELECT ${TABLE_COLUMNS.reconciliation.join(", ")} FROM reconciliation WHERE issue_id = ?`,
+					issueId,
+				),
+			);
+			if (issue) {
+				dataset.reconciliation = dataset.reconciliation.filter(
+					(row) => row.issue_id !== issueId,
+				);
+				dataset.reconciliation.push(issue);
+				dataset.reconciliation.sort((left, right) =>
+					textValue(left.issue_id).localeCompare(textValue(right.issue_id)),
+				);
+			}
+		}
 	}
 
 	private authoritativeRowCount(): number {
@@ -1968,6 +2118,761 @@ export class SccRepository {
 		);
 	}
 
+	mutateManual(
+		request: SccManualMutationRequest,
+		now = () => new Date().toISOString(),
+		testHooks: { failAfterCanonicalWrite?: boolean } = {},
+	): Record<string, unknown> {
+		const mutationId = boundedText(request.mutation_id, "mutation_id", 160, true);
+		if (!/^[A-Za-z0-9_-]{8,160}$/.test(mutationId)) throw new Error("mutation_id is invalid");
+		const operation = request.operation;
+		if (
+			!new Set<SccManualMutationOperation>([
+				"mark_done",
+				"unmark_done",
+				"set_manual_note",
+				"set_work_status",
+				"resolve_blackboard_due_conflict",
+			]).has(operation)
+		)
+			throw new Error("unsupported manual mutation operation");
+		if (!request.input || typeof request.input !== "object" || Array.isArray(request.input))
+			throw new Error("manual mutation input is invalid");
+		const input = request.input;
+		const updatedBy = boundedText(request.updated_by || "chatgpt", "updated_by", 120, true);
+		const requestHash = stableJson({ operation, input, updated_by: updatedBy });
+		const committedAt = now();
+
+		return this.storage.transactionSync(() => {
+			const authorityWasEnabled =
+				this.systemStateValue("phase6:write_authority_enabled") === "true";
+			const priorReceipt = one(
+				this.sql.exec<{
+					request_hash: string;
+					result_json: string;
+				}>(
+					"SELECT request_hash, result_json FROM mutation_receipts WHERE mutation_id = ?",
+					mutationId,
+				),
+			);
+			if (priorReceipt) {
+				if (priorReceipt.request_hash !== requestHash)
+					throw new Error("IDEMPOTENCY_CONFLICT");
+				return {
+					...JSON.parse(priorReceipt.result_json),
+					replay: true,
+					writes: { application_rows: 0, metadata_rows: 0, estimated_rows: 0 },
+				};
+			}
+
+			const applied = this.applyManualMutation(operation, input, updatedBy, committedAt);
+			if (applied.changed) {
+				const pendingOutbox = Number(
+					one(
+						this.sql.exec<{ count: number }>(
+							"SELECT COUNT(*) AS count FROM google_mirror_outbox",
+						),
+					)?.count ?? 0,
+				);
+				if (pendingOutbox >= 1000) throw new Error("GOOGLE_MIRROR_BACKPRESSURE");
+			}
+			if (testHooks.failAfterCanonicalWrite)
+				throw new Error("INJECTED_FAILURE_AFTER_CANONICAL_WRITE");
+			if (!authorityWasEnabled)
+				this.putSystemState("phase6:write_authority_enabled", "true", committedAt);
+			const retentionCutoff = new Date(
+				Date.parse(committedAt) - 30 * 86_400_000,
+			).toISOString();
+			const expiredReceiptIds = this.sql
+				.exec<{ mutation_id: string }>(
+					`SELECT mutation_id FROM mutation_receipts WHERE committed_at < ?
+					 AND mutation_id NOT IN (SELECT mutation_id FROM google_mirror_outbox)
+					 ORDER BY committed_at LIMIT 25`,
+					retentionCutoff,
+				)
+				.toArray()
+				.map((row) => row.mutation_id);
+			for (const expiredMutationId of expiredReceiptIds)
+				this.sql.exec(
+					"DELETE FROM mutation_receipts WHERE mutation_id = ?",
+					expiredMutationId,
+				);
+			const priorGeneration = Number(
+				this.systemStateValue("phase6:authority_generation") || 0,
+			);
+			const generation = applied.changed ? priorGeneration + 1 : priorGeneration;
+			const entityVersion = applied.changed
+				? applied.priorEntityVersion + 1
+				: applied.priorEntityVersion;
+			const result = {
+				...applied.result,
+				authority: "SQLITE",
+				changed: applied.changed,
+				mutation_id: mutationId,
+				generation,
+				entity_version: entityVersion,
+				replay: false,
+				writes: {
+					application_rows: applied.applicationRows,
+					metadata_rows:
+						(applied.changed ? 4 : 1) +
+						Number(!authorityWasEnabled) +
+						expiredReceiptIds.length,
+					estimated_rows:
+						applied.applicationRows +
+						(applied.changed ? 4 : 1) +
+						Number(!authorityWasEnabled) +
+						expiredReceiptIds.length,
+					receipt_cleanup_rows: expiredReceiptIds.length,
+				},
+			};
+
+			if (applied.changed) {
+				this.sql.exec(
+					`INSERT INTO manual_entity_versions
+					 (entity_key, domain, record_key, entity_version, generation, updated_at)
+					 VALUES (?, ?, ?, ?, ?, ?)
+					 ON CONFLICT(entity_key) DO UPDATE SET domain = excluded.domain,
+					 record_key = excluded.record_key, entity_version = excluded.entity_version,
+					 generation = excluded.generation, updated_at = excluded.updated_at`,
+					applied.entityKey,
+					applied.domain,
+					applied.recordKey,
+					entityVersion,
+					generation,
+					committedAt,
+				);
+				this.putSystemState("phase6:authority_generation", String(generation), committedAt);
+			}
+
+			this.sql.exec(
+				`INSERT INTO mutation_receipts
+				 (mutation_id, request_hash, operation, result_json, committed_at, generation)
+				 VALUES (?, ?, ?, ?, ?, ?)`,
+				mutationId,
+				requestHash,
+				operation,
+				stableJson(result),
+				committedAt,
+				generation,
+			);
+			if (applied.changed) {
+				this.sql.exec(
+					`INSERT INTO google_mirror_outbox
+					 (generation, mutation_id, operation, entity_key, payload_json, status, attempts,
+					  next_attempt_at, last_error, created_at, updated_at)
+					 VALUES (?, ?, ?, ?, ?, 'PENDING', 0, ?, '', ?, ?)`,
+					generation,
+					mutationId,
+					operation,
+					applied.entityKey,
+					stableJson({
+						mutation_id: mutationId,
+						generation,
+						entity_key: applied.entityKey,
+						operation,
+						input,
+					}),
+					committedAt,
+					committedAt,
+					committedAt,
+				);
+			}
+
+			return result;
+		});
+	}
+
+	private applyManualMutation(
+		operation: SccManualMutationOperation,
+		input: JsonRecord,
+		updatedBy: string,
+		now: string,
+	): {
+		changed: boolean;
+		applicationRows: number;
+		entityKey: string;
+		domain: string;
+		recordKey: string;
+		priorEntityVersion: number;
+		result: JsonRecord;
+	} {
+		if (operation === "mark_done" || operation === "unmark_done") {
+			const itemKey = boundedText(input.item_key, "item_key", 240, true);
+			const entityKey = `legacy_manual_done:${itemKey}`;
+			const priorVersion = this.entityVersion(
+				entityKey,
+				optionalVersion(input.expected_version),
+			);
+			const prior = one(
+				this.sql.exec<SqlRow>(
+					"SELECT * FROM legacy_manual_done WHERE item_key = ?",
+					itemKey,
+				),
+			);
+			const done = operation === "mark_done";
+			const note =
+				input.note === undefined
+					? textValue(prior?.note)
+					: boundedText(input.note, "note", 1000);
+			const courseName =
+				input.course_name === undefined
+					? textValue(prior?.course_name)
+					: boundedText(input.course_name, "course_name", 240);
+			const title =
+				input.title === undefined
+					? textValue(prior?.title)
+					: boundedText(input.title, "title", 500);
+			const changed =
+				!prior ||
+				Number(prior.done) !== bool(done) ||
+				textValue(prior.note) !== note ||
+				textValue(prior.course_name) !== courseName ||
+				textValue(prior.title) !== title;
+			const markedAt = changed ? now : textValue(prior?.marked_at);
+			const requestedRestoreMarkedAt =
+				operation === "unmark_done" && input.restore_marked_at !== undefined
+					? isoTimestamp(String(input.restore_marked_at), "restore_marked_at")
+					: null;
+			if (requestedRestoreMarkedAt && !itemKey.startsWith("benchmark:"))
+				throw new Error("restore_marked_at is restricted to benchmark records");
+			const nextMarkedAt = requestedRestoreMarkedAt || markedAt;
+			if (changed)
+				this.setLegacyManualDone({
+					item_key: itemKey,
+					done,
+					marked_at: nextMarkedAt,
+					note,
+					course_name: courseName,
+					title,
+					updated_at: now,
+				});
+			return {
+				changed,
+				applicationRows: changed ? 1 : 0,
+				entityKey,
+				domain: "legacy_manual_done",
+				recordKey: itemKey,
+				priorEntityVersion: priorVersion,
+				result: {
+					item_key: itemKey,
+					done,
+					marked_at: nextMarkedAt,
+					note,
+					course_name: courseName,
+					title,
+					row_action: prior ? "updated" : "appended",
+				},
+			};
+		}
+
+		if (operation === "set_manual_note") {
+			const sourceRef = boundedText(input.source_ref, "source_ref", 200, true);
+			const addition = normalizeLine(input.note, "note", 1000);
+			const source = one(
+				this.sql.exec<{ source_context_id: string }>(
+					"SELECT source_context_id FROM source_context WHERE source_ref = ? AND active = 1",
+					sourceRef,
+				),
+			);
+			if (!source) throw new Error("Unknown source_ref. Refresh context and try again.");
+			const entityKey = `manual_note:${sourceRef}`;
+			const priorVersion = this.entityVersion(
+				entityKey,
+				optionalVersion(input.expected_version),
+			);
+			const prior = one(
+				this.sql.exec<SqlRow>("SELECT * FROM manual_notes WHERE source_ref = ?", sourceRef),
+			);
+			const priorNote = textValue(prior?.note);
+			const note = appendUniqueLine(priorNote, addition, 1000);
+			const changed = note !== priorNote;
+			if (changed)
+				this.setManualNote({
+					source_ref: sourceRef,
+					source_context_id: source.source_context_id,
+					note,
+					created_at: textValue(prior?.created_at) || now,
+					updated_at: now,
+					updated_by: updatedBy,
+				});
+			return {
+				changed,
+				applicationRows: changed ? 1 : 0,
+				entityKey,
+				domain: "manual_notes",
+				recordKey: sourceRef,
+				priorEntityVersion: priorVersion,
+				result: { source_ref: sourceRef, manual_note: note },
+			};
+		}
+
+		if (operation === "set_work_status") {
+			const workId = boundedText(input.work_id, "work_id", 240, true);
+			const status = boundedText(input.status, "status", 20, true);
+			if (status !== "DONE" && status !== "NOT_DONE") throw new Error("status is invalid");
+			if (
+				!one(
+					this.sql.exec<{ work_id: string }>(
+						"SELECT work_id FROM work_items WHERE work_id = ?",
+						workId,
+					),
+				)
+			)
+				throw new Error("Unknown work_id.");
+			const entityKey = `manual_state:${workId}`;
+			const priorVersion = this.entityVersion(
+				entityKey,
+				optionalVersion(input.expected_version),
+			);
+			const prior = one(
+				this.sql.exec<SqlRow>("SELECT * FROM manual_state WHERE work_id = ?", workId),
+			);
+			const priorStatus = textValue(prior?.status) || "NOT_DONE";
+			const dueOverride = isoTimestamp(
+				input.due_override_at == null ? null : String(input.due_override_at),
+				"due_override_at",
+			);
+			const requirement = boundedText(input.requirement_override, "requirement_override", 40);
+			if (
+				requirement &&
+				!new Set(["REQUIRED", "OPTIONAL", "CONDITIONAL", "CATCH_UP"]).has(requirement)
+			)
+				throw new Error("requirement_override is invalid");
+			const titleOverride = boundedText(input.title_override, "title_override", 500);
+			const append = input.manual_note_append
+				? normalizeLine(input.manual_note_append, "manual_note_append", 1000)
+				: "";
+			const manualNote = appendUniqueLine(textValue(prior?.manual_note), append, 2000);
+			const changed =
+				!prior ||
+				priorStatus !== status ||
+				textValue(prior.due_override_at) !== (dueOverride || "") ||
+				textValue(prior.requirement_override) !== requirement ||
+				textValue(prior.title_override) !== titleOverride ||
+				textValue(prior.manual_note) !== manualNote;
+			const statusSetAt =
+				changed && priorStatus !== status ? now : textValue(prior?.status_set_at);
+			if (changed)
+				this.setManualState({
+					work_id: workId,
+					status: status as "DONE" | "NOT_DONE",
+					status_set_at: statusSetAt || now,
+					due_override_at: dueOverride,
+					requirement_override: requirement || null,
+					title_override: titleOverride || null,
+					manual_note: manualNote,
+					updated_at: now,
+					updated_by: updatedBy,
+				});
+			const manualState = {
+				work_id: workId,
+				status,
+				status_set_at: statusSetAt,
+				due_override_at: dueOverride || "",
+				requirement_override: requirement,
+				title_override: titleOverride,
+				manual_note: manualNote,
+				updated_at: changed ? now : textValue(prior?.updated_at),
+				updated_by: changed ? updatedBy : textValue(prior?.updated_by),
+			};
+			return {
+				changed,
+				applicationRows: changed ? 1 : 0,
+				entityKey,
+				domain: "manual_state",
+				recordKey: workId,
+				priorEntityVersion: priorVersion,
+				result: { operation, work_id: workId, status, manual_state: manualState },
+			};
+		}
+
+		const courseId = boundedText(input.course_id, "course_id", 180, true);
+		const title = boundedText(input.title, "title", 500, true);
+		const expectedPdfDue = isoTimestamp(
+			String(input.expected_pdf_due_at || ""),
+			"expected_pdf_due_at",
+		);
+		const expectedBlackboardDue = isoTimestamp(
+			String(input.expected_blackboard_due_at || ""),
+			"expected_blackboard_due_at",
+		);
+		if (
+			!expectedPdfDue ||
+			!expectedBlackboardDue ||
+			expectedPdfDue.slice(0, 10) === expectedBlackboardDue.slice(0, 10)
+		)
+			throw new Error("Expected due dates must conflict.");
+		if (
+			!one(
+				this.sql.exec<{ course_id: string }>(
+					"SELECT course_id FROM courses WHERE course_id = ? AND active = 1",
+					courseId,
+				),
+			)
+		)
+			throw new Error("Unknown or inactive LMS course.");
+		const matches = this.sql
+			.exec<SqlRow>(
+				"SELECT * FROM work_items WHERE course_id = ? AND canonical_status <> 'ARCHIVED'",
+				courseId,
+			)
+			.toArray()
+			.filter((row) => normalizedTitle(row.title) === normalizedTitle(title));
+		if (matches.length !== 1)
+			throw new Error("Conflict title did not identify exactly one active WorkItem.");
+		const work = matches[0];
+		const workId = textValue(work.work_id);
+		const evidence = this.sql
+			.exec<SqlRow>(
+				`SELECT e.*, s.source_type, s.active AS source_active
+				 FROM work_evidence e JOIN sources s ON s.source_id = e.source_id
+				 WHERE e.work_id = ? AND e.active = 1`,
+				workId,
+			)
+			.toArray();
+		const blackboard = evidence.filter(
+			(row) =>
+				Number(row.source_active) === 1 &&
+				textValue(row.source_type).toUpperCase() === "BLACKBOARD_ICS" &&
+				textValue(row.observed_due_at) === expectedBlackboardDue,
+		);
+		const pdf = evidence.filter(
+			(row) =>
+				Number(row.source_active) === 1 &&
+				textValue(row.source_type).toUpperCase() === "COURSE_PLAN_PDF" &&
+				textValue(row.observed_due_at) === expectedPdfDue,
+		);
+		if (blackboard.length !== 1)
+			throw new Error("Expected exactly one active Blackboard ICS due-date claim.");
+		if (!pdf.length)
+			throw new Error("Expected active course-plan PDF due-date evidence was not found.");
+		const issueId = `issue:${lmsHash(
+			[courseId, workId, "", "", "CONFLICTING_DUE_DATE"].join("\n"),
+		)}`;
+		const issue = one(
+			this.sql.exec<SqlRow>(
+				"SELECT * FROM reconciliation WHERE issue_id = ? AND work_id = ? AND issue_type = 'CONFLICTING_DUE_DATE'",
+				issueId,
+				workId,
+			),
+		);
+		if (!issue)
+			throw new Error(
+				"Corresponding CONFLICTING_DUE_DATE reconciliation record was not found.",
+			);
+		const entityKey = `reconciliation:${issueId}`;
+		const priorVersion = this.entityVersion(entityKey, optionalVersion(input.expected_version));
+		const sourceId = textValue(blackboard[0].source_id);
+		const workChanged =
+			textValue(work.due_mode) !== "DUE" ||
+			textValue(work.due_at) !== expectedBlackboardDue ||
+			textValue(work.primary_source_id) !== sourceId;
+		const claims = evidence
+			.filter((row) => textValue(row.observed_due_at))
+			.map((row) => ({
+				source_id: textValue(row.source_id),
+				source_type: textValue(row.source_type).toUpperCase() || "SOURCE",
+				due_at: textValue(row.observed_due_at),
+			}))
+			.sort(
+				(left, right) =>
+					left.source_type.localeCompare(right.source_type) ||
+					left.source_id.localeCompare(right.source_id) ||
+					left.due_at.localeCompare(right.due_at),
+			);
+		const fingerprint = lmsHash(
+			claims
+				.map((claim) => [claim.source_type, claim.source_id, claim.due_at].join("|"))
+				.join("\n"),
+		);
+		const resolutionDetails = boundedText(
+			`Active evidence contains conflicting due dates: ${claims
+				.map((claim) => `${claim.source_type} claims ${claim.due_at}`)
+				.join(
+					"; ",
+				)}. [SCC_DUE_RESOLUTION:${fingerprint}] Resolution: live Blackboard ICS was selected as the authoritative current planning date; course-plan PDF evidence is preserved for auditability.`,
+			"resolution_details",
+			1200,
+		);
+		const issueChanged =
+			textValue(issue.status) !== "RESOLVED" ||
+			textValue(issue.details) !== resolutionDetails;
+		const changed = workChanged || issueChanged;
+		if (workChanged)
+			this.sql.exec(
+				"UPDATE work_items SET due_mode = 'DUE', due_at = ?, primary_source_id = ?, updated_at = ? WHERE work_id = ?",
+				expectedBlackboardDue,
+				sourceId,
+				now,
+				workId,
+			);
+		if (issueChanged)
+			this.sql.exec(
+				"UPDATE reconciliation SET details = ?, status = 'RESOLVED', resolved_at = ?, updated_at = ? WHERE issue_id = ?",
+				resolutionDetails,
+				textValue(issue.status) === "RESOLVED" && textValue(issue.resolved_at)
+					? textValue(issue.resolved_at)
+					: now,
+				now,
+				issueId,
+			);
+		return {
+			changed,
+			applicationRows: Number(workChanged) + Number(issueChanged),
+			entityKey,
+			domain: "reconciliation",
+			recordKey: workId,
+			priorEntityVersion: priorVersion,
+			result: {
+				operation,
+				course_id: courseId,
+				work_id: workId,
+				title: textValue(work.title),
+				canonical_due_at: expectedBlackboardDue,
+				authoritative_source_id: sourceId,
+				preserved_evidence: evidence.map((row) => ({
+					evidence_id: textValue(row.evidence_id),
+					source_id: textValue(row.source_id),
+					source_type: textValue(row.source_type),
+					observed_due_at: textValue(row.observed_due_at),
+				})),
+				reconciliation_issue_id: issueId,
+				reconciliation_status: "RESOLVED",
+				manual_state_touched: false,
+				legacy_manual_done_touched: false,
+			},
+		};
+	}
+
+	private entityVersion(entityKey: string, expected: number | null): number {
+		const current = Number(
+			one(
+				this.sql.exec<{ entity_version: number }>(
+					"SELECT entity_version FROM manual_entity_versions WHERE entity_key = ?",
+					entityKey,
+				),
+			)?.entity_version ?? 0,
+		);
+		if (expected !== null && expected !== current) throw new Error("STALE_VERSION");
+		return current;
+	}
+
+	pendingGoogleOutbox(limit = 4, now = new Date().toISOString()) {
+		const safeLimit = Math.max(1, Math.min(20, Math.floor(limit)));
+		return {
+			ok: true,
+			entries: this.sql
+				.exec<SqlRow>(
+					`SELECT generation, mutation_id, operation, entity_key, payload_json, status, attempts,
+					 next_attempt_at, created_at FROM google_mirror_outbox
+					 WHERE next_attempt_at <= ? ORDER BY generation LIMIT ?`,
+					now,
+					safeLimit,
+				)
+				.toArray()
+				.map((row) => ({ ...row, payload: this.currentGoogleDelivery(row) })),
+		};
+	}
+
+	private currentGoogleDelivery(entry: SqlRow): JsonRecord {
+		const entityKey = textValue(entry.entity_key);
+		const version = one(
+			this.sql.exec<{
+				domain: string;
+				record_key: string;
+				generation: number;
+			}>(
+				"SELECT domain, record_key, generation FROM manual_entity_versions WHERE entity_key = ?",
+				entityKey,
+			),
+		);
+		if (!version) throw new Error("Manual outbox entity version is missing");
+		let operation = textValue(entry.operation);
+		let state: JsonRecord;
+		if (version.domain === "legacy_manual_done") {
+			const row = one(
+				this.sql.exec<SqlRow>(
+					"SELECT * FROM legacy_manual_done WHERE item_key = ?",
+					version.record_key,
+				),
+			);
+			if (!row) throw new Error("ManualDone outbox state is missing");
+			operation = Number(row.done) === 1 ? "mark_done" : "unmark_done";
+			state = { ...row, done: Number(row.done) === 1 };
+		} else if (version.domain === "manual_notes") {
+			const row = one(
+				this.sql.exec<SqlRow>(
+					"SELECT * FROM manual_notes WHERE source_ref = ?",
+					version.record_key,
+				),
+			);
+			if (!row) throw new Error("ManualNote outbox state is missing");
+			state = row;
+		} else if (version.domain === "manual_state") {
+			const row = one(
+				this.sql.exec<SqlRow>(
+					"SELECT * FROM manual_state WHERE work_id = ?",
+					version.record_key,
+				),
+			);
+			if (!row) throw new Error("ManualState outbox state is missing");
+			state = row;
+		} else {
+			const issueId = entityKey.replace(/^reconciliation:/, "");
+			const issue = one(
+				this.sql.exec<SqlRow>("SELECT * FROM reconciliation WHERE issue_id = ?", issueId),
+			);
+			const work = one(
+				this.sql.exec<SqlRow>(
+					"SELECT * FROM work_items WHERE work_id = ?",
+					version.record_key,
+				),
+			);
+			if (!issue || !work) throw new Error("Reconciliation outbox state is missing");
+			state = { issue, work };
+		}
+		return {
+			mutation_id: textValue(entry.mutation_id),
+			generation: Number(version.generation),
+			entity_key: entityKey,
+			domain: version.domain,
+			operation,
+			state,
+		};
+	}
+
+	ackGoogleOutbox(
+		generation: number,
+		deliveredGeneration = generation,
+		entityKey = "",
+		now = new Date().toISOString(),
+	) {
+		if (!Number.isInteger(generation) || generation < 1)
+			throw new Error("outbox generation is invalid");
+		if (!Number.isInteger(deliveredGeneration) || deliveredGeneration < generation)
+			throw new Error("delivered outbox generation is invalid");
+		let deletedEntries = 0;
+		this.storage.transactionSync(() => {
+			const queued = one(
+				this.sql.exec<{ entity_key: string }>(
+					"SELECT entity_key FROM google_mirror_outbox WHERE generation = ?",
+					generation,
+				),
+			);
+			if (!queued) return;
+			if (entityKey && queued.entity_key !== entityKey)
+				throw new Error("outbox acknowledgement entity mismatch");
+			const currentGeneration = Number(
+				one(
+					this.sql.exec<{ generation: number }>(
+						"SELECT generation FROM manual_entity_versions WHERE entity_key = ?",
+						queued.entity_key,
+					),
+				)?.generation ?? 0,
+			);
+			if (deliveredGeneration > currentGeneration)
+				throw new Error("outbox acknowledgement generation exceeds canonical state");
+			deletedEntries = Number(
+				one(
+					this.sql.exec<{ count: number }>(
+						entityKey
+							? "SELECT COUNT(*) AS count FROM google_mirror_outbox WHERE entity_key = ? AND generation <= ?"
+							: "SELECT COUNT(*) AS count FROM google_mirror_outbox WHERE generation = ?",
+						...(entityKey ? [entityKey, deliveredGeneration] : [generation]),
+					),
+				)?.count ?? 0,
+			);
+			if (entityKey)
+				this.sql.exec(
+					"DELETE FROM google_mirror_outbox WHERE entity_key = ? AND generation <= ?",
+					entityKey,
+					deliveredGeneration,
+				);
+			else this.sql.exec("DELETE FROM google_mirror_outbox WHERE generation = ?", generation);
+			const priorGoogleGeneration = Number(
+				this.systemStateValue("phase6:google_generation") || 0,
+			);
+			this.putSystemState(
+				"phase6:google_generation",
+				String(Math.max(priorGoogleGeneration, deliveredGeneration)),
+				now,
+			);
+			this.putSystemState("phase6:google_last_success_at", now, now);
+			this.putSystemState("phase6:google_last_error", "", now);
+		});
+		return {
+			ok: true,
+			generation,
+			delivered_generation: deliveredGeneration,
+			deleted_entries: deletedEntries,
+		};
+	}
+
+	failGoogleOutbox(generation: number, error: string, now = new Date().toISOString()) {
+		if (!Number.isInteger(generation) || generation < 1)
+			throw new Error("outbox generation is invalid");
+		const row = one(
+			this.sql.exec<{ attempts: number }>(
+				"SELECT attempts FROM google_mirror_outbox WHERE generation = ?",
+				generation,
+			),
+		);
+		if (!row) return { ok: true, generation, missing: true };
+		const attempts = Number(row.attempts) + 1;
+		const delayMs = Math.min(3_600_000, 30_000 * 2 ** Math.min(attempts - 1, 7));
+		const nextAttemptAt = new Date(Date.parse(now) + delayMs).toISOString();
+		const safeError = String(error || "Google manual mirror failed")
+			.replace(/https?:\/\/\S+/gi, "[redacted-url]")
+			.slice(0, 500);
+		this.storage.transactionSync(() => {
+			this.sql.exec(
+				`UPDATE google_mirror_outbox SET status = 'FAILED', attempts = ?, next_attempt_at = ?,
+				 last_error = ?, updated_at = ? WHERE generation = ?`,
+				attempts,
+				nextAttemptAt,
+				safeError,
+				now,
+				generation,
+			);
+			this.putSystemState("phase6:google_last_error", safeError, now);
+			this.putSystemState("phase6:google_last_attempt_at", now, now);
+		});
+		return { ok: true, generation, attempts, next_attempt_at: nextAttemptAt };
+	}
+
+	phase6Status() {
+		const pending = Number(
+			one(
+				this.sql.exec<{ count: number }>(
+					"SELECT COUNT(*) AS count FROM google_mirror_outbox",
+				),
+			)?.count ?? 0,
+		);
+		const oldest = one(
+			this.sql.exec<{ created_at: string }>(
+				"SELECT created_at FROM google_mirror_outbox ORDER BY generation LIMIT 1",
+			),
+		)?.created_at;
+		return {
+			ok: true,
+			authority_generation: Number(this.systemStateValue("phase6:authority_generation") || 0),
+			google_generation: Number(this.systemStateValue("phase6:google_generation") || 0),
+			pending_outbox: pending,
+			oldest_pending_at: oldest || null,
+			google_last_error: this.systemStateValue("phase6:google_last_error"),
+		};
+	}
+
+	nextOutboxAlarmAt(): number | null {
+		const value = one(
+			this.sql.exec<{ next_attempt_at: string }>(
+				"SELECT next_attempt_at FROM google_mirror_outbox ORDER BY next_attempt_at LIMIT 1",
+			),
+		)?.next_attempt_at;
+		return value ? Date.parse(value) : null;
+	}
+
 	markMissingEvidenceInactive(
 		sourceId: string,
 		observedSourceItemIds: readonly string[],
@@ -2039,7 +2944,10 @@ export class SccRepository {
 			| "manual_notes"
 			| "reconciliation"
 			| "source_health"
-			| "legacy_manual_done",
+			| "legacy_manual_done"
+			| "mutation_receipts"
+			| "manual_entity_versions"
+			| "google_mirror_outbox",
 	): number {
 		return Number(
 			one(this.sql.exec<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`))
@@ -2050,8 +2958,12 @@ export class SccRepository {
 
 export class SccDurableObject {
 	readonly repository: SccRepository;
+	private readonly state: DurableObjectState;
+	private readonly env: AppsScriptClientEnv;
 
-	constructor(ctx: DurableObjectState, _env: Env) {
+	constructor(ctx: DurableObjectState, env: Env & AppsScriptClientEnv) {
+		this.state = ctx;
+		this.env = env;
 		this.repository = new SccRepository(ctx.storage);
 		ctx.blockConcurrencyWhile(async () => {
 			applySccMigrations(ctx.storage);
@@ -2065,6 +2977,47 @@ export class SccDurableObject {
 	async fetch(request: Request): Promise<Response> {
 		const path = new URL(request.url).pathname;
 		try {
+			if (path === "/phase6/mutate" && request.method === "POST") {
+				const body = await request.json<SccManualMutationRequest>();
+				const result = this.repository.mutateManual(body);
+				const scheduledAlarm = result.changed === true && result.replay !== true;
+				if (scheduledAlarm) await this.state.storage.setAlarm(Date.now());
+				return Response.json({
+					ok: true,
+					result,
+					phase6_status: this.repository.phase6Status(),
+					delivery_scheduling: { alarm_rows: scheduledAlarm ? 1 : 0 },
+				});
+			}
+			if (path === "/phase6/outbox/next" && request.method === "GET") {
+				const limit = Number(new URL(request.url).searchParams.get("limit") || 4);
+				return Response.json(this.repository.pendingGoogleOutbox(limit));
+			}
+			if (path === "/phase6/outbox/ack" && request.method === "POST") {
+				const body = await request.json<{
+					generation?: number;
+					delivered_generation?: number;
+					entity_key?: string;
+				}>();
+				return Response.json(
+					this.repository.ackGoogleOutbox(
+						Number(body.generation),
+						Number(body.delivered_generation ?? body.generation),
+						String(body.entity_key || ""),
+					),
+				);
+			}
+			if (path === "/phase6/outbox/fail" && request.method === "POST") {
+				const body = await request.json<{ generation?: number; error?: string }>();
+				return Response.json(
+					this.repository.failGoogleOutbox(
+						Number(body.generation),
+						String(body.error || "Google manual mirror failed"),
+					),
+				);
+			}
+			if (path === "/phase6/status" && request.method === "GET")
+				return Response.json(this.repository.phase6Status());
 			if (path === "/phase4/benchmark" && request.method === "POST") {
 				const body = await request.json<{ samples?: number }>();
 				return Response.json(this.repository.benchmarkPhase4(body.samples ?? 50));
@@ -2128,5 +3081,38 @@ export class SccDurableObject {
 				{ status: 400 },
 			);
 		}
+	}
+
+	async alarm(): Promise<void> {
+		const pending = this.repository.pendingGoogleOutbox(4);
+		for (const rawEntry of pending.entries) {
+			const entry = rawEntry as Record<string, unknown>;
+			const generation = Number(entry.generation);
+			const payload = entry.payload as Record<string, unknown>;
+			try {
+				await signedAppsScriptRequest(this.env, "sqlite_manual_apply", {
+					method: "POST",
+					body: payload,
+				});
+				this.repository.ackGoogleOutbox(
+					generation,
+					Number(payload.generation),
+					String(payload.entity_key || ""),
+				);
+				console.log("Phase 6 Durable Object alarm delivered Google manual state", {
+					generation,
+					delivered_generation: payload.generation,
+					operation: payload.operation,
+				});
+			} catch (error) {
+				this.repository.failGoogleOutbox(
+					generation,
+					error instanceof Error ? error.message : "Google manual mirror failed",
+				);
+				break;
+			}
+		}
+		const nextAlarm = this.repository.nextOutboxAlarmAt();
+		if (nextAlarm !== null) await this.state.storage.setAlarm(Math.max(Date.now(), nextAlarm));
 	}
 }
