@@ -99,7 +99,7 @@ Worker-to-Apps-Script HMAC canonicalization includes the HTTP method, operation,
 
 ## SCHOOL bridge scheduler
 
-The SCHOOL Apps Script web app is refreshed by this Worker’s hourly Cron Trigger, not by the unreliable Apps Script time-driven trigger. The Cron sends one authenticated JSON `POST` to the configured `SCHOOL_BRIDGE_URL`; the matching `SCHOOL_BRIDGE_SECRET` is a Wrangler secret and is never stored in this repository. The configured schedule is `0 * * * *`.
+The SCHOOL Apps Script web app is refreshed by this Worker’s Cron Trigger, not by the unreliable Apps Script time-driven trigger. The Cron sends one authenticated JSON `POST` to the configured `SCHOOL_BRIDGE_URL`; the matching `SCHOOL_BRIDGE_SECRET` is a Wrangler secret and is never stored in this repository. During the active SQLite migration/debugging period, the configured schedule is temporarily `*/10 * * * *`. Before final collector architecture is complete, choose a steady-state per-provider cadence from observed provider rate limits, latency, freshness needs, Cloudflare quotas, Apps Script quotas, and differential-write telemetry; do not treat ten minutes as the permanent default.
 
 Set the secret interactively before deployment:
 

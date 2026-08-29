@@ -90,7 +90,11 @@ The root cause was the scheduled handler's `Promise.allSettled` concurrency. It 
 
 The minimal correction serializes the two existing scheduled branches: the authenticated SCHOOL relay and its mirror finish before Blackboard starts. Each branch still fails independently, the relay URL and bearer authentication are unchanged, the Worker remains pinned to `gcp:us-east4`, the cron remains `0 * * * *`, and sanitized error detail is now included in the two previously generic failure logs. A regression test holds the SCHOOL relay open and proves that Blackboard cannot start until it finishes. Commit `aa37df4c61cc019a354f89407321b9f20dc8847f` is deployed as Worker version `a741d88b-8e6b-43ea-9764-e88f4adf88e7`; Wrangler confirmed the hourly trigger. One bounded post-deployment read remained `PARITY` with the same hash, zero critical differences, zero warnings, and the exact restored benchmark state.
 
-The recovery/catch-up gate is satisfied by the successful sibling differential mirror and the subsequent independent parity read. Certification of the corrected ordering still requires one later natural post-deployment hourly cron; no synthetic refresh substitutes for that gate.
+The recovery/catch-up gate is satisfied by the successful sibling differential mirror and the subsequent independent parity read. Certification of the corrected ordering still requires the next natural post-deployment cron on the temporary migration cadence; no synthetic refresh substitutes for that gate.
+
+### Temporary migration/debug cadence
+
+For the remainder of the active SQLite migration and background-ingestion debugging period, the existing production trigger is changed in place from `0 * * * *` to `*/10 * * * *`. This uses the same production `scheduled()` handler, authenticated internal relay, pinned placement, SCHOOL Apps Script bridge, and differential SQLite mirrors; it is not a parallel scheduler or synthetic refresh route. The ten-minute cadence remains temporary and must be revisited before final collector architecture/Phase 8 using observed provider rate limits and 429 behavior, latency, freshness requirements, Cloudflare quotas, SCHOOL Apps Script quotas, reliability, and differential read/write telemetry.
 
 ## Future adjudication
 

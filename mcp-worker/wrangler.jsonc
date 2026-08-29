@@ -46,7 +46,7 @@
 		"SCC_SPECULATIVE_SCHOOLOGY": "true",
 	},
 	"triggers": {
-		"crons": ["0 * * * *"],
+		"crons": ["*/10 * * * *"],
 	},
 	/**
 	 * Smart Placement
