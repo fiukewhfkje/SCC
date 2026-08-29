@@ -351,6 +351,17 @@ describe("SCC SQLite Phase 3 Google-authoritative mirroring", () => {
 				},
 				() => "2026-08-27T16:30:00.000Z",
 			);
+			for (const [index, itemKey] of ["schoology:%a", "schoology:_a"].entries()) {
+				object.repository.mutateManual(
+					{
+						mutation_id: `collector_overlay_manual_order_${index}`,
+						operation: "mark_done",
+						input: { item_key: itemKey },
+						updated_by: "test",
+					},
+					() => `2026-08-27T16:3${index + 1}:00.000Z`,
+				);
+			}
 			const collected = await createCollectorResult({
 				source: {
 					provider: "BLACKBOARD_ICS",

@@ -1844,7 +1844,9 @@ export class SccRepository {
 		for (const table of [...SCC_BACKFILL_TABLES, "system_state"] as const) {
 			const columns = TABLE_COLUMNS[table];
 			const key = TABLE_KEYS[table];
-			const expected = translated[table];
+			const expected = [...translated[table]].sort((left, right) =>
+				textValue(left[key]).localeCompare(textValue(right[key])),
+			);
 			const where = table === "system_state" ? " WHERE state_key LIKE 'google:%'" : "";
 			const actual = this.sql
 				.exec<SqlRow>(`SELECT ${columns.join(", ")} FROM ${table}${where} ORDER BY ${key}`)
