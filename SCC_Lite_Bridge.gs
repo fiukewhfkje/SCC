@@ -52,7 +52,7 @@ function setupSccLiteBridge() {
 }
 
 
-/** Authenticated HTTP endpoint used by the external hourly scheduler. */
+/** Authenticated HTTP endpoint used by the Cloudflare 10-minute scheduler. */
 function doPost(e) {
   var expected = PropertiesService
     .getScriptProperties()
@@ -66,23 +66,34 @@ function doPost(e) {
     return ContentService.createTextOutput('Unauthorized');
   }
 
-  if (body.action === 'collect_source' && Number(body.contract_version) === 1) {
-    try {
-      return bridgeJsonOutput_(bridgeCollectSource_(body.target || {}));
-    } catch (error) {
-      return bridgeJsonOutput_({
-        ok: false,
-        contract_version: 1,
-        error: bridgeSanitizeError_(error)
-      });
-    }
+  if (body.action !== 'collect_source') {
+    return bridgeJsonOutput_({
+      ok: false,
+      contract_version: 1,
+      code: 'UNSUPPORTED_ACTION',
+      error: 'Use the collect_source action.'
+    });
   }
 
-  return bridgeJsonOutput_({
-    ok: false,
-    code: 'LEGACY_SCHOOL_SYNC_RETIRED',
-    error: 'Use the Cloudflare collector scheduler and collect_source contract.'
-  });
+  if (Number(body.contract_version) !== 1) {
+    return bridgeJsonOutput_({
+      ok: false,
+      contract_version: 1,
+      code: 'UNSUPPORTED_CONTRACT_VERSION',
+      error: 'Unsupported collect_source contract version.'
+    });
+  }
+
+  try {
+    return bridgeJsonOutput_(bridgeCollectSource_(body.target || {}));
+  } catch (error) {
+    return bridgeJsonOutput_({
+      ok: false,
+      contract_version: 1,
+      code: 'COLLECT_SOURCE_FAILED',
+      error: bridgeSanitizeError_(error)
+    });
+  }
 }
 
 
@@ -1008,6 +1019,7 @@ function bridgeSanitizeError_(error) {
 
 
 var SCC_LITE_BRIDGE_TEST_HOOKS = {
+  doPost: doPost,
   collectSource: bridgeCollectSource_,
   extractDatedUnits: bridgeExtractDatedUnits_,
   extractStructuralUnits: bridgeExtractStructuralUnits_,

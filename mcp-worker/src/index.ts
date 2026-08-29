@@ -2,7 +2,6 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 import { bytesToBase64Url, hmacBase64Url, signedAppsScriptRequest } from "./apps-script-client.ts";
-import { ICS_DEFAULT_TTL_SECONDS } from "./lms.ts";
 import { prepareManualDoneRequest } from "./manual-done.ts";
 import type { CoursePlanProposal } from "./course-plan-import.ts";
 import type { ShadowSnapshot } from "./phase4-shadow.ts";
@@ -1434,17 +1433,6 @@ export async function runAuthoritativeManualMutation(
 			google_mirror: null,
 		},
 	};
-}
-
-function parseRefreshSeconds(refreshMode: unknown): number {
-	const value = String(refreshMode || "").toUpperCase();
-	const hours = /^PT(\d+(?:\.\d+)?)H$/.exec(value);
-	if (hours) return Math.max(60, Number(hours[1]) * 3600);
-	const minutes = /^PT(\d+(?:\.\d+)?)M$/.exec(value);
-	if (minutes) return Math.max(60, Number(minutes[1]) * 60);
-	const days = /^P(\d+(?:\.\d+)?)D$/.exec(value);
-	if (days) return Math.max(60, Number(days[1]) * 86400);
-	return ICS_DEFAULT_TTL_SECONDS;
 }
 
 export async function refreshBlackboardIcs(
@@ -2986,11 +2974,7 @@ function sourceSectionId(
 	return String(configurationJson(course?.metadata_json).section_id || source.course_id || "");
 }
 
-function refreshSeconds(source: Record<string, unknown>, fallback: number): number {
-	if (!String(source.refresh_mode || "").trim()) return fallback;
-	const configured = parseRefreshSeconds(source.refresh_mode);
-	return Number.isFinite(configured) ? configured : fallback;
-}
+export const ENABLED_COLLECTOR_SLOT_SECONDS = 10 * 60;
 
 function googleSourceType(value: unknown): "DOC" | "SHEET" | null {
 	const normalized = String(value || "")
@@ -3087,7 +3071,7 @@ export async function runConfiguredCollectors(
 		if ((owner === "HOME" || owner === "SCHOOL") && workspaceType) {
 			const provider: CollectorProvider =
 				owner === "HOME" ? "HOME_GOOGLE" : "SCHOOL_GOOGLE_BRIDGE";
-			if (!shouldRun(provider, sourceId, refreshSeconds(source, 3_600))) continue;
+			if (!shouldRun(provider, sourceId, ENABLED_COLLECTOR_SLOT_SECONDS)) continue;
 			const fileId = googleFileId(metadata.file_id || metadata.source_url);
 			if (!fileId) continue;
 			const sectionId = sourceSectionId(configuration, source, metadata);
@@ -3110,6 +3094,7 @@ export async function runConfiguredCollectors(
 					token_encryption_key: String(env.GOOGLE_TOKEN_ENCRYPTION_KEY || ""),
 					previous_fingerprint: prior.fingerprint,
 					previous_item_count: prior.itemCount,
+					freshness_target_seconds: ENABLED_COLLECTOR_SLOT_SECONDS,
 				});
 			} else {
 				collected = await collectSchoolGoogleBridge({
@@ -3126,6 +3111,7 @@ export async function runConfiguredCollectors(
 					},
 					previous_fingerprint: prior.fingerprint,
 					previous_item_count: prior.itemCount,
+					freshness_target_seconds: ENABLED_COLLECTOR_SLOT_SECONDS,
 				});
 			}
 			results.push({
@@ -3135,14 +3121,7 @@ export async function runConfiguredCollectors(
 			});
 		}
 		if (sourceType === "BLACKBOARD_ICS" && env.COLLEGE_BLACKBOARD_ICS_URL) {
-			if (
-				!shouldRun(
-					"BLACKBOARD_ICS",
-					sourceId,
-					refreshSeconds(source, ICS_DEFAULT_TTL_SECONDS),
-				)
-			)
-				continue;
+			if (!shouldRun("BLACKBOARD_ICS", sourceId, ENABLED_COLLECTOR_SLOT_SECONDS)) continue;
 			const collected = await collectBlackboardIcs({
 				source_id: sourceId,
 				course_id: String(source.course_id || ""),
@@ -3161,7 +3140,7 @@ export async function runConfiguredCollectors(
 	}
 
 	const schoologySourceId = "collector:schoology";
-	if (shouldRun("SCHOOLOGY", schoologySourceId, 1_800)) {
+	if (shouldRun("SCHOOLOGY", schoologySourceId, ENABLED_COLLECTOR_SLOT_SECONDS)) {
 		const schoologyCourses = configuration.courses
 			.filter((course) => String(course.lms || "").toUpperCase() === "SCHOOLOGY")
 			.map((course) => configurationJson(course.metadata_json))
@@ -3178,6 +3157,7 @@ export async function runConfiguredCollectors(
 			events_from: addDays(today, -7),
 			events_to: addDays(today, 30),
 			previous_fingerprint: prior.fingerprint,
+			freshness_target_seconds: ENABLED_COLLECTOR_SLOT_SECONDS,
 		});
 		results.push({
 			provider: "SCHOOLOGY",

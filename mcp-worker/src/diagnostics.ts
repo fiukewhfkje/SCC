@@ -215,7 +215,8 @@ function collectorSections(snapshot: SqliteDiagnosticSnapshot, now: Date) {
 					source_name: text(source.source_title) || null,
 					source_type: text(source.source_type) || null,
 					enabled: number(source.active) === 1 || provider === "SCHOOLOGY",
-					mode: text(source.refresh_mode) || "SCHEDULED_TTL",
+					mode: "PT10M_NATURAL_SLOT",
+					configured_refresh_hint: text(source.refresh_mode) || null,
 					status: statusFromHealth(
 						healthStatus,
 						stale,
@@ -587,7 +588,9 @@ export function buildSystemDiagnostic(input: BuildDiagnosticInput): Json {
 			owner: "CLOUDFLARE_WORKER",
 			last_execution_at: sqlite.system_state["scheduler:last_execution_at"] || null,
 			duplicate_owner_detected: legacySchedulerConfigured,
-			provider_ttl_gating: true,
+			collector_slot_seconds: 600,
+			provider_ttl_gating: false,
+			retry_after_gating: true,
 			active_alarm_at: sqlite.alarm_at,
 			pending_retry_count:
 				sqlite.collector_state.filter((row) => Boolean(row.retry_after_at)).length +

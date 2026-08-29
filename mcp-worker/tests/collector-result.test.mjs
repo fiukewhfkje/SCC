@@ -127,7 +127,7 @@ test("retry policy handles exponential jitter and Retry-After deterministically"
 	assert.equal(retryAfterSeconds("not-a-date"), null);
 });
 
-test("orchestration respects per-source intervals and retry gates", () => {
+test("orchestration uses natural slots and retry gates", () => {
 	const now = new Date("2026-08-29T12:00:00.000Z");
 	const schedule = {
 		provider: "SCHOOLOGY",
@@ -154,7 +154,7 @@ test("orchestration respects per-source intervals and retry gates", () => {
 			},
 			now,
 		).reason,
-		"INTERVAL_WAIT",
+		"SLOT_DUE",
 	);
 	assert.equal(
 		collectorDue(
@@ -195,5 +195,65 @@ test("orchestration respects per-source intervals and retry gates", () => {
 	assert.deepEqual(
 		due.map(({ schedule: selected }) => selected.source_id),
 		["blackboard", "schoology"],
+	);
+});
+
+test("all enabled collectors are eligible once per natural 10-minute slot", () => {
+	const scheduleFor = (provider) => ({
+		provider,
+		source_id: provider.toLowerCase(),
+		minimum_interval_seconds: 600,
+		freshness_target_seconds: 600,
+		enabled: true,
+	});
+	const providers = ["HOME_GOOGLE", "SCHOOL_GOOGLE_BRIDGE", "SCHOOLOGY", "BLACKBOARD_ICS"];
+	for (const provider of providers) {
+		const schedule = scheduleFor(provider);
+		assert.equal(
+			collectorDue(
+				schedule,
+				{
+					last_attempt_at: "2026-08-29T18:31:48.000Z",
+					last_success_at: "2026-08-29T18:31:48.000Z",
+					retry_after_at: null,
+				},
+				new Date("2026-08-29T18:40:00.000Z"),
+			).reason,
+			"SLOT_DUE",
+			`${provider} must not drift to the following 20-minute effective cadence`,
+		);
+		assert.equal(
+			collectorDue(
+				schedule,
+				{
+					last_attempt_at: "2026-08-29T18:40:01.000Z",
+					last_success_at: null,
+					retry_after_at: null,
+				},
+				new Date("2026-08-29T18:49:59.000Z"),
+			).reason,
+			"SLOT_WAIT",
+			`${provider} must suppress a duplicate in the same slot`,
+		);
+		assert.equal(
+			collectorDue(
+				schedule,
+				{
+					last_attempt_at: "2026-08-29T18:40:01.000Z",
+					last_success_at: null,
+					retry_after_at: "2026-08-29T18:52:00.000Z",
+				},
+				new Date("2026-08-29T18:50:00.000Z"),
+			).reason,
+			"RETRY_WAIT",
+		);
+	}
+	assert.equal(
+		collectorDue(
+			{ ...scheduleFor("CANVAS"), enabled: false },
+			{ last_attempt_at: null, last_success_at: null, retry_after_at: null },
+			new Date("2026-08-29T18:40:00.000Z"),
+		).reason,
+		"DISABLED",
 	);
 });

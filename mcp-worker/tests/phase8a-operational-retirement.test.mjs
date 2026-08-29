@@ -44,8 +44,8 @@ test("Apps Script retains only a minimal read bridge, downstream outbox apply, a
 	assert.match(mainScript, /LEGACY_OPERATION_RETIRED/);
 	assert.match(mainScript, /runSccLiteHomeColdRecovery/);
 	assert.match(mainScript, /PHASE8A_OPERATOR_CONFIRMED/);
-	assert.match(bridgeScript, /body\.action === 'collect_source'/);
-	assert.match(bridgeScript, /LEGACY_SCHOOL_SYNC_RETIRED/);
+	assert.match(bridgeScript, /body\.action !== 'collect_source'/);
+	assert.match(bridgeScript, /UNSUPPORTED_ACTION/);
 	assert.match(bridgeScript, /runSccLiteBridgeColdRecovery/);
 	assert.match(bridgeScript, /PHASE8A_OPERATOR_CONFIRMED/);
 });

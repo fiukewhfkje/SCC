@@ -118,6 +118,67 @@ assert.throws(
   /Invalid collect_source target/
 );
 
+let bridgeHttpGoogleReads = 0;
+let bridgeHttpMutationCalls = 0;
+const bridgeHttp = loadHooks(path.join(root, 'SCC_Lite_Bridge.gs'), 'SCC_LITE_BRIDGE_TEST_HOOKS', {
+  PropertiesService: {
+    getScriptProperties: () => ({
+      getProperty: (key) => key === 'BRIDGE_SECRET' ? 'bridge-secret' : '',
+      setProperty: () => { bridgeHttpMutationCalls += 1; },
+      deleteProperty: () => { bridgeHttpMutationCalls += 1; },
+    }),
+  },
+  ContentService: {
+    MimeType: {JSON: 'application/json'},
+    createTextOutput: (text) => ({text, setMimeType() { return this; }}),
+  },
+  DocumentApp: {
+    ElementType: {TABLE: 'TABLE', PARAGRAPH: 'PARAGRAPH', LIST_ITEM: 'LIST_ITEM'},
+    openById: () => {
+      bridgeHttpGoogleReads += 1;
+      return {
+        getName: () => 'Read-only source',
+        getTabs: () => [],
+        getBody: () => ({
+          getNumChildren: () => 1,
+          getChild: () => ({
+            getType: () => 'PARAGRAPH',
+            asText: () => ({getText: () => '2026-09-01 Read-only source block'}),
+          }),
+        }),
+      };
+    },
+  },
+  SpreadsheetApp: {openById: () => { bridgeHttpMutationCalls += 1; throw new Error('unexpected spreadsheet access'); }},
+  UrlFetchApp: {fetch: () => { bridgeHttpMutationCalls += 1; throw new Error('unexpected mirror access'); }},
+  LockService: {getScriptLock: () => { bridgeHttpMutationCalls += 1; throw new Error('unexpected lock access'); }},
+});
+function bridgePost(body) {
+  return bridgeHttp.doPost({postData: {contents: JSON.stringify(body)}});
+}
+assert.strictEqual(bridgePost({secret: 'wrong'}).text, 'Unauthorized');
+assert.strictEqual(bridgeHttpGoogleReads, 0);
+assert.deepStrictEqual(
+  JSON.parse(bridgePost({secret: 'bridge-secret', action: 'collect_source', contract_version: 2}).text),
+  {ok: false, contract_version: 1, code: 'UNSUPPORTED_CONTRACT_VERSION', error: 'Unsupported collect_source contract version.'}
+);
+assert.strictEqual(bridgeHttpGoogleReads, 0);
+assert.deepStrictEqual(
+  JSON.parse(bridgePost({secret: 'bridge-secret', action: 'syncSccLiteBridge', contract_version: 1}).text),
+  {ok: false, contract_version: 1, code: 'UNSUPPORTED_ACTION', error: 'Use the collect_source action.'}
+);
+assert.strictEqual(bridgeHttpGoogleReads, 0);
+const bridgeHttpResult = JSON.parse(bridgePost({
+  secret: 'bridge-secret',
+  action: 'collect_source',
+  contract_version: 1,
+  target: {source_id: 'school-source', section_id: 'physics-section', file_id: 'teacher-file', source_type: 'DOC'},
+}).text);
+assert.strictEqual(bridgeHttpResult.ok, true);
+assert.strictEqual(bridgeHttpResult.items.length, 1);
+assert.strictEqual(bridgeHttpGoogleReads, 1, 'collect_source must read the requested Google source exactly once');
+assert.strictEqual(bridgeHttpMutationCalls, 0, 'collect_source must not touch SCC storage, health, locks, or the legacy mirror');
+
 // SQLite-authoritative Google delivery rejects an older/equal entity generation before Sheet access.
 let sqliteMirrorSheetReads = 0;
 const sqliteMirrorProperties = new Map();

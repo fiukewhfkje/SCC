@@ -16,13 +16,7 @@ export type CollectorRunState = {
 
 export type CollectorDueDecision = {
 	due: boolean;
-	reason:
-		| "DISABLED"
-		| "NEVER_ATTEMPTED"
-		| "RETRY_DUE"
-		| "RETRY_WAIT"
-		| "INTERVAL_DUE"
-		| "INTERVAL_WAIT";
+	reason: "DISABLED" | "NEVER_ATTEMPTED" | "RETRY_DUE" | "RETRY_WAIT" | "SLOT_DUE" | "SLOT_WAIT";
 	next_at: string | null;
 };
 
@@ -45,18 +39,29 @@ export function collectorDue(
 	)
 		throw new Error("collector_minimum_interval_invalid");
 	const nowMs = now.getTime();
+	const intervalMs = schedule.minimum_interval_seconds * 1_000;
+	const currentSlotMs = Math.floor(nowMs / intervalMs) * intervalMs;
+	const nextSlotMs = currentSlotMs + intervalMs;
+	const attemptedAt = parseOptionalTimestamp(state.last_attempt_at);
+	if (attemptedAt !== null && attemptedAt >= currentSlotMs) {
+		return {
+			due: false,
+			reason: "SLOT_WAIT",
+			next_at: new Date(nextSlotMs).toISOString(),
+		};
+	}
 	const retryAt = parseOptionalTimestamp(state.retry_after_at);
 	if (retryAt !== null) {
 		return retryAt <= nowMs
 			? { due: true, reason: "RETRY_DUE", next_at: new Date(retryAt).toISOString() }
 			: { due: false, reason: "RETRY_WAIT", next_at: new Date(retryAt).toISOString() };
 	}
-	const attemptedAt = parseOptionalTimestamp(state.last_attempt_at);
 	if (attemptedAt === null) return { due: true, reason: "NEVER_ATTEMPTED", next_at: null };
-	const nextAt = attemptedAt + schedule.minimum_interval_seconds * 1_000;
-	return nextAt <= nowMs
-		? { due: true, reason: "INTERVAL_DUE", next_at: new Date(nextAt).toISOString() }
-		: { due: false, reason: "INTERVAL_WAIT", next_at: new Date(nextAt).toISOString() };
+	return {
+		due: true,
+		reason: "SLOT_DUE",
+		next_at: new Date(currentSlotMs).toISOString(),
+	};
 }
 
 export function selectDueCollectors(
