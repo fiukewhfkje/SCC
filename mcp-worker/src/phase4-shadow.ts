@@ -273,7 +273,18 @@ function integrity(
 				truthy(row.active) &&
 				text(row.observed_due_at),
 		);
-		if (new Set(claims.map((row) => dateKey(row.observed_due_at))).size <= 1) continue;
+		const datesBySource = new Map<string, Set<string>>();
+		for (const claim of claims) {
+			const sourceId = text(claim.source_id);
+			const dates = datesBySource.get(sourceId) ?? new Set<string>();
+			dates.add(dateKey(claim.observed_due_at));
+			datesBySource.set(sourceId, dates);
+		}
+		if (
+			datesBySource.size <= 1 ||
+			new Set([...datesBySource.values()].flatMap((dates) => [...dates])).size <= 1
+		)
+			continue;
 		const resolved = issues.some(
 			(issue) =>
 				text(issue.work_id) === text(work.work_id) &&

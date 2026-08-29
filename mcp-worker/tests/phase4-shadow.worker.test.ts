@@ -435,6 +435,39 @@ async function inObject<T>(name: string, callback: (object: SccDurableObject) =>
 }
 
 describe("Phase 4 SQLite get_context assembly", () => {
+	it("does not classify recurring dates from one source as a cross-source conflict", async () => {
+		await inObject("phase4-same-source-recurring", (object) => {
+			const snapshot = richSnapshot();
+			snapshot.data.work_items.push({
+				...work("work:recurring", PSY, "Tuesday VOT", "2026-09-01T14:30:00.000Z"),
+			});
+			snapshot.data.work_evidence.push(
+				evidence(
+					"evidence:recurring:1",
+					"work:recurring",
+					PSY,
+					ICS,
+					"2026-09-01T14:30:00.000Z",
+				),
+				evidence(
+					"evidence:recurring:2",
+					"work:recurring",
+					PSY,
+					ICS,
+					"2026-09-08T14:30:00.000Z",
+				),
+			);
+			object.repository.backfill(snapshot, () => NOW);
+			const result = object.repository.phase4Context(
+				"2026-09-01",
+				"2026-09-10",
+				"2026-08-27",
+				new Date(NOW),
+			);
+			expect((result.context as any).college.integrity.source_conflicts).toBe(1);
+		});
+	});
+
 	it("covers source ownership, boundaries, manual authorities, compact/conflict evidence, fallback, and resolved regressions", async () => {
 		await inObject("phase4-rich", (object) => {
 			object.repository.backfill(richSnapshot(), () => NOW);
