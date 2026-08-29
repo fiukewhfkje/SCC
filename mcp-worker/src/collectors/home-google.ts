@@ -1,0 +1,417 @@
+import { decryptCredential, encryptCredential, type GoogleGrantStore } from "./credentials.ts";
+import {
+	collectorError,
+	createCollectorResult,
+	type CollectorHealthStatus,
+	type CollectorItem,
+	type CollectorResult,
+} from "./result.ts";
+
+const GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
+const GOOGLE_DRIVE_ENDPOINT = "https://www.googleapis.com/drive/v3";
+const GOOGLE_DOCS_ENDPOINT = "https://docs.googleapis.com/v1";
+const GOOGLE_SHEETS_ENDPOINT = "https://sheets.googleapis.com/v4";
+const MAX_RESPONSE_CHARS = 2_000_000;
+const MAX_DOCUMENT_BLOCKS = 2_000;
+const MAX_DOCUMENT_CHARS = 200_000;
+const MAX_SHEET_ROWS = 2_000;
+const MAX_SHEET_CELLS = 20_000;
+
+export const HOME_GOOGLE_SCOPES = [
+	"openid",
+	"email",
+	"https://www.googleapis.com/auth/drive.metadata.readonly",
+	"https://www.googleapis.com/auth/documents.readonly",
+	"https://www.googleapis.com/auth/spreadsheets.readonly",
+] as const;
+
+type FetchLike = typeof fetch;
+type JsonRecord = Record<string, unknown>;
+
+export type HomeGoogleTarget = {
+	source_id: string;
+	section_id: string;
+	file_id: string;
+	source_type: "DOC" | "SHEET";
+	sheet_range?: string;
+};
+
+export type HomeGoogleCollectorInput = {
+	target: HomeGoogleTarget;
+	grant_store: GoogleGrantStore;
+	client_id: string;
+	client_secret: string;
+	token_encryption_key: string;
+	observed_at?: string;
+	previous_fingerprint?: string | null;
+	previous_item_count?: number;
+	freshness_target_seconds?: number;
+	fetch_impl?: FetchLike;
+};
+
+export class GoogleCollectorError extends Error {
+	readonly status: number | null;
+	readonly code: string;
+	readonly retryAfterSeconds: number | null;
+
+	constructor(status: number | null, code: string, retryAfterSeconds: number | null = null) {
+		super(code);
+		this.name = "GoogleCollectorError";
+		this.status = status;
+		this.code = code;
+		this.retryAfterSeconds = retryAfterSeconds;
+	}
+}
+function isRecord(value: unknown): value is JsonRecord {
+	return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function safeString(value: unknown, maximum = 500): string | null {
+	return typeof value === "string" && value.length > 0 ? value.slice(0, maximum) : null;
+}
+
+function safeProviderCode(value: unknown): string {
+	const candidate =
+		typeof value === "string"
+			? value
+			: isRecord(value)
+				? (value.status ?? value.reason ?? value.code)
+				: null;
+	return typeof candidate === "string" && /^[A-Za-z0-9_.-]{1,80}$/.test(candidate)
+		? candidate
+		: "provider_error";
+}
+
+async function readJson(response: Response): Promise<JsonRecord> {
+	const body = await response.text();
+	if (body.length > MAX_RESPONSE_CHARS)
+		throw new GoogleCollectorError(response.status, "response_too_large");
+	let value: unknown;
+	try {
+		value = JSON.parse(body);
+	} catch {
+		throw new GoogleCollectorError(response.status, "malformed_response");
+	}
+	if (!isRecord(value)) throw new GoogleCollectorError(response.status, "malformed_response");
+	if (!response.ok)
+		throw new GoogleCollectorError(
+			response.status,
+			safeProviderCode(value.error),
+			parseRetryAfter(response.headers.get("Retry-After")),
+		);
+	return value;
+}
+
+function parseRetryAfter(value: string | null): number | null {
+	if (!value) return null;
+	return /^\d+$/.test(value.trim()) ? Number(value.trim()) : null;
+}
+
+async function googleRequest(
+	url: string,
+	accessToken: string,
+	fetchImpl: FetchLike,
+	conditional: { etag?: string | null; last_modified?: string | null } = {},
+): Promise<{ data: JsonRecord; headers: Headers }> {
+	const headers = new Headers({
+		Accept: "application/json",
+		Authorization: `Bearer ${accessToken}`,
+	});
+	if (conditional.etag) headers.set("If-None-Match", conditional.etag);
+	if (conditional.last_modified) headers.set("If-Modified-Since", conditional.last_modified);
+	let response: Response;
+	try {
+		response = await fetchImpl(url, { method: "GET", headers, redirect: "manual" });
+	} catch {
+		throw new GoogleCollectorError(null, "network_error");
+	}
+	if (response.status === 304) throw new GoogleCollectorError(304, "not_modified");
+	return { data: await readJson(response), headers: response.headers };
+}
+
+async function refreshAccessToken(
+	input: HomeGoogleCollectorInput,
+	refreshToken: string,
+): Promise<{ accessToken: string; rotatedRefreshToken: string | null }> {
+	let response: Response;
+	try {
+		response = await (input.fetch_impl ?? fetch)(GOOGLE_TOKEN_ENDPOINT, {
+			method: "POST",
+			headers: {
+				Accept: "application/json",
+				"Content-Type": "application/x-www-form-urlencoded",
+			},
+			body: new URLSearchParams({
+				client_id: input.client_id,
+				client_secret: input.client_secret,
+				refresh_token: refreshToken,
+				grant_type: "refresh_token",
+			}).toString(),
+		});
+	} catch {
+		throw new GoogleCollectorError(null, "token_network_error");
+	}
+	const data = await readJson(response);
+	const accessToken = safeString(data.access_token, 4_000);
+	if (!accessToken) throw new GoogleCollectorError(response.status, "malformed_token_response");
+	return {
+		accessToken,
+		rotatedRefreshToken: safeString(data.refresh_token, 4_000),
+	};
+}
+
+function validateTarget(target: HomeGoogleTarget): void {
+	if (!target.source_id || !target.section_id) throw new Error("google_source_identity_required");
+	if (!/^[A-Za-z0-9_-]{5,200}$/.test(target.file_id)) throw new Error("invalid_google_file_id");
+	if (target.source_type === "SHEET") {
+		if (
+			!target.sheet_range ||
+			target.sheet_range.length > 200 ||
+			/[\r\n]/.test(target.sheet_range)
+		)
+			throw new Error("bounded_sheet_range_required");
+	}
+}
+
+function collectText(value: unknown, chunks: string[]): void {
+	if (chunks.join("").length >= MAX_DOCUMENT_CHARS) return;
+	if (Array.isArray(value)) {
+		for (const child of value) collectText(child, chunks);
+		return;
+	}
+	if (!isRecord(value)) return;
+	if (isRecord(value.textRun) && typeof value.textRun.content === "string")
+		chunks.push(value.textRun.content.slice(0, MAX_DOCUMENT_CHARS));
+	for (const [key, child] of Object.entries(value)) {
+		if (key !== "textRun") collectText(child, chunks);
+	}
+}
+
+function documentContent(data: JsonRecord): unknown[] {
+	if (Array.isArray(data.tabs)) {
+		const content: unknown[] = [];
+		const visitTabs = (tabs: unknown[]): void => {
+			for (const tab of tabs) {
+				if (!isRecord(tab)) continue;
+				const documentTab = isRecord(tab.documentTab) ? tab.documentTab : {};
+				const body = isRecord(documentTab.body) ? documentTab.body : {};
+				if (Array.isArray(body.content)) content.push(...body.content);
+				if (Array.isArray(tab.childTabs)) visitTabs(tab.childTabs);
+			}
+		};
+		visitTabs(data.tabs);
+		return content;
+	}
+	const body = isRecord(data.body) ? data.body : {};
+	return Array.isArray(body.content) ? body.content : [];
+}
+
+function normalizeDocument(
+	data: JsonRecord,
+	fileId: string,
+): { items: CollectorItem[]; title: string } {
+	const documentId = safeString(data.documentId, 200);
+	const title = safeString(data.title, 500);
+	const content = documentContent(data);
+	if (documentId !== fileId || !title || content.length > MAX_DOCUMENT_BLOCKS)
+		throw new GoogleCollectorError(200, "malformed_document_response");
+	let totalChars = 0;
+	const items: CollectorItem[] = [];
+	content.forEach((element, index) => {
+		const chunks: string[] = [];
+		collectText(element, chunks);
+		const text = chunks.join("").replace(/\r\n/g, "\n").trim();
+		if (!text) return;
+		totalChars += text.length;
+		if (totalChars > MAX_DOCUMENT_CHARS)
+			throw new GoogleCollectorError(200, "document_content_too_large");
+		const startIndex =
+			isRecord(element) && typeof element.startIndex === "number"
+				? element.startIndex
+				: index;
+		items.push({
+			item_id: `google-doc:${fileId}:${startIndex}`,
+			kind: "GOOGLE_DOC_BLOCK",
+			content: { text },
+			provider_metadata: { start_index: startIndex },
+		});
+	});
+	return { items, title };
+}
+
+function normalizeSheet(
+	data: JsonRecord,
+	fileId: string,
+): { items: CollectorItem[]; returnedRange: string } {
+	const returnedRange = safeString(data.range, 300);
+	if (!returnedRange || !Array.isArray(data.values) || data.values.length > MAX_SHEET_ROWS)
+		throw new GoogleCollectorError(200, "malformed_sheet_response");
+	let cells = 0;
+	const items: CollectorItem[] = [];
+	data.values.forEach((row, rowIndex) => {
+		if (!Array.isArray(row)) throw new GoogleCollectorError(200, "malformed_sheet_response");
+		const values = row.map((value) => {
+			cells += 1;
+			if (cells > MAX_SHEET_CELLS)
+				throw new GoogleCollectorError(200, "sheet_content_too_large");
+			if (["string", "number", "boolean"].includes(typeof value) || value === null)
+				return value;
+			throw new GoogleCollectorError(200, "malformed_sheet_cell");
+		});
+		if (!values.some((value) => value !== "" && value !== null)) return;
+		items.push({
+			item_id: `google-sheet:${fileId}:${rowIndex + 1}`,
+			kind: "GOOGLE_SHEET_ROW",
+			content: { cells: values },
+			provider_metadata: { row_number: rowIndex + 1, range: returnedRange },
+		});
+	});
+	return { items, returnedRange };
+}
+
+function healthStatus(error: GoogleCollectorError): CollectorHealthStatus {
+	if (
+		error.status === 401 ||
+		[
+			"invalid_grant",
+			"unauthorized_client",
+			"grant_not_configured",
+			"grant_decryption_failed",
+		].includes(error.code)
+	)
+		return "AUTHENTICATION_UNAVAILABLE";
+	if (error.status === 403) return "AUTHORIZATION_BLOCKED";
+	if (error.status === 429) return "THROTTLED";
+	if (/malformed|too_large/.test(error.code)) return "MALFORMED_RESPONSE";
+	return "PROVIDER_UNAVAILABLE";
+}
+
+export async function collectHomeGoogle(input: HomeGoogleCollectorInput): Promise<CollectorResult> {
+	validateTarget(input.target);
+	const observedAt = input.observed_at ?? new Date().toISOString();
+	const source = {
+		provider: "HOME_GOOGLE" as const,
+		source_id: input.target.source_id,
+		scope_id: input.target.section_id,
+		source_type: input.target.source_type,
+	};
+	const fetchImpl = input.fetch_impl ?? fetch;
+	try {
+		const grant = await input.grant_store.loadHomeGrant();
+		if (!grant) throw new GoogleCollectorError(null, "grant_not_configured");
+		let refreshToken: string;
+		try {
+			refreshToken = await decryptCredential(
+				grant.encrypted_refresh_token,
+				input.token_encryption_key,
+			);
+		} catch {
+			throw new GoogleCollectorError(null, "grant_decryption_failed");
+		}
+		const tokens = await refreshAccessToken(input, refreshToken);
+		if (tokens.rotatedRefreshToken) {
+			await input.grant_store.saveHomeGrant({
+				...grant,
+				encrypted_refresh_token: await encryptCredential(
+					tokens.rotatedRefreshToken,
+					input.token_encryption_key,
+				),
+				updated_at: observedAt,
+			});
+		}
+
+		const metadataUrl = new URL(
+			`${GOOGLE_DRIVE_ENDPOINT}/files/${encodeURIComponent(input.target.file_id)}`,
+		);
+		metadataUrl.searchParams.set("fields", "id,name,mimeType,modifiedTime,version,webViewLink");
+		metadataUrl.searchParams.set("supportsAllDrives", "true");
+		const metadataResponse = await googleRequest(
+			metadataUrl.toString(),
+			tokens.accessToken,
+			fetchImpl,
+		);
+		const metadata = metadataResponse.data;
+		if (safeString(metadata.id, 200) !== input.target.file_id || !safeString(metadata.name))
+			throw new GoogleCollectorError(200, "malformed_drive_metadata");
+
+		let normalized: { items: CollectorItem[]; details: Record<string, unknown> };
+		if (input.target.source_type === "DOC") {
+			const url = new URL(
+				`${GOOGLE_DOCS_ENDPOINT}/documents/${encodeURIComponent(input.target.file_id)}`,
+			);
+			url.searchParams.set("includeTabsContent", "true");
+			const response = await googleRequest(url.toString(), tokens.accessToken, fetchImpl);
+			const document = normalizeDocument(response.data, input.target.file_id);
+			normalized = { items: document.items, details: { title: document.title } };
+		} else {
+			const url = new URL(
+				`${GOOGLE_SHEETS_ENDPOINT}/spreadsheets/${encodeURIComponent(input.target.file_id)}/values/${encodeURIComponent(input.target.sheet_range ?? "")}`,
+			);
+			url.searchParams.set("majorDimension", "ROWS");
+			url.searchParams.set("valueRenderOption", "FORMATTED_VALUE");
+			const response = await googleRequest(url.toString(), tokens.accessToken, fetchImpl);
+			const sheet = normalizeSheet(response.data, input.target.file_id);
+			normalized = { items: sheet.items, details: { range: sheet.returnedRange } };
+		}
+		const freshnessSeconds = Math.max(60, input.freshness_target_seconds ?? 3_600);
+		const lastModified = safeString(metadata.modifiedTime, 100);
+		const etag = metadataResponse.headers.get("ETag");
+		return createCollectorResult({
+			source,
+			observed_at: observedAt,
+			complete: true,
+			disappeared: (input.previous_item_count ?? 0) > 0 && normalized.items.length === 0,
+			items: normalized.items,
+			provider_metadata: {
+				file_id: input.target.file_id,
+				name: safeString(metadata.name),
+				mime_type: safeString(metadata.mimeType),
+				modified_time: lastModified,
+				version: safeString(metadata.version),
+				...normalized.details,
+			},
+			health: {
+				status: "HEALTHY",
+				observed_at: observedAt,
+				fresh_until: new Date(
+					Date.parse(observedAt) + freshnessSeconds * 1_000,
+				).toISOString(),
+				last_modified: lastModified,
+				etag,
+				retry_after_seconds: null,
+				errors: [],
+			},
+			previous_fingerprint: input.previous_fingerprint,
+		});
+	} catch (error) {
+		const providerError =
+			error instanceof GoogleCollectorError
+				? error
+				: new GoogleCollectorError(null, "unexpected_error");
+		return createCollectorResult({
+			source,
+			observed_at: observedAt,
+			complete: false,
+			disappeared: false,
+			items: [],
+			provider_metadata: {},
+			health: {
+				status: healthStatus(providerError),
+				observed_at: observedAt,
+				fresh_until: null,
+				last_modified: null,
+				etag: null,
+				retry_after_seconds: providerError.retryAfterSeconds,
+				errors: [
+					collectorError(
+						providerError.code,
+						providerError.status,
+						providerError.status === null ||
+							providerError.status === 429 ||
+							providerError.status >= 500,
+					),
+				],
+			},
+		});
+	}
+}

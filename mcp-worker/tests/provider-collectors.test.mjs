@@ -1,0 +1,325 @@
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+
+import {
+	buildSchoolBridgeRequest,
+	buildSchoologyAuthorizationHeader,
+	collectBlackboardIcs,
+	collectSchoolGoogleBridge,
+	collectSchoology,
+	parseSchoolBridgePayload,
+	schoologyGet,
+} from "../src/collectors/index.ts";
+
+const OBSERVED_AT = "2026-08-29T12:00:00.000Z";
+const fixtureUrl = new URL("./fixtures/blackboard-collector.ics", import.meta.url);
+
+function json(value, status = 200, headers = {}) {
+	return new Response(JSON.stringify(value), {
+		status,
+		headers: { "Content-Type": "application/json", ...headers },
+	});
+}
+
+function oauthDecode(header) {
+	return Object.fromEntries(
+		header
+			.replace(/^OAuth /, "")
+			.split(/,\s*/)
+			.map((pair) => {
+				const match = /^([^=]+)="(.*)"$/.exec(pair);
+				return [match[1], decodeURIComponent(match[2])];
+			}),
+	);
+}
+
+function oauthEncode(value) {
+	return encodeURIComponent(value).replace(
+		/[!'()*]/g,
+		(character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
+	);
+}
+
+test("Schoology builds the canonical HMAC-SHA1 signature", async () => {
+	const url = new URL("https://api.schoology.test/v1/users/me?limit=25&start=0");
+	const header = await buildSchoologyAuthorizationHeader(
+		url,
+		{ consumer_key: "key", consumer_secret: "secret" },
+		{ nonce: "fixed-nonce", timestamp: 1_788_000_000 },
+	);
+	const values = oauthDecode(header);
+	assert.equal(values.oauth_signature_method, "HMAC-SHA1");
+	assert.equal(values.oauth_nonce, "fixed-nonce");
+	const oauth = Object.fromEntries(
+		Object.entries(values).filter(
+			([key]) => key.startsWith("oauth_") && key !== "oauth_signature",
+		),
+	);
+	const pairs = [...url.searchParams.entries(), ...Object.entries(oauth)]
+		.map(([key, value]) => [oauthEncode(key), oauthEncode(value)])
+		.sort(([leftKey, leftValue], [rightKey, rightValue]) =>
+			leftKey === rightKey
+				? leftValue.localeCompare(rightValue)
+				: leftKey.localeCompare(rightKey),
+		);
+	const baseString = [
+		"GET",
+		oauthEncode(url.origin + url.pathname),
+		oauthEncode(pairs.map(([key, value]) => `${key}=${value}`).join("&")),
+	].join("&");
+	const expected = createHmac("sha1", `${oauthEncode("secret")}&`)
+		.update(baseString)
+		.digest("base64");
+	assert.equal(values.oauth_signature, expected);
+	assert.doesNotMatch(header, /secret/);
+});
+
+test("Schoology redirects are GET-only and receive fresh signatures", async () => {
+	const headers = [];
+	let nonce = 0;
+	const result = await schoologyGet(
+		"/v1/users/me",
+		{ consumer_key: "key", consumer_secret: "secret", base_url: "https://api.schoology.test" },
+		{
+			nonce: () => `nonce-${++nonce}`,
+			now_seconds: () => 1_788_000_000 + nonce,
+			fetch_impl: async (_input, init) => {
+				assert.equal(init.method, "GET");
+				headers.push(new Headers(init.headers).get("Authorization"));
+				return headers.length === 1
+					? new Response(null, { status: 303, headers: { Location: "/v1/users/42" } })
+					: json({ id: "42", name: "Fixture User" });
+			},
+		},
+	);
+	assert.equal(result.id, "42");
+	assert.notEqual(headers[0], headers[1]);
+	assert.match(headers[0], /nonce-1/);
+	assert.match(headers[1], /nonce-2/);
+	await assert.rejects(
+		schoologyGet("https://attacker.example/v1/users/me", {
+			consumer_key: "key",
+			consumer_secret: "secret",
+			base_url: "https://api.schoology.test",
+		}),
+		/request_origin_not_allowed/,
+	);
+});
+
+test("Schoology normalizes users, sections, assignments, and events", async () => {
+	const calls = [];
+	const result = await collectSchoology({
+		consumer_key: "key",
+		consumer_secret: "secret",
+		base_url: "https://api.schoology.test",
+		source_id: "source:schoology",
+		scope_id: "student:42",
+		section_ids: ["101"],
+		events_from: "2026-08-29",
+		events_to: "2026-09-30",
+		observed_at: OBSERVED_AT,
+		fetch_impl: async (input, init) => {
+			const url = new URL(String(input));
+			calls.push(url.pathname);
+			assert.equal(init.method, "GET");
+			if (url.pathname === "/v1/users/me") return json({ uid: "42", name: "Fixture User" });
+			if (url.pathname === "/v1/users/42/sections")
+				return json({
+					section: [{ id: "101", course_id: "11", section_title: "Physics" }],
+				});
+			if (url.pathname === "/v1/sections/101/assignments")
+				return json({
+					assignment: [{ id: "501", title: "Lab", due: "2026-09-01 23:59:00" }],
+				});
+			if (url.pathname === "/v1/users/42/events")
+				return json({
+					event: [
+						{
+							id: "601",
+							title: "Exam",
+							start: "2026-09-02 10:00:00",
+							section_id: "101",
+						},
+					],
+				});
+			assert.fail(`Unexpected Schoology URL ${url}`);
+		},
+		nonce: () => "fixture-nonce",
+		now_seconds: () => 1_788_000_000,
+	});
+	assert.equal(result.complete, true);
+	assert.equal(result.health.status, "HEALTHY");
+	assert.deepEqual(result.items.map((item) => item.kind).sort(), [
+		"SCHOOLOGY_ASSIGNMENT",
+		"SCHOOLOGY_EVENT",
+		"SCHOOLOGY_SECTION",
+		"SCHOOLOGY_USER",
+	]);
+	assert.equal(calls.length, 4);
+});
+
+test("Schoology throttling is structured and one failed subroute yields PARTIAL", async () => {
+	const throttled = await collectSchoology({
+		consumer_key: "key",
+		consumer_secret: "secret",
+		base_url: "https://api.schoology.test",
+		source_id: "source:schoology",
+		scope_id: "student:42",
+		events_from: "2026-08-29",
+		events_to: "2026-09-30",
+		observed_at: OBSERVED_AT,
+		fetch_impl: async () => json({ error: "rate_limited" }, 429, { "Retry-After": "17" }),
+	});
+	assert.equal(throttled.complete, false);
+	assert.equal(throttled.health.status, "THROTTLED");
+	assert.equal(throttled.health.retry_after_seconds, 17);
+
+	const partial = await collectSchoology({
+		consumer_key: "key",
+		consumer_secret: "secret",
+		base_url: "https://api.schoology.test",
+		source_id: "source:schoology",
+		scope_id: "student:42",
+		section_ids: ["101"],
+		events_from: "2026-08-29",
+		events_to: "2026-09-30",
+		observed_at: OBSERVED_AT,
+		fetch_impl: async (input) => {
+			const url = new URL(String(input));
+			if (url.pathname === "/v1/users/me") return json({ uid: "42", name: "Fixture User" });
+			if (url.pathname.endsWith("/sections")) return json({ section: [{ id: "101" }] });
+			if (url.pathname.endsWith("/assignments"))
+				return json({ error: "temporarily_unavailable" }, 503);
+			return json({ event: [] });
+		},
+	});
+	assert.equal(partial.complete, false);
+	assert.equal(partial.health.status, "PARTIAL");
+	assert.equal(
+		partial.items.some((item) => item.kind === "SCHOOLOGY_USER"),
+		true,
+	);
+	assert.equal(partial.health.errors[0].status, 503);
+});
+
+const schoolTarget = {
+	source_id: "source:school:stats",
+	section_id: "section:stats",
+	file_id: "school-document-id",
+	source_type: "DOC",
+};
+
+test("SCHOOL bridge request preserves the existing shared-secret body contract", () => {
+	const request = buildSchoolBridgeRequest("bridge-secret", schoolTarget);
+	assert.equal(request.secret, "bridge-secret");
+	assert.equal(request.action, "collect_source");
+	assert.equal(request.contract_version, 1);
+	assert.equal(request.target.file_id, "school-document-id");
+});
+
+test("SCHOOL bridge parses a successful minimal read payload", async () => {
+	const result = await parseSchoolBridgePayload(
+		{
+			ok: true,
+			contract_version: 1,
+			items: [
+				{
+					item_id: "school-doc:1",
+					kind: "GOOGLE_DOC_BLOCK",
+					content: { text: "Sep 2 — Quiz" },
+				},
+			],
+			provider_metadata: { modified_time: "2026-08-29T11:00:00.000Z" },
+		},
+		{ target: schoolTarget, observed_at: OBSERVED_AT },
+	);
+	assert.equal(result.complete, true);
+	assert.equal(result.health.status, "HEALTHY");
+	assert.equal(result.items[0].content.text, "Sep 2 — Quiz");
+});
+
+test("current trigger-only SCHOOL bridge response is explicitly degraded, not empty success", async () => {
+	const bodies = [];
+	const result = await collectSchoolGoogleBridge({
+		bridge_url: "https://script.google.com/macros/s/fixture/exec",
+		bridge_secret: "bridge-secret",
+		target: schoolTarget,
+		observed_at: OBSERVED_AT,
+		fetch_impl: async (_input, init) => {
+			bodies.push(JSON.parse(String(init.body)));
+			return new Response("OK", { status: 200 });
+		},
+	});
+	assert.equal(bodies[0].secret, "bridge-secret");
+	assert.equal(result.complete, false);
+	assert.equal(result.health.status, "MALFORMED_RESPONSE");
+	assert.equal(result.disappeared, false);
+});
+
+test("Blackboard collector preserves cross-month events, duplicate identity, scope hints, and stable evidence IDs", async () => {
+	const feed = await readFile(fixtureUrl, "utf8");
+	const collect = () =>
+		collectBlackboardIcs({
+			source_id: "source:blackboard:psy",
+			course_id: "college:psy1100:au26",
+			feed_url: "https://blackboard.example/calendar.ics",
+			observed_at: OBSERVED_AT,
+			fetch_impl: async (_input, init) => {
+				assert.equal(init.method, "GET");
+				return new Response(feed, {
+					status: 200,
+					headers: { "Content-Type": "text/calendar", ETag: '"calendar-v1"' },
+				});
+			},
+		});
+	const first = await collect();
+	const second = await collect();
+	assert.equal(first.complete, true);
+	assert.equal(first.items.length, 3);
+	assert.deepEqual(
+		first.items.map((item) => item.content.due_at).sort(),
+		["2026-09-01", "2026-09-02T18:00:00.000Z", "2026-09-01T03:59:00.000Z"].sort(),
+	);
+	assert.equal(new Set(first.items.map((item) => item.item_id)).size, 3);
+	assert.equal(
+		first.items.some((item) => item.provider_metadata.course_hints.length === 0),
+		true,
+	);
+	assert.equal(
+		first.items.some((item) => item.provider_metadata.course_hints.length === 1),
+		true,
+	);
+	assert.equal(first.semantic_fingerprint, second.semantic_fingerprint);
+});
+
+test("Blackboard malformed input does not imply deletion and conditional no-change reuses the baseline", async () => {
+	const malformed = await collectBlackboardIcs({
+		source_id: "source:blackboard:psy",
+		course_id: "college:psy1100:au26",
+		feed_url: "https://blackboard.example/calendar.ics",
+		observed_at: OBSERVED_AT,
+		previous_item_count: 5,
+		fetch_impl: async () => new Response("BEGIN:VCALENDAR\nBROKEN", { status: 200 }),
+	});
+	assert.equal(malformed.health.status, "PARSE_FAILURE");
+	assert.equal(malformed.complete, false);
+	assert.equal(malformed.disappeared, false);
+
+	const unchanged = await collectBlackboardIcs({
+		source_id: "source:blackboard:psy",
+		course_id: "college:psy1100:au26",
+		feed_url: "https://blackboard.example/calendar.ics",
+		observed_at: OBSERVED_AT,
+		previous_fingerprint: "a".repeat(64),
+		previous_etag: '"calendar-v1"',
+		fetch_impl: async (_input, init) => {
+			assert.equal(new Headers(init.headers).get("If-None-Match"), '"calendar-v1"');
+			return new Response(null, { status: 304 });
+		},
+	});
+	assert.equal(unchanged.health.status, "UNCHANGED");
+	assert.equal(unchanged.changed, false);
+	assert.equal(unchanged.semantic_fingerprint, "a".repeat(64));
+});
