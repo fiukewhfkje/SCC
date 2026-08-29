@@ -2,8 +2,8 @@
 
 ## Status and boundary
 
-- Branch: `codex/scc-sqlite-phase4-shadow`
-- Worktree: `/Users/developer/Documents/SCC-Lite-phase4`
+- Branch: `codex/scc-sqlite-migration`
+- Worktree: `/Users/developer/Documents/SCC-Lite-sqlite`
 - Original Phase 3 base: `a51207a7a0fc57d0d0a264a3fc71a29c78bdf328`
 - Final certified Phase 3 integration commit: `fc212f5a8552c7e83aefbdca884ea967a52984de`
 - Status: integrated after final Phase 3 production certification, locally validated, deployed shadow-only, and verified by a bounded post-fix production parity smoke.
@@ -95,6 +95,24 @@ The recovery/catch-up gate is satisfied by the successful sibling differential m
 ### Temporary migration/debug cadence
 
 For the remainder of the active SQLite migration and background-ingestion debugging period, the existing production trigger is changed in place from `0 * * * *` to `*/10 * * * *`. This uses the same production `scheduled()` handler, authenticated internal relay, pinned placement, SCHOOL Apps Script bridge, and differential SQLite mirrors; it is not a parallel scheduler or synthetic refresh route. The ten-minute cadence remains temporary and must be revisited before final collector architecture/Phase 8 using observed provider rate limits and 429 behavior, latency, freshness requirements, Cloudflare quotas, SCHOOL Apps Script quotas, reliability, and differential read/write telemetry.
+
+Commit `f57c526` deployed the trigger-only successor `0a213744-bcef-44b5-a1af-ba2f7a5716b4`. Wrangler and the Cloudflare production trigger view both showed `*/10 * * * *` attached to `scc-lite-mcp`; the production deployment was 100% on that version.
+
+### Corrected natural-cron certification
+
+Cloudflare dispatched the first natural ten-minute event with scheduled time 22:30:40 ET. The scheduled invocation ran on `0a213744-bcef-44b5-a1af-ba2f7a5716b4`, reported trigger `*/10 * * * *`, outcome `ok`, and 45,305 ms wall time.
+
+The observed order and outcome were:
+
+1. The scheduled handler invoked the existing authenticated `/internal/school-refresh` relay.
+2. The SCHOOL Apps Script response completed with HTTP 200 from `script.googleusercontent.com` at 22:30:53.546.
+3. The `school_refresh` differential SQLite mirror completed at 22:31:20.693: 0 inserts, 9 updates, 0 deletes, 973 unchanged application rows, and 24 estimated total writes. There was no degradation or snapshot rejection.
+4. Only after the SCHOOL relay and mirror returned did the scheduled handler enter Blackboard. Blackboard correctly returned its existing TTL no-op because the successful 22:00 Blackboard fetch/mirror was still fresh. The scheduled invocation then completed successfully at 22:31:25.788. No synthetic force, duplicate provider fetch, or unnecessary SQLite rewrite was used to manufacture a second Blackboard mirror. The still-current 22:00 `blackboard_ics` mirror had completed with 0 inserts, 130 updates, 0 deletes, 852 unchanged, and 145 estimated total writes.
+5. A naturally delivered HOME notification then completed another bounded differential mirror at 22:32:43.962.
+
+Two bounded read-only post-cron requests produced caught-up `PARITY` on the deployed version. The final comparison at 22:33:42.881 had matching Google/SQLite hash `835055b6d0d95cfec1f6eceb0110e73c1f53e6e83a0687763e21ff9d0aa20d7a`, `caught_up=true`, `sqlite_mirror_in_sync=true`, last attempt `COMPLETED`, 0 critical differences, 0 warnings, and only the already-adjudicated normalized benign representations. `ManualState` remained empty, legacy `ManualDone` remained 16 rows, the disposable benchmark remained exactly `done=false`, `marked_at=2026-08-28T13:05:13Z`, note `Safe disposable benchmark record.`, and the MM3/MM5 work IDs, due dates, and evidence IDs remained stable.
+
+This satisfies the corrected-cron Phase 4 recovery gate. A provider-TTL skip after SCHOOL is the required idempotent result when Blackboard is not due; forcing a redundant provider call and mirror would contradict the preserved TTL, bounded-production-traffic, and differential-write requirements.
 
 ## Future adjudication
 
