@@ -435,6 +435,52 @@ async function inObject<T>(name: string, callback: (object: SccDurableObject) =>
 }
 
 describe("Phase 4 SQLite get_context assembly", () => {
+	it("keeps source freshness separate from structural canonical integrity", async () => {
+		await inObject("phase4-stale-source-is-degraded", (object) => {
+			const snapshot = richSnapshot();
+			const openConflict = snapshot.data.reconciliation.find(
+				(row) => row.issue_id === "issue:eng",
+			);
+			if (!openConflict) throw new Error("fixture conflict is missing");
+			openConflict.status = "RESOLVED";
+			openConflict.resolved_at = NOW;
+			object.repository.backfill(snapshot, () => NOW);
+
+			const staleAt = new Date(Date.parse(NOW) + 5 * 60 * 60 * 1_000);
+			const stale = object.repository.phase4Context(
+				"2026-08-27",
+				"2026-08-27",
+				"2026-08-27",
+				staleAt,
+			).context as any;
+			expect(stale.college.integrity.ok).toBe(true);
+			expect(stale.college.integrity.stale_ics_sources).toEqual([ENG_ICS, ICS]);
+
+			for (const sourceId of [ICS, ENG_ICS]) {
+				object.repository.putSourceHealth({
+					health_id: `health:fresh:${sourceId}`,
+					source_id: sourceId,
+					owner: "COLLEGE",
+					section_id: PSY,
+					status: "UNCHANGED",
+					last_attempt_at: staleAt.toISOString(),
+					last_success_at: staleAt.toISOString(),
+					has_last_known_good: true,
+					ttl_seconds: 14_400,
+					updated_at: staleAt.toISOString(),
+				});
+			}
+			const fresh = object.repository.phase4Context(
+				"2026-08-27",
+				"2026-08-27",
+				"2026-08-27",
+				staleAt,
+			).context as any;
+			expect(fresh.college.integrity.ok).toBe(true);
+			expect(fresh.college.integrity.stale_ics_sources).toEqual([]);
+		});
+	});
+
 	it("does not classify recurring dates from one source as a cross-source conflict", async () => {
 		await inObject("phase4-same-source-recurring", (object) => {
 			const snapshot = richSnapshot();

@@ -217,6 +217,7 @@ function primarySource(work: SqlRow, evidence: SqlRow[], sources: Map<string, Sq
 function integrity(
 	courses: SqlRow[],
 	sources: SqlRow[],
+	healthRows: SqlRow[],
 	works: SqlRow[],
 	evidences: SqlRow[],
 	manuals: SqlRow[],
@@ -294,6 +295,17 @@ function integrity(
 		if (resolved) resolvedSourceConflicts += 1;
 		else sourceConflicts += 1;
 	}
+	const latestSuccessBySource = new Map<string, number>();
+	for (const health of healthRows) {
+		const sourceId = text(health.source_id);
+		const lastSuccess = Date.parse(text(health.last_success_at));
+		if (
+			sourceId &&
+			Number.isFinite(lastSuccess) &&
+			lastSuccess > (latestSuccessBySource.get(sourceId) ?? Number.NEGATIVE_INFINITY)
+		)
+			latestSuccessBySource.set(sourceId, lastSuccess);
+	}
 	const staleIcsSources = sources
 		.filter((source) => {
 			if (
@@ -301,7 +313,9 @@ function integrity(
 				text(source.source_type).toUpperCase() !== "BLACKBOARD_ICS"
 			)
 				return false;
-			const last = Date.parse(text(source.last_checked_at));
+			const last =
+				latestSuccessBySource.get(text(source.source_id)) ??
+				Date.parse(text(source.last_checked_at));
 			return (
 				!Number.isFinite(last) ||
 				now.getTime() - last > refreshSeconds(source.refresh_mode) * 1000
@@ -327,8 +341,7 @@ function integrity(
 			!duplicateCandidates.length &&
 			!sourceConflicts &&
 			!unresolved.length &&
-			!unlinkedIcs.length &&
-			!staleIcsSources.length,
+			!unlinkedIcs.length,
 		canonical_work_count: works.length,
 		active_work_count: works.filter(
 			(row) => text(row.canonical_status).toUpperCase() !== "ARCHIVED",
@@ -768,6 +781,7 @@ export function buildSqliteGoogleContext(
 			integrity: integrity(
 				allCollegeCourses,
 				sources.filter((row) => text(row.owner) === "COLLEGE"),
+				healthRows.filter((row) => text(row.owner) === "COLLEGE"),
 				works.filter((row) => allCollegeCourseIds.has(text(row.course_id))),
 				evidences.filter((row) => allCollegeCourseIds.has(text(row.course_id))),
 				manuals.filter((row) =>
