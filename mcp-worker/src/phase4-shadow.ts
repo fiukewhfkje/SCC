@@ -702,12 +702,16 @@ export function buildSqliteGoogleContext(
 		status: text(issue.status),
 		created_at: apiValue(issue.created_at),
 	}));
-	const icsHealth = healthRows.find(
-		(row) =>
-			text(row.owner) === "COLLEGE" &&
-			text(sourceById.get(text(row.source_id))?.source_type).toUpperCase() ===
-				"BLACKBOARD_ICS",
-	);
+	const icsHealth = healthRows
+		.filter(
+			(row) =>
+				text(row.owner) === "COLLEGE" &&
+				text(sourceById.get(text(row.source_id))?.source_type).toUpperCase() ===
+					"BLACKBOARD_ICS",
+		)
+		.sort((left, right) =>
+			text(right.last_attempt_at).localeCompare(text(left.last_attempt_at)),
+		)[0];
 	const context: Json = {
 		target: { today, requested_range: { from, to } },
 		schoology: {

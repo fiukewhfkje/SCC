@@ -1733,6 +1733,15 @@ async function getSqlitePrimaryContext(
 	};
 }
 
+export async function getSqliteIntegrity(env: Pick<SccEnv, "SCC_SQLITE">, courseId = "") {
+	const response = await sqliteStub(env).fetch("https://scc-sqlite.internal/phase4/integrity");
+	if (!response.ok) throw new Error("SQLite integrity audit failed");
+	const result = await response.json<unknown>();
+	if (!result || typeof result !== "object" || Array.isArray(result))
+		throw new Error("SQLite integrity audit was malformed");
+	return courseId ? { ...result, course_id: courseId } : result;
+}
+
 async function getGoogleStorageContext(
 	env: SccEnv,
 	from: string,
@@ -2933,10 +2942,8 @@ function createServer(
 					isError: true,
 				};
 			try {
-				const response = await signedAppsScriptRequest(env, "integrity", {
-					from: course_id || "",
-				});
-				return { content: [{ type: "text", text: JSON.stringify(response.result) }] };
+				const integrity = await getSqliteIntegrity(env, course_id || "");
+				return { content: [{ type: "text", text: JSON.stringify(integrity) }] };
 			} catch (error) {
 				return {
 					content: [

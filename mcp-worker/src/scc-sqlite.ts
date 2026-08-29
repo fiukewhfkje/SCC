@@ -3831,6 +3831,8 @@ export class SccDurableObject {
 				}
 				return Response.json(this.repository.phase4Context(from, to, today));
 			}
+			if (path === "/phase4/integrity" && request.method === "GET")
+				return Response.json(this.repository.currentIntegrity());
 			if (path === "/phase3/mirror" && request.method === "POST") {
 				const body = await request.json<{
 					category: SccMirrorCategory;

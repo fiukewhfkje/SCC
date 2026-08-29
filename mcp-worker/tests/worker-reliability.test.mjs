@@ -5,6 +5,7 @@ import {
 	addDays,
 	dateInNewYork,
 	getProductionContext,
+	getSqliteIntegrity,
 	getSchoologyContext,
 	getSubmissionState,
 	handleSchoolBridgeRelay,
@@ -169,6 +170,28 @@ test("the hourly SCHOOL bridge request posts the configured secret as JSON", asy
 	assert.equal(requests[0].init.headers["content-type"], "application/json");
 	assert.equal(requests[0].init.redirect, "follow");
 	assert.deepEqual(JSON.parse(requests[0].init.body), { secret: "test-only-secret" });
+});
+
+test("the integrity audit reads canonical SQLite without an Apps Script request", async () => {
+	const requests = [];
+	const result = await getSqliteIntegrity(
+		{
+			SCC_SQLITE: sqliteNamespace(async (url) => {
+				requests.push(String(url));
+				return json({ ok: true, canonical_work_count: 64 });
+			}),
+		},
+		"college-course",
+	);
+	assert.deepEqual(result, {
+		ok: true,
+		canonical_work_count: 64,
+		course_id: "college-course",
+	});
+	assert.deepEqual(
+		requests.map((url) => new URL(url).pathname),
+		["/phase4/integrity"],
+	);
 });
 
 test("one native mutation call returns authoritative state and nested timing without a reread", async () => {

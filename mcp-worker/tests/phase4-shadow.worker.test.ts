@@ -458,6 +458,18 @@ describe("Phase 4 SQLite get_context assembly", () => {
 				),
 			);
 			object.repository.backfill(snapshot, () => NOW);
+			object.repository.putSourceHealth({
+				health_id: "health:collector:newer-blackboard",
+				source_id: ICS,
+				owner: "COLLEGE",
+				section_id: PSY,
+				status: "UNCHANGED",
+				last_attempt_at: "2026-08-27T17:00:00.000Z",
+				last_success_at: "2026-08-27T17:00:00.000Z",
+				has_last_known_good: true,
+				ttl_seconds: 14_400,
+				updated_at: "2026-08-27T17:00:00.000Z",
+			});
 			object.repository.insertWorkItem({
 				work_id: "work:schoology-cache-only",
 				course_id: "schoology-physics",
@@ -475,6 +487,11 @@ describe("Phase 4 SQLite get_context assembly", () => {
 			);
 			expect((result.context as any).college.integrity.source_conflicts).toBe(1);
 			expect((result.context as any).college.integrity.invalid_course_references).toEqual([]);
+			expect((result.context as any).college.blackboard_ics).toMatchObject({
+				status: "UNCHANGED",
+				last_attempt_at: "2026-08-27T17:00:00.000Z",
+				last_success_at: "2026-08-27T17:00:00.000Z",
+			});
 		});
 	});
 
