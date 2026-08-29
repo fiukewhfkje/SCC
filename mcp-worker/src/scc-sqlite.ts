@@ -1,3 +1,5 @@
+import { buildSqliteGoogleContext, compareShadowContexts } from "./phase4-shadow.ts";
+
 export const SCC_SQLITE_SCHEMA_VERSION = 2;
 export const SCC_SQLITE_BACKFILL_VERSION = 1;
 
@@ -1183,6 +1185,55 @@ export class SccRepository {
 		};
 	}
 
+	phase4Context(from: string, to: string, today: string, now = new Date()) {
+		return buildSqliteGoogleContext(this.sql, from, to, today, now);
+	}
+
+	benchmarkPhase4(samples = 50) {
+		if (!Number.isInteger(samples) || samples < 1 || samples > 200)
+			throw new Error("Benchmark samples must be 1 through 200");
+		const retrieval: number[] = [];
+		const assembly: number[] = [];
+		const evidence: number[] = [];
+		const comparator: number[] = [];
+		const totals: number[] = [];
+		const reference = this.phase4Context(
+			"2026-08-20",
+			"2026-09-03",
+			"2026-08-27",
+			new Date("2026-08-27T16:00:00.000Z"),
+		);
+		for (let index = 0; index < samples; index += 1) {
+			const result = this.phase4Context(
+				"2026-08-20",
+				"2026-09-03",
+				"2026-08-27",
+				new Date("2026-08-27T16:00:00.000Z"),
+			);
+			const compared = compareShadowContexts(reference.context, result.context, {
+				google_snapshot: reference.snapshot,
+				sqlite_snapshot: result.snapshot,
+			});
+			retrieval.push(result.timing_ms.sqlite_retrieval);
+			assembly.push(result.timing_ms.normalization_assembly);
+			evidence.push(result.timing_ms.evidence_selection);
+			comparator.push(compared.diagnostic.comparator_duration_ms);
+			totals.push(
+				result.timing_ms.total_sqlite_shadow + compared.diagnostic.comparator_duration_ms,
+			);
+		}
+		return {
+			n: samples,
+			sqlite_data_retrieval_ms: statistics(retrieval),
+			normalization_assembly_ms: statistics(assembly),
+			evidence_selection_ms: statistics(evidence),
+			comparator_ms: statistics(comparator),
+			total_local_sqlite_shadow_ms: statistics(totals),
+			measurement:
+				"local Durable Object SQLite context and comparator; excludes Google, Schoology, MCP, and network",
+		};
+	}
+
 	private insertDataset(dataset: SccBackfillDataset): void {
 		for (const table of [
 			"courses",
@@ -2014,6 +2065,20 @@ export class SccDurableObject {
 	async fetch(request: Request): Promise<Response> {
 		const path = new URL(request.url).pathname;
 		try {
+			if (path === "/phase4/benchmark" && request.method === "POST") {
+				const body = await request.json<{ samples?: number }>();
+				return Response.json(this.repository.benchmarkPhase4(body.samples ?? 50));
+			}
+			if (path === "/phase4/context" && request.method === "POST") {
+				const body = await request.json<{ from?: string; to?: string; today?: string }>();
+				const from = String(body.from || "");
+				const to = String(body.to || "");
+				const today = String(body.today || "");
+				if (![from, to, today].every((value) => /^\d{4}-\d{2}-\d{2}$/.test(value))) {
+					throw new Error("Phase 4 context requires YYYY-MM-DD from, to, and today");
+				}
+				return Response.json(this.repository.phase4Context(from, to, today));
+			}
 			if (path === "/phase3/mirror" && request.method === "POST") {
 				const body = await request.json<{
 					category: SccMirrorCategory;

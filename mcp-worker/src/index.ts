@@ -3,6 +3,7 @@ import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 import { ICS_DEFAULT_TTL_SECONDS, parseBlackboardIcs, redactIcsText } from "./lms.ts";
 import { prepareManualDoneRequest } from "./manual-done.ts";
+import { compareShadowContexts, type ShadowSnapshot } from "./phase4-shadow.ts";
 import type { SccGoogleSnapshot, SccMirrorCategory } from "./scc-sqlite.ts";
 
 export { SccDurableObject } from "./scc-sqlite.ts";
@@ -20,6 +21,7 @@ type SccEnv = Env & {
 	SCC_MCP_LOGIN_SECRET: string;
 	SCC_MCP_RESOURCE_URL?: string;
 	SCC_SPECULATIVE_SCHOOLOGY?: string;
+	SCC_PHASE4_SHADOW?: string;
 	SCC_SQLITE_MIGRATION_SECRET?: string;
 	SCC_AUTH_STATE: DurableObjectNamespace;
 	SCC_SQLITE: DurableObjectNamespace;
@@ -46,6 +48,7 @@ type AppsScriptContext = {
 	source_system?: Record<string, unknown>;
 	manual_done: unknown[];
 	configured_courses?: unknown[];
+	configured_courses_error?: string;
 	college?: Record<string, unknown>;
 	timing_ms?: Record<string, unknown>;
 };
@@ -1674,7 +1677,12 @@ async function getConfiguredCourses(env: SccEnv): Promise<ConfiguredCoursesResul
 	};
 }
 
-export async function getProductionContext(env: SccEnv, from?: string, to?: string) {
+export async function getProductionContext(
+	env: SccEnv,
+	from?: string,
+	to?: string,
+	scheduleShadow?: (promise: Promise<void>) => void,
+) {
 	const started = Date.now();
 	const today = dateInNewYork();
 	const requestedFrom = from ?? addDays(today, -7);
@@ -1728,6 +1736,12 @@ export async function getProductionContext(env: SccEnv, from?: string, to?: stri
 			};
 		}
 	})();
+	const googleShadowSnapshotPromise =
+		env.SCC_PHASE4_SHADOW === "true"
+			? getSqliteMirrorSnapshot(env).catch((error) => ({
+					shadow_error: safeErrorMessage(error),
+				}))
+			: null;
 	const speculativeSchoologyPromise =
 		env.SCC_SPECULATIVE_SCHOOLOGY === "true" ? schoologyBranch(FALLBACK_COURSES) : null;
 	const coursesPromise = (async () => {
@@ -1846,6 +1860,61 @@ export async function getProductionContext(env: SccEnv, from?: string, to?: stri
 	};
 	result.timing_ms.worker_merge_filter = Date.now() - mergeStarted;
 	result.timing_ms.total_worker = Date.now() - started;
+	if (env.SCC_PHASE4_SHADOW === "true" && appsScript.context) {
+		const googleShadowContext = {
+			target: result.target,
+			source_context: result.source_context,
+			source_health: result.source_health,
+			source_system: result.source_system,
+			manual_done: result.manual_done,
+			configured_courses: appsScript.context.configured_courses ?? [],
+			configured_courses_error: appsScript.context.configured_courses_error ?? "",
+			college: result.college,
+		};
+		const shadow = (async () => {
+			try {
+				const response = await sqliteStub(env).fetch(
+					"https://scc-sqlite.internal/phase4/context",
+					{
+						method: "POST",
+						headers: { "content-type": "application/json" },
+						body: JSON.stringify({ from: requestedFrom, to: requestedTo, today }),
+					},
+				);
+				if (!response.ok) throw new Error("SQLite Phase 4 context construction failed");
+				const sqlite = (await response.json()) as {
+					context: Record<string, unknown>;
+					snapshot: ShadowSnapshot;
+					timing_ms: { total_sqlite_shadow?: number };
+				};
+				const googleSnapshot = await googleShadowSnapshotPromise;
+				if (googleSnapshot && "shadow_error" in googleSnapshot) {
+					throw new Error(String(googleSnapshot.shadow_error));
+				}
+				const comparison = compareShadowContexts(googleShadowContext, sqlite.context, {
+					google_snapshot: googleSnapshot
+						? {
+								hash: String(googleSnapshot.source_hash || ""),
+								captured_at: String(googleSnapshot.captured_at || ""),
+								generation: String(googleSnapshot.captured_at || ""),
+							}
+						: {},
+					sqlite_snapshot: sqlite.snapshot,
+					sqlite_context_duration_ms: Number(sqlite.timing_ms?.total_sqlite_shadow || 0),
+				});
+				console.log("Phase 4 SQLite get_context shadow", {
+					status: comparison.status,
+					...comparison.diagnostic,
+				});
+			} catch (error) {
+				console.error("Phase 4 SQLite get_context shadow failed", {
+					error: safeErrorMessage(error),
+				});
+			}
+		})();
+		if (scheduleShadow) scheduleShadow(shadow);
+		else void shadow;
+	}
 	return result;
 }
 
@@ -2235,7 +2304,7 @@ function createServer(
 					isError: true,
 				};
 			try {
-				const context = await getProductionContext(env, from, to);
+				const context = await getProductionContext(env, from, to, scheduleMirror);
 				const serializationStarted = Date.now();
 				JSON.stringify(context);
 				const serializationMs = Date.now() - serializationStarted;
