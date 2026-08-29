@@ -1,0 +1,391 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import { buildSystemDiagnostic } from "../src/diagnostics.ts";
+import { getSystemDiagnostic, SCC_TOOL_NAMES } from "../src/index.ts";
+
+const NOW = new Date("2026-08-29T16:00:00.000Z");
+
+function runtime(overrides = {}) {
+	return {
+		worker_version: "2.0.0",
+		build_commit: "test-commit",
+		cron: "*/10 * * * *",
+		placement: "gcp:us-east4",
+		write_budget_profile: "PAID_MIGRATION",
+		cold_recovery_enabled: false,
+		recovery_endpoint_configured: true,
+		school_bridge_configured: true,
+		school_bridge_authenticated_relay_configured: true,
+		apps_script_configured: true,
+		blackboard_configured: true,
+		schoology_configured: true,
+		home_google_client_configured: true,
+		home_google_encryption_configured: true,
+		...overrides,
+	};
+}
+
+function healthySnapshot() {
+	return {
+		schema: { version: 6, migrations: [{ version: 1 }, { version: 6 }] },
+		counts: {
+			work_items: 25,
+			work_evidence: 30,
+			active_work_evidence: 28,
+			manual_state: 0,
+			legacy_manual_done: 16,
+		},
+		integrity: {
+			ok: true,
+			duplicate_candidates: 0,
+			duplicate_work_ids: [],
+			duplicate_evidence_ids: [],
+			orphaned_manual_state: [],
+			orphaned_evidence: [],
+			invalid_course_references: [],
+			unlinked_ics_events: [],
+			source_conflicts: 0,
+			resolved_source_conflicts: 2,
+			stale_ics_sources: [],
+		},
+		invariants: {
+			ok: true,
+			items: [
+				{ title: "MM #3", ok: true },
+				{ title: "MM #5", ok: true },
+			],
+		},
+		sources: [],
+		collector_state: [],
+		source_health: [],
+		reconciliation: {
+			unresolved: 0,
+			resolved: 2,
+			critical_unresolved: 0,
+			ambiguous_identity: 0,
+			source_disappearance: 0,
+			oldest_unresolved_at: null,
+		},
+		outbox: {
+			authority_generation: 12,
+			google_generation: 12,
+			pending: 0,
+			oldest_pending_at: null,
+			failed: 0,
+			max_attempts: 0,
+			next_attempt_at: null,
+			last_success_at: "2026-08-29T15:00:00.000Z",
+			last_attempt_at: "2026-08-29T15:00:00.000Z",
+			last_error: "",
+		},
+		system_state: {},
+		alarm_at: null,
+		write_budget: {
+			profile: "PAID_MIGRATION",
+			period: "2026-08",
+			used_rows: 1000,
+			warning_limit: 5_000_000,
+			degraded_limit: 10_000_000,
+			hard_limit: 20_000_000,
+			mode: "NORMAL",
+			initialized_at: "2026-08-01T00:00:00.000Z",
+			updated_at: "2026-08-29T15:00:00.000Z",
+			last_recovery_at: null,
+			last_recovery_reason: "",
+			last_recovery_actor: "",
+			state_valid: true,
+		},
+		write_amplification: {
+			semantic_result: null,
+			application_rows: null,
+			sql_rows_written: null,
+			accounting_rows: null,
+		},
+	};
+}
+
+function diagnose(snapshot = healthySnapshot(), runtimeOverrides = {}, auth = null) {
+	return buildSystemDiagnostic({
+		now: NOW,
+		sqlite: snapshot,
+		sqlite_round_trip_ms: 3,
+		auth,
+		runtime: runtime(runtimeOverrides),
+	});
+}
+
+test("healthy canonical system is HEALTHY and resolved history is expected", () => {
+	const report = diagnose();
+	assert.equal(report.overall.status, "HEALTHY");
+	assert.equal(report.reconciliation.resolved, 2);
+	assert.equal(report.collectors.canvas.status, "EXPECTED_DISABLED");
+});
+
+test("one stale noncritical source is DEGRADED", () => {
+	const snapshot = healthySnapshot();
+	snapshot.sources.push({
+		source_id: "home:physics",
+		source_type: "GOOGLE_DOC",
+		source_title: "Physics",
+		owner: "HOME",
+		refresh_mode: "PT1H",
+		active: 1,
+	});
+	snapshot.collector_state.push({
+		source_id: "home:physics",
+		provider: "HOME_GOOGLE",
+		last_observed_at: "2026-08-29T12:00:00.000Z",
+		last_complete_at: "2026-08-29T12:00:00.000Z",
+		result_json: JSON.stringify({
+			complete: true,
+			changed: false,
+			health: { status: "UNCHANGED" },
+		}),
+	});
+	snapshot.source_health.push({
+		source_id: "home:physics",
+		status: "UNCHANGED",
+		last_attempt_at: "2026-08-29T12:00:00.000Z",
+		last_success_at: "2026-08-29T12:00:00.000Z",
+		has_last_known_good: 1,
+		ttl_seconds: 3600,
+	});
+	assert.equal(diagnose(snapshot).overall.status, "DEGRADED");
+});
+
+test("structural integrity failure is ACTION_REQUIRED", () => {
+	const snapshot = healthySnapshot();
+	snapshot.integrity.ok = false;
+	snapshot.integrity.duplicate_work_ids = ["duplicate"];
+	assert.equal(diagnose(snapshot).overall.status, "ACTION_REQUIRED");
+});
+
+for (const [mode, status] of [
+	["WARNING", "DEGRADED"],
+	["DEGRADED", "DEGRADED"],
+	["HARD_STOP", "ACTION_REQUIRED"],
+]) {
+	test(`breaker ${mode} yields ${status}`, () => {
+		const snapshot = healthySnapshot();
+		snapshot.write_budget.mode = mode;
+		assert.equal(diagnose(snapshot).overall.status, status);
+	});
+}
+
+test("corrupt breaker state is ACTION_REQUIRED", () => {
+	const snapshot = healthySnapshot();
+	snapshot.write_budget = {
+		profile: "PAID_MIGRATION",
+		period: null,
+		used_rows: null,
+		warning_limit: null,
+		degraded_limit: null,
+		hard_limit: null,
+		mode: "INVALID",
+		state_valid: false,
+		error: "WRITE_BUDGET_STATE_INVALID",
+	};
+	const report = diagnose(snapshot);
+	assert.equal(report.overall.status, "ACTION_REQUIRED");
+	assert.equal(report.write_budget.state_valid, false);
+});
+
+test("recent pending outbox is degraded while an old obligation needs action", () => {
+	const recent = healthySnapshot();
+	recent.outbox.pending = 1;
+	recent.outbox.oldest_pending_at = "2026-08-29T15:55:00.000Z";
+	assert.equal(diagnose(recent).overall.status, "DEGRADED");
+	const stuck = structuredClone(recent);
+	stuck.outbox.oldest_pending_at = "2026-08-27T15:55:00.000Z";
+	assert.equal(diagnose(stuck).overall.status, "ACTION_REQUIRED");
+});
+
+test("critical unresolved reconciliation needs action", () => {
+	const snapshot = healthySnapshot();
+	snapshot.integrity.ok = false;
+	snapshot.reconciliation.unresolved = 1;
+	snapshot.reconciliation.critical_unresolved = 1;
+	assert.equal(diagnose(snapshot).overall.status, "ACTION_REQUIRED");
+});
+
+test("SCHOOL bridge failure with last-known-good data is degraded", () => {
+	const snapshot = healthySnapshot();
+	snapshot.sources.push({
+		source_id: "school:math",
+		source_type: "GOOGLE_DOC",
+		source_title: "Math",
+		owner: "SCHOOL",
+		active: 1,
+	});
+	snapshot.collector_state.push({
+		source_id: "school:math",
+		provider: "SCHOOL_GOOGLE_BRIDGE",
+		last_observed_at: "2026-08-29T15:00:00.000Z",
+		last_complete_at: "2026-08-29T14:00:00.000Z",
+		result_json: JSON.stringify({
+			complete: false,
+			health: { status: "PROVIDER_UNAVAILABLE" },
+		}),
+	});
+	snapshot.source_health.push({
+		source_id: "school:math",
+		status: "PROVIDER_UNAVAILABLE",
+		last_attempt_at: "2026-08-29T15:00:00.000Z",
+		last_success_at: "2026-08-29T14:00:00.000Z",
+		last_error: "relay unavailable",
+		has_last_known_good: 1,
+		ttl_seconds: 3600,
+	});
+	const report = diagnose(snapshot);
+	assert.equal(report.overall.status, "DEGRADED");
+	assert.equal(report.school_bridge.last_known_good_available, true);
+	assert.equal(report.school_bridge.live_probe_performed, false);
+});
+
+test("runaway unchanged write amplification and legacy fallback need action", () => {
+	const amplified = healthySnapshot();
+	amplified.write_amplification = {
+		semantic_result: "UNCHANGED",
+		application_rows: 500,
+		sql_rows_written: 1500,
+		accounting_rows: 2,
+	};
+	assert.equal(diagnose(amplified).overall.status, "ACTION_REQUIRED");
+	assert.equal(
+		diagnose(healthySnapshot(), { cold_recovery_enabled: true }).overall.status,
+		"ACTION_REQUIRED",
+	);
+});
+
+test("unavailable optional metadata does not fail healthy canonical state", () => {
+	const report = diagnose(healthySnapshot(), {}, null);
+	assert.equal(report.overall.status, "HEALTHY");
+	assert.equal(report.auth.home_google.available, false);
+});
+
+test("canonical unavailability still returns a comprehensive partial report", () => {
+	const report = buildSystemDiagnostic({
+		now: NOW,
+		sqlite: null,
+		sqlite_error: "database unavailable",
+		sqlite_round_trip_ms: 5,
+		auth: null,
+		runtime: runtime(),
+	});
+	assert.equal(report.overall.status, "ACTION_REQUIRED");
+	for (const section of [
+		"authority",
+		"integrity",
+		"collectors",
+		"school_bridge",
+		"scheduler",
+		"write_budget",
+		"alerts",
+		"outbox",
+		"reconciliation",
+		"auth",
+		"deployment",
+		"performance",
+		"write_amplification",
+	])
+		assert.ok(section in report, `missing ${section}`);
+});
+
+test("worker diagnostic performs only internal GET reads and no provider fetch", async () => {
+	const calls = [];
+	const env = {
+		SCC_SQLITE: {
+			getByName() {
+				return {
+					fetch: async (_url, init) => {
+						calls.push(["sqlite", init?.method ?? "GET"]);
+						return Response.json(healthySnapshot());
+					},
+				};
+			},
+		},
+		SCC_AUTH_STATE: {
+			getByName() {
+				return {
+					fetch: async (_url, init) => {
+						calls.push(["auth", init?.method ?? "GET"]);
+						return Response.json({
+							available: true,
+							grant_present: false,
+							encrypted_credential_healthy: null,
+							expected_scopes_valid: null,
+							grant_updated_at: null,
+							error: null,
+						});
+					},
+				};
+			},
+		},
+		WRITE_BUDGET_PROFILE: "PAID_MIGRATION",
+		SCC_COLD_RECOVERY_ENABLED: "false",
+	};
+	const originalFetch = globalThis.fetch;
+	let providerCalls = 0;
+	globalThis.fetch = async () => {
+		providerCalls += 1;
+		throw new Error("provider call forbidden");
+	};
+	try {
+		const report = await getSystemDiagnostic(env, NOW);
+		assert.equal(report.overall.status, "HEALTHY");
+		assert.deepEqual(calls, [
+			["sqlite", "GET"],
+			["auth", "GET"],
+		]);
+		assert.equal(providerCalls, 0);
+	} finally {
+		globalThis.fetch = originalFetch;
+	}
+});
+
+test("serialized output contains no configured secrets or sensitive field names", () => {
+	const snapshot = healthySnapshot();
+	snapshot.sources.push({
+		source_id: "college:blackboard",
+		source_type: "BLACKBOARD_ICS",
+		source_title: "Blackboard",
+		owner: "COLLEGE",
+		active: 1,
+	});
+	snapshot.collector_state.push({
+		source_id: "college:blackboard",
+		provider: "BLACKBOARD_ICS",
+		result_json: JSON.stringify({
+			complete: false,
+			health: { status: "PROVIDER_UNAVAILABLE" },
+		}),
+	});
+	snapshot.source_health.push({
+		source_id: "college:blackboard",
+		status: "PROVIDER_UNAVAILABLE",
+		last_error: "failed https://example.test/calendar.ics?token=super-secret-value",
+		has_last_known_good: 1,
+	});
+	const serialized = JSON.stringify(diagnose(snapshot));
+	assert.doesNotMatch(serialized, /super-secret-value/);
+	assert.match(serialized, /REDACTED_URL/);
+	for (const forbidden of [
+		"refresh_token",
+		"client_secret",
+		"consumer_secret",
+		"bridge_secret",
+		"ics_url",
+		"feed_url",
+	])
+		assert.doesNotMatch(serialized, new RegExp(forbidden, "i"));
+});
+
+test("MCP registration exposes exactly one comprehensive read-only diagnostic tool", () => {
+	assert.equal(SCC_TOOL_NAMES.DIAGNOSE_SYSTEM, "diagnose_system");
+	const source = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+	assert.match(source, /SCC_TOOL_NAMES\.DIAGNOSE_SYSTEM/);
+	assert.match(source, /title: "Diagnose SCC Lite System"[\s\S]*?readOnlyHint: true/);
+	assert.match(source, /structuredContent: report/);
+});

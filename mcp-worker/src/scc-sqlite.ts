@@ -4,6 +4,7 @@ import { CoursePlanImporter, type CoursePlanProposal } from "./course-plan-impor
 import { CollectorIngestor } from "./collectors/ingestion.ts";
 import type { CollectorResult } from "./collectors/result.ts";
 import { WriteBudgetGuard, type WriteBudgetImportance } from "./write-budget.ts";
+import type { SqliteDiagnosticSnapshot } from "./diagnostics.ts";
 
 export const SCC_SQLITE_SCHEMA_VERSION = 6;
 export const SCC_SQLITE_BACKFILL_VERSION = 1;
@@ -1492,6 +1493,137 @@ export class SccRepository {
 			health: this.sql
 				.exec<SqlRow>("SELECT * FROM source_health ORDER BY health_id")
 				.toArray(),
+		};
+	}
+
+	diagnosticSnapshot(
+		writeBudget: SqliteDiagnosticSnapshot["write_budget"],
+		alarmAt: string | null,
+		now = new Date(),
+	): SqliteDiagnosticSnapshot {
+		const states = this.sql
+			.exec<SqlRow>("SELECT * FROM collector_state ORDER BY source_id")
+			.toArray()
+			.map((row) => {
+				const result = jsonRecord(row.result_json);
+				const health = jsonRecord(result.health);
+				return {
+					source_id: row.source_id,
+					provider: row.provider,
+					last_observed_at: row.last_observed_at,
+					last_complete_at: row.last_complete_at,
+					item_count: row.item_count,
+					retry_after_at: row.retry_after_at,
+					updated_at: row.updated_at,
+					result_json: stableJson({
+						complete: result.complete,
+						changed: result.changed,
+						observed_at: result.observed_at,
+						health: {
+							status: health.status,
+							fresh_until: health.fresh_until,
+							retry_after_seconds: health.retry_after_seconds,
+						},
+					}),
+				};
+			});
+		const stateRows = this.sql
+			.exec<{ state_key: string; state_value: string }>(
+				`SELECT state_key, state_value FROM system_state WHERE state_key IN
+				 ('phase6:authority_generation', 'phase6:google_generation',
+				  'phase6:google_last_success_at', 'phase6:google_last_attempt_at',
+				  'phase6:google_last_error', 'scheduler:last_execution_at',
+				  'legacy:routine_scheduler_enabled', 'diagnostics:last_semantic_result',
+				  'diagnostics:last_application_rows', 'diagnostics:last_sql_rows_written',
+				  'diagnostics:last_accounting_rows') ORDER BY state_key`,
+			)
+			.toArray();
+		const systemState = Object.fromEntries(
+			stateRows.map((row) => [row.state_key, row.state_value]),
+		);
+		const reconciliation = one(
+			this.sql.exec<{
+				unresolved: number;
+				resolved: number;
+				critical_unresolved: number;
+				ambiguous_identity: number;
+				source_disappearance: number;
+				oldest_unresolved_at: string | null;
+			}>(`SELECT
+				SUM(CASE WHEN status <> 'RESOLVED' THEN 1 ELSE 0 END) AS unresolved,
+				SUM(CASE WHEN status = 'RESOLVED' THEN 1 ELSE 0 END) AS resolved,
+				SUM(CASE WHEN status <> 'RESOLVED' AND UPPER(severity) IN ('CRITICAL','ERROR','BLOCKING') THEN 1 ELSE 0 END) AS critical_unresolved,
+				SUM(CASE WHEN status <> 'RESOLVED' AND UPPER(issue_type) LIKE '%AMBIGUOUS%' THEN 1 ELSE 0 END) AS ambiguous_identity,
+				SUM(CASE WHEN status <> 'RESOLVED' AND UPPER(issue_type) LIKE '%DISAPPEAR%' THEN 1 ELSE 0 END) AS source_disappearance,
+				MIN(CASE WHEN status <> 'RESOLVED' THEN created_at END) AS oldest_unresolved_at
+			 FROM reconciliation`),
+		);
+		const outbox = one(
+			this.sql.exec<{
+				pending: number;
+				oldest_pending_at: string | null;
+				failed: number;
+				max_attempts: number;
+				next_attempt_at: string | null;
+			}>(`SELECT COUNT(*) AS pending, MIN(created_at) AS oldest_pending_at,
+				SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS failed,
+				COALESCE(MAX(attempts), 0) AS max_attempts,
+				MIN(next_attempt_at) AS next_attempt_at FROM google_mirror_outbox`),
+		);
+		return {
+			schema: this.schemaInfo(),
+			counts: this.liveCounts(),
+			integrity: this.currentIntegrity(now) as JsonRecord,
+			invariants: this.verifyHistoricalConflicts(),
+			sources: this.sql
+				.exec<SqlRow>(
+					`SELECT source_id, source_type, source_title, owner, refresh_mode,
+					 last_checked_at, last_imported_at, active FROM sources ORDER BY source_id`,
+				)
+				.toArray(),
+			collector_state: states,
+			source_health: this.sql
+				.exec<SqlRow>(
+					`SELECT source_id, owner, section_id, status, warning_code, last_attempt_at,
+					 last_success_at, last_error, last_known_good_at, has_last_known_good,
+					 ttl_seconds, refresh_after_at, updated_at FROM source_health ORDER BY health_id`,
+				)
+				.toArray(),
+			reconciliation: {
+				unresolved: Number(reconciliation?.unresolved ?? 0),
+				resolved: Number(reconciliation?.resolved ?? 0),
+				critical_unresolved: Number(reconciliation?.critical_unresolved ?? 0),
+				ambiguous_identity: Number(reconciliation?.ambiguous_identity ?? 0),
+				source_disappearance: Number(reconciliation?.source_disappearance ?? 0),
+				oldest_unresolved_at: reconciliation?.oldest_unresolved_at ?? null,
+			},
+			outbox: {
+				authority_generation: Number(systemState["phase6:authority_generation"] || 0),
+				google_generation: Number(systemState["phase6:google_generation"] || 0),
+				pending: Number(outbox?.pending ?? 0),
+				oldest_pending_at: outbox?.oldest_pending_at ?? null,
+				failed: Number(outbox?.failed ?? 0),
+				max_attempts: Number(outbox?.max_attempts ?? 0),
+				next_attempt_at: outbox?.next_attempt_at ?? null,
+				last_success_at: systemState["phase6:google_last_success_at"] || null,
+				last_attempt_at: systemState["phase6:google_last_attempt_at"] || null,
+				last_error: systemState["phase6:google_last_error"] || "",
+			},
+			system_state: systemState,
+			alarm_at: alarmAt,
+			write_budget: writeBudget,
+			write_amplification: {
+				semantic_result: systemState["diagnostics:last_semantic_result"] || null,
+				application_rows: systemState["diagnostics:last_application_rows"]
+					? Number(systemState["diagnostics:last_application_rows"])
+					: null,
+				sql_rows_written: systemState["diagnostics:last_sql_rows_written"]
+					? Number(systemState["diagnostics:last_sql_rows_written"])
+					: null,
+				accounting_rows: systemState["diagnostics:last_accounting_rows"]
+					? Number(systemState["diagnostics:last_accounting_rows"])
+					: null,
+			},
 		};
 	}
 
@@ -3659,6 +3791,8 @@ export class SccDurableObject {
 	private readonly state: DurableObjectState;
 	private readonly env: AppsScriptClientEnv;
 	private readonly recoverySecret: string;
+	private readonly configuredWriteBudgetProfile: string;
+	private initialized = false;
 
 	constructor(
 		ctx: DurableObjectState,
@@ -3671,8 +3805,8 @@ export class SccDurableObject {
 		this.state = ctx;
 		this.env = env;
 		this.recoverySecret = String(env.SCC_WRITE_BUDGET_RECOVERY_SECRET || "");
+		this.configuredWriteBudgetProfile = String(env.WRITE_BUDGET_PROFILE || "UNKNOWN");
 		this.writeBudget = new WriteBudgetGuard(ctx.storage, env.WRITE_BUDGET_PROFILE);
-		applySccMigrations(ctx.storage);
 		this.repository = new SccRepository(this.writeBudget.storage, this.writeBudget);
 		this.coursePlanImporter = new CoursePlanImporter(
 			this.writeBudget.storage,
@@ -3682,12 +3816,48 @@ export class SccDurableObject {
 	}
 
 	schemaInfo() {
+		this.ensureInitialized();
 		return this.repository.schemaInfo();
+	}
+
+	private ensureInitialized(): void {
+		if (this.initialized) return;
+		applySccMigrations(this.state.storage);
+		this.initialized = true;
 	}
 
 	async fetch(request: Request): Promise<Response> {
 		const path = new URL(request.url).pathname;
 		try {
+			if (path === "/diagnostics" && request.method === "GET") {
+				const alarm = await this.state.storage.getAlarm();
+				let budget: SqliteDiagnosticSnapshot["write_budget"];
+				try {
+					budget = this.writeBudget.readOnlyStatus();
+				} catch (error) {
+					budget = {
+						profile: this.configuredWriteBudgetProfile,
+						period: null,
+						used_rows: null,
+						warning_limit: null,
+						degraded_limit: null,
+						hard_limit: null,
+						mode: "INVALID",
+						state_valid: false,
+						error:
+							error instanceof Error
+								? error.message.slice(0, 500)
+								: "WRITE_BUDGET_STATE_INVALID",
+					};
+				}
+				return Response.json(
+					this.repository.diagnosticSnapshot(
+						budget,
+						alarm === null ? null : new Date(alarm).toISOString(),
+					),
+				);
+			}
+			this.ensureInitialized();
 			if (path === "/write-budget/status" && request.method === "GET")
 				return Response.json({ ok: true, write_budget: this.writeBudget.status() });
 			if (path === "/write-budget/account-known" && request.method === "POST") {
@@ -3898,6 +4068,7 @@ export class SccDurableObject {
 	}
 
 	async alarm(): Promise<void> {
+		this.ensureInitialized();
 		const status = this.writeBudget.status();
 		if (status.mode === "DEGRADED" || status.mode === "HARD_STOP") {
 			console.warn(

@@ -1,0 +1,688 @@
+import type { WriteBudgetStatus } from "./write-budget.ts";
+
+export type DiagnosticVerdict = "HEALTHY" | "DEGRADED" | "ACTION_REQUIRED";
+
+type Json = Record<string, unknown>;
+
+export type SqliteDiagnosticSnapshot = {
+	schema: Json;
+	counts: Record<string, number>;
+	integrity: Json;
+	invariants: Json;
+	sources: Json[];
+	collector_state: Json[];
+	source_health: Json[];
+	reconciliation: {
+		unresolved: number;
+		resolved: number;
+		critical_unresolved: number;
+		ambiguous_identity: number;
+		source_disappearance: number;
+		oldest_unresolved_at: string | null;
+	};
+	outbox: {
+		authority_generation: number;
+		google_generation: number;
+		pending: number;
+		oldest_pending_at: string | null;
+		failed: number;
+		max_attempts: number;
+		next_attempt_at: string | null;
+		last_success_at: string | null;
+		last_attempt_at: string | null;
+		last_error: string;
+	};
+	system_state: Record<string, string>;
+	alarm_at: string | null;
+	write_budget:
+		| (WriteBudgetStatus & {
+				state_valid?: true;
+				configured_period?: string;
+				period_rollover_pending?: boolean;
+		  })
+		| {
+				profile: string;
+				period: null;
+				used_rows: null;
+				warning_limit: number | null;
+				degraded_limit: number | null;
+				hard_limit: number | null;
+				mode: "INVALID";
+				state_valid: false;
+				error: string;
+		  };
+	write_amplification?: {
+		semantic_result: string | null;
+		application_rows: number | null;
+		sql_rows_written: number | null;
+		accounting_rows: number | null;
+	};
+};
+
+export type RuntimeDiagnosticConfig = {
+	worker_version: string;
+	build_commit: string | null;
+	cron: string;
+	placement: string;
+	write_budget_profile: string;
+	cold_recovery_enabled: boolean;
+	recovery_endpoint_configured: boolean;
+	school_bridge_configured: boolean;
+	school_bridge_authenticated_relay_configured: boolean;
+	apps_script_configured: boolean;
+	blackboard_configured: boolean;
+	schoology_configured: boolean;
+	home_google_client_configured: boolean;
+	home_google_encryption_configured: boolean;
+};
+
+export type SafeAuthDiagnostic = {
+	available: boolean;
+	grant_present: boolean | null;
+	encrypted_credential_healthy: boolean | null;
+	expected_scopes_valid: boolean | null;
+	grant_updated_at: string | null;
+	error: string | null;
+};
+
+export type BuildDiagnosticInput = {
+	now?: Date;
+	sqlite: SqliteDiagnosticSnapshot | null;
+	sqlite_error?: string | null;
+	sqlite_round_trip_ms?: number | null;
+	auth: SafeAuthDiagnostic | null;
+	runtime: RuntimeDiagnosticConfig;
+};
+
+const PROVIDERS = [
+	"HOME_GOOGLE",
+	"SCHOOL_GOOGLE_BRIDGE",
+	"SCHOOLOGY",
+	"BLACKBOARD_ICS",
+	"CANVAS",
+] as const;
+
+function text(value: unknown): string {
+	return typeof value === "string" ? value : value == null ? "" : String(value);
+}
+
+function safeDiagnosticText(value: unknown): string {
+	return text(value)
+		.replace(/https?:\/\/\S+/gi, "[REDACTED_URL]")
+		.replace(/\b(bearer|token|secret)\s*[=:]\s*\S+/gi, "$1=[REDACTED]")
+		.replace(/[\r\n\t]+/g, " ")
+		.slice(0, 500);
+}
+
+function number(value: unknown): number {
+	const parsed = Number(value);
+	return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function record(value: unknown): Json {
+	return value && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {};
+}
+
+function parseJson(value: unknown): Json {
+	try {
+		return record(JSON.parse(text(value) || "{}"));
+	} catch {
+		return {};
+	}
+}
+
+function ageSeconds(timestamp: string | null, now: Date): number | null {
+	const parsed = timestamp ? Date.parse(timestamp) : Number.NaN;
+	return Number.isFinite(parsed)
+		? Math.max(0, Math.floor((now.getTime() - parsed) / 1_000))
+		: null;
+}
+
+function statusFromHealth(status: string, stale: boolean, enabled: boolean) {
+	if (!enabled) return "EXPECTED_DISABLED";
+	if (!status) return "NOT_RUN";
+	if (stale) return "STALE_DEGRADED";
+	if (status === "HEALTHY" || status === "UNCHANGED") return "HEALTHY";
+	return "FAILING";
+}
+
+function collectorSections(snapshot: SqliteDiagnosticSnapshot, now: Date) {
+	return Object.fromEntries(
+		PROVIDERS.map((provider) => {
+			if (provider === "CANVAS") {
+				return [
+					provider.toLowerCase(),
+					{
+						enabled: false,
+						configured: false,
+						mode: "DORMANT",
+						status: "EXPECTED_DISABLED",
+						reason: "Canvas collector exists but is intentionally dormant and unscheduled.",
+						sources: [],
+					},
+				];
+			}
+			const states = snapshot.collector_state.filter(
+				(row) => text(row.provider) === provider,
+			);
+			const stateIds = new Set(states.map((row) => text(row.source_id)));
+			const configuredSources = snapshot.sources.filter((source) => {
+				const owner = text(source.owner).toUpperCase();
+				const type = text(source.source_type).toUpperCase();
+				return (
+					stateIds.has(text(source.source_id)) ||
+					(provider === "HOME_GOOGLE" && owner === "HOME" && type.includes("GOOGLE")) ||
+					(provider === "SCHOOL_GOOGLE_BRIDGE" &&
+						owner === "SCHOOL" &&
+						type.includes("GOOGLE")) ||
+					(provider === "BLACKBOARD_ICS" && type === "BLACKBOARD_ICS")
+				);
+			});
+			const sourceIds = new Set([
+				...states.map((row) => text(row.source_id)),
+				...configuredSources.map((row) => text(row.source_id)),
+			]);
+			if (provider === "SCHOOLOGY" && states.length === 0)
+				sourceIds.add("collector:schoology");
+			const sources = [...sourceIds].filter(Boolean).map((sourceId) => {
+				const source =
+					configuredSources.find((row) => text(row.source_id) === sourceId) ?? {};
+				const state = states.find((row) => text(row.source_id) === sourceId) ?? {};
+				const health =
+					snapshot.source_health.find((row) => text(row.source_id) === sourceId) ?? {};
+				const result = parseJson(state.result_json);
+				const resultHealth = record(result.health);
+				const ttl = number(health.ttl_seconds) || null;
+				const lastAttempt = text(health.last_attempt_at || state.last_observed_at) || null;
+				const lastSuccess = text(health.last_success_at || state.last_complete_at) || null;
+				const stale = Boolean(
+					ttl && (!lastSuccess || (ageSeconds(lastSuccess, now) ?? 0) > ttl),
+				);
+				const healthStatus = text(health.status || resultHealth.status);
+				const changed = result.changed;
+				const semanticResult =
+					result.complete === false
+						? "FAILED"
+						: changed === false || healthStatus === "UNCHANGED"
+							? "UNCHANGED"
+							: changed === true
+								? "CHANGED"
+								: lastAttempt
+									? "UNKNOWN"
+									: "NOT_RUN";
+				return {
+					source_id: sourceId,
+					source_name: text(source.source_title) || null,
+					source_type: text(source.source_type) || null,
+					enabled: number(source.active) === 1 || provider === "SCHOOLOGY",
+					mode: text(source.refresh_mode) || "SCHEDULED_TTL",
+					status: statusFromHealth(
+						healthStatus,
+						stale,
+						number(source.active) === 1 || provider === "SCHOOLOGY",
+					),
+					health: healthStatus || "NOT_RUN",
+					last_attempt_at: lastAttempt,
+					last_success_at: lastSuccess,
+					last_error: safeDiagnosticText(health.last_error) || null,
+					last_known_good_available: number(health.has_last_known_good) === 1,
+					ttl_seconds: ttl,
+					retry_after_at: text(state.retry_after_at || health.refresh_after_at) || null,
+					next_eligible_refresh_at:
+						text(state.retry_after_at || health.refresh_after_at) || null,
+					semantic_result: semanticResult,
+					application_rows_changed: null,
+					sql_rows_written: null,
+					stale,
+				};
+			});
+			const configured =
+				configuredSources.length > 0 || states.length > 0 || provider === "SCHOOLOGY";
+			const enabled = sources.some((source) => source.enabled === true);
+			const failing = sources.some((source) => source.status === "FAILING");
+			const stale = sources.some((source) => source.stale === true);
+			return [
+				provider.toLowerCase(),
+				{
+					enabled,
+					configured,
+					mode: enabled ? "SCHEDULED_TTL" : configured ? "DISABLED" : "NOT_CONFIGURED",
+					status: failing
+						? "FAILING"
+						: stale
+							? "STALE_DEGRADED"
+							: configured
+								? "HEALTHY"
+								: "NOT_CONFIGURED",
+					sources,
+				},
+			];
+		}),
+	);
+}
+
+function secretSafe(report: unknown): void {
+	const serialized = JSON.stringify(report);
+	if (
+		/refresh_token|client_secret|consumer_secret|bridge_secret|vapid|ics_url|feed_url/i.test(
+			serialized,
+		)
+	)
+		throw new Error("DIAGNOSTIC_SECRET_REDACTION_FAILED");
+}
+
+export function buildSystemDiagnostic(input: BuildDiagnosticInput): Json {
+	const now = input.now ?? new Date();
+	const generatedAt = now.toISOString();
+	const reasons: string[] = [];
+	const warnings: string[] = [];
+	const errors: string[] = [];
+	let verdict: DiagnosticVerdict = "HEALTHY";
+	const degrade = (reason: string) => {
+		if (verdict === "HEALTHY") verdict = "DEGRADED";
+		if (!reasons.includes(reason)) reasons.push(reason);
+	};
+	const action = (reason: string) => {
+		verdict = "ACTION_REQUIRED";
+		if (!reasons.includes(reason)) reasons.push(reason);
+	};
+
+	if (!input.sqlite) {
+		action("Canonical SQLite authority is unavailable.");
+		if (input.sqlite_error) errors.push(safeDiagnosticText(input.sqlite_error));
+		const unavailableAuth = input.auth ?? {
+			available: false,
+			grant_present: null,
+			encrypted_credential_healthy: null,
+			expected_scopes_valid: null,
+			grant_updated_at: null,
+			error: "metadata unavailable",
+		};
+		const unavailable = {
+			overall: {
+				status: verdict,
+				generated_at: generatedAt,
+				summary: reasons[0],
+				reasons,
+				action_required: true,
+			},
+			authority: {
+				reachable: false,
+				canonical_read_authority: "SQLITE",
+				canonical_write_authority: "SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX",
+				error: safeDiagnosticText(input.sqlite_error ?? "unavailable"),
+			},
+			integrity: { status: "UNKNOWN", reason: "canonical SQLite unavailable" },
+			read_path: {
+				authority: "SQLITE_PRIMARY",
+				automatic_google_fallback_exists: false,
+				automatic_google_fallback_enabled: false,
+				provider_network_stages_in_healthy_path: [],
+			},
+			collectors: Object.fromEntries(
+				PROVIDERS.map((provider) => [
+					provider.toLowerCase(),
+					provider === "CANVAS"
+						? {
+								enabled: false,
+								configured: false,
+								status: "EXPECTED_DISABLED",
+								sources: [],
+							}
+						: { enabled: null, configured: null, status: "UNKNOWN", sources: [] },
+				]),
+			),
+			school_bridge: {
+				configured: input.runtime.school_bridge_configured,
+				authenticated_relay_configured:
+					input.runtime.school_bridge_authenticated_relay_configured,
+				placement: input.runtime.placement,
+				direct_school_google_oauth: "INTENTIONALLY_UNUSED",
+				live_probe_performed: false,
+				status: "UNKNOWN",
+			},
+			scheduler: {
+				cron: input.runtime.cron,
+				owner: "CLOUDFLARE_WORKER",
+				status: "UNKNOWN",
+			},
+			write_budget: {
+				profile: input.runtime.write_budget_profile,
+				mode: "UNKNOWN",
+				state_valid: null,
+				recovery_endpoint_configured: input.runtime.recovery_endpoint_configured,
+			},
+			alerts: {
+				feature_present: true,
+				transport_type: "STRUCTURED_CONSOLE",
+				external_push_transport: false,
+				diagnostic_alert_emitted: false,
+			},
+			outbox: { status: "UNKNOWN", mutation_performed: false },
+			reconciliation: { status: "UNKNOWN" },
+			auth: {
+				home_google: unavailableAuth,
+				schoology: { configured: input.runtime.schoology_configured, status: "UNKNOWN" },
+				school: {
+					bridge_auth_configured:
+						input.runtime.school_bridge_authenticated_relay_configured,
+					direct_oauth: "INTENTIONALLY_UNUSED",
+				},
+			},
+			deployment: {
+				worker_version: input.runtime.worker_version,
+				build_commit: input.runtime.build_commit,
+				breaker_profile: input.runtime.write_budget_profile,
+				cron: input.runtime.cron,
+				canvas: "EXPECTED_DORMANT",
+			},
+			performance: {
+				diagnostic_sqlite_round_trip_ms: input.sqlite_round_trip_ms ?? null,
+				benchmark_performed: false,
+			},
+			write_amplification: {
+				status: "UNKNOWN",
+				collector_run_performed: false,
+			},
+			warnings,
+			errors,
+		};
+		secretSafe(unavailable);
+		return unavailable;
+	}
+
+	const sqlite = input.sqlite;
+	const integrityOk = sqlite.integrity.ok === true;
+	const invariantsOk = sqlite.invariants.ok === true;
+	const structuralIntegrityFailure =
+		number(sqlite.integrity.duplicate_candidates) > 0 ||
+		[
+			"duplicate_work_ids",
+			"duplicate_evidence_ids",
+			"orphaned_manual_state",
+			"orphaned_evidence",
+			"invalid_course_references",
+		]
+			.map((key) => sqlite.integrity[key])
+			.some((value) => Array.isArray(value) && value.length > 0);
+	const staleCanonicalSources = Array.isArray(sqlite.integrity.stale_ics_sources)
+		? sqlite.integrity.stale_ics_sources.length
+		: 0;
+	const unlinkedIcsEvents = Array.isArray(sqlite.integrity.unlinked_ics_events)
+		? sqlite.integrity.unlinked_ics_events.length
+		: 0;
+	if (structuralIntegrityFailure) action("Canonical SQLite structural integrity audit failed.");
+	else if (!integrityOk && staleCanonicalSources > 0)
+		degrade("One or more canonical provider sources are stale.");
+	else if (
+		!integrityOk &&
+		(number(sqlite.integrity.source_conflicts) > 0 || unlinkedIcsEvents > 0)
+	)
+		degrade("Canonical provider evidence has unresolved linkage or source conflicts.");
+	else if (
+		!integrityOk &&
+		sqlite.reconciliation.unresolved === 0 &&
+		number(sqlite.integrity.source_conflicts) === 0 &&
+		unlinkedIcsEvents === 0
+	)
+		action("Canonical SQLite integrity audit failed for an unknown reason.");
+	if (!invariantsOk) action("MM #3/MM #5 historical invariants are not intact.");
+	const expectedAuthorityCounts = {
+		manual_state: { expected: 0, actual: sqlite.counts.manual_state ?? 0 },
+		legacy_manual_done: { expected: 16, actual: sqlite.counts.legacy_manual_done ?? 0 },
+	};
+	const expectedAuthorityCountsMatch = Object.values(expectedAuthorityCounts).every(
+		(value) => value.expected === value.actual,
+	);
+	if (!expectedAuthorityCountsMatch)
+		action("ManualState/legacy ManualDone qualified authority counts changed unexpectedly.");
+	if (sqlite.reconciliation.ambiguous_identity > 0)
+		action("Ambiguous canonical identity issues are unresolved.");
+	if (sqlite.reconciliation.critical_unresolved > 0)
+		action("Critical reconciliation issues are unresolved.");
+	else if (sqlite.reconciliation.unresolved > 0)
+		degrade("Noncritical reconciliation issues are unresolved.");
+
+	const budget = sqlite.write_budget;
+	if (budget.state_valid === false) action("Write-budget breaker state is invalid.");
+	else if (budget.mode === "HARD_STOP") action("Write-budget breaker is at HARD_STOP.");
+	else if (budget.mode === "DEGRADED") degrade("Write-budget breaker is degraded.");
+	else if (budget.mode === "WARNING") degrade("Write-budget breaker is in warning mode.");
+
+	const outboxAge = ageSeconds(sqlite.outbox.oldest_pending_at, now);
+	const stuckOutbox = sqlite.outbox.pending > 0 && (outboxAge ?? 0) > 86_400;
+	const converged =
+		sqlite.outbox.pending === 0 &&
+		sqlite.outbox.authority_generation === sqlite.outbox.google_generation;
+	if (stuckOutbox)
+		action("Google downstream outbox has a pending obligation older than 24 hours.");
+	else if (sqlite.outbox.pending > 0 || !converged)
+		degrade("Google downstream synchronization is pending but not yet stuck.");
+
+	const collectors = collectorSections(sqlite, now);
+	for (const [provider, raw] of Object.entries(collectors)) {
+		if (provider === "canvas") continue;
+		const section = raw as Json;
+		if (section.status === "FAILING" || section.status === "STALE_DEGRADED")
+			degrade(`${provider} collector is ${text(section.status).toLowerCase()}.`);
+	}
+
+	const fallbackViolation = input.runtime.cold_recovery_enabled;
+	if (fallbackViolation) action("Unexpected legacy Google authority fallback is enabled.");
+	const legacySchedulerConfigured =
+		sqlite.system_state["legacy:routine_scheduler_enabled"] === "true";
+	if (legacySchedulerConfigured)
+		action("Legacy Apps Script routine scheduler ownership is enabled.");
+	const amplification = sqlite.write_amplification ?? {
+		semantic_result: null,
+		application_rows: null,
+		sql_rows_written: null,
+		accounting_rows: null,
+	};
+	const suspiciousAmplification =
+		amplification.semantic_result === "UNCHANGED" &&
+		((amplification.application_rows ?? 0) > 10 ||
+			(amplification.sql_rows_written ?? 0) >= 100);
+	if (suspiciousAmplification)
+		action("Runaway write amplification is present on an unchanged operation.");
+
+	const school = record(collectors.school_google_bridge);
+	const schoolSources = Array.isArray(school.sources) ? (school.sources as Json[]) : [];
+	const schoolLastKnownGood = schoolSources.some(
+		(source) => source.last_known_good_available === true,
+	);
+	const schoolStatus = text(school.status);
+	if ((schoolStatus === "FAILING" || schoolStatus === "STALE_DEGRADED") && schoolLastKnownGood)
+		warnings.push(
+			"SCHOOL bridge is degraded; last-known-good canonical data remains available.",
+		);
+
+	const auth = input.auth ?? {
+		available: false,
+		grant_present: null,
+		encrypted_credential_healthy: null,
+		expected_scopes_valid: null,
+		grant_updated_at: null,
+		error: "metadata unavailable",
+	};
+	if (
+		auth.available &&
+		auth.grant_present === true &&
+		auth.encrypted_credential_healthy === false
+	)
+		degrade("HOME Google encrypted credential metadata is invalid.");
+	const overallStatus = verdict as DiagnosticVerdict;
+	const schoolAttempts = schoolSources
+		.map((source) => text(source.last_attempt_at))
+		.filter(Boolean)
+		.sort();
+	const schoolSuccesses = schoolSources
+		.map((source) => text(source.last_success_at))
+		.filter(Boolean)
+		.sort();
+
+	const report: Json = {
+		overall: {
+			status: overallStatus,
+			generated_at: generatedAt,
+			summary:
+				overallStatus === "HEALTHY"
+					? "Canonical SCC health and safety checks passed."
+					: reasons.join(" "),
+			reasons,
+			action_required: overallStatus === "ACTION_REQUIRED",
+		},
+		authority: {
+			reachable: true,
+			canonical_read_authority: "SQLITE",
+			canonical_write_authority: "SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX",
+			sqlite_round_trip_ms: input.sqlite_round_trip_ms ?? null,
+			schema_version: sqlite.schema.version ?? null,
+			migration_count: Array.isArray(sqlite.schema.migrations)
+				? sqlite.schema.migrations.length
+				: null,
+			counts: {
+				work_items: sqlite.counts.work_items ?? 0,
+				work_evidence: sqlite.counts.work_evidence ?? 0,
+				active_evidence: sqlite.counts.active_work_evidence ?? 0,
+				manual_state: sqlite.counts.manual_state ?? 0,
+				legacy_manual_done: sqlite.counts.legacy_manual_done ?? 0,
+			},
+		},
+		integrity: {
+			...sqlite.integrity,
+			historical_invariants: sqlite.invariants,
+			expected_authority_counts: expectedAuthorityCounts,
+			expected_authority_counts_match: expectedAuthorityCountsMatch,
+		},
+		read_path: {
+			authority: "SQLITE_PRIMARY",
+			automatic_google_fallback_exists: false,
+			automatic_google_fallback_enabled: false,
+			synchronous_google_calls: false,
+			synchronous_apps_script_calls: false,
+			synchronous_schoology_calls: false,
+			synchronous_blackboard_calls: false,
+			provider_network_stages_in_healthy_path: [],
+			bounded_sqlite_reachability_ms: input.sqlite_round_trip_ms ?? null,
+		},
+		collectors,
+		school_bridge: {
+			configured: input.runtime.school_bridge_configured,
+			authenticated_relay_configured:
+				input.runtime.school_bridge_authenticated_relay_configured,
+			apps_script_deployment_version: null,
+			placement: input.runtime.placement,
+			placement_preserved: input.runtime.placement === "gcp:us-east4",
+			direct_school_google_oauth: "INTENTIONALLY_UNUSED",
+			last_attempt_at: schoolAttempts[schoolAttempts.length - 1] ?? null,
+			last_success_at: schoolSuccesses[schoolSuccesses.length - 1] ?? null,
+			last_error: schoolSources.find((source) => source.last_error)?.last_error ?? null,
+			last_known_good_available: schoolLastKnownGood,
+			bridge_semantics: "READ_ONLY_PROVIDER_RELAY",
+			live_probe_performed: false,
+		},
+		scheduler: {
+			cron: input.runtime.cron,
+			owner: "CLOUDFLARE_WORKER",
+			last_execution_at: sqlite.system_state["scheduler:last_execution_at"] || null,
+			duplicate_owner_detected: legacySchedulerConfigured,
+			provider_ttl_gating: true,
+			active_alarm_at: sqlite.alarm_at,
+			pending_retry_count:
+				sqlite.collector_state.filter((row) => Boolean(row.retry_after_at)).length +
+				sqlite.outbox.failed,
+			suspicious_retry_loop: sqlite.outbox.max_attempts >= 8,
+		},
+		write_budget: {
+			...budget,
+			period_type: budget.profile === "FREE" ? "UTC_DAY" : "UTC_MONTH",
+			state_valid: budget.state_valid !== false,
+			recovery_endpoint_configured: input.runtime.recovery_endpoint_configured,
+			usage_growth_assessment:
+				"Recent per-operation telemetry is log-only and unavailable to this read-only call.",
+		},
+		alerts: {
+			feature_present: true,
+			transport_configured: true,
+			transport_type: "STRUCTURED_CONSOLE",
+			structured_console_only: true,
+			external_push_transport: false,
+			delivery_capability: "CONFIGURED_BUT_NO_EXTERNAL_PUSH_TRANSPORT",
+			deduplication_event_id_supported: true,
+			delivery_depends_on_scc_sqlite_writes: false,
+			most_recent_alert: null,
+			alert_emitted_by_diagnostic: false,
+		},
+		outbox: {
+			...sqlite.outbox,
+			last_error: safeDiagnosticText(sqlite.outbox.last_error),
+			oldest_pending_age_seconds: outboxAge,
+			converged,
+			stuck: stuckOutbox,
+			google_downstream_only: true,
+		},
+		reconciliation: sqlite.reconciliation,
+		auth: {
+			home_google: auth,
+			schoology: {
+				configured: input.runtime.schoology_configured,
+				signing_configuration_healthy: input.runtime.schoology_configured,
+				last_provider_error:
+					(record(collectors.schoology).sources &&
+						(record(collectors.schoology).sources as Json[]).find(
+							(source) => source.last_error,
+						)?.last_error) ||
+					null,
+			},
+			school: {
+				bridge_auth_healthy: input.runtime.school_bridge_authenticated_relay_configured,
+				direct_oauth: "INTENTIONALLY_UNUSED",
+			},
+		},
+		deployment: {
+			worker_version: input.runtime.worker_version,
+			build_commit: input.runtime.build_commit,
+			apps_script_version: null,
+			breaker_profile: input.runtime.write_budget_profile,
+			authority: "SQLITE_PRIMARY",
+			cron: input.runtime.cron,
+			canvas: "EXPECTED_DORMANT",
+			legacy_fallback: fallbackViolation ? "ENABLED_VIOLATION" : "RETIRED",
+			legacy_mirror: "OPERATOR_ONLY_TOMBSTONE",
+			phase8a_operational_retirement: !fallbackViolation && !legacySchedulerConfigured,
+		},
+		performance: {
+			diagnostic_sqlite_round_trip_ms: input.sqlite_round_trip_ms ?? null,
+			get_context_recent_latency_ms: null,
+			provider_stage_timings: null,
+			fallback_count: 0,
+			benchmark_performed: false,
+			slow_path_warnings: [],
+		},
+		write_amplification: {
+			recent_persistent_telemetry_available: amplification.semantic_result !== null,
+			last_semantic_result: amplification.semantic_result,
+			last_unchanged_application_rows: amplification.application_rows,
+			last_unchanged_sql_rows_written: amplification.sql_rows_written,
+			last_accounting_rows: amplification.accounting_rows,
+			qualified_unchanged_envelope: {
+				application_rows: 0,
+				sql_rows_written: 3,
+				accounting_rows: 2,
+			},
+			suspicious_write_multiplier: suspiciousAmplification,
+			note: "Per-operation write telemetry is emitted to logs and is not persisted; diagnostics did not run a collector to measure it.",
+		},
+		source_configuration: {
+			home_google_client_configured: input.runtime.home_google_client_configured,
+			home_google_encryption_configured: input.runtime.home_google_encryption_configured,
+			blackboard_configured: input.runtime.blackboard_configured,
+			optional_absence_is_not_system_failure: true,
+		},
+		warnings,
+		errors,
+	};
+	secretSafe(report);
+	return report;
+}

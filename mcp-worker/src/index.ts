@@ -20,6 +20,12 @@ import {
 	type GoogleGrantStore,
 } from "./collectors/index.ts";
 import type { SccManualMutationOperation, SccMirrorCategory } from "./scc-sqlite.ts";
+import {
+	buildSystemDiagnostic,
+	type RuntimeDiagnosticConfig,
+	type SafeAuthDiagnostic,
+	type SqliteDiagnosticSnapshot,
+} from "./diagnostics.ts";
 
 export { SccDurableObject } from "./scc-sqlite.ts";
 
@@ -38,6 +44,7 @@ type SccEnv = Env & {
 	SCC_SQLITE_MIGRATION_SECRET?: string;
 	SCC_WRITE_BUDGET_RECOVERY_SECRET?: string;
 	WRITE_BUDGET_PROFILE?: string;
+	SCC_BUILD_COMMIT?: string;
 	GOOGLE_OAUTH_CLIENT_ID?: string;
 	GOOGLE_OAUTH_CLIENT_SECRET?: string;
 	GOOGLE_TOKEN_ENCRYPTION_KEY?: string;
@@ -130,6 +137,9 @@ const SCHOOLOGY_MAX_PAGES = 100;
 const MAX_CONTEXT_WINDOW_DAYS = 62;
 const MAX_COLLEGE_CONTEXT_WINDOW_DAYS = 370;
 const SCHOOLOGY_TIMEOUT_MS = 15_000;
+const SCC_WORKER_VERSION = "2.0.0";
+const SCC_ROUTINE_CRON = "*/10 * * * *";
+const SCC_WORKER_PLACEMENT = "gcp:us-east4";
 
 function mirrorCategoryForOperation(operation: string): SccMirrorCategory {
 	if (operation === "mark_done" || operation === "unmark_done") return "legacy_manual_done";
@@ -175,6 +185,9 @@ export const SET_WORK_STATUS_TOOL_DESCRIPTION =
 export const CHECK_INTEGRITY_TOOL_DESCRIPTION =
 	"Run a bounded read-only integrity audit of the additive college LMS model. It reports duplicate work/evidence IDs, duplicate candidates, orphaned manual state/evidence, invalid course references, unresolved reconciliation, unlinked ICS events, source conflicts, and stale Blackboard ICS sources. It never repairs or deletes rows.";
 
+export const DIAGNOSE_SYSTEM_TOOL_DESCRIPTION =
+	"Run one comprehensive, bounded, read-only SCC Lite health diagnostic across canonical SQLite authority and integrity, read-path retirement boundaries, collectors, the SCHOOL bridge, scheduler/TTL/retries, write-budget breaker and alerting, Google downstream outbox, reconciliation, safe auth metadata, deployment configuration, performance evidence, and write amplification. It never repairs, refreshes providers, mutates health or counters, emits alerts, drains outboxes, changes alarms, runs migrations, or deploys anything.";
+
 export const RESOLVE_BLACKBOARD_DUE_CONFLICT_TOOL_DESCRIPTION =
 	"Resolve one explicitly audited college due-date conflict by selecting an exact active Blackboard ICS claim as the canonical planning date while preserving the conflicting course-plan PDF evidence and stable work_id. The operation requires the exact course, canonical title, and both expected dates, changes only WorkItems and the matching Reconciliation record, and leaves ManualState and legacy ManualDone untouched. A later change to either source claim reopens conflict detection.";
 
@@ -190,6 +203,7 @@ export const SCC_TOOL_NAMES = Object.freeze({
 	SET_WORK_STATUS: "set_work_status",
 	RESOLVE_BLACKBOARD_DUE_CONFLICT: "resolve_blackboard_due_conflict",
 	CHECK_INTEGRITY: "check_integrity",
+	DIAGNOSE_SYSTEM: "diagnose_system",
 	REFRESH_BLACKBOARD_ICS: "refresh_blackboard_ics",
 });
 
@@ -2149,6 +2163,76 @@ function hasScope(principal: SccPrincipal, scope: string): boolean {
 	return principal.scope.split(/\s+/).includes(scope);
 }
 
+async function safeHomeAuthDiagnostic(env: SccEnv): Promise<SafeAuthDiagnostic> {
+	try {
+		const response = await authStateStub(env).fetch("https://scc-auth.internal/diagnostics");
+		if (!response.ok) throw new Error("auth_diagnostic_unavailable");
+		return response.json<SafeAuthDiagnostic>();
+	} catch (error) {
+		return {
+			available: false,
+			grant_present: null,
+			encrypted_credential_healthy: null,
+			expected_scopes_valid: null,
+			grant_updated_at: null,
+			error: safeErrorMessage(error),
+		};
+	}
+}
+
+export async function getSystemDiagnostic(env: SccEnv, now = new Date()) {
+	const started = Date.now();
+	let sqlite: SqliteDiagnosticSnapshot | null = null;
+	let sqliteError: string | null = null;
+	try {
+		const response = await sqliteStub(env).fetch("https://scc-sqlite.internal/diagnostics");
+		if (!response.ok) {
+			const failure = await response.json<Record<string, unknown>>().catch(() => ({}));
+			throw new Error(
+				String(
+					(failure as Record<string, unknown>).error ||
+						"canonical_diagnostic_unavailable",
+				),
+			);
+		}
+		sqlite = await response.json<SqliteDiagnosticSnapshot>();
+	} catch (error) {
+		sqliteError = safeErrorMessage(error);
+	}
+	const sqliteRoundTripMs = Date.now() - started;
+	const auth = await safeHomeAuthDiagnostic(env);
+	const runtime: RuntimeDiagnosticConfig = {
+		worker_version: SCC_WORKER_VERSION,
+		build_commit: String(env.SCC_BUILD_COMMIT || "") || null,
+		cron: SCC_ROUTINE_CRON,
+		placement: SCC_WORKER_PLACEMENT,
+		write_budget_profile: String(env.WRITE_BUDGET_PROFILE || "UNKNOWN"),
+		cold_recovery_enabled: String(env.SCC_COLD_RECOVERY_ENABLED || "false") === "true",
+		recovery_endpoint_configured: Boolean(env.SCC_WRITE_BUDGET_RECOVERY_SECRET),
+		school_bridge_configured: Boolean(env.SCHOOL_BRIDGE_URL),
+		school_bridge_authenticated_relay_configured: Boolean(
+			env.SCHOOL_BRIDGE_URL && env.SCHOOL_BRIDGE_SECRET,
+		),
+		apps_script_configured: Boolean(
+			env.SCC_APPS_SCRIPT_URL && env.SCC_APPS_SCRIPT_SHARED_SECRET,
+		),
+		blackboard_configured: Boolean(env.COLLEGE_BLACKBOARD_ICS_URL),
+		schoology_configured: Boolean(env.SCHOOLOGY_CONSUMER_KEY && env.SCHOOLOGY_CONSUMER_SECRET),
+		home_google_client_configured: Boolean(
+			env.GOOGLE_OAUTH_CLIENT_ID && env.GOOGLE_OAUTH_CLIENT_SECRET,
+		),
+		home_google_encryption_configured: Boolean(env.GOOGLE_TOKEN_ENCRYPTION_KEY),
+	};
+	return buildSystemDiagnostic({
+		now,
+		sqlite,
+		sqlite_error: sqliteError,
+		sqlite_round_trip_ms: sqliteRoundTripMs,
+		auth,
+		runtime,
+	});
+}
+
 const toolAuthRead = {
 	_meta: { securitySchemes: [{ type: "oauth2", scopes: [READ_SCOPE] }] },
 };
@@ -2157,12 +2241,52 @@ const toolAuthWrite = {
 	_meta: { securitySchemes: [{ type: "oauth2", scopes: [WRITE_SCOPE] }] },
 };
 
-function createServer(
+export function createServer(
 	env: SccEnv,
 	principal: SccPrincipal,
 	scheduleMirror?: (promise: Promise<void>) => void,
 ) {
 	const server = new McpServer({ name: "SCC Lite MCP", version: "2.0.0" });
+
+	server.registerTool(
+		SCC_TOOL_NAMES.DIAGNOSE_SYSTEM,
+		{
+			description: DIAGNOSE_SYSTEM_TOOL_DESCRIPTION,
+			inputSchema: z.object({}),
+			annotations: {
+				title: "Diagnose SCC Lite System",
+				readOnlyHint: true,
+				destructiveHint: false,
+				idempotentHint: true,
+				openWorldHint: false,
+			},
+			...toolAuthRead,
+		},
+		async () => {
+			if (!hasScope(principal, READ_SCOPE))
+				return {
+					content: [{ type: "text", text: "SCC Lite read permission is missing." }],
+					isError: true,
+				};
+			try {
+				const report = await getSystemDiagnostic(env);
+				return {
+					content: [{ type: "text", text: JSON.stringify(report) }],
+					structuredContent: report,
+				};
+			} catch (error) {
+				return {
+					content: [
+						{
+							type: "text",
+							text: `SCC Lite diagnose_system failed: ${safeErrorMessage(error)}`,
+						},
+					],
+					isError: true,
+				};
+			}
+		},
+	);
 
 	server.registerTool(
 		SCC_TOOL_NAMES.GET_CONTEXT,
@@ -3238,6 +3362,28 @@ export class SccAuthState {
 
 	async fetch(request: Request): Promise<Response> {
 		const path = new URL(request.url).pathname;
+		if (path === "/diagnostics" && request.method === "GET") {
+			const grant =
+				(await this.state.storage.get<EncryptedGoogleGrant>("collector:home-grant")) ??
+				null;
+			const grantedScopes = new Set(grant?.granted_scopes ?? []);
+			return Response.json({
+				available: true,
+				grant_present: Boolean(grant),
+				encrypted_credential_healthy: grant
+					? /^v1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(grant.encrypted_refresh_token)
+					: null,
+				expected_scopes_valid: grant
+					? grantedScopes.size === HOME_GOOGLE_SCOPES.length &&
+						HOME_GOOGLE_SCOPES.every((scope) => grantedScopes.has(scope))
+					: null,
+				grant_updated_at:
+					grant?.updated_at && Number.isFinite(Date.parse(grant.updated_at))
+						? grant.updated_at
+						: null,
+				error: null,
+			});
+		}
 		if (path === "/collector/home-grant" && request.method === "GET") {
 			return Response.json(
 				(await this.state.storage.get<EncryptedGoogleGrant>("collector:home-grant")) ??

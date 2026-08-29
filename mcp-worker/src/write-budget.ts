@@ -54,6 +54,12 @@ export type WriteBudgetStatus = {
 	last_recovery_actor: string;
 };
 
+export type ReadOnlyWriteBudgetStatus = WriteBudgetStatus & {
+	state_valid: true;
+	configured_period: string;
+	period_rollover_pending: boolean;
+};
+
 export type WriteBudgetReport = WriteBudgetStatus & {
 	operation_category: string;
 	source: string | null;
@@ -204,6 +210,19 @@ export class WriteBudgetGuard {
 			this.alertInvalid(error, operation, now);
 			throw error;
 		}
+	}
+
+	/** Validation-only status for diagnostics. It never rolls periods or emits alerts. */
+	readOnlyStatus(now = new Date()): ReadOnlyWriteBudgetStatus {
+		const row = this.readRow();
+		this.assertValid(row, now);
+		const configuredPeriod = currentPeriod(this.profile, now);
+		return {
+			...this.toStatus(row),
+			state_valid: true,
+			configured_period: configuredPeriod,
+			period_rollover_pending: row.profile !== this.profile || row.period < configuredPeriod,
+		};
 	}
 
 	runSync<T>(
