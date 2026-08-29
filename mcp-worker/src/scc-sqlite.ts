@@ -1780,13 +1780,27 @@ export class SccRepository {
 				.map((row) => textValue(row.work_id))
 				.filter(Boolean),
 		);
-		dataset.reconciliation = dataset.reconciliation.filter(
-			(row) =>
+		const activeDueDatesByWork = new Map<string, Set<string>>();
+		for (const row of dataset.work_evidence) {
+			const workId = textValue(row.work_id);
+			const dueDate = optionalTimestamp(row.observed_due_at)?.slice(0, 10) ?? "";
+			if (!workId || !dueDate || Number(row.active) !== 1) continue;
+			const dates = activeDueDatesByWork.get(workId) ?? new Set<string>();
+			dates.add(dueDate);
+			activeDueDatesByWork.set(workId, dates);
+		}
+		dataset.reconciliation = dataset.reconciliation.filter((row) => {
+			const workId = textValue(row.work_id);
+			if (
 				!textValue(row.issue_id).startsWith("issue:collector:") ||
 				textValue(row.issue_type) !== "CONFLICTING_DUE_DATE" ||
-				textValue(row.status) === "RESOLVED" ||
-				!resolvedDueWorkIds.has(textValue(row.work_id)),
-		);
+				textValue(row.status) === "RESOLVED"
+			)
+				return true;
+			return (
+				!resolvedDueWorkIds.has(workId) && (activeDueDatesByWork.get(workId)?.size ?? 0) > 1
+			);
+		});
 	}
 
 	unresolvedReconciliation() {

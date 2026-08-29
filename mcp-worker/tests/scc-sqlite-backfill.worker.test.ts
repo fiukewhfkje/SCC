@@ -418,6 +418,20 @@ describe("SCC SQLite Phase 3 Google-authoritative mirroring", () => {
 					(row: Record<string, unknown>) => row.title === "Live collector item",
 				);
 			expect(liveWork).toBeDefined();
+			const spuriousIssueId = "issue:collector:CONFLICTING_DUE_DATE:spurious";
+			object.repository.putReconciliation({
+				issue_id: spuriousIssueId,
+				course_id: COURSE_ID,
+				work_id: String(liveWork?.work_id),
+				source_id: ICS,
+				source_item_id: "ics:new-live-item",
+				issue_type: "CONFLICTING_DUE_DATE",
+				severity: "WARNING",
+				details: "Same-day timestamp noise",
+				status: "OPEN",
+				created_at: "2026-08-27T17:00:00.000Z",
+				updated_at: "2026-08-27T17:00:00.000Z",
+			});
 			expect(liveWork?.work_id).toBe(
 				"work:collector:src%3Apsy%3Ablackboard-ics:ics%3Anew-live-item",
 			);
@@ -444,6 +458,9 @@ describe("SCC SQLite Phase 3 Google-authoritative mirroring", () => {
 			).not.toBeNull();
 			expect(
 				object.repository.getById("reconciliation", "issue_id", redundantIssueId),
+			).toBeNull();
+			expect(
+				object.repository.getById("reconciliation", "issue_id", spuriousIssueId),
 			).toBeNull();
 		});
 	});

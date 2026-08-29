@@ -70,6 +70,10 @@ function iso(value: unknown): string | null {
 	return new Date(candidate).toISOString();
 }
 
+function dueDate(value: unknown): string {
+	return iso(value)?.slice(0, 10) ?? "";
+}
+
 function normalizedTitle(value: unknown): string {
 	return text(value)
 		.normalize("NFKC")
@@ -602,9 +606,9 @@ export class CollectorIngestor {
 			const dueConflict = Boolean(
 				observation.dueAt &&
 				((otherDueClaims.length &&
-					otherDueClaims.some((due) => due !== observation.dueAt)) ||
+					otherDueClaims.some((due) => dueDate(due) !== dueDate(observation.dueAt))) ||
 					(text(work?.due_at) &&
-						iso(work?.due_at) !== observation.dueAt &&
+						dueDate(work?.due_at) !== dueDate(observation.dueAt) &&
 						text(work?.primary_source_id) !== result.source.source_id)),
 			);
 			if (work && text(work.primary_source_id) === result.source.source_id && !dueConflict) {
