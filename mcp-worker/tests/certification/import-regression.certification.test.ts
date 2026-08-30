@@ -879,6 +879,12 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 			}
 			const integrity = repository.currentIntegrity(new Date(NOW)) as any;
 			expect.soft(integrity.duplicate_candidates).toBe(1);
+			expect.soft(integrity.duplicate_candidate_groups).toEqual([
+				expect.objectContaining({
+					course_id: courseId,
+					work_ids: ["fixture:duplicate:0", "fixture:duplicate:1"],
+				}),
+			]);
 			expect.soft(integrity.ok).toBe(false);
 		});
 	});
@@ -1020,6 +1026,12 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 					),
 				)
 				.toBe(false);
+			const integrity = repository.currentIntegrity(new Date(NOW)) as any;
+			expect.soft(integrity.synthetic_evidence_ids).toEqual([
+				"fixture:evidence:certification-only",
+			]);
+			expect.soft(integrity.synthetic_work_ids).toEqual([fixture.work_id]);
+			expect.soft(integrity.ok).toBe(false);
 		});
 	});
 

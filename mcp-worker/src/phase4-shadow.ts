@@ -266,9 +266,28 @@ function integrity(
 		const key = `${text(work.course_id)}|${normalizedTitle}|${dateKey(work.due_at)}`;
 		groups.set(key, [...(groups.get(key) ?? []), text(work.work_id)]);
 	}
-	const duplicateCandidates = [...groups.entries()]
+	const duplicateCandidateGroups = [...groups.entries()]
 		.filter(([key, ids]) => Boolean(key.split("|")[1]) && ids.length > 1)
-		.map(([key]) => key);
+		.map(([, workIds]) => {
+			const first = works.find((work) => text(work.work_id) === workIds[0]);
+			return {
+				course_id: text(first?.course_id),
+				normalized_title: mechanicalWorkTitleKey(first?.title),
+				due_date: dateKey(first?.due_at),
+				work_ids: workIds,
+			};
+		});
+	const syntheticEvidenceIds = evidences
+		.filter(explicitlySyntheticEvidence)
+		.map((row) => text(row.evidence_id));
+	const syntheticWorkIds = [
+		...new Set(
+			evidences
+				.filter(explicitlySyntheticEvidence)
+				.map((row) => text(row.work_id))
+				.filter(Boolean),
+		),
+	];
 	const unresolved = issues.filter((row) => text(row.status).toUpperCase() !== "RESOLVED");
 	const sourceById = new Map(sources.map((row) => [text(row.source_id), row]));
 	let sourceConflicts = 0;
@@ -344,7 +363,8 @@ function integrity(
 			!orphanedManualState.length &&
 			!orphanedEvidence.length &&
 			!invalidCourseReferences.length &&
-			!duplicateCandidates.length &&
+			!duplicateCandidateGroups.length &&
+			!syntheticEvidenceIds.length &&
 			!sourceConflicts &&
 			!unresolved.length &&
 			!unlinkedIcs.length,
@@ -356,7 +376,10 @@ function integrity(
 		active_evidence_count: evidences.filter((row) => truthy(row.active)).length,
 		manual_state_count: manuals.length,
 		unresolved_reconciliation: unresolved.length,
-		duplicate_candidates: duplicateCandidates.length,
+		duplicate_candidates: duplicateCandidateGroups.length,
+		duplicate_candidate_groups: duplicateCandidateGroups,
+		synthetic_evidence_ids: syntheticEvidenceIds,
+		synthetic_work_ids: syntheticWorkIds,
 		duplicate_work_ids: duplicateWorkIds,
 		duplicate_evidence_ids: duplicateEvidenceIds,
 		orphaned_manual_state: orphanedManualState,
