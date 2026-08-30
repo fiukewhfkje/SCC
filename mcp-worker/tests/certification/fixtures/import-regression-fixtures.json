@@ -1,0 +1,164 @@
+{
+	"observed_at": "2026-08-30T12:00:00.000Z",
+	"later_at": "2026-08-30T12:10:00.000Z",
+	"multi_tab_sheet": {
+		"finding": "F2",
+		"file_id": "fixture-multitab-sheet",
+		"source_id": "fixture:source:multi-tab",
+		"section_id": "fixture-section-multi-tab",
+		"tabs": [
+			{
+				"title": "Term 1",
+				"values": [
+					["Day", "Date", "Activity", "Details", "Assessment"],
+					["Monday", "8/24", "Read overview", "Complete response", ""],
+					["Tuesday", "8/25", "Practice set", "Review notes", "Checkpoint"]
+				]
+			},
+			{
+				"title": "Term 2",
+				"values": [
+					["Day", "Date", "Activity", "Details", "Assessment"],
+					["Monday", "1/11", "New-term workshop", "Bring draft", ""],
+					["Tuesday", "1/12", "Revision lab", "Submit revision", "Unit check"]
+				]
+			}
+		],
+		"expected": [
+			{ "date": "2026-08-24", "contains": ["Read overview", "Complete response"] },
+			{ "date": "2026-08-25", "contains": ["Practice set", "Review notes", "Checkpoint"] },
+			{ "date": "2027-01-11", "contains": ["New-term workshop", "Bring draft"] },
+			{ "date": "2027-01-12", "contains": ["Revision lab", "Submit revision", "Unit check"] }
+		]
+	},
+	"row_per_date_doc": {
+		"finding": "F1",
+		"file_id": "fixture-row-table-doc",
+		"source_id": "fixture:source:row-table",
+		"section_id": "fixture-section-row-table",
+		"rows": [
+			["Day", "Date", "Lesson / activity", "Homework / details"],
+			["Monday", "8/24", "Analyze sample A", "Submit response A by 9 PM"],
+			["Tuesday", "8/25", "Analyze sample B", "Bring annotated notes"]
+		],
+		"expected": [
+			{
+				"date": "2026-08-24",
+				"contains": ["Analyze sample A", "Submit response A by 9 PM"],
+				"excludes": ["Tuesday", "Analyze sample B"]
+			},
+			{
+				"date": "2026-08-25",
+				"contains": ["Analyze sample B", "Bring annotated notes"],
+				"excludes": ["Monday", "Analyze sample A"]
+			}
+		]
+	},
+	"calendar_grid_doc": {
+		"finding": "F1",
+		"file_id": "fixture-calendar-grid-doc",
+		"source_id": "fixture:source:calendar-grid",
+		"section_id": "fixture-section-calendar-grid",
+		"rows": [
+			["August 2026"],
+			["Monday", "Tuesday", "Wednesday"],
+			["24", "25", "26"],
+			["Draft outline", "Workshop", "Submit outline"],
+			["", "", ""],
+			["31", "Sept 1", "2"],
+			["Review packet", "New-month lab", "Reflection"]
+		],
+		"expected": [
+			{ "date": "2026-08-24", "text": "Draft outline" },
+			{ "date": "2026-08-25", "text": "Workshop" },
+			{ "date": "2026-08-26", "text": "Submit outline" },
+			{ "date": "2026-08-31", "text": "Review packet" },
+			{ "date": "2026-09-01", "text": "New-month lab" },
+			{ "date": "2026-09-02", "text": "Reflection" }
+		]
+	},
+	"weekday_prefixed_doc": {
+		"finding": "F1",
+		"file_id": "fixture-weekday-doc",
+		"source_id": "fixture:source:weekday-table",
+		"section_id": "fixture-section-weekday-table",
+		"rows": [
+			{ "cells": ["Monday, 8/24", "Guided practice"], "anchor": "Monday, 8/24" },
+			{ "cells": ["Tuesday, 8/25", "Short quiz and review"], "anchor": "Tuesday, 8/25" }
+		],
+		"expected": [
+			{ "date": "2026-08-24", "text": "Guided practice" },
+			{ "date": "2026-08-25", "text": "Short quiz and review" }
+		]
+	},
+	"rotation": {
+		"finding": "F3",
+		"now": "2026-08-30T16:00:00.000Z",
+		"configured_file_id": "fixture-week-older",
+		"candidates": [
+			{
+				"google_file_id": "fixture-week-older",
+				"name": "Week 2: 8/24-8/28",
+				"url": "https://docs.google.com/document/d/fixture-week-older/edit"
+			},
+			{
+				"google_file_id": "fixture-week-current",
+				"name": "Week 3: 8/31-9/4",
+				"url": "https://docs.google.com/document/d/fixture-week-current/edit"
+			}
+		],
+		"expected_file_id": "fixture-week-current"
+	},
+	"schoology": {
+		"finding": "F4",
+		"source_id": "fixture:source:schoology",
+		"scope_id": "fixture-student",
+		"section_id": "fixture-section-schoology",
+		"assignment": {
+			"id": "assignment-501",
+			"title": "Structured response",
+			"due": "2026-09-01T23:59:00.000Z",
+			"description": "Read the prompt, cite two details, and upload the completed response.",
+			"available": 1,
+			"published": 1,
+			"grading_category": "Practice",
+			"max_points": 10
+		}
+	},
+	"identity_matching": {
+		"finding": "F5",
+		"course_plan": {
+			"source_item_key": "week-02:chapter-2-la-1",
+			"title": "Chapter 2 LA #1 Evidence and Claims",
+			"due_at": "2026-09-08T03:59:00.000Z"
+		},
+		"blackboard": {
+			"uid": "fixture-bb-alias-1",
+			"title": "Ch 2 Lab Activity 1: Evidence and Claims",
+			"due_at": "2026-09-08T03:59:00.000Z"
+		},
+		"unrelated": {
+			"uid": "fixture-bb-unrelated",
+			"title": "Chapter 2 Reflection",
+			"due_at": "2026-09-08T03:59:00.000Z"
+		}
+	},
+	"unsupported_layout": {
+		"finding": "F1",
+		"file_id": "fixture-unsupported-doc",
+		"source_id": "fixture:source:unsupported",
+		"section_id": "fixture-section-unsupported",
+		"paragraphs": [
+			"Color key: blue means prepare and green means submit.",
+			"Cards are positioned visually on a two-dimensional canvas without textual dates."
+		],
+		"expected_error": "SOURCE_LAYOUT_UNSUPPORTED"
+	},
+	"synthetic_visibility": {
+		"finding": "F6",
+		"source_id": "fixture:source:certification",
+		"work_id": "fixture:work:certification-only",
+		"title": "Certification-only practice item",
+		"source_text": "Synthetic production certification record; not assigned coursework."
+	}
+}
