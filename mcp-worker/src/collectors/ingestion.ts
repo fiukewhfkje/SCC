@@ -426,14 +426,27 @@ export class CollectorIngestor {
 		}
 		const expected = new Set<string>();
 		for (const [date, texts] of byDate) {
-			const sourceRef = `SCCSRC2|${owner}|${result.source.scope_id}|${date}`;
-			expected.add(sourceRef);
-			const prior = one(
+			const generatedSourceRef = `SCCSRC2|${owner}|${result.source.scope_id}|${date}`;
+			const priorByRef = one(
 				this.sql.exec<SqlRow>(
 					"SELECT * FROM source_context WHERE source_ref = ?",
-					sourceRef,
+					generatedSourceRef,
 				),
 			);
+			const prior =
+				priorByRef ??
+				one(
+					this.sql.exec<SqlRow>(
+						"SELECT * FROM source_context WHERE owner = ? AND section_id = ? AND context_date = ?",
+						owner,
+						result.source.scope_id,
+						date,
+					),
+				);
+			// Preserve an existing logical row's public reference (and therefore any attached
+			// manual note) while adopting it into direct collector ownership in place.
+			const sourceRef = text(prior?.source_ref) || generatedSourceRef;
+			expected.add(sourceRef);
 			const next: Record<string, SqlValue> = {
 				source_context_id:
 					text(prior?.source_context_id) || deterministicId("context", sourceRef),

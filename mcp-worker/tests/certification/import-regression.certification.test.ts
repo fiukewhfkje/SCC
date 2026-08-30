@@ -246,7 +246,7 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 		expect.soft(sheetRequests.some((path) => path.includes("Term 1"))).toBe(true);
 		expect.soft(sheetRequests.some((path) => path.includes("Term 2"))).toBe(true);
 
-		await inObject("multi-tab", (object, repository) => {
+		await inObject("multi-tab", async (object, repository) => {
 			seedCourseAndSource(repository, {
 				courseId: "fixture-course-multi-tab",
 				courseName: "Fixture Course A",
@@ -255,10 +255,92 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 				sourceType: "GOOGLE_SHEET",
 				owner: "HOME",
 			});
+			const legacyDate = fixture.expected[0].date;
+			repository.insertSourceContext({
+				source_context_id: "fixture-context-legacy-multi-tab",
+				source_ref: `SCCSRC1|HOME|${fixture.section_id}|${legacyDate}`,
+				source_id: fixture.source_id,
+				course_id: "fixture-course-multi-tab",
+				section_id: fixture.section_id,
+				course_name: "Fixture Course A",
+				context_date: legacyDate,
+				source_title: "Sanitized legacy fixture source",
+				source_locator: fixture.file_id,
+				context_text: "Stale legacy row that must be replaced in place",
+				owner: "HOME",
+				origin: "CERTIFICATION_LEGACY_FIXTURE",
+				observed_at: NOW,
+				last_success_at: NOW,
+				active: true,
+				created_at: NOW,
+				updated_at: NOW,
+			});
+			repository.setManualNote({
+				source_ref: `SCCSRC1|HOME|${fixture.section_id}|${legacyDate}`,
+				source_context_id: "fixture-context-legacy-multi-tab",
+				note: "Preserve this user note.",
+				created_at: NOW,
+				updated_at: NOW,
+				updated_by: "fixture-user",
+			});
 			object.collectorIngestor.ingest(collected);
 			const rows = sourceRows(repository, fixture.section_id);
 			expect.soft(rows).toHaveLength(fixture.expected.length);
 			assertExpectedContext(rows, fixture.expected);
+			const adopted = repository.getById(
+				"source_context",
+				"source_context_id",
+				"fixture-context-legacy-multi-tab",
+			);
+			expect.soft(adopted).toMatchObject({
+				source_ref: `SCCSRC1|HOME|${fixture.section_id}|${legacyDate}`,
+				source_id: fixture.source_id,
+				origin: "CLOUDFLARE_COLLECTOR",
+				active: 1,
+			});
+			expect.soft(String(adopted?.context_text)).not.toContain("Stale legacy row");
+			expect
+				.soft(rows.find((row) => row.date === legacyDate)?.manual_note)
+				.toBe("Preserve this user note.");
+
+			const replay = await createCollectorResult({
+				source: collected.source,
+				observed_at: LATER,
+				complete: true,
+				disappeared: false,
+				items: collected.items,
+				provider_metadata: collected.provider_metadata,
+				health: { ...collected.health, observed_at: LATER },
+				previous_fingerprint: collected.semantic_fingerprint,
+			});
+			expect.soft(object.collectorIngestor.ingest(replay)).toMatchObject({
+				status: "UNCHANGED",
+				application_rows_written: 0,
+			});
+
+			const revisedItems = structuredClone(collected.items);
+			const revisedRow = revisedItems.find((item) =>
+				Array.isArray(item.content.cells) && item.content.cells.includes("Practice set"),
+			);
+			expect.soft(revisedRow).toBeDefined();
+			if (revisedRow && Array.isArray(revisedRow.content.cells))
+				revisedRow.content.cells[2] = "Practice set — revised once";
+			const revised = await createCollectorResult({
+				source: collected.source,
+				observed_at: "2026-08-30T12:20:00.000Z",
+				complete: true,
+				disappeared: false,
+				items: revisedItems,
+				provider_metadata: collected.provider_metadata,
+				health: { ...collected.health, observed_at: "2026-08-30T12:20:00.000Z" },
+				previous_fingerprint: replay.semantic_fingerprint,
+			});
+			const revision = object.collectorIngestor.ingest(revised);
+			expect.soft(revision.upserted_context).toBe(1);
+			expect.soft(repository.count("source_context")).toBe(fixture.expected.length);
+			expect
+				.soft(sourceRows(repository, fixture.section_id).find((row) => row.date === "2026-08-25")?.text)
+				.toContain("Practice set — revised once");
 		});
 	});
 
