@@ -11,7 +11,7 @@ import { WriteBudgetGuard, type WriteBudgetImportance } from "./write-budget.ts"
 import type { SqliteDiagnosticSnapshot } from "./diagnostics.ts";
 import { mechanicalWorkTitleKey } from "./work-identity.ts";
 
-export const SCC_SQLITE_SCHEMA_VERSION = 6;
+export const SCC_SQLITE_SCHEMA_VERSION = 7;
 export const SCC_SQLITE_BACKFILL_VERSION = 1;
 
 export type SccMirrorCategory =
@@ -35,6 +35,19 @@ export type SccManualMutationOperation =
 export type SccManualMutationRequest = {
 	mutation_id: string;
 	operation: SccManualMutationOperation;
+	input: JsonRecord;
+	updated_by: string;
+};
+
+export type ManualTaskMutationOperation =
+	| "create_manual_task"
+	| "update_manual_task"
+	| "set_manual_task_status"
+	| "delete_manual_task";
+
+export type ManualTaskMutationRequest = {
+	mutation_id: string;
+	operation: ManualTaskMutationOperation;
 	input: JsonRecord;
 	updated_by: string;
 };
@@ -387,6 +400,26 @@ const MIGRATIONS: readonly Migration[] = [
 			 strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))`,
 		],
 	},
+	{
+		version: 7,
+		name: "add_first_class_manual_tasks",
+		statements: [
+			`CREATE TABLE manual_tasks (
+				task_id TEXT PRIMARY KEY,
+				section_id TEXT NOT NULL CHECK (length(trim(section_id)) BETWEEN 1 AND 80),
+				course_name TEXT NOT NULL CHECK (length(trim(course_name)) BETWEEN 1 AND 240),
+				title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 1 AND 500),
+				due_at TEXT,
+				status TEXT NOT NULL CHECK (status IN ('ACTIVE', 'DONE', 'DELETED')),
+				note TEXT CHECK (note IS NULL OR length(note) <= 2000),
+				origin TEXT NOT NULL CHECK (origin = 'USER'),
+				created_at TEXT NOT NULL,
+				updated_at TEXT NOT NULL
+			)`,
+			"CREATE INDEX manual_tasks_status_due ON manual_tasks (status, due_at)",
+			"CREATE INDEX manual_tasks_section_status_due ON manual_tasks (section_id, status, due_at)",
+		],
+	},
 ];
 
 function requiredText(value: string, field: string): string {
@@ -446,6 +479,20 @@ function isoTimestamp(value: string | null | undefined, field: string): string |
 	return value;
 }
 
+function exactIsoTimestamp(value: unknown, field: string): string | null {
+	if (value === null) return null;
+	const text = String(value ?? "").trim();
+	if (
+		!/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,9})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})$/.test(
+			text,
+		) ||
+		!Number.isFinite(Date.parse(text))
+	) {
+		throw new Error(`${field} must be an exact ISO-8601 timestamp with a timezone`);
+	}
+	return new Date(text).toISOString();
+}
+
 function bool(value: boolean): number {
 	return value ? 1 : 0;
 }
@@ -467,7 +514,7 @@ export function applySccMigrations(
 		throw new Error(`Unsupported SCC schema target version: ${targetVersion}`);
 	}
 	let migrationRowsWritten = 0;
-	let initializedBudget = false;
+	let appliedNewMigration = false;
 	migrationRowsWritten += Number(
 		storage.sql.exec(`CREATE TABLE IF NOT EXISTS _sql_schema_migrations (
 		version INTEGER PRIMARY KEY,
@@ -483,6 +530,7 @@ export function applySccMigrations(
 	);
 	for (const migration of MIGRATIONS) {
 		if (migration.version > targetVersion || applied.has(migration.version)) continue;
+		appliedNewMigration = true;
 		storage.transactionSync(() => {
 			for (const statement of migration.statements)
 				migrationRowsWritten += Number(storage.sql.exec(statement).rowsWritten || 0);
@@ -504,10 +552,16 @@ export function applySccMigrations(
 					appliedAt,
 				).rowsWritten || 0,
 			);
-			if (migration.version === 6) initializedBudget = true;
 		});
 	}
-	if (initializedBudget) {
+	const hasWriteBudget = Boolean(
+		one(
+			storage.sql.exec<{ name: string }>(
+				"SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'write_budget_state'",
+			),
+		),
+	);
+	if (appliedNewMigration && hasWriteBudget) {
 		const accounting = storage.sql.exec(
 			"UPDATE write_budget_state SET used_rows = used_rows + ?, updated_at = ? WHERE singleton = 1",
 			migrationRowsWritten + 1,
@@ -2055,7 +2109,8 @@ export class SccRepository {
 				blockers.push({ code: "SYNTHETIC_WORK_HAS_MANUAL_STATE", work_ids: [workId] });
 			if (
 				issues.some(
-					(row) => textValue(row.work_id) === workId && textValue(row.status) !== "RESOLVED",
+					(row) =>
+						textValue(row.work_id) === workId && textValue(row.status) !== "RESOLVED",
 				)
 			)
 				blockers.push({
@@ -2079,14 +2134,17 @@ export class SccRepository {
 		const currentPlan = this.importFidelityRepairPlan();
 		if (stableJson(currentPlan) !== stableJson(expectedPlan))
 			throw new Error("IMPORT_FIDELITY_REPAIR_PLAN_CHANGED");
-		if (currentPlan.blockers.length)
-			throw new Error("IMPORT_FIDELITY_REPAIR_BLOCKED");
+		if (currentPlan.blockers.length) throw new Error("IMPORT_FIDELITY_REPAIR_BLOCKED");
 		if (this.writeBudget && !this.writeBudget.inMutationScope) {
 			const estimatedRows = Math.min(
 				5_000,
 				25 +
 					currentPlan.duplicate_groups.reduce(
-						(total, group) => total + group.evidence_ids.length + group.reconciliation_issue_ids.length + 5,
+						(total, group) =>
+							total +
+							group.evidence_ids.length +
+							group.reconciliation_issue_ids.length +
+							5,
 						0,
 					) +
 					currentPlan.synthetic_evidence_ids.length * 4,
@@ -2112,7 +2170,10 @@ export class SccRepository {
 				const targetWorkId = group.target_work_id;
 				for (const redundantWorkId of group.redundant_work_ids) {
 					const redundantManual = one(
-						this.sql.exec<SqlRow>("SELECT work_id FROM manual_state WHERE work_id = ?", redundantWorkId),
+						this.sql.exec<SqlRow>(
+							"SELECT work_id FROM manual_state WHERE work_id = ?",
+							redundantWorkId,
+						),
 					);
 					if (redundantManual)
 						this.sql.exec(
@@ -2147,7 +2208,10 @@ export class SccRepository {
 						work_id: targetWorkId,
 						issue_type: "CANONICAL_ALIAS_MERGED",
 						severity: "INFO",
-						details: stableJson({ redundant_work_id: redundantWorkId, target_work_id: targetWorkId }),
+						details: stableJson({
+							redundant_work_id: redundantWorkId,
+							target_work_id: targetWorkId,
+						}),
 						status: "RESOLVED",
 						created_at: now,
 						updated_at: now,
@@ -2200,7 +2264,54 @@ export class SccRepository {
 			now.toISOString().slice(0, 10),
 			now,
 		).context;
-		return (context.college as JsonRecord).integrity;
+		const importedIntegrity = (context.college as JsonRecord).integrity as JsonRecord;
+		const manualTasks = this.manualTaskIntegrity();
+		return {
+			...importedIntegrity,
+			ok: importedIntegrity.ok === true && manualTasks.ok,
+			manual_tasks: manualTasks,
+		};
+	}
+
+	private manualTaskIntegrity() {
+		const tasks = this.sql
+			.exec<SqlRow>("SELECT * FROM manual_tasks ORDER BY task_id")
+			.toArray();
+		const validSections = new Set(
+			this.sql
+				.exec<SqlRow>(
+					"SELECT metadata_json FROM courses WHERE active = 1 AND UPPER(lms) = 'SCHOOLOGY'",
+				)
+				.toArray()
+				.map((row) => textValue(jsonRecord(row.metadata_json).section_id).trim())
+				.filter(Boolean),
+		);
+		const orphanCounts = new Map<string, number>();
+		const malformedTasks: Array<{ task_id: string; fields: string[] }> = [];
+		for (const task of tasks) {
+			const status = textValue(task.status);
+			const sectionId = textValue(task.section_id);
+			if (status !== "DELETED" && !validSections.has(sectionId))
+				orphanCounts.set(sectionId, (orphanCounts.get(sectionId) ?? 0) + 1);
+			const fields: string[] = [];
+			const dueAt = task.due_at === null ? "" : textValue(task.due_at);
+			if (dueAt && !Number.isFinite(Date.parse(dueAt))) fields.push("due_at");
+			if (!Number.isFinite(Date.parse(textValue(task.created_at)))) fields.push("created_at");
+			if (!Number.isFinite(Date.parse(textValue(task.updated_at)))) fields.push("updated_at");
+			if (fields.length) malformedTasks.push({ task_id: textValue(task.task_id), fields });
+		}
+		const orphanedSections = [...orphanCounts]
+			.sort(([left], [right]) => left.localeCompare(right))
+			.map(([section_id, task_count]) => ({ section_id, task_count }));
+		return {
+			ok: orphanedSections.length === 0 && malformedTasks.length === 0,
+			total: tasks.length,
+			active: tasks.filter((task) => textValue(task.status) === "ACTIVE").length,
+			done: tasks.filter((task) => textValue(task.status) === "DONE").length,
+			deleted: tasks.filter((task) => textValue(task.status) === "DELETED").length,
+			orphaned_sections: orphanedSections,
+			malformed_tasks: malformedTasks,
+		};
 	}
 
 	integrityDiagnostics() {
@@ -2382,6 +2493,17 @@ export class SccRepository {
 			one(
 				this.sql.exec<{ count: number }>(
 					"SELECT COUNT(*) AS count FROM work_items WHERE canonical_status <> 'ARCHIVED'",
+				),
+			)?.count ?? 0,
+		);
+		output.manual_tasks = Number(
+			one(this.sql.exec<{ count: number }>("SELECT COUNT(*) AS count FROM manual_tasks"))
+				?.count ?? 0,
+		);
+		output.active_manual_tasks = Number(
+			one(
+				this.sql.exec<{ count: number }>(
+					"SELECT COUNT(*) AS count FROM manual_tasks WHERE status = 'ACTIVE'",
 				),
 			)?.count ?? 0,
 		);
@@ -3043,6 +3165,87 @@ export class SccRepository {
 		);
 	}
 
+	private resolveHighSchoolSection(sectionId: string): {
+		section_id: string;
+		course_name: string;
+	} {
+		const matches = this.sql
+			.exec<SqlRow>(
+				"SELECT course_name, metadata_json FROM courses WHERE active = 1 AND UPPER(lms) = 'SCHOOLOGY' ORDER BY course_id",
+			)
+			.toArray()
+			.filter(
+				(row) => textValue(jsonRecord(row.metadata_json).section_id).trim() === sectionId,
+			);
+		if (matches.length !== 1) throw new Error("Unknown or inactive high-school section_id.");
+		return {
+			section_id: sectionId,
+			course_name: boundedText(matches[0].course_name, "course_name", 240, true),
+		};
+	}
+
+	private manualTaskResult(row: SqlRow): JsonRecord {
+		return {
+			task_id: textValue(row.task_id),
+			section_id: textValue(row.section_id),
+			course_name: textValue(row.course_name),
+			title: textValue(row.title),
+			due_at: row.due_at === null ? null : textValue(row.due_at),
+			status: textValue(row.status),
+			note: row.note === null ? null : textValue(row.note),
+			origin: textValue(row.origin),
+			created_at: textValue(row.created_at),
+			updated_at: textValue(row.updated_at),
+		};
+	}
+
+	mutateManualTask(
+		request: ManualTaskMutationRequest,
+		now = () => new Date().toISOString(),
+		testHooks: { failAfterCanonicalWrite?: boolean } = {},
+	): Record<string, unknown> {
+		if (this.writeBudget && !this.writeBudget.inMutationScope)
+			return this.budgeted(
+				"manual_task_canonical_mutation",
+				"ESSENTIAL",
+				32,
+				() => this.mutateManualTask(request, now, testHooks),
+				request.operation,
+			);
+		const mutationId = boundedText(request.mutation_id, "mutation_id", 160, true);
+		if (!/^[A-Za-z0-9_-]{8,160}$/.test(mutationId)) throw new Error("mutation_id is invalid");
+		const operation = request.operation;
+		if (
+			!new Set<ManualTaskMutationOperation>([
+				"create_manual_task",
+				"update_manual_task",
+				"set_manual_task_status",
+				"delete_manual_task",
+			]).has(operation)
+		)
+			throw new Error("unsupported manual task mutation operation");
+		if (!request.input || typeof request.input !== "object" || Array.isArray(request.input))
+			throw new Error("manual task mutation input is invalid");
+		const updatedBy = boundedText(request.updated_by || "chatgpt", "updated_by", 120, true);
+		const requestHash = stableJson({ operation, input: request.input, updated_by: updatedBy });
+		const committedAt = now();
+		return this.commitCanonicalMutation(
+			mutationId,
+			operation,
+			requestHash,
+			committedAt,
+			() => ({
+				...this.applyManualTaskMutation(operation, request.input, committedAt),
+				outboxInput: {},
+			}),
+			testHooks,
+			{
+				enqueueGoogleOutbox: false,
+				generationStateKey: "manual_tasks:authority_generation",
+			},
+		);
+	}
+
 	private commitCanonicalMutation(
 		mutationId: string,
 		operation: string,
@@ -3050,15 +3253,22 @@ export class SccRepository {
 		committedAt: string,
 		apply: () => CanonicalMutationApplied,
 		testHooks: { failAfterCanonicalWrite?: boolean } = {},
+		options: {
+			enqueueGoogleOutbox?: boolean;
+			generationStateKey?: string;
+		} = {},
 	): Record<string, unknown> {
 		return this.storage.transactionSync(() => {
+			const enqueueGoogleOutbox = options.enqueueGoogleOutbox !== false;
+			const generationStateKey = options.generationStateKey || "phase6:authority_generation";
 			const authorityWasEnabled =
+				enqueueGoogleOutbox &&
 				this.systemStateValue("phase6:write_authority_enabled") === "true";
 			const replay = this.mutationReplay(mutationId, requestHash);
 			if (replay) return replay;
 
 			const applied = apply();
-			if (applied.changed) {
+			if (applied.changed && enqueueGoogleOutbox) {
 				const pendingOutbox = Number(
 					one(
 						this.sql.exec<{ count: number }>(
@@ -3070,7 +3280,7 @@ export class SccRepository {
 			}
 			if (testHooks.failAfterCanonicalWrite)
 				throw new Error("INJECTED_FAILURE_AFTER_CANONICAL_WRITE");
-			if (!authorityWasEnabled)
+			if (enqueueGoogleOutbox && !authorityWasEnabled)
 				this.putSystemState("phase6:write_authority_enabled", "true", committedAt);
 			const retentionCutoff = new Date(
 				Date.parse(committedAt) - 30 * 86_400_000,
@@ -3089,9 +3299,7 @@ export class SccRepository {
 					"DELETE FROM mutation_receipts WHERE mutation_id = ?",
 					expiredMutationId,
 				);
-			const priorGeneration = Number(
-				this.systemStateValue("phase6:authority_generation") || 0,
-			);
+			const priorGeneration = Number(this.systemStateValue(generationStateKey) || 0);
 			const generation = applied.changed ? priorGeneration + 1 : priorGeneration;
 			const entityVersion = applied.changed
 				? applied.priorEntityVersion + 1
@@ -3107,13 +3315,13 @@ export class SccRepository {
 				writes: {
 					application_rows: applied.applicationRows,
 					metadata_rows:
-						(applied.changed ? 4 : 1) +
-						Number(!authorityWasEnabled) +
+						(applied.changed ? (enqueueGoogleOutbox ? 4 : 3) : 1) +
+						Number(enqueueGoogleOutbox && !authorityWasEnabled) +
 						expiredReceiptIds.length,
 					estimated_rows:
 						applied.applicationRows +
-						(applied.changed ? 4 : 1) +
-						Number(!authorityWasEnabled) +
+						(applied.changed ? (enqueueGoogleOutbox ? 4 : 3) : 1) +
+						Number(enqueueGoogleOutbox && !authorityWasEnabled) +
 						expiredReceiptIds.length,
 					receipt_cleanup_rows: expiredReceiptIds.length,
 				},
@@ -3134,7 +3342,7 @@ export class SccRepository {
 					generation,
 					committedAt,
 				);
-				this.putSystemState("phase6:authority_generation", String(generation), committedAt);
+				this.putSystemState(generationStateKey, String(generation), committedAt);
 			}
 
 			this.sql.exec(
@@ -3148,7 +3356,7 @@ export class SccRepository {
 				committedAt,
 				generation,
 			);
-			if (applied.changed) {
+			if (applied.changed && enqueueGoogleOutbox) {
 				this.sql.exec(
 					`INSERT INTO google_mirror_outbox
 					 (generation, mutation_id, operation, entity_key, payload_json, status, attempts,
@@ -3622,6 +3830,141 @@ export class SccRepository {
 		};
 	}
 
+	private applyManualTaskMutation(
+		operation: ManualTaskMutationOperation,
+		input: JsonRecord,
+		now: string,
+	): {
+		changed: boolean;
+		applicationRows: number;
+		entityKey: string;
+		domain: string;
+		recordKey: string;
+		priorEntityVersion: number;
+		result: JsonRecord;
+	} {
+		const supplied = (field: string) => Object.prototype.hasOwnProperty.call(input, field);
+		if (operation === "create_manual_task") {
+			const sectionId = boundedText(input.section_id, "section_id", 80, true);
+			const course = this.resolveHighSchoolSection(sectionId);
+			const title = normalizeLine(input.title, "title", 500);
+			const dueAt =
+				input.due_at === undefined || input.due_at === null
+					? null
+					: exactIsoTimestamp(input.due_at, "due_at");
+			const note =
+				input.note === undefined || input.note === null
+					? null
+					: boundedText(input.note, "note", 2000) || null;
+			const taskId = `manual-task:${crypto.randomUUID()}`;
+			const entityKey = `manual_task:${taskId}`;
+			const priorEntityVersion = this.entityVersion(entityKey, null);
+			this.sql.exec(
+				`INSERT INTO manual_tasks
+				 (task_id, section_id, course_name, title, due_at, status, note, origin, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, ?, 'ACTIVE', ?, 'USER', ?, ?)`,
+				taskId,
+				course.section_id,
+				course.course_name,
+				title,
+				dueAt,
+				note,
+				now,
+				now,
+			);
+			const task = one(
+				this.sql.exec<SqlRow>("SELECT * FROM manual_tasks WHERE task_id = ?", taskId),
+			);
+			if (!task) throw new Error("Manual task create did not persist");
+			return {
+				changed: true,
+				applicationRows: 1,
+				entityKey,
+				domain: "manual_tasks",
+				recordKey: taskId,
+				priorEntityVersion,
+				result: {
+					task: this.manualTaskResult(task),
+					downstream_mirror_required: false,
+					generation_scope: "MANUAL_TASKS",
+				},
+			};
+		}
+
+		const taskId = boundedText(input.task_id, "task_id", 200, true);
+		const prior = one(
+			this.sql.exec<SqlRow>("SELECT * FROM manual_tasks WHERE task_id = ?", taskId),
+		);
+		if (!prior) throw new Error("Unknown manual task_id.");
+		const entityKey = `manual_task:${taskId}`;
+		const priorEntityVersion = this.entityVersion(entityKey, null);
+		let sectionId = textValue(prior.section_id);
+		let courseName = textValue(prior.course_name);
+		let title = textValue(prior.title);
+		let dueAt = prior.due_at === null ? null : textValue(prior.due_at);
+		let note = prior.note === null ? null : textValue(prior.note);
+		let status = textValue(prior.status);
+
+		if (operation === "update_manual_task") {
+			if (!["title", "due_at", "note", "section_id"].some(supplied))
+				throw new Error("update_manual_task requires at least one supplied patch field");
+			if (supplied("section_id")) {
+				sectionId = boundedText(input.section_id, "section_id", 80, true);
+				const course = this.resolveHighSchoolSection(sectionId);
+				courseName = course.course_name;
+			}
+			if (supplied("title")) title = normalizeLine(input.title, "title", 500);
+			if (supplied("due_at"))
+				dueAt = input.due_at === null ? null : exactIsoTimestamp(input.due_at, "due_at");
+			if (supplied("note"))
+				note = input.note === null ? null : boundedText(input.note, "note", 2000) || null;
+		} else if (operation === "set_manual_task_status") {
+			status = boundedText(input.status, "status", 20, true);
+			if (status !== "ACTIVE" && status !== "DONE")
+				throw new Error("status must be ACTIVE or DONE");
+		} else {
+			status = "DELETED";
+		}
+
+		const changed =
+			sectionId !== textValue(prior.section_id) ||
+			courseName !== textValue(prior.course_name) ||
+			title !== textValue(prior.title) ||
+			dueAt !== (prior.due_at === null ? null : textValue(prior.due_at)) ||
+			note !== (prior.note === null ? null : textValue(prior.note)) ||
+			status !== textValue(prior.status);
+		if (changed)
+			this.sql.exec(
+				`UPDATE manual_tasks SET section_id = ?, course_name = ?, title = ?, due_at = ?,
+				 note = ?, status = ?, updated_at = ? WHERE task_id = ?`,
+				sectionId,
+				courseName,
+				title,
+				dueAt,
+				note,
+				status,
+				now,
+				taskId,
+			);
+		const task = one(
+			this.sql.exec<SqlRow>("SELECT * FROM manual_tasks WHERE task_id = ?", taskId),
+		);
+		if (!task) throw new Error("Manual task update did not persist");
+		return {
+			changed,
+			applicationRows: changed ? 1 : 0,
+			entityKey,
+			domain: "manual_tasks",
+			recordKey: taskId,
+			priorEntityVersion,
+			result: {
+				task: this.manualTaskResult(task),
+				downstream_mirror_required: false,
+				generation_scope: "MANUAL_TASKS",
+			},
+		};
+	}
+
 	private entityVersion(entityKey: string, expected: number | null): number {
 		const current = Number(
 			one(
@@ -3993,7 +4336,8 @@ export class SccRepository {
 			| "manual_notes"
 			| "reconciliation"
 			| "source_health"
-			| "legacy_manual_done",
+			| "legacy_manual_done"
+			| "manual_tasks",
 		idColumn: string,
 		id: string,
 	): T | null {
@@ -4007,6 +4351,7 @@ export class SccRepository {
 			"issue_id",
 			"health_id",
 			"item_key",
+			"task_id",
 		]);
 		if (!allowedIdColumns.has(idColumn)) throw new Error("Unsupported ID column");
 		return one(this.sql.exec<T>(`SELECT * FROM ${table} WHERE ${idColumn} = ?`, id));
@@ -4021,6 +4366,7 @@ export class SccRepository {
 			| "reconciliation"
 			| "source_health"
 			| "legacy_manual_done"
+			| "manual_tasks"
 			| "mutation_receipts"
 			| "manual_entity_versions"
 			| "google_mirror_outbox",
@@ -4207,6 +4553,10 @@ export class SccDurableObject {
 					delivery_scheduling: { alarm_rows: scheduledAlarm ? 1 : 0 },
 				});
 			}
+			if (path === "/manual-tasks/mutate" && request.method === "POST") {
+				const body = await request.json<ManualTaskMutationRequest>();
+				return Response.json({ ok: true, result: this.repository.mutateManualTask(body) });
+			}
 			if (path === "/phase6/outbox/next" && request.method === "GET") {
 				const limit = Number(new URL(request.url).searchParams.get("limit") || 4);
 				return Response.json(this.repository.pendingGoogleOutbox(limit));
@@ -4253,7 +4603,10 @@ export class SccDurableObject {
 			if (path === "/phase4/integrity" && request.method === "GET")
 				return Response.json(this.repository.currentIntegrity());
 			if (path === "/operator/import-fidelity-repair/plan" && request.method === "GET")
-				return Response.json({ ok: true, plan: this.repository.importFidelityRepairPlan() });
+				return Response.json({
+					ok: true,
+					plan: this.repository.importFidelityRepairPlan(),
+				});
 			if (path === "/operator/import-fidelity-repair/apply" && request.method === "POST") {
 				const body = await request.json<{ expected_plan?: ImportFidelityRepairPlan }>();
 				if (!body.expected_plan) throw new Error("IMPORT_FIDELITY_REPAIR_PLAN_REQUIRED");

@@ -23,7 +23,11 @@ import {
 	type EncryptedGoogleGrant,
 	type GoogleGrantStore,
 } from "./collectors/index.ts";
-import type { SccManualMutationOperation, SccMirrorCategory } from "./scc-sqlite.ts";
+import type {
+	ManualTaskMutationOperation,
+	SccManualMutationOperation,
+	SccMirrorCategory,
+} from "./scc-sqlite.ts";
 import {
 	buildSystemDiagnostic,
 	type RuntimeDiagnosticConfig,
@@ -99,6 +103,7 @@ type AppsScriptContext = {
 	source_health: unknown[];
 	source_system?: Record<string, unknown>;
 	manual_done: unknown[];
+	manual_tasks?: unknown[];
 	configured_courses?: unknown[];
 	configured_courses_error?: string;
 	schoology?: Record<string, unknown>;
@@ -178,7 +183,19 @@ export async function handleSchoolBridgeRelay(request: Request): Promise<Respons
 }
 
 export const GET_CONTEXT_TOOL_DESCRIPTION =
-	"Primary SCC Lite read tool for ordinary schoolwork questions such as what do I have to do tonight, what else do I still need to do, what homework do I have, what do I need to work on, am I done for tonight, what's due tomorrow, what should I work on next, or what's coming up. Returns live formal Schoology assignment facts, the additive college LMS work_items/evidence model when configured, Schoology section events as agenda evidence (not automatically homework), dated raw teacher-source rows, each row's stable source_ref and raw manual_note when present, machine-readable source health/warnings, and the legacy ManualDone overlay. College work uses one stable work_id, separate evidence, manual overrides, and source precedence manual override > live Blackboard ICS > course-plan PDF > optional REST. When a college course has no work in the requested ordinary window, college.work_items includes up to three nearest unfinished upcoming items marked selection_mode NEAREST_UPCOMING, so the course must not be treated as empty or omitted. Ordinary non-conflicting college items carry only the selected authoritative evidence; conflicting items retain their full evidence set. Do not infer that an absent source item was deleted; inspect reconciliation, reconciliation_summary, integrity, and source health. Pass source_ref directly to set_manual_note when the user supplies timing or other context for that legacy source row; no spreadsheet lookup is needed. Schoology is not the sole source of work: teacher-source rows are first-class evidence, and manual_note is first-class evidence alongside Schoology. The manual_note is opaque, unstructured natural-language context from the spreadsheet; ChatGPT interprets it itself. For every broad current-schoolwork answer, inspect the relevant teacher-source rows for every course, including courses with no Schoology assignment, and account for every distinct plausibly actionable item. Split rows containing multiple actions and semantically deduplicate repeated mentions. A source item does not need a due date, an HW/homework label, or a matching Schoology assignment. Surface ambiguous plausible work with a clear qualification instead of silently discarding it; explicitly classify genuinely non-actionable items. Distinguish facts from interpretation and tonight/tomorrow/upcoming timing. Reconcile ManualDone and confirmed Schoology submissions so completed items are not presented as unfinished, without letting one completed item hide other source work. Treat stale, failed, pending-rollover, unavailable, or missing teacher sources as incomplete evidence rather than proof that no work exists. The source row date is only an anchor date, not necessarily a due date; teacher text and manual_note must be interpreted by ChatGPT. For broad current-work questions, make one get_context call spanning 7 days before today through 7 days after today. Do not split that window across multiple calls unless the user specifically asks about a date outside it.";
+	"Primary SCC Lite read tool for ordinary schoolwork questions such as what do I have to do tonight, what else do I still need to do, what homework do I have, what do I need to work on, am I done for tonight, what's due tomorrow, what should I work on next, or what's coming up. Returns first-class active user-authored work in manual_tasks, live formal Schoology assignment facts, the additive college LMS work_items/evidence model when configured, Schoology section events as agenda evidence (not automatically homework), dated raw teacher-source rows, each row's stable source_ref and raw manual_note when present, machine-readable source health/warnings, and the legacy ManualDone overlay. DONE and DELETED manual_tasks are not actionable; undated ACTIVE and recently overdue manual tasks remain discoverable. Return manual and imported work faithfully even when they look alike: ChatGPT owns semantic duplicate reasoning and must ask before deleting a manual copy. College work uses one stable work_id, separate evidence, manual overrides, and source precedence manual override > live Blackboard ICS > course-plan PDF > optional REST. When a college course has no work in the requested ordinary window, college.work_items includes up to three nearest unfinished upcoming items marked selection_mode NEAREST_UPCOMING, so the course must not be treated as empty or omitted. Ordinary non-conflicting college items carry only the selected authoritative evidence; conflicting items retain their full evidence set. Do not infer that an absent source item was deleted; inspect reconciliation, reconciliation_summary, integrity, and source health. Pass source_ref directly to set_manual_note when the user supplies timing or other context for that legacy source row; no spreadsheet lookup is needed. Schoology is not the sole source of work: teacher-source rows are first-class evidence, and manual_note is first-class evidence alongside Schoology. The manual_note is opaque, unstructured natural-language context from the spreadsheet; ChatGPT interprets it itself. For every broad current-schoolwork answer, inspect the relevant teacher-source rows for every course, including courses with no Schoology assignment, and account for every distinct plausibly actionable item. Split rows containing multiple actions and semantically deduplicate repeated mentions. A source item does not need a due date, an HW/homework label, or a matching Schoology assignment. Surface ambiguous plausible work with a clear qualification instead of silently discarding it; explicitly classify genuinely non-actionable items. Distinguish facts from interpretation and tonight/tomorrow/upcoming timing. Reconcile ManualDone and confirmed Schoology submissions so completed items are not presented as unfinished, without letting one completed item hide other source work. Treat stale, failed, pending-rollover, unavailable, or missing teacher sources as incomplete evidence rather than proof that no work exists. The source row date is only an anchor date, not necessarily a due date; teacher text and manual_note must be interpreted by ChatGPT. For broad current-work questions, make one get_context call spanning 7 days before today through 7 days after today. Do not split that window across multiple calls unless the user specifically asks about a date outside it.";
+
+export const CREATE_MANUAL_TASK_TOOL_DESCRIPTION =
+	"Create one first-class manual school task for an exact canonical high-school section_id. Send a concise title and optional exact ISO due_at with a timezone; the Worker stores structured time and does not parse natural-language dates. ChatGPT/caller must interpret day/date language before calling. When a due day is clear but no clock time is given, the caller convention is 11:59 PM America/New_York on that date; use a clearly stated time exactly when one is given. Supply the same mutation_id when retrying the same logical create so the retry is idempotent and returns the same task; different mutation IDs intentionally allow identical tasks.";
+
+export const UPDATE_MANUAL_TASK_TOOL_DESCRIPTION =
+	"Update one first-class manual school task by task_id. Only supplied fields change. Send due_at as an exact ISO timestamp with a timezone; ChatGPT/caller interprets dates, using 11:59 PM America/New_York when only a day/date is given, because the Worker does not parse natural-language dates. Pass null to explicitly clear due_at or note; omission leaves the field unchanged. A supplied section_id is re-resolved to its canonical course name. Reuse mutation_id for an idempotent retry.";
+
+export const SET_MANUAL_TASK_STATUS_TOOL_DESCRIPTION =
+	"Set one manual task to ACTIVE or DONE by task_id. DONE removes it from unfinished/actionable context and ACTIVE is the undo path. This does not use ManualDone. Reuse mutation_id for an idempotent retry.";
+
+export const DELETE_MANUAL_TASK_TOOL_DESCRIPTION =
+	"Soft-delete one manual task by task_id by setting status DELETED; the canonical row is retained and is no longer actionable. Reuse mutation_id for an idempotent retry. This never physically deletes the row.";
 
 export const IMPORT_COURSE_PLAN_TOOL_DESCRIPTION =
 	"Preview or atomically commit a ChatGPT-interpreted course-plan proposal. ChatGPT, not TypeScript, reads the PDF and must resolve semantic ambiguity before preview. Always call mode=preview first. SCC deterministically validates course/source identity, stable WorkItem matching, assessment dates/windows, provenance, duplicates, and database/source conflicts without writing. If preview reports conflicts, ask the user and include explicit conflict_resolutions in a new preview. Commit requires the exact preview_token and revalidates the proposal against current SQLite state before differential transactional writes. Never send PDF bytes, secrets, bearer URLs, or unresolved guesses.";
@@ -187,7 +204,7 @@ export const SET_WORK_STATUS_TOOL_DESCRIPTION =
 	"Set the explicit manual state for one canonical college LMS work_id to DONE or NOT_DONE. ManualState is user authority and is preserved separately from live source evidence. Optional due, requirement, title, and note fields are attached to that work_id; exact retries are idempotent. This never edits Blackboard or Schoology and never uses the legacy ManualDone table.";
 
 export const CHECK_INTEGRITY_TOOL_DESCRIPTION =
-	"Run a bounded read-only integrity audit of the additive college LMS model. It reports duplicate work/evidence IDs, duplicate candidates, orphaned manual state/evidence, invalid course references, unresolved reconciliation, unlinked ICS events, source conflicts, and stale Blackboard ICS sources. It never repairs or deletes rows.";
+	"Run a bounded read-only integrity audit of the additive college LMS model and first-class manual tasks. It reports duplicate work/evidence IDs, duplicate candidates, orphaned manual state/evidence, invalid course references, unresolved reconciliation, unlinked ICS events, source conflicts, stale Blackboard ICS sources, and malformed or orphaned manual-task state. Healthy manual tasks do not require Evidence or Reconciliation. It never repairs or deletes rows.";
 
 export const DIAGNOSE_SYSTEM_TOOL_DESCRIPTION =
 	"Run one comprehensive, bounded, read-only SCC Lite health diagnostic across canonical SQLite authority and integrity, read-path retirement boundaries, collectors, the SCHOOL bridge, scheduler/TTL/retries, write-budget breaker and alerting, Google downstream outbox, reconciliation, safe auth metadata, deployment configuration, performance evidence, and write amplification. It never repairs, refreshes providers, mutates health or counters, emits alerts, drains outboxes, changes alarms, runs migrations, or deploys anything.";
@@ -203,6 +220,10 @@ export const SCC_TOOL_NAMES = Object.freeze({
 	MARK_DONE: "mark_done",
 	UNMARK_DONE: "unmark_done",
 	SET_MANUAL_NOTE: "set_manual_note",
+	CREATE_MANUAL_TASK: "create_manual_task",
+	UPDATE_MANUAL_TASK: "update_manual_task",
+	SET_MANUAL_TASK_STATUS: "set_manual_task_status",
+	DELETE_MANUAL_TASK: "delete_manual_task",
 	IMPORT_COURSE_PLAN: "import_course_plan",
 	SET_WORK_STATUS: "set_work_status",
 	RESOLVE_BLACKBOARD_DUE_CONFLICT: "resolve_blackboard_due_conflict",
@@ -217,6 +238,10 @@ export const CONTEXT_SEMANTICS = Object.freeze({
 	manual_note_is_opaque_unstructured_context: true,
 	manual_note_is_first_class_evidence: true,
 	manual_note_should_be_interpreted_by_model: true,
+	manual_tasks_are_first_class_work: true,
+	manual_tasks_are_user_authority: true,
+	manual_task_semantic_deduplication_is_model_owned: true,
+	manual_task_due_at_is_structured_not_natural_language: true,
 	source_ref_is_stable_write_identity: true,
 	source_health_is_machine_readable: true,
 	schoology_is_not_the_only_source_of_work: true,
@@ -1235,7 +1260,9 @@ export async function handleImportFidelityRepairOperator(
 	)
 		return new Response("Unauthorized", { status: 401 });
 	if (request.method === "GET")
-		return sqliteStub(env).fetch("https://scc-sqlite.internal/operator/import-fidelity-repair/plan");
+		return sqliteStub(env).fetch(
+			"https://scc-sqlite.internal/operator/import-fidelity-repair/plan",
+		);
 	if (request.method !== "POST") return new Response("Not found", { status: 404 });
 	if (
 		request.headers.get("x-scc-import-fidelity-authorization") !==
@@ -1472,6 +1499,52 @@ export async function runAuthoritativeManualMutation(
 			worker_total: Date.now() - workerStartedAtMs,
 			sqlite_commit: sqliteMs,
 			google_mirror: null,
+		},
+	};
+}
+
+export async function runManualTaskMutation(
+	env: Pick<SccEnv, "SCC_SQLITE">,
+	operation: ManualTaskMutationOperation,
+	input: Record<string, unknown>,
+	updatedBy: string,
+	workerStartedAtMs = Date.now(),
+): Promise<Record<string, unknown>> {
+	const mutationId =
+		typeof input.mutation_id === "string" && input.mutation_id
+			? input.mutation_id
+			: crypto.randomUUID();
+	const sqliteInput = { ...input };
+	delete sqliteInput.mutation_id;
+	const started = performance.now();
+	const response = await postSqlitePhase6(env, "/manual-tasks/mutate", {
+		mutation_id: mutationId,
+		operation,
+		input: sqliteInput,
+		updated_by: updatedBy || "chatgpt",
+	});
+	const result = response.result;
+	if (!result || typeof result !== "object" || Array.isArray(result))
+		throw new Error("SQLite manual task mutation response was malformed");
+	const saved = result as Record<string, unknown>;
+	const sqliteMs = Math.round((performance.now() - started) * 1000) / 1000;
+	console.log("ManualTask SQLite-authoritative mutation committed", {
+		operation,
+		mutation_id: mutationId,
+		generation: saved.generation,
+		entity_version: saved.entity_version,
+		changed: saved.changed,
+		replay: saved.replay,
+		sqlite_ms: sqliteMs,
+	});
+	return {
+		...saved,
+		downstream_mirror: { status: "NOT_CONFIGURED_NOT_REQUIRED" },
+		delivery_scheduling: { alarm_rows: 0 },
+		timing_ms: {
+			worker_total: Date.now() - workerStartedAtMs,
+			sqlite_commit: sqliteMs,
+			downstream_mirror: null,
 		},
 	};
 }
@@ -1823,6 +1896,7 @@ export async function getProductionContext(
 		source_health: sourceHealth,
 		source_system: context.source_system ?? {},
 		manual_done: normalizeArray(context.manual_done),
+		manual_tasks: normalizeArray(context.manual_tasks),
 		college: context.college ?? {
 			courses: [],
 			sources: [],
@@ -2276,6 +2350,32 @@ export function createServer(
 	scheduleMirror?: (promise: Promise<void>) => void,
 ) {
 	const server = new McpServer({ name: "SCC Lite MCP", version: "2.0.0" });
+	const manualTaskToolHandler =
+		(operation: ManualTaskMutationOperation) => async (input: Record<string, unknown>) => {
+			if (!hasScope(principal, WRITE_SCOPE))
+				return {
+					content: [
+						{ type: "text" as const, text: "SCC Lite write permission is missing." },
+					],
+					isError: true,
+				};
+			try {
+				const result = await runManualTaskMutation(env, operation, input, principal.sub);
+				return {
+					content: [{ type: "text" as const, text: JSON.stringify(result) }],
+				};
+			} catch (error) {
+				return {
+					content: [
+						{
+							type: "text" as const,
+							text: `SCC Lite ${operation} failed: ${safeErrorMessage(error)}`,
+						},
+					],
+					isError: true,
+				};
+			}
+		};
 
 	server.registerTool(
 		SCC_TOOL_NAMES.DIAGNOSE_SYSTEM,
@@ -2582,6 +2682,102 @@ export function createServer(
 				};
 			}
 		},
+	);
+
+	server.registerTool(
+		SCC_TOOL_NAMES.CREATE_MANUAL_TASK,
+		{
+			description: CREATE_MANUAL_TASK_TOOL_DESCRIPTION,
+			inputSchema: z.object({
+				section_id: z.string().trim().min(1).max(80),
+				title: z.string().trim().min(1).max(500),
+				due_at: z.string().datetime({ offset: true }).max(40).nullable().optional(),
+				note: z.string().max(2000).nullable().optional(),
+				mutation_id: z.string().min(8).max(160).optional(),
+			}),
+			annotations: {
+				title: "Create Manual School Task",
+				readOnlyHint: false,
+				destructiveHint: false,
+				idempotentHint: true,
+				openWorldHint: false,
+			},
+			...toolAuthWrite,
+		},
+		manualTaskToolHandler("create_manual_task"),
+	);
+
+	server.registerTool(
+		SCC_TOOL_NAMES.UPDATE_MANUAL_TASK,
+		{
+			description: UPDATE_MANUAL_TASK_TOOL_DESCRIPTION,
+			inputSchema: z
+				.object({
+					task_id: z.string().trim().min(1).max(200),
+					title: z.string().trim().min(1).max(500).optional(),
+					due_at: z.string().datetime({ offset: true }).max(40).nullable().optional(),
+					note: z.string().max(2000).nullable().optional(),
+					section_id: z.string().trim().min(1).max(80).optional(),
+					mutation_id: z.string().min(8).max(160).optional(),
+				})
+				.refine(
+					(input) =>
+						["title", "due_at", "note", "section_id"].some((field) =>
+							Object.prototype.hasOwnProperty.call(input, field),
+						),
+					{ message: "Supply at least one manual task field to update." },
+				),
+			annotations: {
+				title: "Update Manual School Task",
+				readOnlyHint: false,
+				destructiveHint: false,
+				idempotentHint: true,
+				openWorldHint: false,
+			},
+			...toolAuthWrite,
+		},
+		manualTaskToolHandler("update_manual_task"),
+	);
+
+	server.registerTool(
+		SCC_TOOL_NAMES.SET_MANUAL_TASK_STATUS,
+		{
+			description: SET_MANUAL_TASK_STATUS_TOOL_DESCRIPTION,
+			inputSchema: z.object({
+				task_id: z.string().trim().min(1).max(200),
+				status: z.enum(["ACTIVE", "DONE"]),
+				mutation_id: z.string().min(8).max(160).optional(),
+			}),
+			annotations: {
+				title: "Set Manual School Task Status",
+				readOnlyHint: false,
+				destructiveHint: false,
+				idempotentHint: true,
+				openWorldHint: false,
+			},
+			...toolAuthWrite,
+		},
+		manualTaskToolHandler("set_manual_task_status"),
+	);
+
+	server.registerTool(
+		SCC_TOOL_NAMES.DELETE_MANUAL_TASK,
+		{
+			description: DELETE_MANUAL_TASK_TOOL_DESCRIPTION,
+			inputSchema: z.object({
+				task_id: z.string().trim().min(1).max(200),
+				mutation_id: z.string().min(8).max(160).optional(),
+			}),
+			annotations: {
+				title: "Delete Manual School Task",
+				readOnlyHint: false,
+				destructiveHint: true,
+				idempotentHint: true,
+				openWorldHint: false,
+			},
+			...toolAuthWrite,
+		},
+		manualTaskToolHandler("delete_manual_task"),
 	);
 
 	server.registerTool(

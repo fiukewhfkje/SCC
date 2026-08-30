@@ -81,6 +81,7 @@ export type SqliteContextResult = {
 
 const MAX_CONTEXT_ROWS = 2500;
 const MAX_MANUAL_ROWS = 500;
+const MAX_MANUAL_TASK_ROWS = 500;
 const SOURCE_PRECEDENCE = [
 	"MANUAL_STATE",
 	"BLACKBOARD_ICS",
@@ -128,6 +129,23 @@ export function explicitlySyntheticEvidence(row: SqlRow): boolean {
 
 function dateKey(value: unknown): string {
 	return text(value).slice(0, 10);
+}
+
+function dateInNewYork(value: unknown): string {
+	const date = new Date(text(value));
+	if (!Number.isFinite(date.getTime())) return "";
+	const parts = Object.fromEntries(
+		new Intl.DateTimeFormat("en-US", {
+			timeZone: "America/New_York",
+			year: "numeric",
+			month: "2-digit",
+			day: "2-digit",
+		})
+			.formatToParts(date)
+			.filter((part) => part.type !== "literal")
+			.map((part) => [part.type, part.value]),
+	);
+	return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
 function sourceRank(sourceType: unknown): number {
@@ -426,6 +444,24 @@ export function buildSqliteGoogleContext(
 			text(left.marked_at).localeCompare(text(right.marked_at)) ||
 			text(left.item_key).localeCompare(text(right.item_key)),
 	);
+	const broadRangeStart = new Date(`${from}T00:00:00.000Z`).getTime() - 14 * 60 * 60 * 1000;
+	const broadRangeEnd = new Date(`${to}T00:00:00.000Z`).getTime() + 38 * 60 * 60 * 1000;
+	const includeRecentOverdue = today >= from && today <= to;
+	const manualTaskLowerBound = new Date(
+		Math.min(
+			broadRangeStart,
+			includeRecentOverdue ? now.getTime() - 86_400_000 : broadRangeStart,
+		),
+	).toISOString();
+	const manualTaskRows = rows(
+		sql,
+		`SELECT * FROM manual_tasks WHERE status = 'ACTIVE'
+		 AND (due_at IS NULL OR (due_at >= ? AND due_at < ?))
+		 ORDER BY due_at IS NULL, due_at, course_name, title, task_id LIMIT ?`,
+		manualTaskLowerBound,
+		new Date(broadRangeEnd).toISOString(),
+		MAX_MANUAL_TASK_ROWS,
+	);
 	const works = rows(sql, "SELECT * FROM work_items ORDER BY work_id");
 	const evidences = rows(sql, "SELECT * FROM work_evidence ORDER BY work_id, evidence_id");
 	const manuals = rows(sql, "SELECT * FROM manual_state ORDER BY work_id");
@@ -508,6 +544,35 @@ export function buildSqliteGoogleContext(
 		course_name: text(row.course_name),
 		title: text(row.title),
 	}));
+	const manualTasks = manualTaskRows
+		.map((row) => {
+			const dueAt = row.due_at === null ? null : text(row.due_at);
+			const dueDate = dueAt ? dateInNewYork(dueAt) : "";
+			const recentlyOverdue =
+				Boolean(dueAt) &&
+				includeRecentOverdue &&
+				Date.parse(dueAt || "") >= now.getTime() - 86_400_000 &&
+				Date.parse(dueAt || "") < now.getTime();
+			if (dueAt && !(dueDate >= from && dueDate <= to) && !recentlyOverdue) return null;
+			return {
+				task_id: text(row.task_id),
+				section_id: text(row.section_id),
+				course_name: text(row.course_name),
+				title: text(row.title),
+				due_at: dueAt,
+				status: text(row.status),
+				note: row.note === null ? null : text(row.note),
+				origin: text(row.origin),
+				created_at: text(row.created_at),
+				updated_at: text(row.updated_at),
+				selection_mode: dueAt
+					? recentlyOverdue && !(dueDate >= from && dueDate <= to)
+						? "RECENTLY_OVERDUE"
+						: "REQUESTED_RANGE"
+					: "UNDATED_ACTIVE",
+			};
+		})
+		.filter((row): row is NonNullable<typeof row> => row !== null);
 	const schoologyBySection = new Map<
 		string,
 		{
@@ -794,6 +859,7 @@ export function buildSqliteGoogleContext(
 			].map((key) => [key, system[`google:${key}`] ?? ""]),
 		),
 		manual_done: manualDone,
+		manual_tasks: manualTasks,
 		configured_courses: configuredCourses,
 		configured_courses_error: "",
 		college: {
