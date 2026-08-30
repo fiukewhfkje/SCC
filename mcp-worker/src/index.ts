@@ -2994,11 +2994,12 @@ function collectorRunState(
 	retry_after_at: string | null;
 } {
 	const state = configuration.state.find((row) => String(row.source_id || "") === sourceId);
-	const health = configuration.health.find((row) => String(row.source_id || "") === sourceId);
 	return {
 		last_attempt_at: state ? String(state.last_observed_at || "") || null : null,
 		last_success_at: state ? String(state.last_complete_at || "") || null : null,
-		retry_after_at: String(state?.retry_after_at || health?.refresh_after_at || "") || null,
+		// Only an explicit provider Retry-After may suppress the next natural slot.
+		// source_health.refresh_after_at also carries ordinary freshness TTLs.
+		retry_after_at: String(state?.retry_after_at || "") || null,
 	};
 }
 

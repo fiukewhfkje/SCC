@@ -168,14 +168,16 @@ describe("fail-closed SCC write budget", () => {
 
 	it("FREE collectors are degraded at 65k and hard-stopped at 80k", async () => {
 		await inObject("free-bypass", async (_object, state) => {
+			const currentTimestamp = new Date().toISOString();
+			const currentUtcDay = currentTimestamp.slice(0, 10);
 			const guard = new WriteBudgetGuard(state.storage, "FREE");
 			const ingestor = new CollectorIngestor(guard.storage, guard);
 			const repository = new SccRepository(guard.storage, guard);
-			const result = await collectorResult();
-			guard.unsafeSetUsageForTest("2026-08-29", 65_000);
+			const result = await collectorResult(currentTimestamp);
+			guard.unsafeSetUsageForTest(currentUtcDay, 65_000);
 			expect(() => ingestor.ingest(result)).toThrow("WRITE_BUDGET_DEGRADED");
 			expect(() => repository.failGoogleOutbox(1, "retry")).toThrow("WRITE_BUDGET_DEGRADED");
-			guard.unsafeSetUsageForTest("2026-08-29", 80_000);
+			guard.unsafeSetUsageForTest(currentUtcDay, 80_000);
 			expect(() => ingestor.ingest(result)).toThrow("WRITE_BUDGET_EXHAUSTED");
 			expect(() => repository.ackGoogleOutbox(1)).toThrow("WRITE_BUDGET_EXHAUSTED");
 		});

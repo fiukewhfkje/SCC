@@ -69,6 +69,15 @@ test("normal configuration has one Worker cron owner and no legacy authority swi
 	assert.match(scheduledBody, /BLACKBOARD_ICS/);
 });
 
+test("ordinary source freshness cannot become a collector retry gate", () => {
+	const runStateBody = workerSource.slice(
+		workerSource.indexOf("function collectorRunState("),
+		workerSource.indexOf("\nfunction previousCollectorState("),
+	);
+	assert.match(runStateBody, /state\?\.retry_after_at/);
+	assert.doesNotMatch(runStateBody, /health\?\.refresh_after_at/);
+});
+
 test("Google is downstream-only and legacy routine mirror routes stay disabled", () => {
 	const productionRead = workerSource.slice(
 		workerSource.indexOf("export async function getProductionContext("),
