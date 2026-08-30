@@ -109,6 +109,51 @@
 		],
 		"expected_file_id": "fixture-week-current"
 	},
+	"routine_rotation": {
+		"finding": "F3",
+		"source_id": "fixture:source:routine-weekly",
+		"section_id": "fixture-section-routine-weekly",
+		"course_id": "fixture-course-routine-weekly",
+		"configured": {
+			"file_id": "fixture-routine-week-older",
+			"title": "Week 2: 8/24-8/28",
+			"url": "https://docs.google.com/document/d/fixture-routine-week-older/edit",
+			"rows": [
+				{
+					"date": "2026-08-24",
+					"cells": ["Monday, 8/24", "Older-week workshop"],
+					"anchor": "Monday, 8/24"
+				},
+				{
+					"date": "2026-08-25",
+					"cells": ["Tuesday, 8/25", "Older-week review"],
+					"anchor": "Tuesday, 8/25"
+				}
+			]
+		},
+		"published": {
+			"file_id": "fixture-routine-week-current",
+			"title": "Week 3: 8/31-9/4",
+			"url": "https://docs.google.com/document/d/fixture-routine-week-current/edit",
+			"rows": [
+				{
+					"date": "2026-08-31",
+					"cells": ["Monday, 8/31", "Current-week checkpoint"],
+					"anchor": "Monday, 8/31"
+				},
+				{
+					"date": "2026-09-01",
+					"cells": ["Tuesday, 9/1", "Current-week guided practice"],
+					"anchor": "Tuesday, 9/1"
+				}
+			]
+		},
+		"schoology": {
+			"folder_path": "/v1/courses/fixture-section-routine-weekly/folder/0",
+			"documents_path": "/v1/sections/fixture-section-routine-weekly/documents",
+			"pages_path": "/v1/sections/fixture-section-routine-weekly/pages"
+		}
+	},
 	"schoology": {
 		"finding": "F4",
 		"source_id": "fixture:source:schoology",

@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
 	collectHomeGoogle,
@@ -11,6 +11,7 @@ import {
 } from "../../src/collectors/index.ts";
 import { createCollectorResult, type CollectorResult } from "../../src/collectors/result.ts";
 import type { CoursePlanProposal } from "../../src/course-plan-import.ts";
+import { runConfiguredCollectors } from "../../src/index.ts";
 import type { SccDurableObject, SccRepository } from "../../src/scc-sqlite.ts";
 import fixtures from "./fixtures/import-regression-fixtures.json";
 
@@ -355,6 +356,193 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 			const applied = object.collectorIngestor.ingest(collected);
 			expect.soft(applied.upserted_context).toBe(fixture.expected.length);
 			assertExpectedContext(sourceRows(repository, fixture.section_id), fixture.expected);
+		});
+	});
+
+	it("F3 routine SCHOOL collection discovers, rotates, fetches, ingests, and idempotently reads the newer week", async () => {
+		const fixture = fixtures.routine_rotation;
+		await inObject("routine-weekly-rotation", async (object, repository, state) => {
+			seedCourseAndSource(repository, {
+				courseId: fixture.course_id,
+				courseName: "Fixture Weekly Course",
+				sectionId: fixture.section_id,
+				sourceId: fixture.source_id,
+				sourceType: "GOOGLE_DOC",
+				owner: "SCHOOL",
+			});
+			state.storage.sql.exec(
+				"UPDATE sources SET source_title = ?, metadata_json = ? WHERE source_id = ?",
+				fixture.configured.title,
+				JSON.stringify({
+					file_id: fixture.configured.file_id,
+					source_url: fixture.configured.url,
+					collector_scope_id: fixture.section_id,
+				}),
+				fixture.source_id,
+			);
+
+			const providerRequests: Array<{ method: string; url: string; fileId?: string }> = [];
+			const bridgePayload = (fileId: string) => {
+				const weekly =
+					fileId === fixture.published.file_id ? fixture.published : fixture.configured;
+				return {
+					ok: true,
+					contract_version: 1,
+					items: weekly.rows.map((row, index) => ({
+						item_id: `school-google:${fileId}:${index}`,
+						kind: "GOOGLE_DOC_TABLE_ROW",
+						content: {
+							date: row.date,
+							text: row.cells[1],
+							cells: row.cells,
+						},
+						provider_metadata: {
+							anchor: row.anchor,
+							row_index: index,
+							block_kind: "DOC_TABLE_ROW",
+						},
+					})),
+					provider_metadata: {
+						file_id: fileId,
+						title: weekly.title,
+						layout: "ROW_PER_DATE_TABLE",
+					},
+				};
+			};
+
+			vi.stubGlobal(
+				"fetch",
+				vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+					const url = new URL(String(input));
+					const method = String(init?.method ?? "GET").toUpperCase();
+					if (url.hostname === "school-bridge.fixture.test") {
+						const request = JSON.parse(String(init?.body ?? "{}"));
+						const fileId = String(request.target?.file_id ?? "");
+						providerRequests.push({ method, url: url.toString(), fileId });
+						return response(bridgePayload(fileId));
+					}
+					providerRequests.push({ method, url: url.toString() });
+					if (url.pathname === "/v1/users/me")
+						return response({ uid: "fixture-student" });
+					if (url.pathname === fixture.schoology.folder_path)
+						return response({
+							"folder-item": [fixture.configured, fixture.published].map(
+								(weekly, index) => ({
+									id: `fixture-material-${index}`,
+									type: "document",
+									title: weekly.title,
+									body: weekly.url,
+								}),
+							),
+						});
+					if (url.pathname === fixture.schoology.documents_path)
+						return response({
+							document: [fixture.configured, fixture.published].map(
+								(weekly, index) => ({
+									id: `fixture-document-${index}`,
+									title: weekly.title,
+									body: weekly.url,
+								}),
+							),
+							total: 2,
+						});
+					if (url.pathname === fixture.schoology.pages_path)
+						return response({ page: [], total: 0 });
+					throw new Error(
+						`Unexpected fixture provider request: ${method} ${url.pathname}`,
+					);
+				}),
+			);
+
+			const sqliteBinding = {
+				getByName: () => ({
+					fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+						const path = new URL(String(input)).pathname;
+						if (path === "/collectors/config")
+							return response({
+								...repository.collectorConfigurations(),
+								write_budget: {
+									profile: "PAID_MIGRATION",
+									period: "2026-08",
+									used_rows: 0,
+									mode: "NORMAL",
+								},
+							});
+						if (path === "/collectors/ingest" && init?.method === "POST") {
+							const body = JSON.parse(String(init.body));
+							return response(object.collectorIngestor.ingest(body.result));
+						}
+						return new Response("Not found", { status: 404 });
+					},
+				}),
+			};
+			const collectorEnv = {
+				SCC_SQLITE: sqliteBinding,
+				SCHOOL_BRIDGE_URL: "https://school-bridge.fixture.test/collect",
+				SCHOOL_BRIDGE_SECRET: "fixture-bridge-secret",
+				SCHOOLOGY_CONSUMER_KEY: "fixture-key",
+				SCHOOLOGY_CONSUMER_SECRET: "fixture-secret",
+			};
+
+			try {
+				const first = await runConfiguredCollectors(
+					collectorEnv as any,
+					new Set(["SCHOOL_GOOGLE_BRIDGE"]),
+					true,
+				);
+				const discoveryRequests = providerRequests.filter((request) =>
+					request.url.includes("schoology"),
+				);
+				const bridgeTargets = providerRequests
+					.filter((request) => request.fileId)
+					.map((request) => request.fileId);
+				expect.soft(discoveryRequests.length).toBeGreaterThan(0);
+				expect.soft(bridgeTargets).toContain(fixture.published.file_id);
+				expect.soft(bridgeTargets).not.toContain(fixture.configured.file_id);
+				expect.soft(first.results[0]).toMatchObject({
+					provider: "SCHOOL_GOOGLE_BRIDGE",
+					source_id: fixture.source_id,
+					status: "APPLIED",
+					upserted_context: fixture.published.rows.length,
+				});
+
+				const rows = sourceRows(repository, fixture.section_id);
+				expect.soft(rows).toHaveLength(fixture.published.rows.length);
+				assertExpectedContext(
+					rows,
+					fixture.published.rows.map((row) => ({ date: row.date, text: row.cells[1] })),
+				);
+				for (const oldRow of fixture.configured.rows)
+					expect.soft(rows.some((row) => row.date === oldRow.date)).toBe(false);
+
+				const persisted = state.storage.sql
+					.exec<Record<string, unknown>>(
+						"SELECT source_ref, source_id, context_date FROM source_context WHERE section_id = ? AND active = 1 ORDER BY context_date",
+						fixture.section_id,
+					)
+					.toArray();
+				expect
+					.soft(new Set(persisted.map((row) => row.source_id)))
+					.toEqual(new Set([fixture.source_id]));
+				expect
+					.soft(new Set(persisted.map((row) => row.source_ref)).size)
+					.toBe(fixture.published.rows.length);
+
+				await new Promise((resolve) => setTimeout(resolve, 2));
+				providerRequests.length = 0;
+				const replay = await runConfiguredCollectors(
+					collectorEnv as any,
+					new Set(["SCHOOL_GOOGLE_BRIDGE"]),
+					true,
+				);
+				expect.soft(replay.results[0]).toMatchObject({
+					status: "UNCHANGED",
+					application_rows_written: 0,
+				});
+				expect.soft(sourceRows(repository, fixture.section_id)).toEqual(rows);
+			} finally {
+				vi.unstubAllGlobals();
+			}
 		});
 	});
 
