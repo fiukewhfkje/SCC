@@ -123,37 +123,100 @@ test("healthy canonical system is HEALTHY and resolved history is expected", () 
 	assert.equal(report.collectors.canvas.status, "EXPECTED_DISABLED");
 });
 
-test("one stale noncritical source is DEGRADED", () => {
-	const snapshot = healthySnapshot();
+function addCollector(snapshot, provider, sourceId, source = {}) {
 	snapshot.sources.push({
-		source_id: "home:physics",
-		source_type: "GOOGLE_DOC",
-		source_title: "Physics",
-		owner: "HOME",
-		refresh_mode: "PT1H",
+		source_id: sourceId,
+		source_type: provider === "BLACKBOARD_ICS" ? "BLACKBOARD_ICS" : "GOOGLE_DOC",
+		source_title: sourceId,
+		owner:
+			provider === "HOME_GOOGLE"
+				? "HOME"
+				: provider === "SCHOOL_GOOGLE_BRIDGE"
+					? "SCHOOL"
+					: "COLLEGE",
+		refresh_mode: "PT10M",
 		active: 1,
+		...source,
 	});
+}
+
+test("stale retired telemetry remains visible but does not degrade healthy active collectors", () => {
+	const snapshot = healthySnapshot();
+	addCollector(snapshot, "HOME_GOOGLE", "home:physics");
 	snapshot.collector_state.push({
 		source_id: "home:physics",
 		provider: "HOME_GOOGLE",
-		last_observed_at: "2026-08-29T12:00:00.000Z",
-		last_complete_at: "2026-08-29T12:00:00.000Z",
+		last_observed_at: "2026-08-29T15:55:00.000Z",
+		last_complete_at: "2026-08-29T15:55:00.000Z",
 		result_json: JSON.stringify({
 			complete: true,
 			changed: false,
 			health: { status: "UNCHANGED" },
 		}),
 	});
-	snapshot.source_health.push({
-		source_id: "home:physics",
-		status: "UNCHANGED",
-		last_attempt_at: "2026-08-29T12:00:00.000Z",
-		last_success_at: "2026-08-29T12:00:00.000Z",
-		has_last_known_good: 1,
-		ttl_seconds: 3600,
-	});
-	assert.equal(diagnose(snapshot).overall.status, "DEGRADED");
+	snapshot.source_health.push(
+		{
+			source_id: "home:physics",
+			status: "UNCHANGED",
+			last_attempt_at: "2026-08-29T15:55:00.000Z",
+			last_success_at: "2026-08-29T15:55:00.000Z",
+			has_last_known_good: 1,
+			ttl_seconds: 600,
+			updated_at: "2026-08-29T15:55:00.000Z",
+		},
+		{
+			source_id: "home:physics",
+			status: "REFRESH_FAILED",
+			last_attempt_at: "2026-08-28T12:00:00.000Z",
+			last_success_at: "2026-08-28T11:00:00.000Z",
+			last_error: "retired path failed",
+			has_last_known_good: 1,
+			ttl_seconds: 3600,
+			updated_at: "2026-08-28T12:00:00.000Z",
+		},
+	);
+	const report = diagnose(snapshot);
+	assert.equal(report.overall.status, "HEALTHY");
+	const evidence = report.collectors.home_google.sources[0].health_evidence;
+	assert.equal(evidence.active.source, "COLLECTOR_STATE");
+	assert.equal(evidence.active.affects_verdict, true);
+	assert.equal(evidence.historical.length, 1);
+	assert.equal(evidence.historical[0].role, "RETIRED_HISTORICAL");
+	assert.equal(evidence.historical[0].affects_verdict, false);
 });
+
+for (const [provider, sourceId] of [
+	["HOME_GOOGLE", "home:stale"],
+	["SCHOOL_GOOGLE_BRIDGE", "school:stale"],
+	["SCHOOLOGY", "collector:schoology"],
+	["BLACKBOARD_ICS", "blackboard:stale"],
+]) {
+	test(`stale active ${provider} collector is DEGRADED`, () => {
+		const snapshot = healthySnapshot();
+		addCollector(snapshot, provider, sourceId);
+		snapshot.collector_state.push({
+			source_id: sourceId,
+			provider,
+			last_observed_at: "2026-08-29T12:00:00.000Z",
+			last_complete_at: "2026-08-29T12:00:00.000Z",
+			result_json: JSON.stringify({
+				complete: true,
+				changed: false,
+				health: { status: "UNCHANGED" },
+			}),
+		});
+		snapshot.source_health.push({
+			source_id: sourceId,
+			status: "UNCHANGED",
+			last_attempt_at: "2026-08-29T12:00:00.000Z",
+			last_success_at: "2026-08-29T12:00:00.000Z",
+			has_last_known_good: 1,
+			ttl_seconds: 600,
+			updated_at: "2026-08-29T12:00:00.000Z",
+		});
+		assert.equal(diagnose(snapshot).overall.status, "DEGRADED");
+	});
+}
 
 test("structural integrity failure is ACTION_REQUIRED", () => {
 	const snapshot = healthySnapshot();

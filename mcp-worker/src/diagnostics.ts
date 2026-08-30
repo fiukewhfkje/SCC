@@ -138,6 +138,14 @@ function ageSeconds(timestamp: string | null, now: Date): number | null {
 		: null;
 }
 
+function healthEvidenceTime(row: Json): number {
+	for (const value of [row.last_attempt_at, row.updated_at, row.last_success_at]) {
+		const parsed = Date.parse(text(value));
+		if (Number.isFinite(parsed)) return parsed;
+	}
+	return 0;
+}
+
 function statusFromHealth(status: string, stale: boolean, enabled: boolean) {
 	if (!enabled) return "EXPECTED_DISABLED";
 	if (!status) return "NOT_RUN";
@@ -188,17 +196,44 @@ function collectorSections(snapshot: SqliteDiagnosticSnapshot, now: Date) {
 				const source =
 					configuredSources.find((row) => text(row.source_id) === sourceId) ?? {};
 				const state = states.find((row) => text(row.source_id) === sourceId) ?? {};
+				const matchingHealth = snapshot.source_health
+					.filter((row) => text(row.source_id) === sourceId)
+					.sort((left, right) => healthEvidenceTime(right) - healthEvidenceTime(left));
+				const currentCollectorState = Object.keys(state).length > 0;
 				const health =
-					snapshot.source_health.find((row) => text(row.source_id) === sourceId) ?? {};
+					(currentCollectorState
+						? matchingHealth.find(
+								(row) => text(row.last_attempt_at) === text(state.last_observed_at),
+							)
+						: null) ??
+					matchingHealth[0] ??
+					{};
+				const historicalHealth = currentCollectorState
+					? matchingHealth.filter((row) => row !== health)
+					: [];
 				const result = parseJson(state.result_json);
 				const resultHealth = record(result.health);
 				const ttl = number(health.ttl_seconds) || null;
-				const lastAttempt = text(health.last_attempt_at || state.last_observed_at) || null;
-				const lastSuccess = text(health.last_success_at || state.last_complete_at) || null;
+				const lastAttempt =
+					text(
+						currentCollectorState
+							? state.last_observed_at || health.last_attempt_at
+							: health.last_attempt_at || state.last_observed_at,
+					) || null;
+				const lastSuccess =
+					text(
+						currentCollectorState
+							? state.last_complete_at || health.last_success_at
+							: health.last_success_at || state.last_complete_at,
+					) || null;
 				const stale = Boolean(
 					ttl && (!lastSuccess || (ageSeconds(lastSuccess, now) ?? 0) > ttl),
 				);
-				const healthStatus = text(health.status || resultHealth.status);
+				const healthStatus = text(
+					currentCollectorState
+						? resultHealth.status || health.status
+						: health.status || resultHealth.status,
+				);
 				const changed = result.changed;
 				const semanticResult =
 					result.complete === false
@@ -226,7 +261,8 @@ function collectorSections(snapshot: SqliteDiagnosticSnapshot, now: Date) {
 					last_attempt_at: lastAttempt,
 					last_success_at: lastSuccess,
 					last_error: safeDiagnosticText(health.last_error) || null,
-					last_known_good_available: number(health.has_last_known_good) === 1,
+					last_known_good_available:
+						number(health.has_last_known_good) === 1 || lastSuccess !== null,
 					ttl_seconds: ttl,
 					retry_after_at: text(state.retry_after_at || health.refresh_after_at) || null,
 					next_eligible_refresh_at:
@@ -235,13 +271,28 @@ function collectorSections(snapshot: SqliteDiagnosticSnapshot, now: Date) {
 					application_rows_changed: null,
 					sql_rows_written: null,
 					stale,
+					health_evidence: {
+						active: {
+							role: "ACTIVE",
+							source: currentCollectorState ? "COLLECTOR_STATE" : "SOURCE_HEALTH",
+							affects_verdict: true,
+						},
+						historical: historicalHealth.map((row) => ({
+							role: "RETIRED_HISTORICAL",
+							affects_verdict: false,
+							status: text(row.status) || "UNKNOWN",
+							last_attempt_at: text(row.last_attempt_at) || null,
+							last_success_at: text(row.last_success_at) || null,
+							last_error: safeDiagnosticText(row.last_error) || null,
+						})),
+					},
 				};
 			});
 			const configured =
 				configuredSources.length > 0 || states.length > 0 || provider === "SCHOOLOGY";
 			const enabled = sources.some((source) => source.enabled === true);
 			const failing = sources.some((source) => source.status === "FAILING");
-			const stale = sources.some((source) => source.stale === true);
+			const stale = sources.some((source) => source.status === "STALE_DEGRADED");
 			return [
 				provider.toLowerCase(),
 				{
