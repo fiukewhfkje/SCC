@@ -1220,6 +1220,42 @@ export async function handleSqlitePhase2(request: Request, env: SccEnv): Promise
 	}
 }
 
+export async function handleImportFidelityRepairOperator(
+	request: Request,
+	env: SccEnv,
+): Promise<Response> {
+	if (!env.SCC_SQLITE_MIGRATION_SECRET) return new Response("Not found", { status: 404 });
+	const authorization = request.headers.get("authorization") || "";
+	if (
+		!authorization.startsWith("Bearer ") ||
+		!(await constantTimeStringEqual(
+			authorization.slice(7).trim(),
+			env.SCC_SQLITE_MIGRATION_SECRET,
+		))
+	)
+		return new Response("Unauthorized", { status: 401 });
+	if (request.method === "GET")
+		return sqliteStub(env).fetch("https://scc-sqlite.internal/operator/import-fidelity-repair/plan");
+	if (request.method !== "POST") return new Response("Not found", { status: 404 });
+	if (
+		request.headers.get("x-scc-import-fidelity-authorization") !==
+		"BOUNDED_CANONICAL_REPAIR_CONFIRMED"
+	)
+		return Response.json(
+			{ ok: false, code: "IMPORT_FIDELITY_REPAIR_CONFIRMATION_REQUIRED" },
+			{ status: 403 },
+		);
+	const body = await request.text();
+	return sqliteStub(env).fetch(
+		"https://scc-sqlite.internal/operator/import-fidelity-repair/apply",
+		{
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body,
+		},
+	);
+}
+
 export async function runAppsScriptMutation(
 	env: SccEnv,
 	operation:
@@ -3582,6 +3618,8 @@ export default {
 		if (path === "/collector/google/callback" && request.method === "GET")
 			return handleHomeGoogleAuthorizationCallback(request, env);
 		if (path === "/internal/write-budget") return handleWriteBudgetOperator(request, env);
+		if (path === "/internal/import-fidelity-repair")
+			return handleImportFidelityRepairOperator(request, env);
 		if (path === "/internal/collectors/run" && request.method === "POST") {
 			if (!env.SCC_SQLITE_MIGRATION_SECRET) return new Response("Not found", { status: 404 });
 			const authorization = request.headers.get("authorization") || "";

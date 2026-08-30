@@ -889,6 +889,135 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 		});
 	});
 
+	it("F5 bounded canonical repair preserves evidence and manual history while archiving aliases and synthetic work", async () => {
+		await inObject("bounded-canonical-repair", (_object, repository) => {
+			const courseId = "fixture-course-bounded-repair";
+			const coursePlanSource = "fixture:source:bounded-course-plan";
+			const blackboardSource = "fixture:source:bounded-blackboard";
+			seedCourseAndSource(repository, {
+				courseId,
+				courseName: "Fixture Course Bounded Repair",
+				sectionId: courseId,
+				sourceId: coursePlanSource,
+				sourceType: "COURSE_PLAN_PDF",
+				owner: "COLLEGE",
+			});
+			repository.insertSource({
+				source_id: blackboardSource,
+				course_id: courseId,
+				source_type: "BLACKBOARD_ICS",
+				source_title: "Sanitized Blackboard fixture",
+				owner: "COLLEGE",
+				origin: "CERTIFICATION_FIXTURE",
+				active: true,
+				created_at: NOW,
+				updated_at: NOW,
+			});
+			const targetWorkId = "work:course-plan:bounded-target";
+			const aliasWorkId = "work:collector:bounded-alias";
+			for (const [workId, sourceId, title] of [
+				[targetWorkId, coursePlanSource, "Chapter 2 SmartBook"],
+				[aliasWorkId, blackboardSource, "Ch. 2 - SmartBook"],
+			] as const) {
+				repository.insertWorkItem({
+					work_id: workId,
+					course_id: courseId,
+					title,
+					work_type: "ASSIGNMENT",
+					due_at: "2026-09-14T03:59:00.000Z",
+					canonical_status: "ACTIVE",
+					primary_source_id: sourceId,
+					created_at: NOW,
+					updated_at: NOW,
+				});
+			}
+			for (const [evidenceId, workId, sourceId, itemId, title] of [
+				["fixture:evidence:course-plan", targetWorkId, coursePlanSource, "plan:2", "Chapter 2 SmartBook"],
+				["fixture:evidence:blackboard", aliasWorkId, blackboardSource, "ics:2", "Ch. 2 - SmartBook"],
+			] as const) {
+				repository.insertWorkEvidence({
+					evidence_id: evidenceId,
+					work_id: workId,
+					course_id: courseId,
+					source_id: sourceId,
+					source_item_id: itemId,
+					observed_title: title,
+					observed_due_at: "2026-09-14T03:59:00.000Z",
+					source_text: "Sanitized legitimate evidence",
+					observed_at: NOW,
+					active: true,
+				});
+			}
+			repository.setManualState({
+				work_id: aliasWorkId,
+				status: "NOT_DONE",
+				status_set_at: NOW,
+				manual_note: "Preserve this manual state",
+				updated_at: NOW,
+				updated_by: "fixture-user",
+			});
+			repository.putReconciliation({
+				issue_id: "fixture:issue:bounded-alias",
+				course_id: courseId,
+				work_id: aliasWorkId,
+				source_id: blackboardSource,
+				source_item_id: "ics:2",
+				issue_type: "AMBIGUOUS_WORK_IDENTITY",
+				severity: "WARNING",
+				details: "Sanitized resolved history",
+				status: "RESOLVED",
+				created_at: NOW,
+				updated_at: NOW,
+				resolved_at: NOW,
+			});
+
+			const syntheticWorkId = "work:course-plan:synthetic-bounded";
+			repository.insertWorkItem({
+				work_id: syntheticWorkId,
+				course_id: courseId,
+				title: "Synthetic certification-only item",
+				work_type: "ASSIGNMENT",
+				due_at: "2026-09-15T03:59:00.000Z",
+				canonical_status: "ACTIVE",
+				primary_source_id: coursePlanSource,
+				created_at: NOW,
+				updated_at: NOW,
+			});
+			repository.insertWorkEvidence({
+				evidence_id: "fixture:evidence:synthetic-bounded",
+				work_id: syntheticWorkId,
+				course_id: courseId,
+				source_id: coursePlanSource,
+				source_item_id: "fixture:synthetic:certification-only",
+				observed_title: "Synthetic certification-only item",
+				source_text: "Synthetic certification test fixture; not assigned coursework",
+				observed_at: NOW,
+				active: true,
+			});
+
+			const repairRepository = repository as any;
+			const plan = repairRepository.importFidelityRepairPlan();
+			expect.soft(plan.blockers).toEqual([]);
+			expect.soft(plan.duplicate_groups).toHaveLength(1);
+			expect.soft(plan.synthetic_evidence_ids).toEqual([
+				"fixture:evidence:synthetic-bounded",
+			]);
+			const repaired = repairRepository.applyImportFidelityRepair(plan, LATER);
+			expect.soft(repaired).toMatchObject({
+				changed: true,
+				merged_duplicate_groups: 1,
+				quarantined_synthetic_evidence: 1,
+			});
+			expect.soft(repository.currentIntegrity(new Date(LATER)).ok).toBe(true);
+			expect.soft(repository.getById("work_evidence", "evidence_id", "fixture:evidence:blackboard")?.work_id).toBe(targetWorkId);
+			expect.soft(repository.getById("manual_state", "work_id", targetWorkId)?.manual_note).toBe("Preserve this manual state");
+			expect.soft(repository.getById("reconciliation", "issue_id", "fixture:issue:bounded-alias")?.work_id).toBe(targetWorkId);
+			expect.soft(repository.getById("work_items", "work_id", aliasWorkId)?.canonical_status).toBe("ARCHIVED");
+			expect.soft(repository.getById("work_evidence", "evidence_id", "fixture:evidence:synthetic-bounded")?.active).toBe(0);
+			expect.soft(repository.getById("work_items", "work_id", syntheticWorkId)?.canonical_status).toBe("ARCHIVED");
+		});
+	});
+
 	it("F1 unsupported layout is an explicit incomplete source state, never valid empty", async () => {
 		const fixture = fixtures.unsupported_layout;
 		const collected = await collectDocument(fixture);

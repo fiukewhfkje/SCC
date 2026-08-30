@@ -1,10 +1,15 @@
-import { buildSqliteGoogleContext, compareShadowContexts } from "./phase4-shadow.ts";
+import {
+	buildSqliteGoogleContext,
+	compareShadowContexts,
+	explicitlySyntheticEvidence,
+} from "./phase4-shadow.ts";
 import { signedAppsScriptRequest, type AppsScriptClientEnv } from "./apps-script-client.ts";
 import { CoursePlanImporter, type CoursePlanProposal } from "./course-plan-import.ts";
 import { CollectorIngestor } from "./collectors/ingestion.ts";
 import type { CollectorResult } from "./collectors/result.ts";
 import { WriteBudgetGuard, type WriteBudgetImportance } from "./write-budget.ts";
 import type { SqliteDiagnosticSnapshot } from "./diagnostics.ts";
+import { mechanicalWorkTitleKey } from "./work-identity.ts";
 
 export const SCC_SQLITE_SCHEMA_VERSION = 6;
 export const SCC_SQLITE_BACKFILL_VERSION = 1;
@@ -40,6 +45,23 @@ export type SccCoursePlanMutationRequest = {
 	preview_token: string;
 	expected_version?: number;
 	updated_by: string;
+};
+
+export type ImportFidelityRepairPlan = {
+	version: 1;
+	duplicate_groups: Array<{
+		course_id: string;
+		normalized_title: string;
+		due_date: string;
+		target_work_id: string;
+		redundant_work_ids: string[];
+		evidence_ids: string[];
+		manual_state_work_ids: string[];
+		reconciliation_issue_ids: string[];
+	}>;
+	synthetic_evidence_ids: string[];
+	synthetic_work_ids: string[];
+	blockers: Array<{ code: string; work_ids: string[] }>;
 };
 
 type CanonicalMutationApplied = {
@@ -1942,6 +1964,233 @@ export class SccRepository {
 				 FROM reconciliation WHERE status <> 'RESOLVED' ORDER BY created_at, issue_id LIMIT 100`,
 			)
 			.toArray();
+	}
+
+	importFidelityRepairPlan(): ImportFidelityRepairPlan {
+		const works = this.sql
+			.exec<SqlRow>(
+				`SELECT work_id, course_id, title, due_at, canonical_status
+				 FROM work_items WHERE canonical_status <> 'ARCHIVED' ORDER BY work_id`,
+			)
+			.toArray();
+		const evidences = this.sql
+			.exec<SqlRow>(
+				`SELECT evidence_id, work_id, source_item_id, observed_title, source_text, active
+				 FROM work_evidence ORDER BY evidence_id`,
+			)
+			.toArray();
+		const manuals = this.sql
+			.exec<SqlRow>("SELECT work_id FROM manual_state ORDER BY work_id")
+			.toArray();
+		const issues = this.sql
+			.exec<SqlRow>("SELECT issue_id, work_id, status FROM reconciliation ORDER BY issue_id")
+			.toArray();
+		const groups = new Map<string, SqlRow[]>();
+		for (const work of works) {
+			const normalizedTitle = mechanicalWorkTitleKey(work.title);
+			if (!normalizedTitle) continue;
+			const key = `${textValue(work.course_id)}\u001f${normalizedTitle}\u001f${textValue(
+				work.due_at,
+			).slice(0, 10)}`;
+			groups.set(key, [...(groups.get(key) ?? []), work]);
+		}
+		const blockers: ImportFidelityRepairPlan["blockers"] = [];
+		const duplicateGroups = [...groups.values()]
+			.filter((group) => group.length > 1)
+			.map((group) => {
+				const workIds = group.map((work) => textValue(work.work_id)).sort();
+				const targets = workIds.filter((workId) => !workId.startsWith("work:collector:"));
+				const redundant = workIds.filter((workId) => workId.startsWith("work:collector:"));
+				if (targets.length !== 1 || redundant.length !== 1)
+					blockers.push({ code: "DUPLICATE_GROUP_SHAPE_UNSUPPORTED", work_ids: workIds });
+				const targetWorkId = targets[0] ?? "";
+				const manualStateWorkIds = manuals
+					.map((row) => textValue(row.work_id))
+					.filter((workId) => workIds.includes(workId));
+				if (manualStateWorkIds.includes(targetWorkId) && manualStateWorkIds.length > 1)
+					blockers.push({ code: "MANUAL_STATE_CONFLICT", work_ids: workIds });
+				const first = group[0];
+				return {
+					course_id: textValue(first.course_id),
+					normalized_title: mechanicalWorkTitleKey(first.title),
+					due_date: textValue(first.due_at).slice(0, 10),
+					target_work_id: targetWorkId,
+					redundant_work_ids: redundant,
+					evidence_ids: evidences
+						.filter((row) => workIds.includes(textValue(row.work_id)))
+						.map((row) => textValue(row.evidence_id)),
+					manual_state_work_ids: manualStateWorkIds,
+					reconciliation_issue_ids: issues
+						.filter((row) => workIds.includes(textValue(row.work_id)))
+						.map((row) => textValue(row.issue_id)),
+				};
+			})
+			.sort((left, right) =>
+				`${left.course_id}|${left.normalized_title}|${left.due_date}`.localeCompare(
+					`${right.course_id}|${right.normalized_title}|${right.due_date}`,
+				),
+			);
+		const syntheticEvidence = evidences.filter(
+			(row) => Number(row.active) === 1 && explicitlySyntheticEvidence(row),
+		);
+		const syntheticEvidenceIds = syntheticEvidence
+			.map((row) => textValue(row.evidence_id))
+			.sort();
+		const syntheticWorkIds = [
+			...new Set(syntheticEvidence.map((row) => textValue(row.work_id)).filter(Boolean)),
+		].sort();
+		for (const workId of syntheticWorkIds) {
+			const hasLegitimateActiveEvidence = evidences.some(
+				(row) =>
+					textValue(row.work_id) === workId &&
+					Number(row.active) === 1 &&
+					!syntheticEvidenceIds.includes(textValue(row.evidence_id)),
+			);
+			if (hasLegitimateActiveEvidence)
+				blockers.push({
+					code: "SYNTHETIC_WORK_HAS_LEGITIMATE_EVIDENCE",
+					work_ids: [workId],
+				});
+			if (manuals.some((row) => textValue(row.work_id) === workId))
+				blockers.push({ code: "SYNTHETIC_WORK_HAS_MANUAL_STATE", work_ids: [workId] });
+			if (
+				issues.some(
+					(row) => textValue(row.work_id) === workId && textValue(row.status) !== "RESOLVED",
+				)
+			)
+				blockers.push({
+					code: "SYNTHETIC_WORK_HAS_UNRESOLVED_RECONCILIATION",
+					work_ids: [workId],
+				});
+		}
+		return {
+			version: 1,
+			duplicate_groups: duplicateGroups,
+			synthetic_evidence_ids: syntheticEvidenceIds,
+			synthetic_work_ids: syntheticWorkIds,
+			blockers,
+		};
+	}
+
+	applyImportFidelityRepair(
+		expectedPlan: ImportFidelityRepairPlan,
+		now = new Date().toISOString(),
+	): Record<string, unknown> {
+		const currentPlan = this.importFidelityRepairPlan();
+		if (stableJson(currentPlan) !== stableJson(expectedPlan))
+			throw new Error("IMPORT_FIDELITY_REPAIR_PLAN_CHANGED");
+		if (currentPlan.blockers.length)
+			throw new Error("IMPORT_FIDELITY_REPAIR_BLOCKED");
+		if (this.writeBudget && !this.writeBudget.inMutationScope) {
+			const estimatedRows = Math.min(
+				5_000,
+				25 +
+					currentPlan.duplicate_groups.reduce(
+						(total, group) => total + group.evidence_ids.length + group.reconciliation_issue_ids.length + 5,
+						0,
+					) +
+					currentPlan.synthetic_evidence_ids.length * 4,
+			);
+			return this.budgeted(
+				"operator_import_fidelity_repair",
+				"RECOVERY",
+				estimatedRows,
+				() => this.applyImportFidelityRepair(expectedPlan, now),
+				"bounded_canonical_repair",
+			);
+		}
+		if (!currentPlan.duplicate_groups.length && !currentPlan.synthetic_evidence_ids.length)
+			return {
+				ok: true,
+				changed: false,
+				merged_duplicate_groups: 0,
+				quarantined_synthetic_evidence: 0,
+				integrity: this.currentIntegrity(new Date(now)),
+			};
+		const result = this.storage.transactionSync(() => {
+			for (const group of currentPlan.duplicate_groups) {
+				const targetWorkId = group.target_work_id;
+				for (const redundantWorkId of group.redundant_work_ids) {
+					const redundantManual = one(
+						this.sql.exec<SqlRow>("SELECT work_id FROM manual_state WHERE work_id = ?", redundantWorkId),
+					);
+					if (redundantManual)
+						this.sql.exec(
+							"UPDATE manual_state SET work_id = ?, updated_at = ? WHERE work_id = ?",
+							targetWorkId,
+							now,
+							redundantWorkId,
+						);
+					this.sql.exec(
+						"UPDATE work_evidence SET work_id = ? WHERE work_id = ?",
+						targetWorkId,
+						redundantWorkId,
+					);
+					this.sql.exec(
+						"UPDATE reconciliation SET work_id = ?, updated_at = ? WHERE work_id = ?",
+						targetWorkId,
+						now,
+						redundantWorkId,
+					);
+					const marker = `Bounded import-fidelity repair merged into ${targetWorkId} at ${now}`;
+					this.sql.exec(
+						`UPDATE work_items SET canonical_status = 'ARCHIVED', updated_at = ?,
+						 notes = CASE WHEN notes = '' THEN ? ELSE notes || '\n' || ? END WHERE work_id = ?`,
+						now,
+						marker,
+						marker,
+						redundantWorkId,
+					);
+					this.putReconciliation({
+						issue_id: deterministicId("issue:import-fidelity-merge", redundantWorkId),
+						course_id: group.course_id,
+						work_id: targetWorkId,
+						issue_type: "CANONICAL_ALIAS_MERGED",
+						severity: "INFO",
+						details: stableJson({ redundant_work_id: redundantWorkId, target_work_id: targetWorkId }),
+						status: "RESOLVED",
+						created_at: now,
+						updated_at: now,
+						resolved_at: now,
+					});
+				}
+			}
+			for (const evidenceId of currentPlan.synthetic_evidence_ids)
+				this.sql.exec(
+					"UPDATE work_evidence SET active = 0, observed_at = ? WHERE evidence_id = ?",
+					now,
+					evidenceId,
+				);
+			for (const workId of currentPlan.synthetic_work_ids) {
+				const marker = `Bounded import-fidelity repair quarantined synthetic certification work at ${now}`;
+				this.sql.exec(
+					`UPDATE work_items SET canonical_status = 'ARCHIVED', updated_at = ?,
+					 notes = CASE WHEN notes = '' THEN ? ELSE notes || '\n' || ? END WHERE work_id = ?`,
+					now,
+					marker,
+					marker,
+					workId,
+				);
+			}
+			const summary = {
+				merged_duplicate_groups: currentPlan.duplicate_groups.length,
+				archived_redundant_work: currentPlan.duplicate_groups.reduce(
+					(total, group) => total + group.redundant_work_ids.length,
+					0,
+				),
+				quarantined_synthetic_evidence: currentPlan.synthetic_evidence_ids.length,
+				archived_synthetic_work: currentPlan.synthetic_work_ids.length,
+			};
+			this.putSystemState("repair:import_fidelity:last_result", stableJson(summary), now);
+			this.putSystemState("repair:import_fidelity:last_completed_at", now, now);
+			return summary;
+		});
+		return {
+			ok: true,
+			changed: true,
+			...result,
+			integrity: this.currentIntegrity(new Date(now)),
+		};
 	}
 
 	currentIntegrity(now = new Date()) {
@@ -4003,6 +4252,13 @@ export class SccDurableObject {
 			}
 			if (path === "/phase4/integrity" && request.method === "GET")
 				return Response.json(this.repository.currentIntegrity());
+			if (path === "/operator/import-fidelity-repair/plan" && request.method === "GET")
+				return Response.json({ ok: true, plan: this.repository.importFidelityRepairPlan() });
+			if (path === "/operator/import-fidelity-repair/apply" && request.method === "POST") {
+				const body = await request.json<{ expected_plan?: ImportFidelityRepairPlan }>();
+				if (!body.expected_plan) throw new Error("IMPORT_FIDELITY_REPAIR_PLAN_REQUIRED");
+				return Response.json(this.repository.applyImportFidelityRepair(body.expected_plan));
+			}
 			if (path === "/phase3/mirror" && request.method === "POST") {
 				const body = await request.json<{
 					category: SccMirrorCategory;

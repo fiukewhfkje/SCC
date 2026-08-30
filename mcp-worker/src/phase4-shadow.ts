@@ -115,7 +115,7 @@ function apiValue(value: unknown): string {
 	return text(value);
 }
 
-function explicitlySyntheticEvidence(row: SqlRow): boolean {
+export function explicitlySyntheticEvidence(row: SqlRow): boolean {
 	const value =
 		`${text(row.source_item_id)}\n${text(row.observed_title)}\n${text(row.source_text)}`
 			.toLowerCase()
@@ -278,12 +278,12 @@ function integrity(
 			};
 		});
 	const syntheticEvidenceIds = evidences
-		.filter(explicitlySyntheticEvidence)
+		.filter((row) => truthy(row.active) && explicitlySyntheticEvidence(row))
 		.map((row) => text(row.evidence_id));
 	const syntheticWorkIds = [
 		...new Set(
 			evidences
-				.filter(explicitlySyntheticEvidence)
+				.filter((row) => truthy(row.active) && explicitlySyntheticEvidence(row))
 				.map((row) => text(row.work_id))
 				.filter(Boolean),
 		),
