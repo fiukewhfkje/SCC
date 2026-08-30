@@ -10,9 +10,14 @@ import {
 	collectHomeGoogle,
 	collectSchoolGoogleBridge,
 	collectSchoology,
+	collectorError,
+	discoverSchoologyGoogleSources,
 	collectorDue,
 	encryptCredential,
 	HOME_GOOGLE_SCOPES,
+	createCollectorResult,
+	selectRotatingGoogleSource,
+	sourceDateRange,
 	type CollectorProvider,
 	type CollectorResult,
 	type EncryptedGoogleGrant,
@@ -2976,6 +2981,14 @@ function sourceSectionId(
 
 export const ENABLED_COLLECTOR_SLOT_SECONDS = 10 * 60;
 
+export function routineSchoologyEventWindow(now: Date): { from: string; to: string } {
+	const today = dateInNewYork(now);
+	return {
+		from: addDays(today, -7),
+		to: addDays(today, MAX_CONTEXT_WINDOW_DAYS),
+	};
+}
+
 function googleSourceType(value: unknown): "DOC" | "SHEET" | null {
 	const normalized = String(value || "")
 		.trim()
@@ -3077,15 +3090,76 @@ export async function runConfiguredCollectors(
 			if (!fileId) continue;
 			const sectionId = sourceSectionId(configuration, source, metadata);
 			if (!sectionId) continue;
+			let selectedFileId = fileId;
+			let selectedWorkspaceType = workspaceType;
+			let discoveryFailure: string | null = null;
+			if (
+				provider === "SCHOOL_GOOGLE_BRIDGE" &&
+				sourceDateRange(String(source.source_title || ""), now) &&
+				env.SCHOOLOGY_CONSUMER_KEY &&
+				env.SCHOOLOGY_CONSUMER_SECRET
+			) {
+				try {
+					const candidates = await discoverSchoologyGoogleSources({
+						sectionId,
+						credentials: {
+							consumer_key: env.SCHOOLOGY_CONSUMER_KEY,
+							consumer_secret: env.SCHOOLOGY_CONSUMER_SECRET,
+						},
+					});
+					const selected = selectRotatingGoogleSource(candidates, fileId, now);
+					if (selected) {
+						selectedFileId = selected.fileId;
+						selectedWorkspaceType = selected.sourceType;
+					}
+				} catch (error) {
+					discoveryFailure =
+						error instanceof Error ? error.message.slice(0, 80) : "provider_error";
+					console.warn("SCHOOL_SOURCE_DISCOVERY_FAILED", {
+						source_id: sourceId,
+						section_id: sectionId,
+						code: discoveryFailure,
+					});
+				}
+			}
 			let collected: CollectorResult;
-			if (provider === "HOME_GOOGLE") {
+			if (discoveryFailure) {
+				const observedAt = new Date().toISOString();
+				collected = await createCollectorResult({
+					source: {
+						provider: "SCHOOL_GOOGLE_BRIDGE",
+						source_id: sourceId,
+						scope_id: sectionId,
+						source_type: selectedWorkspaceType,
+					},
+					observed_at: observedAt,
+					complete: false,
+					disappeared: false,
+					items: [],
+					provider_metadata: {
+						file_id: fileId,
+						discovery_attempted: true,
+					},
+					health: {
+						status: "PROVIDER_UNAVAILABLE",
+						observed_at: observedAt,
+						fresh_until: null,
+						last_modified: null,
+						etag: null,
+						retry_after_seconds: null,
+						errors: [
+							collectorError("SOURCE_DISCOVERY_FAILED", null, true, discoveryFailure),
+						],
+					},
+				});
+			} else if (provider === "HOME_GOOGLE") {
 				collected = await collectHomeGoogle({
 					target: {
 						source_id: sourceId,
 						section_id: sectionId,
-						file_id: fileId,
-						source_type: workspaceType,
-						...(workspaceType === "SHEET"
+						file_id: selectedFileId,
+						source_type: selectedWorkspaceType,
+						...(selectedWorkspaceType === "SHEET"
 							? { sheet_range: String(metadata.sheet_range || "A:ZZ") }
 							: {}),
 					},
@@ -3104,9 +3178,9 @@ export async function runConfiguredCollectors(
 					target: {
 						source_id: sourceId,
 						section_id: sectionId,
-						file_id: fileId,
-						source_type: workspaceType,
-						...(workspaceType === "SHEET"
+						file_id: selectedFileId,
+						source_type: selectedWorkspaceType,
+						...(selectedWorkspaceType === "SHEET"
 							? { sheet_range: String(metadata.sheet_range || "A:ZZ") }
 							: {}),
 					},
@@ -3148,15 +3222,15 @@ export async function runConfiguredCollectors(
 			.map((metadata) => String(metadata.section_id || ""))
 			.filter(Boolean);
 		const prior = previousCollectorState(configuration, schoologySourceId);
-		const today = dateInNewYork(now);
+		const eventWindow = routineSchoologyEventWindow(now);
 		const collected = await collectSchoology({
 			source_id: schoologySourceId,
 			scope_id: "all-active-sections",
 			consumer_key: env.SCHOOLOGY_CONSUMER_KEY,
 			consumer_secret: env.SCHOOLOGY_CONSUMER_SECRET,
 			section_ids: schoologyCourses,
-			events_from: addDays(today, -7),
-			events_to: addDays(today, 30),
+			events_from: eventWindow.from,
+			events_to: eventWindow.to,
 			previous_fingerprint: prior.fingerprint,
 			freshness_target_seconds: ENABLED_COLLECTOR_SLOT_SECONDS,
 		});

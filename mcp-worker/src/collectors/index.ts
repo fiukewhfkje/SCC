@@ -7,3 +7,4 @@ export * from "./policy.ts";
 export * from "./result.ts";
 export * from "./school-google-bridge.ts";
 export * from "./schoology.ts";
+export * from "./schoology-google-discovery.ts";

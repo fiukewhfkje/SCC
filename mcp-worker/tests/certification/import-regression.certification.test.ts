@@ -382,6 +382,7 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 			);
 
 			const providerRequests: Array<{ method: string; url: string; fileId?: string }> = [];
+			let failDiscovery = false;
 			const bridgePayload = (fileId: string) => {
 				const weekly =
 					fileId === fixture.published.file_id ? fixture.published : fixture.configured;
@@ -422,6 +423,8 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 						return response(bridgePayload(fileId));
 					}
 					providerRequests.push({ method, url: url.toString() });
+					if (failDiscovery && url.hostname.includes("schoology"))
+						return response({ error: "fixture_discovery_unavailable" }, 503);
 					if (url.pathname === "/v1/users/me")
 						return response({ uid: "fixture-student" });
 					if (url.pathname === fixture.schoology.folder_path)
@@ -538,6 +541,35 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 				expect.soft(replay.results[0]).toMatchObject({
 					status: "UNCHANGED",
 					application_rows_written: 0,
+				});
+				expect.soft(sourceRows(repository, fixture.section_id)).toEqual(rows);
+
+				await new Promise((resolve) => setTimeout(resolve, 2));
+				providerRequests.length = 0;
+				failDiscovery = true;
+				const failedDiscovery = await runConfiguredCollectors(
+					collectorEnv as any,
+					new Set(["SCHOOL_GOOGLE_BRIDGE"]),
+					true,
+				);
+				expect.soft(failedDiscovery.results[0]).toMatchObject({
+					status: "HEALTH_ONLY",
+					application_rows_written: 0,
+				});
+				expect.soft(providerRequests.some((request) => request.fileId)).toBe(false);
+				const failedHealth = (
+					repository.phase4Context(
+						"2026-08-01",
+						"2027-06-30",
+						"2026-08-30",
+						new Date(NOW),
+					).context as any
+				).source_health.find(
+					(row: Record<string, any>) => row.section_id === fixture.section_id,
+				);
+				expect.soft(failedHealth).toMatchObject({
+					status: "INCOMPLETE",
+					warning_code: "SOURCE_DISCOVERY_FAILED",
 				});
 				expect.soft(sourceRows(repository, fixture.section_id)).toEqual(rows);
 			} finally {

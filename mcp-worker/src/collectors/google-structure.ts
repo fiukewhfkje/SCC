@@ -1,0 +1,359 @@
+import type { CollectorItem } from "./result.ts";
+
+export type StructuralRow = {
+	cells: string[];
+	anchor?: string;
+	rowIndex: number;
+	tableId: string;
+	providerMetadata?: Record<string, unknown>;
+};
+
+export type StructuralLayout =
+	| "ROW_PER_DATE_TABLE"
+	| "PAIRED_ROW_CALENDAR_GRID"
+	| "EXPLICIT_DATED_BLOCKS";
+
+export type StructuralParse = {
+	layout: StructuralLayout | null;
+	items: CollectorItem[];
+	diagnostic: {
+		block_count: number;
+		table_count: number;
+		row_count: number;
+		max_columns: number;
+		date_like_cells: number;
+		calendar_header_rows: number;
+	};
+};
+
+type MonthContext = { month: number; year: number };
+type CalendarToken = { day: number; month: number | null; year: number | null };
+
+const WEEKDAY =
+	/(?:Monday|Mon|Tuesday|Tue|Tues|Tu|Wednesday|Wed|W|Thursday|Thu|Thur|Th|Friday|Fri|F|Saturday|Sat|Sunday|Sun)/i;
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+function clean(value: unknown): string {
+	return String(value ?? "")
+		.replace(/\r\n/g, "\n")
+		.replace(/[ \t]+/g, " ")
+		.trim();
+}
+
+function monthNumber(value: string): number {
+	return MONTHS.indexOf(value.trim().slice(0, 3).toLowerCase()) + 1;
+}
+
+function academicYear(month: number, observedAt: string): number {
+	const observed = new Date(observedAt);
+	const currentYear = observed.getUTCFullYear();
+	const currentMonth = observed.getUTCMonth() + 1;
+	if (currentMonth >= 8 && month <= 6) return currentYear + 1;
+	if (currentMonth <= 6 && month >= 8) return currentYear - 1;
+	return currentYear;
+}
+
+function dateKey(year: number, month: number, day: number): string | null {
+	const value = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+	const parsed = new Date(`${value}T12:00:00.000Z`);
+	return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value
+		? null
+		: value;
+}
+
+export function parseStructuralDate(value: unknown, observedAt: string): string | null {
+	const text = clean(value);
+	if (!text) return null;
+	const iso = /^(20\d{2})[-/](\d{1,2})[-/](\d{1,2})(?:\b|\D)/.exec(text);
+	if (iso) return dateKey(Number(iso[1]), Number(iso[2]), Number(iso[3]));
+	const named = new RegExp(
+		`^(?:${WEEKDAY.source},?\\s+)?(January|February|March|April|May|June|July|August|September|October|November|December)\\s+(\\d{1,2})(?!\\d)(?:,?\\s+(20\\d{2}))?`,
+		"i",
+	).exec(text);
+	if (named) {
+		const month = monthNumber(named[1]);
+		return dateKey(
+			named[3] ? Number(named[3]) : academicYear(month, observedAt),
+			month,
+			Number(named[2]),
+		);
+	}
+	const numeric = new RegExp(
+		`^(?:${WEEKDAY.source},?\\s+)?(\\d{1,2})[/-](\\d{1,2})(?:[/-](20\\d{2}|\\d{2}))?(?=\\D|$)`,
+		"i",
+	).exec(text);
+	if (!numeric) return null;
+	let year = numeric[3] ? Number(numeric[3]) : academicYear(Number(numeric[1]), observedAt);
+	if (year < 100) year += 2000;
+	return dateKey(year, Number(numeric[1]), Number(numeric[2]));
+}
+
+function monthHeading(row: StructuralRow): MonthContext | null {
+	for (const value of row.cells) {
+		const match =
+			/^(January|February|March|April|May|June|July|August|September|October|November|December)\s+(20\d{2})$/i.exec(
+				clean(value),
+			);
+		if (match) return { month: monthNumber(match[1]), year: Number(match[2]) };
+	}
+	return null;
+}
+
+function isCalendarHeader(row: StructuralRow): boolean {
+	return (
+		row.cells.filter((cell) =>
+			/^(?:mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)$/i.test(
+				clean(cell),
+			),
+		).length >= 3
+	);
+}
+
+function calendarToken(value: unknown): CalendarToken | null {
+	const text = clean(value);
+	if (!text) return null;
+	const named =
+		/^(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(\d{1,2})(?:,?\s+(20\d{2}))?(?:\s*[-–—]\s*.*)?$/i.exec(
+			text,
+		);
+	if (named)
+		return Number(named[2]) <= 31
+			? {
+					day: Number(named[2]),
+					month: monthNumber(named[1]),
+					year: named[3] ? Number(named[3]) : null,
+				}
+			: null;
+	const numeric = /^(\d{1,2})[/-](\d{1,2})(?:[/-](20\d{2}|\d{2}))?(?:\s*[-–—]\s*.*)?$/.exec(text);
+	if (numeric) {
+		let year = numeric[3] ? Number(numeric[3]) : null;
+		if (year !== null && year < 100) year += 2000;
+		return Number(numeric[2]) <= 31
+			? { day: Number(numeric[2]), month: Number(numeric[1]), year }
+			: null;
+	}
+	const plain = /^(\d{1,2})(?:\s*[-–—]\s*.*)?$/.exec(text);
+	return plain && Number(plain[1]) <= 31
+		? { day: Number(plain[1]), month: null, year: null }
+		: null;
+}
+
+function shiftMonth(context: MonthContext, delta: number): MonthContext {
+	const shifted = new Date(Date.UTC(context.year, context.month - 1 + delta, 1, 12));
+	return { month: shifted.getUTCMonth() + 1, year: shifted.getUTCFullYear() };
+}
+
+function relativeYear(month: number, context: MonthContext): number {
+	if (month <= 3 && context.month >= 10) return context.year + 1;
+	if (month >= 10 && context.month <= 3) return context.year - 1;
+	return context.year;
+}
+
+function parseCalendarDateRow(
+	cells: string[],
+	context: MonthContext,
+	firstRowForMonth: boolean,
+): Array<string | null> | null {
+	const tokens = cells.map(calendarToken);
+	const present = tokens.filter((token): token is CalendarToken => Boolean(token));
+	if (present.length < 2) return null;
+	let rollover = -1;
+	for (let index = 1; index < present.length; index += 1) {
+		if (present[index].day >= present[index - 1].day) continue;
+		if (rollover !== -1 || present[index - 1].day < 27 || present[index].day > 7) return null;
+		rollover = index;
+	}
+	const previous = shiftMonth(context, -1);
+	const next = shiftMonth(context, 1);
+	let firstSpill = firstRowForMonth;
+	if (rollover !== -1) {
+		present.forEach((token, index) => {
+			if (!token.month) return;
+			if (index < rollover && token.month === context.month) firstSpill = false;
+			if (index < rollover && token.month === previous.month) firstSpill = true;
+			if (index >= rollover && token.month === context.month) firstSpill = true;
+			if (index >= rollover && token.month === next.month) firstSpill = false;
+		});
+	}
+	const resolved: Array<{ date: string; month: number; year: number }> = [];
+	for (let index = 0; index < present.length; index += 1) {
+		const token = present[index];
+		let assigned = context;
+		if (rollover !== -1) {
+			if (firstSpill && index < rollover) assigned = previous;
+			if (!firstSpill && index >= rollover) assigned = next;
+		}
+		if (token.month)
+			assigned = {
+				month: token.month,
+				year: token.year ?? relativeYear(token.month, context),
+			};
+		else if (index > 0 && rollover === -1 && resolved[index - 1].month !== context.month)
+			assigned = { month: resolved[index - 1].month, year: resolved[index - 1].year };
+		const date = dateKey(assigned.year, assigned.month, token.day);
+		if (!date) return null;
+		resolved.push({ date, ...assigned });
+	}
+	for (let index = 1; index < resolved.length; index += 1) {
+		const previousTime = Date.parse(`${resolved[index - 1].date}T12:00:00.000Z`);
+		const nextTime = Date.parse(`${resolved[index].date}T12:00:00.000Z`);
+		if (nextTime - previousTime !== 86_400_000) return null;
+	}
+	let resolvedIndex = 0;
+	return tokens.map((token) => (token ? resolved[resolvedIndex++].date : null));
+}
+
+function groupRows(rows: StructuralRow[]): StructuralRow[][] {
+	const tables = new Map<string, StructuralRow[]>();
+	for (const row of rows) tables.set(row.tableId, [...(tables.get(row.tableId) ?? []), row]);
+	return [...tables.values()].map((table) => table.sort((a, b) => a.rowIndex - b.rowIndex));
+}
+
+function item(
+	fileId: string,
+	row: StructuralRow,
+	date: string,
+	text: string,
+	suffix = "",
+): CollectorItem {
+	return {
+		item_id: `google-structure:${fileId}:${row.tableId}:${row.rowIndex}${suffix}`,
+		kind: "GOOGLE_STRUCTURED_DATE_UNIT",
+		content: { date, text, cells: row.cells },
+		provider_metadata: {
+			anchor: row.anchor ?? row.cells[0] ?? "",
+			table_id: row.tableId,
+			row_index: row.rowIndex,
+			...row.providerMetadata,
+		},
+	};
+}
+
+function parseRowTables(
+	rows: StructuralRow[],
+	fileId: string,
+	observedAt: string,
+): CollectorItem[] {
+	const items: CollectorItem[] = [];
+	for (const table of groupRows(rows)) {
+		let dateColumn: { column: number; start: number } | null = null;
+		for (let rowIndex = 0; rowIndex < Math.min(5, table.length) && !dateColumn; rowIndex += 1) {
+			for (let column = 0; column < table[rowIndex].cells.length; column += 1) {
+				if (!/^date(?:\b|\s|\/|$)/i.test(clean(table[rowIndex].cells[column]))) continue;
+				if (
+					table
+						.slice(rowIndex + 1)
+						.some((row) => parseStructuralDate(row.cells[column], observedAt))
+				)
+					dateColumn = { column, start: rowIndex + 1 };
+			}
+		}
+		if (!dateColumn) {
+			const width = table.reduce((maximum, row) => Math.max(maximum, row.cells.length), 0);
+			let best: { column: number; start: number; dates: number } | null = null;
+			for (let column = 0; column < width; column += 1) {
+				const populated = table.filter((row) => clean(row.cells[column])).length;
+				const dates = table.filter((row) =>
+					parseStructuralDate(row.cells[column], observedAt),
+				).length;
+				if (dates >= 2 && dates / populated >= 0.6 && (!best || dates > best.dates))
+					best = { column, start: 0, dates };
+			}
+			dateColumn = best;
+		}
+		if (!dateColumn) continue;
+		for (const row of table.slice(dateColumn.start)) {
+			const date = parseStructuralDate(row.cells[dateColumn.column], observedAt);
+			const text = row.cells
+				.filter((cell, index) => index !== dateColumn?.column && clean(cell))
+				.map(clean)
+				.join(" | ");
+			if (date && text) items.push(item(fileId, row, date, text));
+		}
+	}
+	return items;
+}
+
+function parseCalendarTables(rows: StructuralRow[], fileId: string): CollectorItem[] {
+	const items: CollectorItem[] = [];
+	let context: MonthContext | null = null;
+	const seenMonths = new Set<string>();
+	for (const table of groupRows(rows)) {
+		const headerIndex = table.findIndex(isCalendarHeader);
+		if (headerIndex < 0) continue;
+		for (let index = 0; index < table.length; index += 1) {
+			const heading = monthHeading(table[index]);
+			if (heading) context = heading;
+			if (index <= headerIndex || !context || heading || isCalendarHeader(table[index]))
+				continue;
+			const key = `${context.year}-${context.month}`;
+			const dates = parseCalendarDateRow(table[index].cells, context, !seenMonths.has(key));
+			if (!dates) continue;
+			const next = table[index + 1];
+			const hasContent = Boolean(next && !monthHeading(next) && !isCalendarHeader(next));
+			dates.forEach((date, column) => {
+				if (!date) return;
+				const text = clean(hasContent ? next.cells[column] : "");
+				if (text) items.push(item(fileId, table[index], date, text, `:${column}`));
+			});
+			seenMonths.add(key);
+			if (hasContent) index += 1;
+		}
+	}
+	return items;
+}
+
+export function classifyGoogleStructure(
+	rows: StructuralRow[],
+	fileId: string,
+	observedAt: string,
+	blocks: Array<{ text: string; anchor: string; blockIndex: number }> = [],
+): StructuralParse {
+	const tables = groupRows(rows);
+	const diagnostic = {
+		block_count: rows.length + blocks.length,
+		table_count: tables.length,
+		row_count: rows.length,
+		max_columns: rows.reduce((maximum, row) => Math.max(maximum, row.cells.length), 0),
+		date_like_cells: rows
+			.flatMap((row) => row.cells)
+			.filter((cell) => parseStructuralDate(cell, observedAt)).length,
+		calendar_header_rows: rows.filter(isCalendarHeader).length,
+	};
+	const explicit = blocks.flatMap((block) => {
+		const date = parseStructuralDate(block.anchor || block.text, observedAt);
+		const text = clean(block.text).replace(
+			/^(?:(?:Monday|Mon|Tuesday|Tue|Tues|Tu|Wednesday|Wed|W|Thursday|Thu|Thur|Th|Friday|Fri|F|Saturday|Sat|Sunday|Sun),?\s+)?(?:\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?|(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2}(?:,?\s+20\d{2})?)\s*[:\-–—]?\s*/i,
+			"",
+		);
+		return date && text
+			? [
+					{
+						item_id: `google-structure:${fileId}:block:${block.blockIndex}`,
+						kind: "GOOGLE_STRUCTURED_DATE_UNIT",
+						content: { date, text },
+						provider_metadata: { anchor: block.anchor, block_index: block.blockIndex },
+					},
+				]
+			: [];
+	});
+	if (diagnostic.calendar_header_rows) {
+		const items = parseCalendarTables(rows, fileId);
+		if (items.length)
+			return {
+				layout: "PAIRED_ROW_CALENDAR_GRID",
+				items: [...items, ...explicit],
+				diagnostic,
+			};
+	}
+	const rowItems = parseRowTables(rows, fileId, observedAt);
+	if (rowItems.length)
+		return {
+			layout: "ROW_PER_DATE_TABLE",
+			items: [...rowItems, ...explicit],
+			diagnostic,
+		};
+	return explicit.length
+		? { layout: "EXPLICIT_DATED_BLOCKS", items: explicit, diagnostic }
+		: { layout: null, items: [], diagnostic };
+}

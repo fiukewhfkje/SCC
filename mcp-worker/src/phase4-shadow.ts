@@ -3,6 +3,7 @@ import {
 	shouldAutomaticallySurfaceAssessment,
 	type CoursePlanWorkType,
 } from "./course-plan-import.ts";
+import { mechanicalWorkTitleKey } from "./work-identity.ts";
 
 type Json = Record<string, unknown>;
 type SqlRow = Record<string, string | number | ArrayBuffer | null>;
@@ -112,6 +113,17 @@ function json(value: unknown): Json {
 
 function apiValue(value: unknown): string {
 	return text(value);
+}
+
+function explicitlySyntheticEvidence(row: SqlRow): boolean {
+	const value =
+		`${text(row.source_item_id)}\n${text(row.observed_title)}\n${text(row.source_text)}`
+			.toLowerCase()
+			.slice(0, 12_000);
+	return (
+		/\bsynthetic\b/.test(value) &&
+		/\b(?:certification|test fixture|not assigned coursework|certification-only)\b/.test(value)
+	);
 }
 
 function dateKey(value: unknown): string {
@@ -250,13 +262,7 @@ function integrity(
 	for (const work of works.filter(
 		(row) => text(row.canonical_status).toUpperCase() !== "ARCHIVED",
 	)) {
-		const normalizedTitle = text(work.title)
-			.toLowerCase()
-			.normalize("NFKC")
-			.replace(/&/g, " and ")
-			.replace(/[^a-z0-9]+/g, " ")
-			.replace(/\s+/g, " ")
-			.trim();
+		const normalizedTitle = mechanicalWorkTitleKey(work.title);
 		const key = `${text(work.course_id)}|${normalizedTitle}|${dateKey(work.due_at)}`;
 		groups.set(key, [...(groups.get(key) ?? []), text(work.work_id)]);
 	}
@@ -514,10 +520,21 @@ export function buildSqliteGoogleContext(
 					item_key: text(item.item_id),
 					assignment_id: text(metadata.provider_id),
 					title: text(content.title),
+					description: text(content.description),
 					due: text(content.due),
 					published: content.published ?? null,
 					available: content.available ?? null,
-					submission_state: "NOT_COLLECTED",
+					grading_category: content.grading_category ?? null,
+					grading_period: content.grading_period ?? null,
+					grading_scale: content.grading_scale ?? null,
+					max_points: content.max_points ?? null,
+					factor: content.factor ?? null,
+					is_final: content.is_final ?? null,
+					count_in_grade: content.count_in_grade ?? null,
+					allow_dropbox: content.allow_dropbox ?? null,
+					dropbox_locked: content.dropbox_locked ?? null,
+					submission_state: "UNKNOWN",
+					submission_collected: false,
 					submitted_at: null,
 					late: null,
 				});
@@ -525,6 +542,7 @@ export function buildSqliteGoogleContext(
 				course.events.push({
 					event_id: text(metadata.provider_id),
 					title: text(content.title),
+					description: text(content.description),
 					start: text(content.start),
 					end: text(content.end),
 					type: text(content.type) || "event",
@@ -568,10 +586,14 @@ export function buildSqliteGoogleContext(
 		if (!course || text(work.canonical_status).toUpperCase() === "ARCHIVED") continue;
 		const manual = manualByWork.get(text(work.work_id));
 		const workEvidence = evidenceByWork.get(text(work.work_id)) ?? [];
+		if (workEvidence.length && workEvidence.every(explicitlySyntheticEvidence)) continue;
 		const evidenceStarted = performance.now();
 		const due = dueFor(work, workEvidence, manual, sourceById);
 		let selectedEvidence = workEvidence;
-		if (!due.has_conflict && workEvidence.length > 1) {
+		const hasAuditableIdentityMatch = workEvidence.some((row) =>
+			/"identity_match":"MECHANICAL_ALIAS_AND_DUE"/.test(text(row.source_text)),
+		);
+		if (!due.has_conflict && workEvidence.length > 1 && !hasAuditableIdentityMatch) {
 			const selectedId = text(due.selected[0]?.evidence_id);
 			selectedEvidence = selectedId
 				? workEvidence.filter((row) => text(row.evidence_id) === selectedId).slice(0, 1)

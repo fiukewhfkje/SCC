@@ -52,7 +52,7 @@ function baseInput(store, fetchImpl, target = {}) {
 	};
 }
 
-test("refreshes access, rotates encrypted refresh credentials, and normalizes Docs blocks", async () => {
+test("refreshes access, rotates encrypted refresh credentials, and normalizes structured Docs", async () => {
 	const store = await grantStore();
 	const requests = [];
 	const result = await collectHomeGoogle(
@@ -93,7 +93,7 @@ test("refreshes access, rotates encrypted refresh credentials, and normalizes Do
 									{
 										startIndex: 1,
 										paragraph: {
-											elements: [{ textRun: { content: "Aug 31 — Lab\n" } }],
+											elements: [{ textRun: { content: "8/31 — Lab\n" } }],
 										},
 									},
 									{
@@ -109,8 +109,57 @@ test("refreshes access, rotates encrypted refresh credentials, and normalizes Do
 																		elements: [
 																			{
 																				textRun: {
+																					content: "Date",
+																				},
+																			},
+																		],
+																	},
+																},
+															],
+														},
+														{
+															content: [
+																{
+																	paragraph: {
+																		elements: [
+																			{
+																				textRun: {
+																					content: "Task",
+																				},
+																			},
+																		],
+																	},
+																},
+															],
+														},
+													],
+												},
+												{
+													tableCells: [
+														{
+															content: [
+																{
+																	paragraph: {
+																		elements: [
+																			{
+																				textRun: {
+																					content: "9/1",
+																				},
+																			},
+																		],
+																	},
+																},
+															],
+														},
+														{
+															content: [
+																{
+																	paragraph: {
+																		elements: [
+																			{
+																				textRun: {
 																					content:
-																						"Sep 1 Homework",
+																						"Homework",
 																				},
 																			},
 																		],
@@ -134,7 +183,11 @@ test("refreshes access, rotates encrypted refresh credentials, and normalizes Do
 	assert.equal(result.health.status, "HEALTHY");
 	assert.equal(result.complete, true);
 	assert.equal(result.items.length, 2);
-	assert.equal(result.items[0].item_id, "google-doc:document-id:1");
+	assert.equal(result.provider_metadata.layout, "ROW_PER_DATE_TABLE");
+	assert.deepEqual(result.items.map((item) => item.content.date).sort(), [
+		"2026-08-31",
+		"2026-09-01",
+	]);
 	assert.equal(result.health.etag, '"drive-v8"');
 	assert.equal(requests.length, 3);
 	assert.equal(
@@ -158,7 +211,9 @@ test("normalizes a bounded Sheets ValueRange", async () => {
 						name: "Agenda",
 						mimeType: "application/vnd.google-apps.spreadsheet",
 					});
-				assert.match(decodeURIComponent(url.pathname), /Agenda!A1:C10/);
+				if (!url.pathname.includes("/values/"))
+					return json({ sheets: [{ properties: { title: "Agenda" } }] });
+				assert.match(decodeURIComponent(url.pathname), /Agenda.*!A1:C10/);
 				return json({
 					range: "Agenda!A1:C3",
 					values: [

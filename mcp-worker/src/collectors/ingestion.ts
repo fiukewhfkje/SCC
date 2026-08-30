@@ -1,11 +1,13 @@
 import type { SccSqlStorage } from "../scc-sqlite.ts";
 import { WriteBudgetGuard, type WriteBudgetReport } from "../write-budget.ts";
+import { exactNormalizedWorkTitle, mechanicalWorkTitleKey } from "../work-identity.ts";
 import {
 	stableJson,
 	type CollectorItem,
 	type CollectorProvider,
 	type CollectorResult,
 } from "./result.ts";
+import { parseStructuralDate } from "./google-structure.ts";
 
 type SqlValue = string | number | ArrayBuffer | null;
 type SqlRow = Record<string, SqlValue>;
@@ -75,11 +77,7 @@ function dueDate(value: unknown): string {
 }
 
 function normalizedTitle(value: unknown): string {
-	return text(value)
-		.normalize("NFKC")
-		.toLowerCase()
-		.replace(/[^a-z0-9]+/g, " ")
-		.trim();
+	return exactNormalizedWorkTitle(value);
 }
 
 function deterministicId(prefix: string, ...parts: unknown[]): string {
@@ -102,25 +100,7 @@ function healthError(result: CollectorResult): string {
 }
 
 function dateKey(value: unknown, observedAt: string): string | null {
-	const candidate = text(value);
-	const exact = /^(\d{4})-(\d{2})-(\d{2})$/.exec(candidate);
-	if (exact) {
-		const parsed = new Date(`${candidate}T12:00:00Z`);
-		return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== candidate
-			? null
-			: candidate;
-	}
-	const short = /^(\d{1,2})\/(\d{1,2})(?:\/(\d{2}|\d{4}))?$/.exec(candidate);
-	if (!short) return null;
-	let year = short[3] ? Number(short[3]) : new Date(observedAt).getUTCFullYear();
-	if (year < 100) year += 2000;
-	const month = Number(short[1]);
-	const day = Number(short[2]);
-	const result = `${year.toString().padStart(4, "0")}-${month.toString().padStart(2, "0")}-${day.toString().padStart(2, "0")}`;
-	const parsed = new Date(`${result}T12:00:00Z`);
-	return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== result
-		? null
-		: result;
+	return parseStructuralDate(value, observedAt);
 }
 
 function contextUnits(item: CollectorItem, observedAt: string): ContextUnit[] {
@@ -371,7 +351,11 @@ export class CollectorIngestor {
 			source_id: result.source.source_id,
 			course_id: courseId || null,
 			source_type: result.source.source_type,
-			source_title: text(result.provider_metadata.name || prior?.source_title),
+			source_title: text(
+				result.provider_metadata.name ||
+					result.provider_metadata.title ||
+					prior?.source_title,
+			),
 			owner,
 			origin: "CLOUDFLARE_COLLECTOR",
 			refresh_mode: text(prior?.refresh_mode),
@@ -553,21 +537,35 @@ export class CollectorIngestor {
 			);
 			let workId = text(existingEvidence?.work_id);
 			let ambiguity = false;
+			let identityMatch = "";
 			if (!workId) {
-				const titleMatches = this.sql
+				const activeWorks = this.sql
 					.exec<SqlRow>(
 						"SELECT * FROM work_items WHERE course_id = ? AND canonical_status <> 'ARCHIVED'",
 						observation.courseId,
 					)
-					.toArray()
-					.filter(
-						(work) =>
-							normalizedTitle(work.title) === normalizedTitle(observation.title),
-					);
+					.toArray();
+				const titleMatches = activeWorks.filter(
+					(work) => normalizedTitle(work.title) === normalizedTitle(observation.title),
+				);
+				const aliasDueMatches = activeWorks.filter(
+					(work) =>
+						mechanicalWorkTitleKey(work.title) ===
+							mechanicalWorkTitleKey(observation.title) &&
+						(iso(work.due_at) ?? null) === observation.dueAt,
+				);
 				const exact = titleMatches.filter(
 					(work) => (iso(work.due_at) ?? null) === observation.dueAt,
 				);
-				if (exact.length === 1) workId = text(exact[0].work_id);
+				if (aliasDueMatches.length === 1) {
+					workId = text(aliasDueMatches[0].work_id);
+					identityMatch =
+						normalizedTitle(aliasDueMatches[0].title) ===
+						normalizedTitle(observation.title)
+							? "EXACT_TITLE_AND_DUE"
+							: "MECHANICAL_ALIAS_AND_DUE";
+				} else if (aliasDueMatches.length > 1) ambiguity = true;
+				else if (exact.length === 1) workId = text(exact[0].work_id);
 				else if (titleMatches.length === 1) workId = text(titleMatches[0].work_id);
 				else if (titleMatches.length > 1) ambiguity = true;
 			}
@@ -632,6 +630,13 @@ export class CollectorIngestor {
 			const evidenceId =
 				text(existingEvidence?.evidence_id) ||
 				deterministicId("evidence:collector", result.source.source_id, item.item_id);
+			const evidenceText = identityMatch
+				? stableJson({
+						provider_facts: json(observation.text),
+						identity_match: identityMatch,
+						identity_key: mechanicalWorkTitleKey(observation.title),
+					})
+				: observation.text;
 			const nextEvidence: Record<string, SqlValue> = {
 				evidence_id: evidenceId,
 				work_id: workId,
@@ -644,7 +649,7 @@ export class CollectorIngestor {
 				observed_available_from: null,
 				observed_available_until: null,
 				source_anchor: observation.anchor,
-				source_text: observation.text,
+				source_text: evidenceText,
 				observed_at: result.observed_at,
 				active: 1,
 			};
@@ -826,7 +831,7 @@ export class CollectorIngestor {
 			result.source.source_id,
 			owner,
 			result.source.scope_id,
-			result.health.status,
+			result.complete ? result.health.status : "INCOMPLETE",
 			result.health.errors[0]?.code ?? "",
 			result.observed_at,
 			lastSuccess,
@@ -849,6 +854,7 @@ export class CollectorIngestor {
 				etag: result.health.etag,
 				last_modified: result.health.last_modified,
 				prior_complete_at: state?.last_complete_at ?? null,
+				structural_diagnostic: result.provider_metadata.structural_diagnostic ?? null,
 			}),
 			result.observed_at,
 		);

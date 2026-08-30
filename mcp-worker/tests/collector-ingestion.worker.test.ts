@@ -287,7 +287,8 @@ describe("collector to canonical SQLite ingestion", () => {
 							{
 								item_key: "schoology:physics-section:assignment-1",
 								title: "Momentum practice",
-								submission_state: "NOT_COLLECTED",
+								submission_state: "UNKNOWN",
+								submission_collected: false,
 							},
 						],
 					},

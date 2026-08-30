@@ -1825,8 +1825,7 @@ function sccSelectSource_(candidates, previous, now) {
     var nextRotationCandidate = null;
     prepared.some(function(candidate) {
       if (candidate.google_file_id === previousCandidate.google_file_id ||
-          !sccIsNextPeriodRotation_(previousCandidate.period, candidate.period, now) ||
-          candidate.score < SCC_LITE.SOURCE_SCORE_MINIMUM) return false;
+          !sccIsNextPeriodRotation_(previousCandidate.period, candidate.period, now)) return false;
       nextRotationCandidate = candidate;
       return true;
     });

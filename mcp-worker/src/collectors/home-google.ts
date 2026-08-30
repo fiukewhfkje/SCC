@@ -6,6 +6,7 @@ import {
 	type CollectorItem,
 	type CollectorResult,
 } from "./result.ts";
+import { classifyGoogleStructure, type StructuralRow } from "./google-structure.ts";
 
 const GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
 const GOOGLE_DRIVE_ENDPOINT = "https://www.googleapis.com/drive/v3";
@@ -209,39 +210,73 @@ function documentContent(data: JsonRecord): unknown[] {
 function normalizeDocument(
 	data: JsonRecord,
 	fileId: string,
-): { items: CollectorItem[]; title: string } {
+	observedAt: string,
+): {
+	items: CollectorItem[];
+	title: string;
+	layout: string | null;
+	structuralDiagnostic: Record<string, unknown>;
+} {
 	const documentId = safeString(data.documentId, 200);
 	const title = safeString(data.title, 500);
 	const content = documentContent(data);
 	if (documentId !== fileId || !title || content.length > MAX_DOCUMENT_BLOCKS)
 		throw new GoogleCollectorError(200, "malformed_document_response");
 	let totalChars = 0;
-	const items: CollectorItem[] = [];
+	const rows: StructuralRow[] = [];
+	const blocks: Array<{ text: string; anchor: string; blockIndex: number }> = [];
 	content.forEach((element, index) => {
+		const startIndex =
+			isRecord(element) && typeof element.startIndex === "number"
+				? element.startIndex
+				: index;
+		if (
+			isRecord(element) &&
+			isRecord(element.table) &&
+			Array.isArray(element.table.tableRows)
+		) {
+			element.table.tableRows.forEach((candidate, rowIndex) => {
+				if (!isRecord(candidate) || !Array.isArray(candidate.tableCells))
+					throw new GoogleCollectorError(200, "malformed_document_table");
+				const cells = candidate.tableCells.map((cell) => {
+					const chunks: string[] = [];
+					collectText(cell, chunks);
+					return chunks.join("").replace(/\r\n/g, "\n").trim();
+				});
+				totalChars += cells.join("").length;
+				rows.push({
+					cells,
+					anchor: cells[0] ?? "",
+					rowIndex,
+					tableId: String(startIndex),
+					providerMetadata: { start_index: startIndex },
+				});
+			});
+			return;
+		}
 		const chunks: string[] = [];
 		collectText(element, chunks);
 		const text = chunks.join("").replace(/\r\n/g, "\n").trim();
 		if (!text) return;
 		totalChars += text.length;
-		if (totalChars > MAX_DOCUMENT_CHARS)
-			throw new GoogleCollectorError(200, "document_content_too_large");
-		const startIndex =
-			isRecord(element) && typeof element.startIndex === "number"
-				? element.startIndex
-				: index;
-		items.push({
-			item_id: `google-doc:${fileId}:${startIndex}`,
-			kind: "GOOGLE_DOC_BLOCK",
-			content: { text },
-			provider_metadata: { start_index: startIndex },
-		});
+		blocks.push({ text, anchor: text.split(/\r?\n/, 1)[0] ?? "", blockIndex: startIndex });
 	});
-	return { items, title };
+	if (totalChars > MAX_DOCUMENT_CHARS)
+		throw new GoogleCollectorError(200, "document_content_too_large");
+	const parsed = classifyGoogleStructure(rows, fileId, observedAt, blocks);
+	return {
+		items: parsed.items,
+		title,
+		layout: parsed.layout,
+		structuralDiagnostic: parsed.diagnostic,
+	};
 }
 
 function normalizeSheet(
 	data: JsonRecord,
 	fileId: string,
+	tabKey = "sheet",
+	rowOffset = 0,
 ): { items: CollectorItem[]; returnedRange: string } {
 	const returnedRange = safeString(data.range, 300);
 	if (!returnedRange || !Array.isArray(data.values) || data.values.length > MAX_SHEET_ROWS)
@@ -260,13 +295,24 @@ function normalizeSheet(
 		});
 		if (!values.some((value) => value !== "" && value !== null)) return;
 		items.push({
-			item_id: `google-sheet:${fileId}:${rowIndex + 1}`,
+			item_id: `google-sheet:${fileId}:${encodeURIComponent(tabKey)}:${rowIndex + 1 + rowOffset}`,
 			kind: "GOOGLE_SHEET_ROW",
 			content: { cells: values },
 			provider_metadata: { row_number: rowIndex + 1, range: returnedRange },
 		});
 	});
 	return { items, returnedRange };
+}
+
+function quoteSheetTitle(title: string): string {
+	return `'${title.replace(/'/g, "''")}'`;
+}
+
+function boundedTabRange(title: string, configuredRange: string): string {
+	const unqualified = configuredRange.includes("!")
+		? configuredRange.slice(configuredRange.indexOf("!") + 1)
+		: configuredRange;
+	return `${quoteSheetTitle(title)}!${unqualified}`;
 }
 
 function healthStatus(error: GoogleCollectorError): CollectorHealthStatus {
@@ -341,17 +387,87 @@ export async function collectHomeGoogle(input: HomeGoogleCollectorInput): Promis
 			);
 			url.searchParams.set("includeTabsContent", "true");
 			const response = await googleRequest(url.toString(), tokens.accessToken, fetchImpl);
-			const document = normalizeDocument(response.data, input.target.file_id);
-			normalized = { items: document.items, details: { title: document.title } };
+			const document = normalizeDocument(response.data, input.target.file_id, observedAt);
+			if (!document.layout) {
+				return createCollectorResult({
+					source,
+					observed_at: observedAt,
+					complete: false,
+					disappeared: false,
+					items: [],
+					provider_metadata: {
+						file_id: input.target.file_id,
+						name: safeString(metadata.name),
+						title: document.title,
+						structural_diagnostic: document.structuralDiagnostic,
+					},
+					health: {
+						status: "PARSE_FAILURE",
+						observed_at: observedAt,
+						fresh_until: null,
+						last_modified: safeString(metadata.modifiedTime, 100),
+						etag: metadataResponse.headers.get("ETag"),
+						retry_after_seconds: null,
+						errors: [collectorError("SOURCE_LAYOUT_UNSUPPORTED", null, false)],
+					},
+				});
+			}
+			normalized = {
+				items: document.items,
+				details: {
+					title: document.title,
+					layout: document.layout,
+					structural_diagnostic: document.structuralDiagnostic,
+				},
+			};
 		} else {
-			const url = new URL(
-				`${GOOGLE_SHEETS_ENDPOINT}/spreadsheets/${encodeURIComponent(input.target.file_id)}/values/${encodeURIComponent(input.target.sheet_range ?? "")}`,
+			const workbookUrl = new URL(
+				`${GOOGLE_SHEETS_ENDPOINT}/spreadsheets/${encodeURIComponent(input.target.file_id)}`,
 			);
-			url.searchParams.set("majorDimension", "ROWS");
-			url.searchParams.set("valueRenderOption", "FORMATTED_VALUE");
-			const response = await googleRequest(url.toString(), tokens.accessToken, fetchImpl);
-			const sheet = normalizeSheet(response.data, input.target.file_id);
-			normalized = { items: sheet.items, details: { range: sheet.returnedRange } };
+			workbookUrl.searchParams.set(
+				"fields",
+				"sheets.properties(title,index,hidden,sheetType,gridProperties)",
+			);
+			const workbook = await googleRequest(
+				workbookUrl.toString(),
+				tokens.accessToken,
+				fetchImpl,
+			);
+			const tabs = Array.isArray(workbook.data.sheets)
+				? workbook.data.sheets
+						.map((candidate) =>
+							isRecord(candidate) && isRecord(candidate.properties)
+								? candidate.properties
+								: null,
+						)
+						.filter((properties): properties is JsonRecord =>
+							Boolean(
+								properties &&
+								properties.hidden !== true &&
+								(!properties.sheetType || properties.sheetType === "GRID") &&
+								safeString(properties.title, 200),
+							),
+						)
+				: [];
+			if (!tabs.length) throw new GoogleCollectorError(200, "malformed_spreadsheet_metadata");
+			const allItems: CollectorItem[] = [];
+			const ranges: string[] = [];
+			for (const properties of tabs.slice(0, 100)) {
+				const title = safeString(properties.title, 200) as string;
+				const range = boundedTabRange(title, input.target.sheet_range ?? "A:ZZ");
+				const url = new URL(
+					`${GOOGLE_SHEETS_ENDPOINT}/spreadsheets/${encodeURIComponent(input.target.file_id)}/values/${encodeURIComponent(range)}`,
+				);
+				url.searchParams.set("majorDimension", "ROWS");
+				url.searchParams.set("valueRenderOption", "FORMATTED_VALUE");
+				const response = await googleRequest(url.toString(), tokens.accessToken, fetchImpl);
+				const sheet = normalizeSheet(response.data, input.target.file_id, title);
+				allItems.push(...sheet.items);
+				ranges.push(sheet.returnedRange);
+				if (allItems.length > MAX_SHEET_ROWS)
+					throw new GoogleCollectorError(200, "sheet_content_too_large");
+			}
+			normalized = { items: allItems, details: { ranges, tab_count: tabs.length } };
 		}
 		const freshnessSeconds = Math.max(60, input.freshness_target_seconds ?? 3_600);
 		const lastModified = safeString(metadata.modifiedTime, 100);

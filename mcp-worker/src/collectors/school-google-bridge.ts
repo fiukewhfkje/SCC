@@ -4,6 +4,7 @@ import {
 	type CollectorItem,
 	type CollectorResult,
 } from "./result.ts";
+import { classifyGoogleStructure, type StructuralRow } from "./google-structure.ts";
 
 const MAX_BRIDGE_RESPONSE_CHARS = 2_000_000;
 const MAX_BRIDGE_ITEMS = 2_000;
@@ -107,8 +108,27 @@ export async function parseSchoolBridgePayload(
 	};
 	if (!isRecord(payload) || payload.ok !== true || payload.contract_version !== 1)
 		throw new Error("malformed_bridge_response");
-	const items = safeItems(payload.items);
+	let items = safeItems(payload.items);
 	const metadata = isRecord(payload.provider_metadata) ? payload.provider_metadata : {};
+	const structuralRows: StructuralRow[] = items.flatMap((item, index) => {
+		const cells = Array.isArray(item.content.cells)
+			? item.content.cells.map((cell) => String(cell ?? ""))
+			: [];
+		if (!cells.length || item.content.date) return [];
+		return [
+			{
+				cells,
+				anchor: String(item.provider_metadata?.anchor ?? cells[0] ?? ""),
+				rowIndex: Number(item.provider_metadata?.row_index ?? index),
+				tableId: String(item.provider_metadata?.table_id ?? "bridge-table"),
+				providerMetadata: item.provider_metadata,
+			},
+		];
+	});
+	if (structuralRows.length) {
+		const parsed = classifyGoogleStructure(structuralRows, input.target.file_id, observedAt);
+		if (parsed.items.length) items = parsed.items;
+	}
 	const freshnessSeconds = Math.max(60, input.freshness_target_seconds ?? 3_600);
 	return createCollectorResult({
 		source,
