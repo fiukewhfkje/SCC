@@ -7,6 +7,7 @@ import {
 	parseStructuralDate,
 } from "../src/collectors/google-structure.ts";
 import {
+	discoverSchoologyGoogleSources,
 	selectRotatingGoogleSource,
 	sourceDateRange,
 } from "../src/collectors/schoology-google-discovery.ts";
@@ -80,4 +81,79 @@ test("weekly rotation rejects noncontiguous future periods", () => {
 			?.fileId,
 		"fixture-old",
 	);
+});
+
+test("Schoology discovery follows bounded folder recursion and collection pagination", async () => {
+	const requested = [];
+	const fetch_impl = async (input) => {
+		const url = new URL(String(input));
+		requested.push(`${url.pathname}${url.search}`);
+		let body;
+		if (url.pathname.endsWith("/folder/0")) {
+			body = {
+				"folder-item": [
+					{
+						id: "folder-weekly",
+						type: "folder",
+						title: "Weekly schedules",
+						location: "/v1/courses/fixture-section/folder/folder-weekly",
+					},
+				],
+			};
+		} else if (url.pathname.endsWith("/folder/folder-weekly")) {
+			body = {
+				"folder-item": [
+					{
+						id: "nested-source",
+						type: "link",
+						title: "Week 2: 8/24-8/28",
+						url: "https://docs.google.com/document/d/nested-source-file/edit",
+					},
+				],
+			};
+		} else if (url.pathname.endsWith("/documents")) {
+			body = { document: [] };
+		} else if (url.pathname.endsWith("/pages") && !url.searchParams.has("start")) {
+			body = {
+				page: [],
+				links: { next: "/v1/sections/fixture-section/pages?start=1" },
+			};
+		} else if (url.pathname.endsWith("/pages") && url.searchParams.get("start") === "1") {
+			body = {
+				page: {
+					id: "paged-source",
+					title: "Week 3: 8/31-9/4",
+					body: "https://docs.google.com/spreadsheets/d/paged-source-file/edit",
+				},
+			};
+		} else {
+			throw new Error(`Unexpected Schoology request: ${url}`);
+		}
+		return new Response(JSON.stringify(body), {
+			status: 200,
+			headers: { "content-type": "application/json" },
+		});
+	};
+
+	const candidates = await discoverSchoologyGoogleSources({
+		sectionId: "fixture-section",
+		credentials: {
+			consumer_key: "fixture-key",
+			consumer_secret: "fixture-secret",
+			base_url: "https://api.schoology.com",
+		},
+		fetch_impl,
+	});
+
+	assert.deepEqual(candidates.map((candidate) => candidate.fileId).sort(), [
+		"nested-source-file",
+		"paged-source-file",
+	]);
+	assert.ok(
+		candidates
+			.find((candidate) => candidate.fileId === "nested-source-file")
+			?.path.includes("Weekly schedules"),
+	);
+	assert.ok(requested.some((path) => path.includes("/folder/folder-weekly")));
+	assert.ok(requested.some((path) => path.includes("/pages?start=1")));
 });

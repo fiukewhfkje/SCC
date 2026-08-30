@@ -13,6 +13,10 @@ export type GoogleSourceCandidate = {
 };
 
 type DateRange = { start: string; end: string };
+const MAX_DISCOVERY_REQUESTS = 50;
+const MAX_COLLECTION_PAGES = 10;
+const MAX_MATERIALS = 2_000;
+const MAX_CANDIDATES = 500;
 
 function record(value: unknown): JsonRecord | null {
 	return value && typeof value === "object" && !Array.isArray(value)
@@ -26,20 +30,26 @@ function rows(payload: JsonRecord, key: string): JsonRecord[] {
 	return values.map(record).filter((value): value is JsonRecord => Boolean(value));
 }
 
-function googleReference(
+function googleReferences(
 	value: unknown,
-): Pick<GoogleSourceCandidate, "fileId" | "sourceType" | "url"> | null {
+): Pick<GoogleSourceCandidate, "fileId" | "sourceType" | "url">[] {
 	const text = String(value ?? "");
-	const match =
-		/https?:\/\/docs\.google\.com\/(document|spreadsheets)\/d\/([A-Za-z0-9_-]{5,200})/i.exec(
-			text,
-		);
-	if (!match) return null;
-	return {
-		fileId: match[2],
-		sourceType: match[1].toLowerCase() === "document" ? "DOC" : "SHEET",
-		url: `https://docs.google.com/${match[1].toLowerCase()}/d/${match[2]}/edit`,
-	};
+	const matches = text.matchAll(
+		/https?:\/\/docs\.google\.com\/(document|spreadsheets)\/d\/([A-Za-z0-9_-]{5,200})/gi,
+	);
+	const references = new Map<
+		string,
+		Pick<GoogleSourceCandidate, "fileId" | "sourceType" | "url">
+	>();
+	for (const match of matches) {
+		const kind = match[1].toLowerCase();
+		references.set(match[2], {
+			fileId: match[2],
+			sourceType: kind === "document" ? "DOC" : "SHEET",
+			url: `https://docs.google.com/${kind}/d/${match[2]}/edit`,
+		});
+	}
+	return [...references.values()];
 }
 
 function dateAt(year: number, month: number, day: number): string | null {
@@ -142,32 +152,105 @@ export async function discoverSchoologyGoogleSources(input: {
 	fetch_impl?: FetchLike;
 }): Promise<GoogleSourceCandidate[]> {
 	const options = { fetch_impl: input.fetch_impl };
-	const paths = [
-		{ path: `/v1/courses/${encodeURIComponent(input.sectionId)}/folder/0`, key: "folder-item" },
-		{ path: `/v1/sections/${encodeURIComponent(input.sectionId)}/documents`, key: "document" },
-		{ path: `/v1/sections/${encodeURIComponent(input.sectionId)}/pages`, key: "page" },
-	] as const;
-	const payloads = await Promise.all(
-		paths.map(async (entry) => ({
-			...entry,
-			payload: await schoologyGet(entry.path, input.credentials, options),
-		})),
-	);
 	const candidates: GoogleSourceCandidate[] = [];
 	let order = 0;
-	for (const entry of payloads) {
-		for (const row of rows(entry.payload, entry.key).slice(0, 500)) {
-			order += 1;
+	let requestCount = 0;
+	let materialCount = 0;
+	const base = input.credentials.base_url ?? "https://api.schoology.com";
+
+	const collect = (row: JsonRecord, path: string) => {
+		materialCount += 1;
+		if (materialCount > MAX_MATERIALS)
+			throw new Error("Schoology discovery material limit exceeded");
+		order += 1;
+		const title = String(row.title ?? row.name ?? "").slice(0, 500);
+		for (const reference of googleReferences(JSON.stringify(row))) {
+			if (candidates.length >= MAX_CANDIDATES)
+				throw new Error("Schoology discovery candidate limit exceeded");
+			candidates.push({ ...reference, title, path, order });
+		}
+	};
+
+	const getAll = async (
+		path: string,
+		key: string,
+	): Promise<{ rows: JsonRecord[]; self: JsonRecord[] }> => {
+		let next: string | null = path;
+		const visited = new Set<string>();
+		const found: JsonRecord[] = [];
+		const self: JsonRecord[] = [];
+		for (let page = 0; next && page < MAX_COLLECTION_PAGES; page += 1) {
+			const url: URL = new URL(next, base);
+			if (!url.searchParams.has("limit")) url.searchParams.set("limit", "200");
+			if (visited.has(url.toString())) throw new Error("Schoology discovery pagination loop");
+			visited.add(url.toString());
+			requestCount += 1;
+			if (requestCount > MAX_DISCOVERY_REQUESTS)
+				throw new Error("Schoology discovery request limit exceeded");
+			const payload = await schoologyGet(url.toString(), input.credentials, options);
+			const pageRows = rows(payload, key);
+			found.push(...pageRows);
+			const pageSelf = record(payload.self);
+			if (pageSelf) self.push(pageSelf);
+			if (found.length > MAX_MATERIALS)
+				throw new Error("Schoology discovery collection limit exceeded");
+			const links = record(payload.links) ?? {};
+			const linkedNext =
+				typeof links.next === "string"
+					? links.next
+					: typeof links.next_page === "string"
+						? links.next_page
+						: null;
+			const total = Number(payload.total);
+			if (linkedNext) next = linkedNext;
+			else if (Number.isFinite(total) && total > found.length) {
+				if (!pageRows.length) throw new Error("Schoology discovery pagination ended early");
+				url.searchParams.set("start", String(found.length));
+				next = url.toString();
+			} else next = null;
+		}
+		if (next) throw new Error("Schoology discovery pagination limit exceeded");
+		return { rows: found, self };
+	};
+
+	const folderPaths = new Map<string, string>([["0", ""]]);
+	const folderQueue: { location: string; path: string }[] = [
+		{
+			location: `/v1/courses/${encodeURIComponent(input.sectionId)}/folder/0`,
+			path: "",
+		},
+	];
+	const visitedFolders = new Set<string>();
+	while (folderQueue.length) {
+		const folder = folderQueue.shift()!;
+		const resolved = new URL(folder.location, base).toString();
+		if (visitedFolders.has(resolved)) continue;
+		visitedFolders.add(resolved);
+		const page = await getAll(folder.location, "folder-item");
+		for (const value of page.self) collect(value, folder.path);
+		for (const row of page.rows) {
 			const title = String(row.title ?? row.name ?? "").slice(0, 500);
-			const reference = googleReference(
-				[row.body, row.url, row.web_url, row.description, row.attachments]
-					.map((value) =>
-						typeof value === "string" ? value : JSON.stringify(value ?? ""),
-					)
-					.join("\n"),
-			);
-			if (!reference) continue;
-			candidates.push({ ...reference, title, path: entry.path, order });
+			const itemPath = [folder.path, title].filter(Boolean).join(" / ");
+			collect(row, itemPath);
+			if (String(row.type ?? "").toLowerCase() !== "folder") continue;
+			const id = String(row.id ?? "");
+			const location = typeof row.location === "string" ? row.location : "";
+			if (!location) throw new Error("Schoology discovery folder has no API location");
+			if (id) folderPaths.set(id, itemPath);
+			folderQueue.push({ location, path: itemPath });
+		}
+	}
+
+	for (const entry of [
+		{ path: `/v1/sections/${encodeURIComponent(input.sectionId)}/documents`, key: "document" },
+		{ path: `/v1/sections/${encodeURIComponent(input.sectionId)}/pages`, key: "page" },
+	]) {
+		const page = await getAll(entry.path, entry.key);
+		for (const row of page.rows) {
+			const folderId = String(row.folder_id ?? row.course_fid ?? "0");
+			const title = String(row.title ?? row.name ?? "").slice(0, 500);
+			const path = [folderPaths.get(folderId) ?? "", title].filter(Boolean).join(" / ");
+			collect(row, path || entry.path);
 		}
 	}
 	const byFile = new Map<string, GoogleSourceCandidate>();
