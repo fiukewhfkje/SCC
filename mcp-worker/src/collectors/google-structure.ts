@@ -8,6 +8,8 @@ export type StructuralRow = {
 	providerMetadata?: Record<string, unknown>;
 };
 
+type StructuralBlock = { text: string; anchor: string; blockIndex: number };
+
 export type StructuralLayout =
 	| "ROW_PER_DATE_TABLE"
 	| "PAIRED_ROW_CALENDAR_GRID"
@@ -88,15 +90,36 @@ export function parseStructuralDate(value: unknown, observedAt: string): string 
 	return dateKey(year, Number(numeric[1]), Number(numeric[2]));
 }
 
+function parseMonthHeading(value: unknown): MonthContext | null {
+	const match =
+		/^(January|February|March|April|May|June|July|August|September|October|November|December)\s+(20\d{2})$/i.exec(
+			clean(value),
+		);
+	return match ? { month: monthNumber(match[1]), year: Number(match[2]) } : null;
+}
+
 function monthHeading(row: StructuralRow): MonthContext | null {
 	for (const value of row.cells) {
-		const match =
-			/^(January|February|March|April|May|June|July|August|September|October|November|December)\s+(20\d{2})$/i.exec(
-				clean(value),
-			);
-		if (match) return { month: monthNumber(match[1]), year: Number(match[2]) };
+		const heading = parseMonthHeading(value);
+		if (heading) return heading;
 	}
 	return null;
+}
+
+function precedingMonthHeading(
+	blocks: StructuralBlock[],
+	table: StructuralRow[],
+): MonthContext | null {
+	const tableIndex = Number(table[0]?.tableId);
+	if (!Number.isFinite(tableIndex)) return null;
+	let closest: { blockIndex: number; heading: MonthContext } | null = null;
+	for (const block of blocks) {
+		if (block.blockIndex >= tableIndex || block.blockIndex <= (closest?.blockIndex ?? -1))
+			continue;
+		const heading = parseMonthHeading(block.text);
+		if (heading) closest = { blockIndex: block.blockIndex, heading };
+	}
+	return closest?.heading ?? null;
 }
 
 function isCalendarHeader(row: StructuralRow): boolean {
@@ -274,13 +297,18 @@ function parseRowTables(
 	return items;
 }
 
-function parseCalendarTables(rows: StructuralRow[], fileId: string): CollectorItem[] {
+function parseCalendarTables(
+	rows: StructuralRow[],
+	fileId: string,
+	blocks: StructuralBlock[],
+): CollectorItem[] {
 	const items: CollectorItem[] = [];
 	let context: MonthContext | null = null;
 	const seenMonths = new Set<string>();
 	for (const table of groupRows(rows)) {
 		const headerIndex = table.findIndex(isCalendarHeader);
 		if (headerIndex < 0) continue;
+		context = precedingMonthHeading(blocks, table) ?? context;
 		for (let index = 0; index < table.length; index += 1) {
 			const heading = monthHeading(table[index]);
 			if (heading) context = heading;
@@ -307,7 +335,7 @@ export function classifyGoogleStructure(
 	rows: StructuralRow[],
 	fileId: string,
 	observedAt: string,
-	blocks: Array<{ text: string; anchor: string; blockIndex: number }> = [],
+	blocks: StructuralBlock[] = [],
 ): StructuralParse {
 	const tables = groupRows(rows);
 	const diagnostic = {
@@ -338,7 +366,7 @@ export function classifyGoogleStructure(
 			: [];
 	});
 	if (diagnostic.calendar_header_rows) {
-		const items = parseCalendarTables(rows, fileId);
+		const items = parseCalendarTables(rows, fileId, blocks);
 		if (items.length)
 			return {
 				layout: "PAIRED_ROW_CALENDAR_GRID",

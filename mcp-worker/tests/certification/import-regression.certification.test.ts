@@ -402,6 +402,27 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 		});
 	});
 
+	it("F1 carries an external month-heading paragraph into the following calendar table", async () => {
+		const fixture = fixtures.calendar_grid_external_month_doc;
+		const collected = await collectDocument(fixture);
+		expect.soft(collected.provider_metadata.layout).toBe("PAIRED_ROW_CALENDAR_GRID");
+		expect.soft(collected.complete).toBe(true);
+		await inObject("calendar-grid-external-month", (object, repository) => {
+			seedCourseAndSource(repository, {
+				courseId: "fixture-course-calendar-grid-external-month",
+				courseName: "Fixture Course External Month",
+				sectionId: fixture.section_id,
+				sourceId: fixture.source_id,
+				sourceType: "GOOGLE_DOC",
+				owner: "HOME",
+			});
+			object.collectorIngestor.ingest(collected);
+			const rows = sourceRows(repository, fixture.section_id);
+			expect.soft(rows).toHaveLength(fixture.expected.length);
+			assertExpectedContext(rows, fixture.expected);
+		});
+	});
+
 	it("F1 honors bridge row anchors for weekday-prefixed dates through SQLite and read output", async () => {
 		const fixture = fixtures.weekday_prefixed_doc;
 		const collected = await parseSchoolBridgePayload(

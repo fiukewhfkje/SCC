@@ -77,6 +77,25 @@
 			{ "date": "2026-09-02", "text": "Reflection" }
 		]
 	},
+	"calendar_grid_external_month_doc": {
+		"finding": "F1",
+		"file_id": "fixture-calendar-grid-external-month-doc",
+		"source_id": "fixture:source:calendar-grid-external-month",
+		"section_id": "fixture-section-calendar-grid-external-month",
+		"paragraphs": ["August 2026"],
+		"rows": [
+			["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"],
+			["24", "25", "26", "27", "28"],
+			["Draft outline", "Workshop", "Lab", "Review", "Submit outline"]
+		],
+		"expected": [
+			{ "date": "2026-08-24", "text": "Draft outline" },
+			{ "date": "2026-08-25", "text": "Workshop" },
+			{ "date": "2026-08-26", "text": "Lab" },
+			{ "date": "2026-08-27", "text": "Review" },
+			{ "date": "2026-08-28", "text": "Submit outline" }
+		]
+	},
 	"weekday_prefixed_doc": {
 		"finding": "F1",
 		"file_id": "fixture-weekday-doc",
