@@ -4,11 +4,25 @@ import test from "node:test";
 
 import { getProductionContext, readAuthorityMode } from "../src/index.ts";
 
+function todayInNewYork() {
+	const parts = Object.fromEntries(
+		new Intl.DateTimeFormat("en-US", {
+			timeZone: "America/New_York",
+			year: "numeric",
+			month: "2-digit",
+			day: "2-digit",
+		})
+			.formatToParts(new Date())
+			.map((part) => [part.type, part.value]),
+	);
+	return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
 function sqliteContext() {
 	return {
 		context: {
 			target: {
-				today: "2026-08-29",
+				today: todayInNewYork(),
 				requested_range: { from: "2026-08-22", to: "2026-09-05" },
 			},
 			schoology: { courses: [], timing_ms: { source: "SQLITE_COLLECTOR_CACHE" } },
