@@ -49,6 +49,7 @@ function healthySnapshot() {
 			source_conflicts: 0,
 			resolved_source_conflicts: 2,
 			stale_ics_sources: [],
+			source_structure: { ok: true, invalid_current: [], invalid_history: [] },
 		},
 		invariants: {
 			ok: true,
@@ -267,6 +268,20 @@ test("structural integrity failure is ACTION_REQUIRED", () => {
 	snapshot.integrity.ok = false;
 	snapshot.integrity.duplicate_work_ids = ["duplicate"];
 	assert.equal(diagnose(snapshot).overall.status, "ACTION_REQUIRED");
+});
+
+test("malformed canonical source structure is an explicit structural failure", () => {
+	const snapshot = healthySnapshot();
+	snapshot.integrity.ok = false;
+	snapshot.integrity.source_structure = {
+		ok: false,
+		invalid_current: [{ source_context_id: "context:bad", source_ref: "source:bad" }],
+		invalid_history: [],
+	};
+	const report = diagnose(snapshot);
+	assert.equal(report.overall.status, "ACTION_REQUIRED");
+	assert.match(report.overall.summary, /structural integrity/i);
+	assert.equal(report.integrity.source_structure.ok, false);
 });
 
 for (const [mode, status] of [

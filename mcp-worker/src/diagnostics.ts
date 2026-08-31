@@ -450,6 +450,7 @@ export function buildSystemDiagnostic(input: BuildDiagnosticInput): Json {
 	const invariantsOk = sqlite.invariants.ok === true;
 	const structuralIntegrityFailure =
 		number(sqlite.integrity.duplicate_candidates) > 0 ||
+		record(sqlite.integrity.source_structure).ok === false ||
 		[
 			"duplicate_work_ids",
 			"duplicate_evidence_ids",

@@ -240,6 +240,37 @@ test("SCHOOL bridge parses a successful minimal read payload", async () => {
 	assert.equal(result.items[0].content.text, "Sep 2 — Quiz");
 });
 
+test("SCHOOL bridge carries generic Doc table headers into canonical row structure", async () => {
+	const result = await parseSchoolBridgePayload(
+		{
+			ok: true,
+			contract_version: 1,
+			items: [
+				{
+					item_id: "school-doc:header",
+					kind: "GOOGLE_DOC_BLOCK",
+					content: { cells: ["Date", "What we are doing..."] },
+					provider_metadata: { table_id: "root|table|1", row_index: 0 },
+				},
+				{
+					item_id: "school-doc:row",
+					kind: "GOOGLE_DOC_BLOCK",
+					content: { cells: ["9/1", "Limits graphically"] },
+					provider_metadata: { table_id: "root|table|1", row_index: 1 },
+				},
+			],
+			provider_metadata: {},
+		},
+		{ target: schoolTarget, observed_at: OBSERVED_AT },
+	);
+	assert.equal(result.items.length, 1);
+	assert.equal(result.items[0].content.text, "Limits graphically");
+	assert.deepEqual(result.items[0].content.structure, {
+		kind: "TABLE_ROW",
+		cells: [{ index: 0, header: "What we are doing...", text: "Limits graphically" }],
+	});
+});
+
 test("current trigger-only SCHOOL bridge response is explicitly degraded, not empty success", async () => {
 	const bodies = [];
 	const result = await collectSchoolGoogleBridge({

@@ -1,0 +1,119 @@
+import { stableJson } from "./collectors/result.ts";
+
+export type SourceStructureCell = {
+	index: number;
+	text: string;
+	header?: string;
+};
+
+export type SingularSourceStructure =
+	| { kind: "TABLE_ROW"; cells: SourceStructureCell[] }
+	| { kind: "CALENDAR_CELL" };
+
+export type SourceStructure =
+	| Record<string, never>
+	| SingularSourceStructure
+	| { kind: "SOURCE_ITEMS"; items: SingularSourceStructure[] };
+
+const MAX_STRUCTURE_CELLS = 200;
+const MAX_STRUCTURE_ITEMS = 2_000;
+const MAX_STRUCTURE_TEXT = 50_000;
+const MAX_HEADER_TEXT = 2_000;
+
+function record(value: unknown): Record<string, unknown> | null {
+	return value && typeof value === "object" && !Array.isArray(value)
+		? (value as Record<string, unknown>)
+		: null;
+}
+
+function onlyKeys(value: Record<string, unknown>, keys: string[]): boolean {
+	return Object.keys(value).every((key) => keys.includes(key));
+}
+
+function normalizeCell(value: unknown, expectedIndex: number): SourceStructureCell | null {
+	const candidate = record(value);
+	if (
+		!candidate ||
+		!onlyKeys(candidate, ["index", "header", "text"]) ||
+		candidate.index !== expectedIndex ||
+		typeof candidate.text !== "string" ||
+		candidate.text.length > MAX_STRUCTURE_TEXT ||
+		(candidate.header !== undefined &&
+			(typeof candidate.header !== "string" ||
+				!candidate.header ||
+				candidate.header.length > MAX_HEADER_TEXT))
+	)
+		return null;
+	return {
+		index: expectedIndex,
+		...(typeof candidate.header === "string" ? { header: candidate.header } : {}),
+		text: candidate.text,
+	};
+}
+
+function normalizeSingular(value: unknown): SingularSourceStructure | null {
+	const candidate = record(value);
+	if (!candidate) return null;
+	if (candidate.kind === "CALENDAR_CELL" && onlyKeys(candidate, ["kind"]))
+		return { kind: "CALENDAR_CELL" };
+	if (
+		candidate.kind !== "TABLE_ROW" ||
+		!onlyKeys(candidate, ["kind", "cells"]) ||
+		!Array.isArray(candidate.cells) ||
+		candidate.cells.length > MAX_STRUCTURE_CELLS
+	)
+		return null;
+	const cells = candidate.cells.map(normalizeCell);
+	return cells.every((cell): cell is SourceStructureCell => cell !== null)
+		? { kind: "TABLE_ROW", cells }
+		: null;
+}
+
+export function emptySourceStructure(): SourceStructure {
+	return {};
+}
+
+export function normalizeSourceStructure(value: unknown): SourceStructure | null {
+	const candidate = record(value);
+	if (!candidate) return null;
+	if (Object.keys(candidate).length === 0) return emptySourceStructure();
+	const singular = normalizeSingular(candidate);
+	if (singular) return singular;
+	if (
+		candidate.kind !== "SOURCE_ITEMS" ||
+		!onlyKeys(candidate, ["kind", "items"]) ||
+		!Array.isArray(candidate.items) ||
+		candidate.items.length === 0 ||
+		candidate.items.length > MAX_STRUCTURE_ITEMS
+	)
+		return null;
+	const items = candidate.items.map(normalizeSingular);
+	return items.every((item): item is SingularSourceStructure => item !== null)
+		? { kind: "SOURCE_ITEMS", items }
+		: null;
+}
+
+export function serializeSourceStructure(value: unknown): string {
+	const normalized = normalizeSourceStructure(value);
+	if (!normalized) throw new Error("invalid_source_structure");
+	return stableJson(normalized);
+}
+
+export function parseSourceStructureJson(value: unknown): {
+	valid: boolean;
+	structure: SourceStructure | null;
+} {
+	if (typeof value !== "string") return { valid: false, structure: null };
+	try {
+		const structure = normalizeSourceStructure(JSON.parse(value));
+		return structure ? { valid: true, structure } : { valid: false, structure: null };
+	} catch {
+		return { valid: false, structure: null };
+	}
+}
+
+export function combineSourceStructures(structures: SingularSourceStructure[]): SourceStructure {
+	if (structures.length === 0) return emptySourceStructure();
+	if (structures.length === 1) return structures[0];
+	return { kind: "SOURCE_ITEMS", items: structures };
+}

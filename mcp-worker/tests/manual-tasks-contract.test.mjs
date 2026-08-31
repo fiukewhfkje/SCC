@@ -150,6 +150,26 @@ test("normal get_context preserves the dedicated manual_tasks branch", async () 
 		note: null,
 		origin: "USER",
 	};
+	const structuredSource = {
+		source_ref: "SCCSRC2|HOME|section:stats|2026-08-31",
+		section_id: "section:stats",
+		date: today,
+		text: "Review | Problems 1–10",
+		structure: {
+			kind: "TABLE_ROW",
+			cells: [
+				{ index: 0, header: "Classwork", text: "Review" },
+				{ index: 1, header: "Homework", text: "Problems 1–10" },
+			],
+		},
+	};
+	const unstructuredSource = {
+		source_ref: "SCCSRC2|HOME|section:stats|2026-09-01",
+		section_id: "section:stats",
+		date: today,
+		text: "Ordinary teacher text",
+		structure: {},
+	};
 	const response = await getProductionContext(
 		{
 			SCC_SQLITE: {
@@ -159,7 +179,7 @@ test("normal get_context preserves the dedicated manual_tasks branch", async () 
 							return Response.json({
 								context: {
 									target: { today, requested_range: { from: today, to: today } },
-									source_context: [],
+									source_context: [structuredSource, unstructuredSource],
 									source_health: [],
 									source_system: {},
 									manual_done: [],
@@ -190,4 +210,5 @@ test("normal get_context preserves the dedicated manual_tasks branch", async () 
 		today,
 	);
 	assert.deepEqual(response.manual_tasks, [task]);
+	assert.deepEqual(response.source_context, [structuredSource, unstructuredSource]);
 });

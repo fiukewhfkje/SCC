@@ -120,7 +120,11 @@ export async function parseSchoolBridgePayload(
 				cells,
 				anchor: String(item.provider_metadata?.anchor ?? cells[0] ?? ""),
 				rowIndex: Number(item.provider_metadata?.row_index ?? index),
-				tableId: String(item.provider_metadata?.table_id ?? "bridge-table"),
+				tableId: String(
+					item.provider_metadata?.table_id ??
+						item.provider_metadata?.sheet_name ??
+						"bridge-table",
+				),
 				providerMetadata: item.provider_metadata,
 			},
 		];

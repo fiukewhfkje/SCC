@@ -1,4 +1,5 @@
 import type { SccSql } from "./scc-sqlite.ts";
+import { emptySourceStructure, parseSourceStructureJson } from "./source-structure.ts";
 import {
 	shouldAutomaticallySurfaceAssessment,
 	type CoursePlanWorkType,
@@ -430,15 +431,15 @@ export function buildSqliteGoogleContext(
 	const contextRows = rows(
 		sql,
 		`SELECT source_ref, section_id, course_name, context_date, source_title, source_locator,
-		 context_text, last_success_at, source_authority
+			 context_text, structure_json, last_success_at, source_authority
 		 FROM (
 		  SELECT source_ref, section_id, course_name, context_date, source_title, source_locator,
-		   context_text, last_success_at, 'CURRENT' AS source_authority
+			   context_text, structure_json, last_success_at, 'CURRENT' AS source_authority
 		  FROM source_context
 		  WHERE active = 1 AND context_date >= ? AND context_date <= ?
 		  UNION ALL
 		  SELECT history.source_ref, history.section_id, history.course_name, history.context_date,
-		   history.source_title, history.source_locator, history.context_text,
+			   history.source_title, history.source_locator, history.context_text, history.structure_json,
 		   history.last_success_at, 'HISTORICAL' AS source_authority
 		  FROM source_context_history history
 		  WHERE history.context_date >= ? AND history.context_date <= ? AND history.context_date < ?
@@ -534,6 +535,8 @@ export function buildSqliteGoogleContext(
 			source_title: text(row.source_title),
 			source_url: text(row.source_locator),
 			text: text(row.context_text),
+			structure:
+				parseSourceStructureJson(row.structure_json).structure ?? emptySourceStructure(),
 			manual_note: "",
 			last_success_at: apiValue(row.last_success_at),
 			source_authority: text(row.source_authority),

@@ -6,7 +6,11 @@ import {
 	type CollectorItem,
 	type CollectorResult,
 } from "./result.ts";
-import { classifyGoogleStructure, type StructuralRow } from "./google-structure.ts";
+import {
+	classifyGoogleStructure,
+	inferGoogleTableRowStructures,
+	type StructuralRow,
+} from "./google-structure.ts";
 
 const GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
 const GOOGLE_DRIVE_ENDPOINT = "https://www.googleapis.com/drive/v3";
@@ -275,6 +279,7 @@ function normalizeDocument(
 function normalizeSheet(
 	data: JsonRecord,
 	fileId: string,
+	observedAt: string,
 	tabKey = "sheet",
 	rowOffset = 0,
 ): { items: CollectorItem[]; returnedRange: string } {
@@ -283,6 +288,7 @@ function normalizeSheet(
 		throw new GoogleCollectorError(200, "malformed_sheet_response");
 	let cells = 0;
 	const items: CollectorItem[] = [];
+	const structuralRows: StructuralRow[] = [];
 	data.values.forEach((row, rowIndex) => {
 		if (!Array.isArray(row)) throw new GoogleCollectorError(200, "malformed_sheet_response");
 		const values = row.map((value) => {
@@ -294,13 +300,34 @@ function normalizeSheet(
 			throw new GoogleCollectorError(200, "malformed_sheet_cell");
 		});
 		if (!values.some((value) => value !== "" && value !== null)) return;
+		structuralRows.push({
+			cells: values.map((value) => String(value ?? "")),
+			rowIndex: rowIndex + rowOffset,
+			tableId: tabKey,
+		});
 		items.push({
 			item_id: `google-sheet:${fileId}:${encodeURIComponent(tabKey)}:${rowIndex + 1 + rowOffset}`,
 			kind: "GOOGLE_SHEET_ROW",
 			content: { cells: values },
-			provider_metadata: { row_number: rowIndex + 1, range: returnedRange },
+			provider_metadata: {
+				row_number: rowIndex + 1,
+				row_index: rowIndex + rowOffset,
+				table_id: tabKey,
+				range: returnedRange,
+			},
 		});
 	});
+	const structures = new Map(
+		inferGoogleTableRowStructures(structuralRows, observedAt).map((entry) => [
+			`${entry.tableId}\u0000${entry.rowIndex}`,
+			entry.structure,
+		]),
+	);
+	for (const item of items) {
+		const key = `${String(item.provider_metadata?.table_id ?? "")}\u0000${Number(item.provider_metadata?.row_index)}`;
+		const structure = structures.get(key);
+		if (structure) item.content = { ...item.content, structure };
+	}
 	return { items, returnedRange };
 }
 
@@ -461,7 +488,12 @@ export async function collectHomeGoogle(input: HomeGoogleCollectorInput): Promis
 				url.searchParams.set("majorDimension", "ROWS");
 				url.searchParams.set("valueRenderOption", "FORMATTED_VALUE");
 				const response = await googleRequest(url.toString(), tokens.accessToken, fetchImpl);
-				const sheet = normalizeSheet(response.data, input.target.file_id, title);
+				const sheet = normalizeSheet(
+					response.data,
+					input.target.file_id,
+					observedAt,
+					title,
+				);
 				allItems.push(...sheet.items);
 				ranges.push(sheet.returnedRange);
 				if (allItems.length > MAX_SHEET_ROWS)

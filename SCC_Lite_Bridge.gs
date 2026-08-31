@@ -118,6 +118,7 @@ function bridgeCollectSource_(target) {
         block_kind: String(block.kind || ''),
         anchor: String(block.anchor || ''),
         row_index: block.rowIndex == null ? null : Number(block.rowIndex),
+        table_id: String(block.tableId || block.sheetName || ''),
         sheet_name: String(block.sheetName || '')
       }
     };

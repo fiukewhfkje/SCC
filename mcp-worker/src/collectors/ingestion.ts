@@ -8,6 +8,12 @@ import {
 	type CollectorResult,
 } from "./result.ts";
 import { parseStructuralDate } from "./google-structure.ts";
+import {
+	combineSourceStructures,
+	normalizeSourceStructure,
+	serializeSourceStructure,
+	type SingularSourceStructure,
+} from "../source-structure.ts";
 
 type SqlValue = string | number | ArrayBuffer | null;
 type SqlRow = Record<string, SqlValue>;
@@ -42,7 +48,7 @@ type WorkObservation = {
 	text: string;
 };
 
-type ContextUnit = { date: string; text: string };
+type ContextUnit = { date: string; text: string; structure?: SingularSourceStructure };
 
 function one<T extends SqlRow>(cursor: SqlStorageCursor<T>): T | null {
 	return cursor.toArray()[0] ?? null;
@@ -102,6 +108,7 @@ function contextHistoryFingerprint(row: SqlRow): string {
 		source_title: text(row.source_title),
 		source_locator: text(row.source_locator),
 		context_text: text(row.context_text),
+		structure_json: text(row.structure_json) || "{}",
 		owner: text(row.owner),
 		origin: text(row.origin),
 	});
@@ -129,17 +136,24 @@ function dateKey(value: unknown, observedAt: string): string | null {
 
 function contextUnits(item: CollectorItem, observedAt: string): ContextUnit[] {
 	const content = record(item.content);
+	const normalizedStructure = normalizeSourceStructure(content.structure);
+	const structure =
+		normalizedStructure &&
+		"kind" in normalizedStructure &&
+		normalizedStructure.kind !== "SOURCE_ITEMS"
+			? normalizedStructure
+			: undefined;
 	const explicitDate = dateKey(content.date, observedAt);
 	if (explicitDate) {
 		const explicitText = text(content.text || content.context_text);
-		return explicitText ? [{ date: explicitDate, text: explicitText }] : [];
+		return explicitText ? [{ date: explicitDate, text: explicitText, structure }] : [];
 	}
 	const cells = Array.isArray(content.cells) ? content.cells.map((cell) => text(cell)) : [];
 	if (cells.length) {
 		const dateIndex = cells.slice(0, 3).findIndex((cell) => Boolean(dateKey(cell, observedAt)));
 		const date = dateIndex >= 0 ? dateKey(cells[dateIndex], observedAt) : null;
 		const unitText = cells.filter((cell, index) => index !== dateIndex && cell).join(" | ");
-		return date && unitText ? [{ date, text: unitText }] : [];
+		return date && unitText ? [{ date, text: unitText, structure }] : [];
 	}
 	const block = text(content.text);
 	if (!block) return [];
@@ -440,16 +454,30 @@ export class CollectorIngestor {
 					),
 				)
 			: null;
-		const byDate = new Map<string, string[]>();
+		const byDate = new Map<
+			string,
+			{ texts: string[]; structures: SingularSourceStructure[]; structureKeys: Set<string> }
+		>();
 		for (const item of result.items) {
 			for (const unit of contextUnits(item, result.observed_at)) {
-				const values = byDate.get(unit.date) ?? [];
-				if (!values.includes(unit.text)) values.push(unit.text);
+				const values = byDate.get(unit.date) ?? {
+					texts: [],
+					structures: [],
+					structureKeys: new Set<string>(),
+				};
+				if (!values.texts.includes(unit.text)) values.texts.push(unit.text);
+				if (unit.structure) {
+					const key = serializeSourceStructure(unit.structure);
+					if (!values.structureKeys.has(key)) {
+						values.structureKeys.add(key);
+						values.structures.push(unit.structure);
+					}
+				}
 				byDate.set(unit.date, values);
 			}
 		}
 		const expected = new Set<string>();
-		for (const [date, texts] of byDate) {
+		for (const [date, { texts, structures }] of byDate) {
 			const generatedSourceRef = `SCCSRC2|${owner}|${result.source.scope_id}|${date}`;
 			const priorByRef = one(
 				this.sql.exec<SqlRow>(
@@ -483,6 +511,7 @@ export class CollectorIngestor {
 				source_title: text(source?.source_title),
 				source_locator: text(result.provider_metadata.file_id),
 				context_text: texts.join("\n"),
+				structure_json: serializeSourceStructure(combineSourceStructures(structures)),
 				owner,
 				origin: "CLOUDFLARE_COLLECTOR",
 				observed_at: result.observed_at,
@@ -496,13 +525,14 @@ export class CollectorIngestor {
 				this.archiveContext(prior, result.observed_at, counters);
 			this.sql.exec(
 				`INSERT INTO source_context (source_context_id, source_ref, source_id, course_id, section_id,
-				 course_name, context_date, source_title, source_locator, context_text, owner, origin,
-				 observed_at, last_success_at, active, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				 course_name, context_date, source_title, source_locator, context_text, structure_json,
+				 owner, origin, observed_at, last_success_at, active, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				 ON CONFLICT(source_ref) DO UPDATE SET source_id = excluded.source_id,
 				 course_id = excluded.course_id, course_name = excluded.course_name,
 				 source_title = excluded.source_title, source_locator = excluded.source_locator,
-				 context_text = excluded.context_text, origin = excluded.origin,
+				 context_text = excluded.context_text, structure_json = excluded.structure_json,
+				 origin = excluded.origin,
 				 observed_at = excluded.observed_at, last_success_at = excluded.last_success_at,
 				 active = 1, updated_at = excluded.updated_at`,
 				...Object.values(next),
@@ -555,9 +585,9 @@ export class CollectorIngestor {
 		this.sql.exec(
 			`INSERT INTO source_context_history
 			 (history_id, source_context_id, source_ref, source_id, course_id, section_id,
-			  course_name, context_date, source_title, source_locator, context_text, owner,
-			  origin, observed_at, last_success_at, content_fingerprint, archived_at, created_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			  course_name, context_date, source_title, source_locator, context_text, structure_json,
+			  owner, origin, observed_at, last_success_at, content_fingerprint, archived_at, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			historyId,
 			text(row.source_context_id),
 			text(row.source_ref),
@@ -569,6 +599,7 @@ export class CollectorIngestor {
 			text(row.source_title),
 			text(row.source_locator),
 			text(row.context_text),
+			text(row.structure_json) || "{}",
 			text(row.owner),
 			text(row.origin),
 			iso(row.observed_at),

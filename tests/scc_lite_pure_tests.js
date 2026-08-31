@@ -109,7 +109,7 @@ assert.deepStrictEqual(bridgePayload, {
     item_id: 'school-google:teacher-file:0',
     kind: 'GOOGLE_DOC_BLOCK',
     content: {text: '2026-08-31 Momentum practice'},
-    provider_metadata: {block_kind: 'DOC_PARAGRAPH', anchor: '2026-08-31 Momentum practice', row_index: null, sheet_name: ''},
+    provider_metadata: {block_kind: 'DOC_PARAGRAPH', anchor: '2026-08-31 Momentum practice', row_index: null, table_id: '', sheet_name: ''},
   }],
   provider_metadata: {file_id: 'teacher-file', title: 'Teacher plan teacher-file', source_type: 'DOC'},
 });

@@ -15,8 +15,9 @@ import {
 	readonlyQueryRowLimit,
 	validateReadonlySql,
 } from "./readonly-sql.ts";
+import { parseSourceStructureJson, serializeSourceStructure } from "./source-structure.ts";
 
-export const SCC_SQLITE_SCHEMA_VERSION = 8;
+export const SCC_SQLITE_SCHEMA_VERSION = 9;
 export const SCC_SQLITE_BACKFILL_VERSION = 1;
 
 export type SccMirrorCategory =
@@ -474,6 +475,14 @@ const MIGRATIONS: readonly Migration[] = [
 			 FROM source_context_history WHERE history_id LIKE 'history:migrated:%'`,
 		],
 	},
+	{
+		version: 9,
+		name: "preserve_teacher_source_structure",
+		statements: [
+			"ALTER TABLE source_context ADD COLUMN structure_json TEXT NOT NULL DEFAULT '{}'",
+			"ALTER TABLE source_context_history ADD COLUMN structure_json TEXT NOT NULL DEFAULT '{}'",
+		],
+	},
 ];
 
 function requiredText(value: string, field: string): string {
@@ -701,6 +710,7 @@ export type SourceContextRecord = {
 	source_title?: string;
 	source_locator?: string;
 	context_text?: string;
+	structure_json?: string;
 	owner: "HOME" | "SCHOOL";
 	origin?: string;
 	observed_at?: string | null;
@@ -981,6 +991,7 @@ export function translateGoogleSnapshot(snapshot: SccGoogleSnapshot): SccBackfil
 			source_title: textValue(row.source_title),
 			source_locator: textValue(row.source_url),
 			context_text: textValue(row.text),
+			structure_json: "{}",
 			owner,
 			origin: owner === "HOME" ? "HomeSourceCache" : "SchoolSourceCache",
 			observed_at: optionalTimestamp(row.last_success_at),
@@ -1217,6 +1228,7 @@ const TABLE_COLUMNS: Record<keyof SccBackfillDataset, readonly string[]> = {
 		"source_title",
 		"source_locator",
 		"context_text",
+		"structure_json",
 		"owner",
 		"origin",
 		"observed_at",
@@ -2329,11 +2341,39 @@ export class SccRepository {
 		const importedIntegrity = (context.college as JsonRecord).integrity as JsonRecord;
 		const manualTasks = this.manualTaskIntegrity();
 		const sourceHistory = this.sourceHistoryIntegrity();
+		const sourceStructure = this.sourceStructureIntegrity();
 		return {
 			...importedIntegrity,
-			ok: importedIntegrity.ok === true && manualTasks.ok && sourceHistory.ok,
+			ok:
+				importedIntegrity.ok === true &&
+				manualTasks.ok &&
+				sourceHistory.ok &&
+				sourceStructure.ok,
 			manual_tasks: manualTasks,
 			source_history: sourceHistory,
+			source_structure: sourceStructure,
+		};
+	}
+
+	private sourceStructureIntegrity() {
+		const invalid = (table: "source_context" | "source_context_history", id: string) =>
+			this.sql
+				.exec<SqlRow>(
+					`SELECT ${id}, source_ref, structure_json FROM ${table} ORDER BY ${id}`,
+				)
+				.toArray()
+				.filter((row) => !parseSourceStructureJson(row.structure_json).valid)
+				.slice(0, 100)
+				.map((row) => ({
+					[id]: textValue(row[id]),
+					source_ref: textValue(row.source_ref),
+				}));
+		const invalidCurrent = invalid("source_context", "source_context_id");
+		const invalidHistory = invalid("source_context_history", "history_id");
+		return {
+			ok: invalidCurrent.length === 0 && invalidHistory.length === 0,
+			invalid_current: invalidCurrent,
+			invalid_history: invalidHistory,
 		};
 	}
 
@@ -2989,10 +3029,10 @@ export class SccRepository {
 		}
 		this.sql.exec(
 			`INSERT INTO source_context
-			 (source_context_id, source_ref, source_id, course_id, section_id, course_name, context_date,
-			  source_title, source_locator, context_text, owner, origin, observed_at, last_success_at,
-			  active, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				 (source_context_id, source_ref, source_id, course_id, section_id, course_name, context_date,
+				  source_title, source_locator, context_text, structure_json, owner, origin, observed_at,
+				  last_success_at, active, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			requiredText(context.source_context_id, "source_context_id"),
 			requiredText(context.source_ref, "source_ref"),
 			context.source_id ?? null,
@@ -3003,6 +3043,9 @@ export class SccRepository {
 			context.source_title ?? "",
 			context.source_locator ?? "",
 			context.context_text ?? "",
+			serializeSourceStructure(
+				context.structure_json === undefined ? {} : JSON.parse(context.structure_json),
+			),
 			context.owner,
 			context.origin ?? "",
 			isoTimestamp(context.observed_at, "observed_at"),

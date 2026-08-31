@@ -1,4 +1,5 @@
 import type { CollectorItem } from "./result.ts";
+import type { SingularSourceStructure, SourceStructureCell } from "../source-structure.ts";
 
 export type StructuralRow = {
 	cells: string[];
@@ -39,6 +40,12 @@ function clean(value: unknown): string {
 	return String(value ?? "")
 		.replace(/\r\n/g, "\n")
 		.replace(/[ \t]+/g, " ")
+		.trim();
+}
+
+function literal(value: unknown): string {
+	return String(value ?? "")
+		.replace(/\r\n/g, "\n")
 		.trim();
 }
 
@@ -238,11 +245,12 @@ function item(
 	date: string,
 	text: string,
 	suffix = "",
+	structure?: SingularSourceStructure,
 ): CollectorItem {
 	return {
 		item_id: `google-structure:${fileId}:${row.tableId}:${row.rowIndex}${suffix}`,
 		kind: "GOOGLE_STRUCTURED_DATE_UNIT",
-		content: { date, text, cells: row.cells },
+		content: { date, text, cells: row.cells, ...(structure ? { structure } : {}) },
 		provider_metadata: {
 			anchor: row.anchor ?? row.cells[0] ?? "",
 			table_id: row.tableId,
@@ -252,15 +260,18 @@ function item(
 	};
 }
 
-function parseRowTables(
-	rows: StructuralRow[],
-	fileId: string,
-	observedAt: string,
-): CollectorItem[] {
-	const items: CollectorItem[] = [];
+type DateTable = {
+	table: StructuralRow[];
+	dateColumn: number;
+	start: number;
+	headers: string[] | null;
+};
+
+function dateTables(rows: StructuralRow[], observedAt: string): DateTable[] {
+	const parsed: DateTable[] = [];
 	for (const table of groupRows(rows)) {
-		let dateColumn: { column: number; start: number } | null = null;
-		for (let rowIndex = 0; rowIndex < Math.min(5, table.length) && !dateColumn; rowIndex += 1) {
+		let match: Omit<DateTable, "table"> | null = null;
+		for (let rowIndex = 0; rowIndex < Math.min(5, table.length) && !match; rowIndex += 1) {
 			for (let column = 0; column < table[rowIndex].cells.length; column += 1) {
 				if (!/^date(?:\b|\s|\/|$)/i.test(clean(table[rowIndex].cells[column]))) continue;
 				if (
@@ -268,10 +279,14 @@ function parseRowTables(
 						.slice(rowIndex + 1)
 						.some((row) => parseStructuralDate(row.cells[column], observedAt))
 				)
-					dateColumn = { column, start: rowIndex + 1 };
+					match = {
+						dateColumn: column,
+						start: rowIndex + 1,
+						headers: table[rowIndex].cells.map(literal),
+					};
 			}
 		}
-		if (!dateColumn) {
+		if (!match) {
 			const width = table.reduce((maximum, row) => Math.max(maximum, row.cells.length), 0);
 			let best: { column: number; start: number; dates: number } | null = null;
 			for (let column = 0; column < width; column += 1) {
@@ -282,16 +297,79 @@ function parseRowTables(
 				if (dates >= 2 && dates / populated >= 0.6 && (!best || dates > best.dates))
 					best = { column, start: 0, dates };
 			}
-			dateColumn = best;
+			if (best)
+				match = {
+					dateColumn: best.column,
+					start: best.start,
+					headers: null,
+				};
 		}
-		if (!dateColumn) continue;
-		for (const row of table.slice(dateColumn.start)) {
-			const date = parseStructuralDate(row.cells[dateColumn.column], observedAt);
+		if (match) parsed.push({ table, ...match });
+	}
+	return parsed;
+}
+
+function tableRowStructure(
+	row: StructuralRow,
+	dateColumn: number,
+	headers: string[] | null,
+): SingularSourceStructure {
+	const width = Math.max(row.cells.length, headers?.length ?? 0);
+	const cells: SourceStructureCell[] = Array.from({ length: width })
+		.map((_, sourceIndex) => sourceIndex)
+		.filter((sourceIndex) => sourceIndex !== dateColumn)
+		.map((sourceIndex, index) => {
+			const header = literal(headers?.[sourceIndex]);
+			return {
+				index,
+				...(header ? { header } : {}),
+				text: literal(row.cells[sourceIndex]),
+			};
+		});
+	return { kind: "TABLE_ROW", cells };
+}
+
+export function inferGoogleTableRowStructures(
+	rows: StructuralRow[],
+	observedAt: string,
+): Array<{ tableId: string; rowIndex: number; structure: SingularSourceStructure }> {
+	return dateTables(rows, observedAt).flatMap(({ table, dateColumn, start, headers }) =>
+		table.slice(start).flatMap((row) => {
+			const date = parseStructuralDate(row.cells[dateColumn], observedAt);
 			const text = row.cells
-				.filter((cell, index) => index !== dateColumn?.column && clean(cell))
+				.filter((cell, index) => index !== dateColumn && clean(cell))
 				.map(clean)
 				.join(" | ");
-			if (date && text) items.push(item(fileId, row, date, text));
+			return date && text
+				? [
+						{
+							tableId: row.tableId,
+							rowIndex: row.rowIndex,
+							structure: tableRowStructure(row, dateColumn, headers),
+						},
+					]
+				: [];
+		}),
+	);
+}
+
+function parseRowTables(
+	rows: StructuralRow[],
+	fileId: string,
+	observedAt: string,
+): CollectorItem[] {
+	const items: CollectorItem[] = [];
+	for (const { table, dateColumn, start, headers } of dateTables(rows, observedAt)) {
+		for (const row of table.slice(start)) {
+			const date = parseStructuralDate(row.cells[dateColumn], observedAt);
+			const text = row.cells
+				.filter((cell, index) => index !== dateColumn && clean(cell))
+				.map(clean)
+				.join(" | ");
+			if (date && text)
+				items.push(
+					item(fileId, row, date, text, "", tableRowStructure(row, dateColumn, headers)),
+				);
 		}
 	}
 	return items;
@@ -322,7 +400,12 @@ function parseCalendarTables(
 			dates.forEach((date, column) => {
 				if (!date) return;
 				const text = clean(hasContent ? next.cells[column] : "");
-				if (text) items.push(item(fileId, table[index], date, text, `:${column}`));
+				if (text)
+					items.push(
+						item(fileId, table[index], date, text, `:${column}`, {
+							kind: "CALENDAR_CELL",
+						}),
+					);
 			});
 			seenMonths.add(key);
 			if (hasContent) index += 1;

@@ -217,8 +217,8 @@ test("normalizes a bounded Sheets ValueRange", async () => {
 				return json({
 					range: "Agenda!A1:C3",
 					values: [
-						["Date", "Task"],
-						["2026-09-01", "Read"],
+						["Date", "Classwork", "Homework"],
+						["2026-09-01", "HW We Get", "Problems 1–10"],
 						["", ""],
 					],
 				});
@@ -227,7 +227,14 @@ test("normalizes a bounded Sheets ValueRange", async () => {
 		),
 	);
 	assert.equal(result.items.length, 2);
-	assert.deepEqual(result.items[1].content.cells, ["2026-09-01", "Read"]);
+	assert.deepEqual(result.items[1].content.cells, ["2026-09-01", "HW We Get", "Problems 1–10"]);
+	assert.deepEqual(result.items[1].content.structure, {
+		kind: "TABLE_ROW",
+		cells: [
+			{ index: 0, header: "Classwork", text: "HW We Get" },
+			{ index: 1, header: "Homework", text: "Problems 1–10" },
+		],
+	});
 });
 
 test("missing, expired, and corrupt grants become authentication health, never empty success", async () => {
