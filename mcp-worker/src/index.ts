@@ -9,6 +9,7 @@ import {
 	collectBlackboardIcs,
 	collectHomeGoogle,
 	collectSchoolGoogleBridge,
+	probeSchoolBridgeAuthentication,
 	collectSchoology,
 	collectorError,
 	discoverSchoologyGoogleSources,
@@ -58,7 +59,28 @@ type SccEnv = Env & {
 	GOOGLE_TOKEN_ENCRYPTION_KEY?: string;
 	SCC_AUTH_STATE: DurableObjectNamespace;
 	SCC_SQLITE: DurableObjectNamespace;
+	CF_VERSION_METADATA?: { id: string; tag?: string; timestamp?: string };
 };
+
+export async function handleSchoolBridgeAuthProbe(
+	request: Request,
+	env: SccEnv,
+	fetchImpl: typeof fetch = fetch,
+): Promise<Response> {
+	if (request.method !== "POST") return new Response("Not found", { status: 404 });
+	const principal = await authenticateRequest(request, env);
+	if (!principal) return authChallenge(request);
+	if (!hasScope(principal, READ_SCOPE))
+		return jsonResponse({ ok: false, code: "INSUFFICIENT_SCOPE" }, 403);
+	const versionId = String(env.CF_VERSION_METADATA?.id || "");
+	if (!versionId) return jsonResponse({ ok: false, code: "CANDIDATE_VERSION_UNAVAILABLE" }, 503);
+	const probe = await probeSchoolBridgeAuthentication({
+		bridge_url: String(env.SCHOOL_BRIDGE_URL || ""),
+		bridge_secret: String(env.SCHOOL_BRIDGE_SECRET || ""),
+		fetch_impl: fetchImpl,
+	});
+	return jsonResponse({ ...probe, candidate_version_id: versionId }, probe.ok ? 200 : 503);
+}
 
 export async function handleWriteBudgetOperator(request: Request, env: SccEnv): Promise<Response> {
 	const secret = String(env.SCC_WRITE_BUDGET_RECOVERY_SECRET || "");
@@ -3910,6 +3932,8 @@ export default {
 			);
 		}
 		if (path === "/internal/school-refresh") return handleSchoolBridgeRelay(request);
+		if (path === "/internal/school-bridge-auth-probe")
+			return handleSchoolBridgeAuthProbe(request, env);
 		if (path === "/internal/sqlite-mirror") return handleSqliteMirrorNotification(request, env);
 		if (path === "/internal/sqlite-phase2") return handleSqlitePhase2(request, env);
 		if (

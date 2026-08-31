@@ -104,8 +104,36 @@ The `SCC_AUTH_STATE` and inert Phase 1 `SCC_SQLITE` Durable Object bindings and 
 ```sh
 npm install
 npm run type-check
-npx wrangler deploy
+npx wrangler versions upload
 ```
+
+Do not shift production traffic directly after upload. Every candidate must pass the
+SCHOOL bridge pre-traffic gate while it is attached to the active deployment at 0%:
+
+```sh
+npm run deploy:pretraffic-school-guard -- \
+  --candidate <candidate-version-uuid> \
+  --current <production-version-uuid>
+```
+
+The gate compares the candidate's binding metadata, runtime, placement, and handlers
+against the current version; requires all critical bindings including the
+`SCHOOL_BRIDGE_SECRET` secret binding; preserves the current version at 100%; and sends an
+OAuth-protected request pinned to the 0% candidate with Cloudflare's version-override
+header. The candidate must return its own `CF_VERSION_METADATA` ID and must complete the
+narrow Apps Script `probe_auth` exchange. Any inspection, OAuth, routing, version-identity,
+or bridge-auth failure exits nonzero and leaves production at 100% current / 0% candidate.
+Only after `SCHOOL bridge pre-traffic gate: PASS` may an operator promote the exact
+candidate version.
+
+Upload tooling must supply the candidate's existing secret bindings through the normal
+secure deployment channel. The gate verifies secret presence/type and behavior; it never
+reads, prints, compares, rotates, stores, or returns secret values. This 0% version-override
+path is used because preview URLs are not available for Workers with Durable Objects.
+See Cloudflare's documentation for
+[version overrides](https://developers.cloudflare.com/workers/versions-and-deployments/version-overrides/),
+[version metadata](https://developers.cloudflare.com/workers/runtime-apis/bindings/version-metadata/),
+and [preview-URL limitations](https://developers.cloudflare.com/workers/versions-and-deployments/preview-urls/).
 
 Add the deployed `/mcp` URL as a custom MCP connector in ChatGPT. Leave authentication on the connector’s OAuth flow; do not configure an arbitrary header or bearer token manually.
 
@@ -139,3 +167,9 @@ Set the secret interactively before deployment:
 ```sh
 npx wrangler secret put SCHOOL_BRIDGE_SECRET
 ```
+
+The Apps Script `probe_auth` action authenticates only and performs no Drive, Docs,
+Sheets, canonical-data, health, or lock operation. The Worker's internal probe route is
+OAuth read-scope protected and returns only a fixed result code plus the executing Worker
+version ID. Missing and mismatched secrets use fixed error codes; arbitrary upstream
+errors and response bodies are never copied into diagnostics or client responses.

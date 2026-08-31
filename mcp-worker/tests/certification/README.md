@@ -26,6 +26,27 @@ configuration and storage. All persistence is disposable test state.
 These commands remain separate from `npm test` so the expensive cross-boundary
 certification is deliberate. Both commands must pass before a production deployment.
 
+For a release that changes or redeploys the Worker, local tests are necessary but are not
+the final deployment gate. After upload, run the permanent SCHOOL bridge gate against the
+actual candidate version while production remains on the current version:
+
+```sh
+node --experimental-strip-types --test tests/school-bridge-auth.test.mjs
+npx vitest run tests/school-bridge-auth.worker.test.ts
+npm run deploy:pretraffic-school-guard -- \
+  --candidate <candidate-version-uuid> \
+  --current <production-version-uuid>
+```
+
+The first two commands protect fixed missing/mismatched-auth behavior, secret-safe
+diagnostics, authenticated probe routing, last-known-good canonical preservation, and
+deployment-gate logic. The final command is mandatory because secret binding state is
+version-specific: it validates the real candidate's complete binding/config metadata,
+attaches it at 0%, pins a probe request to that version, checks the executing version ID,
+and proves live SCHOOL authentication. A nonzero result is a release blocker. Do not
+promote, partially canary, or otherwise shift production traffic when candidate SCHOOL
+authentication has not been proven.
+
 ## Fixture and finding map
 
 | Case                           | Behavior protected                                                                          | Pipeline boundary                                                          |

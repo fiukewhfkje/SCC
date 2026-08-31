@@ -5,6 +5,7 @@
 	"type": "module",
 	"scripts": {
 		"deploy": "wrangler deploy",
+		"deploy:pretraffic-school-guard": "node scripts/pretraffic-school-bridge-gate.mjs",
 		"dev": "wrangler dev",
 		"format": "oxfmt --write .",
 		"lint:fix": "oxlint --fix",

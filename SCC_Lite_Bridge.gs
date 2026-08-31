@@ -63,7 +63,19 @@ function doPost(e) {
   );
 
   if (!expected || body.secret !== expected) {
-    return ContentService.createTextOutput('Unauthorized');
+    return bridgeJsonOutput_({
+      ok: false,
+      contract_version: 1,
+      code: 'BRIDGE_AUTHENTICATION_FAILED'
+    });
+  }
+
+  if (body.action === 'probe_auth') {
+    return bridgeJsonOutput_({
+      ok: true,
+      contract_version: 1,
+      probe: 'SCHOOL_BRIDGE_AUTHENTICATED'
+    });
   }
 
   if (body.action !== 'collect_source') {
@@ -71,7 +83,7 @@ function doPost(e) {
       ok: false,
       contract_version: 1,
       code: 'UNSUPPORTED_ACTION',
-      error: 'Use the collect_source action.'
+      error: 'Use the collect_source or probe_auth action.'
     });
   }
 

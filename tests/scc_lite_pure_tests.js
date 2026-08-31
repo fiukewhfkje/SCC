@@ -200,8 +200,17 @@ const bridgeHttp = loadHooks(path.join(root, 'SCC_Lite_Bridge.gs'), 'SCC_LITE_BR
 function bridgePost(body) {
   return bridgeHttp.doPost({postData: {contents: JSON.stringify(body)}});
 }
-assert.strictEqual(bridgePost({secret: 'wrong'}).text, 'Unauthorized');
+assert.deepStrictEqual(
+  JSON.parse(bridgePost({secret: 'wrong'}).text),
+  {ok: false, contract_version: 1, code: 'BRIDGE_AUTHENTICATION_FAILED'}
+);
 assert.strictEqual(bridgeHttpGoogleReads, 0);
+assert.deepStrictEqual(
+  JSON.parse(bridgePost({secret: 'bridge-secret', action: 'probe_auth', contract_version: 1}).text),
+  {ok: true, contract_version: 1, probe: 'SCHOOL_BRIDGE_AUTHENTICATED'}
+);
+assert.strictEqual(bridgeHttpGoogleReads, 0);
+assert.strictEqual(bridgeHttpMutationCalls, 0);
 assert.deepStrictEqual(
   JSON.parse(bridgePost({secret: 'bridge-secret', action: 'collect_source', contract_version: 2}).text),
   {ok: false, contract_version: 1, code: 'UNSUPPORTED_CONTRACT_VERSION', error: 'Unsupported collect_source contract version.'}
@@ -209,7 +218,7 @@ assert.deepStrictEqual(
 assert.strictEqual(bridgeHttpGoogleReads, 0);
 assert.deepStrictEqual(
   JSON.parse(bridgePost({secret: 'bridge-secret', action: 'syncSccLiteBridge', contract_version: 1}).text),
-  {ok: false, contract_version: 1, code: 'UNSUPPORTED_ACTION', error: 'Use the collect_source action.'}
+  {ok: false, contract_version: 1, code: 'UNSUPPORTED_ACTION', error: 'Use the collect_source or probe_auth action.'}
 );
 assert.strictEqual(bridgeHttpGoogleReads, 0);
 const bridgeHttpResult = JSON.parse(bridgePost({

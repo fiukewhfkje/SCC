@@ -16,6 +16,17 @@ const MAX_BRIDGE_ITEMS = 2_000;
 type FetchLike = typeof fetch;
 type JsonRecord = Record<string, unknown>;
 
+export type SchoolBridgeAuthProbeResult =
+	| { ok: true; code: "SCHOOL_BRIDGE_AUTHENTICATED" }
+	| {
+			ok: false;
+			code:
+				| "SCHOOL_BRIDGE_SECRET_MISSING"
+				| "SCHOOL_BRIDGE_AUTHENTICATION_FAILED"
+				| "SCHOOL_BRIDGE_CONFIGURATION_INVALID"
+				| "SCHOOL_BRIDGE_UNAVAILABLE";
+	  };
+
 export type SchoolBridgeTarget = {
 	source_id: string;
 	section_id: string;
@@ -75,6 +86,43 @@ export function buildSchoolBridgeRequest(
 		contract_version: 1,
 		target: { ...target },
 	};
+}
+
+export async function probeSchoolBridgeAuthentication(input: {
+	bridge_url: string;
+	bridge_secret?: string;
+	fetch_impl?: FetchLike;
+}): Promise<SchoolBridgeAuthProbeResult> {
+	if (!input.bridge_secret) return { ok: false, code: "SCHOOL_BRIDGE_SECRET_MISSING" };
+	let url: URL;
+	try {
+		url = new URL(input.bridge_url);
+		if (url.protocol !== "https:") throw new Error("invalid_protocol");
+	} catch {
+		return { ok: false, code: "SCHOOL_BRIDGE_CONFIGURATION_INVALID" };
+	}
+	try {
+		const response = await (input.fetch_impl ?? fetch)(url.toString(), {
+			method: "POST",
+			redirect: "follow",
+			headers: { Accept: "application/json", "Content-Type": "application/json" },
+			body: JSON.stringify({
+				secret: input.bridge_secret,
+				action: "probe_auth",
+				contract_version: 1,
+			}),
+		});
+		if (!response.ok) return { ok: false, code: "SCHOOL_BRIDGE_AUTHENTICATION_FAILED" };
+		const payload: unknown = await response.json().catch(() => null);
+		return isRecord(payload) &&
+			payload.ok === true &&
+			payload.contract_version === 1 &&
+			payload.probe === "SCHOOL_BRIDGE_AUTHENTICATED"
+			? { ok: true, code: "SCHOOL_BRIDGE_AUTHENTICATED" }
+			: { ok: false, code: "SCHOOL_BRIDGE_AUTHENTICATION_FAILED" };
+	} catch {
+		return { ok: false, code: "SCHOOL_BRIDGE_UNAVAILABLE" };
+	}
 }
 
 function safeItems(value: unknown): { items: CollectorItem[]; rejected: number } {
@@ -264,12 +312,17 @@ export async function collectSchoolGoogleBridge(
 		} catch {
 			throw new Error("malformed_bridge_response");
 		}
+		if (isRecord(payload) && payload.code === "BRIDGE_AUTHENTICATION_FAILED")
+			throw new Error("bridge_authentication_failed");
 		return parseSchoolBridgePayload(payload, { ...input, observed_at: observedAt });
 	} catch (error) {
 		const status = isRecord(error) && typeof error.status === "number" ? error.status : null;
+		const candidateCode = error instanceof Error ? error.message : "";
 		const code =
-			error instanceof Error && /^[A-Za-z0-9_.-]{1,80}$/.test(error.message)
-				? error.message
+			/^(?:bridge_(?:authentication_failed|response_too_large|url_must_use_https|http_\d{3})|malformed_bridge_(?:response|items|item)|school_bridge_(?:identity_required|secret_required)|invalid_school_file_id|bounded_school_sheet_range_required)$/.test(
+				candidateCode,
+			)
+				? candidateCode
 				: "bridge_unavailable";
 		const healthStatus =
 			status === 401 || status === 403 || code === "bridge_authentication_failed"
