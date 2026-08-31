@@ -429,9 +429,32 @@ export function buildSqliteGoogleContext(
 	const sources = rows(sql, "SELECT * FROM sources ORDER BY source_id");
 	const contextRows = rows(
 		sql,
-		"SELECT * FROM source_context WHERE active = 1 AND context_date >= ? AND context_date <= ? ORDER BY context_date, course_name LIMIT ?",
+		`SELECT source_ref, section_id, course_name, context_date, source_title, source_locator,
+		 context_text, last_success_at, source_authority
+		 FROM (
+		  SELECT source_ref, section_id, course_name, context_date, source_title, source_locator,
+		   context_text, last_success_at, 'CURRENT' AS source_authority
+		  FROM source_context
+		  WHERE active = 1 AND context_date >= ? AND context_date <= ?
+		  UNION ALL
+		  SELECT history.source_ref, history.section_id, history.course_name, history.context_date,
+		   history.source_title, history.source_locator, history.context_text,
+		   history.last_success_at, 'HISTORICAL' AS source_authority
+		  FROM source_context_history history
+		  WHERE history.context_date >= ? AND history.context_date <= ? AND history.context_date < ?
+		   AND NOT EXISTS (
+		    SELECT 1 FROM source_context current
+		    WHERE current.active = 1 AND current.owner = history.owner
+		     AND current.section_id = history.section_id
+		     AND current.context_date = history.context_date
+		   )
+		 )
+		 ORDER BY context_date, course_name, source_authority LIMIT ?`,
 		from,
 		to,
+		from,
+		to,
+		today,
 		MAX_CONTEXT_ROWS,
 	);
 	const healthRows = rows(sql, "SELECT * FROM source_health ORDER BY health_id");
@@ -513,6 +536,7 @@ export function buildSqliteGoogleContext(
 			text: text(row.context_text),
 			manual_note: "",
 			last_success_at: apiValue(row.last_success_at),
+			source_authority: text(row.source_authority),
 		}));
 	const notes = new Map(noteRows.map((row) => [text(row.source_ref), text(row.note)]));
 	for (const row of sourceContext) row.manual_note = notes.get(row.source_ref) ?? "";

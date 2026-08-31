@@ -10,8 +10,13 @@ import type { CollectorResult } from "./collectors/result.ts";
 import { WriteBudgetGuard, type WriteBudgetImportance } from "./write-budget.ts";
 import type { SqliteDiagnosticSnapshot } from "./diagnostics.ts";
 import { mechanicalWorkTitleKey } from "./work-identity.ts";
+import {
+	assertReadonlySqlPlan,
+	readonlyQueryRowLimit,
+	validateReadonlySql,
+} from "./readonly-sql.ts";
 
-export const SCC_SQLITE_SCHEMA_VERSION = 7;
+export const SCC_SQLITE_SCHEMA_VERSION = 8;
 export const SCC_SQLITE_BACKFILL_VERSION = 1;
 
 export type SccMirrorCategory =
@@ -420,6 +425,55 @@ const MIGRATIONS: readonly Migration[] = [
 			"CREATE INDEX manual_tasks_section_status_due ON manual_tasks (section_id, status, due_at)",
 		],
 	},
+	{
+		version: 8,
+		name: "retain_teacher_source_history",
+		statements: [
+			`CREATE TABLE source_context_history (
+				history_id TEXT PRIMARY KEY,
+				source_context_id TEXT NOT NULL,
+				source_ref TEXT NOT NULL,
+				source_id TEXT REFERENCES sources(source_id),
+				course_id TEXT REFERENCES courses(course_id),
+				section_id TEXT NOT NULL,
+				course_name TEXT NOT NULL DEFAULT '',
+				context_date TEXT NOT NULL,
+				source_title TEXT NOT NULL DEFAULT '',
+				source_locator TEXT NOT NULL DEFAULT '',
+				context_text TEXT NOT NULL DEFAULT '',
+				owner TEXT NOT NULL CHECK (owner IN ('HOME', 'SCHOOL')),
+				origin TEXT NOT NULL DEFAULT '',
+				observed_at TEXT,
+				last_success_at TEXT,
+				content_fingerprint TEXT NOT NULL,
+				archived_at TEXT NOT NULL,
+				created_at TEXT NOT NULL,
+				UNIQUE (source_ref, source_locator, content_fingerprint)
+			)`,
+			"CREATE INDEX source_context_history_window ON source_context_history (section_id, context_date)",
+			"CREATE INDEX source_context_history_source_window ON source_context_history (source_id, context_date)",
+			`INSERT INTO source_context_history
+			 (history_id, source_context_id, source_ref, source_id, course_id, section_id, course_name,
+			  context_date, source_title, source_locator, context_text, owner, origin, observed_at,
+			  last_success_at, content_fingerprint, archived_at, created_at)
+			 SELECT 'history:migrated:' || source_context_id, source_context_id, source_ref, source_id,
+			  course_id, section_id, course_name, context_date, source_title, source_locator, context_text,
+			  owner, origin, observed_at, last_success_at, 'migrated:' || source_context_id,
+			  updated_at, created_at
+			 FROM source_context WHERE active = 0`,
+			`CREATE TABLE source_context_history_certifications (
+				history_id TEXT PRIMARY KEY REFERENCES source_context_history(history_id),
+				source_ref TEXT NOT NULL,
+				source_locator TEXT NOT NULL,
+				context_date TEXT NOT NULL,
+				certified_at TEXT NOT NULL
+			)`,
+			`INSERT INTO source_context_history_certifications
+			 (history_id, source_ref, source_locator, context_date, certified_at)
+			 SELECT history_id, source_ref, source_locator, context_date, archived_at
+			 FROM source_context_history WHERE history_id LIKE 'history:migrated:%'`,
+		],
+	},
 ];
 
 function requiredText(value: string, field: string): string {
@@ -499,6 +553,14 @@ function bool(value: boolean): number {
 
 function one<T extends Record<string, SqlValue>>(cursor: SqlStorageCursor<T>): T | null {
 	return cursor.toArray()[0] ?? null;
+}
+
+function readonlyResultValue(value: SqlValue): unknown {
+	if (!(value instanceof ArrayBuffer)) return value;
+	const bytes = new Uint8Array(value);
+	let binary = "";
+	for (const byte of bytes) binary += String.fromCharCode(byte);
+	return { type: "blob", base64: btoa(binary), byte_length: bytes.byteLength };
 }
 
 export function applySccMigrations(
@@ -2266,10 +2328,68 @@ export class SccRepository {
 		).context;
 		const importedIntegrity = (context.college as JsonRecord).integrity as JsonRecord;
 		const manualTasks = this.manualTaskIntegrity();
+		const sourceHistory = this.sourceHistoryIntegrity();
 		return {
 			...importedIntegrity,
-			ok: importedIntegrity.ok === true && manualTasks.ok,
+			ok: importedIntegrity.ok === true && manualTasks.ok && sourceHistory.ok,
 			manual_tasks: manualTasks,
+			source_history: sourceHistory,
+		};
+	}
+
+	private sourceHistoryIntegrity() {
+		const orphanedSources = this.sql
+			.exec<SqlRow>(
+				`SELECT history.history_id, history.source_id FROM source_context_history history
+				 LEFT JOIN sources source ON source.source_id = history.source_id
+				 WHERE history.source_id IS NOT NULL AND source.source_id IS NULL
+				 ORDER BY history.history_id LIMIT 100`,
+			)
+			.toArray();
+		const orphanedCourses = this.sql
+			.exec<SqlRow>(
+				`SELECT history.history_id, history.course_id FROM source_context_history history
+				 LEFT JOIN courses course ON course.course_id = history.course_id
+				 WHERE history.course_id IS NOT NULL AND course.course_id IS NULL
+				 ORDER BY history.history_id LIMIT 100`,
+			)
+			.toArray();
+		const invalidCertifications = this.sql
+			.exec<SqlRow>(
+				`SELECT certification.history_id, certification.source_ref,
+				 certification.source_locator, certification.context_date
+				 FROM source_context_history_certifications certification
+				 LEFT JOIN source_context_history history ON history.history_id = certification.history_id
+				 WHERE history.history_id IS NULL OR history.source_ref <> certification.source_ref
+				  OR history.source_locator <> certification.source_locator
+				  OR history.context_date <> certification.context_date
+				 ORDER BY certification.history_id LIMIT 100`,
+			)
+			.toArray();
+		const total = Number(
+			one(
+				this.sql.exec<{ count: number }>(
+					"SELECT COUNT(*) AS count FROM source_context_history",
+				),
+			)?.count ?? 0,
+		);
+		const certified = Number(
+			one(
+				this.sql.exec<{ count: number }>(
+					"SELECT COUNT(*) AS count FROM source_context_history_certifications",
+				),
+			)?.count ?? 0,
+		);
+		return {
+			ok:
+				orphanedSources.length === 0 &&
+				orphanedCourses.length === 0 &&
+				invalidCertifications.length === 0,
+			total,
+			migration_certified: certified,
+			orphaned_sources: orphanedSources,
+			orphaned_courses: orphanedCourses,
+			invalid_migration_certifications: invalidCertifications,
 		};
 	}
 
@@ -2757,6 +2877,45 @@ export class SccRepository {
 			)
 			.toArray();
 		return { version: Number(migrations[migrations.length - 1]?.version ?? 0), migrations };
+	}
+
+	queryDatabaseReadonly(sqlInput: unknown, maxRowsInput?: unknown) {
+		const statement = validateReadonlySql(sqlInput);
+		const maxRows = readonlyQueryRowLimit(maxRowsInput);
+		const started = performance.now();
+		if (!/^\s*EXPLAIN\b/i.test(statement)) {
+			const plan = this.sql.exec<SqlRow>(`EXPLAIN ${statement}`).toArray();
+			assertReadonlySqlPlan(plan);
+		}
+		const cursor = this.sql.exec<SqlRow>(statement);
+		const columns = [...cursor.columnNames];
+		const rows: Record<string, unknown>[] = [];
+		let truncated = false;
+		for (const row of cursor) {
+			if (rows.length >= maxRows) {
+				truncated = true;
+				break;
+			}
+			rows.push(
+				Object.fromEntries(
+					Object.entries(row).map(([column, value]) => [
+						column,
+						readonlyResultValue(value),
+					]),
+				),
+			);
+		}
+		if (Number(cursor.rowsWritten) !== 0)
+			throw new Error("READONLY_SQL_DATABASE_WRITE_REJECTED");
+		return {
+			columns,
+			rows,
+			row_count: rows.length,
+			truncated,
+			max_rows: maxRows,
+			rows_read: Number(cursor.rowsRead),
+			timing_ms: performance.now() - started,
+		};
 	}
 
 	insertCourse(course: CourseRecord): void {
@@ -4453,6 +4612,12 @@ export class SccDurableObject {
 				);
 			}
 			this.ensureInitialized();
+			if (path === "/query/readonly" && request.method === "POST") {
+				const body = await request.json<{ sql?: string; max_rows?: number }>();
+				return Response.json(
+					this.repository.queryDatabaseReadonly(body.sql, body.max_rows),
+				);
+			}
 			if (path === "/write-budget/status" && request.method === "GET")
 				return Response.json({ ok: true, write_budget: this.writeBudget.status() });
 			if (path === "/write-budget/account-known" && request.method === "POST") {

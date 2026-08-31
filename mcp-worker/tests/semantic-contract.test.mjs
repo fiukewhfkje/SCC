@@ -5,6 +5,7 @@ import test from "node:test";
 import {
 	CONTEXT_SEMANTICS,
 	GET_CONTEXT_TOOL_DESCRIPTION,
+	QUERY_DATABASE_READONLY_TOOL_DESCRIPTION,
 	SCC_TOOL_NAMES,
 	SET_MANUAL_NOTE_TOOL_DESCRIPTION,
 	dateInNewYork,
@@ -89,6 +90,24 @@ test("native ManualNote writing is discoverable and needs no confirmation reread
 		assert.match(SET_MANUAL_NOTE_TOOL_DESCRIPTION, new RegExp(phrase, "i"));
 	}
 	assert.match(GET_CONTEXT_TOOL_DESCRIPTION, /stable source_ref/i);
+});
+
+test("one database-wide read-only SQL debugging tool is discoverable", () => {
+	assert.equal(SCC_TOOL_NAMES.QUERY_DATABASE_READONLY, "query_database_readonly");
+	for (const phrase of [
+		"entire canonical SCC SQLite database",
+		"every table or view",
+		"sqlite_schema",
+		"EXPLAIN QUERY PLAN",
+		"writable PRAGMAs",
+		"stacked statements",
+		"compiled statement plan",
+	]) {
+		assert.match(QUERY_DATABASE_READONLY_TOOL_DESCRIPTION, new RegExp(phrase, "i"));
+	}
+	const source = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+	assert.match(source, /SCC_TOOL_NAMES\.QUERY_DATABASE_READONLY/);
+	assert.match(source, /title: "Query SCC SQLite Read Only"[\s\S]*?readOnlyHint: true/);
 });
 
 test("basic-English schoolwork intents all carry the same coverage invariant", () => {

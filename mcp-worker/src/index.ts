@@ -183,7 +183,7 @@ export async function handleSchoolBridgeRelay(request: Request): Promise<Respons
 }
 
 export const GET_CONTEXT_TOOL_DESCRIPTION =
-	"Primary SCC Lite read tool for ordinary schoolwork questions such as what do I have to do tonight, what else do I still need to do, what homework do I have, what do I need to work on, am I done for tonight, what's due tomorrow, what should I work on next, or what's coming up. Returns first-class active user-authored work in manual_tasks, live formal Schoology assignment facts, the additive college LMS work_items/evidence model when configured, Schoology section events as agenda evidence (not automatically homework), dated raw teacher-source rows, each row's stable source_ref and raw manual_note when present, machine-readable source health/warnings, and the legacy ManualDone overlay. DONE and DELETED manual_tasks are not actionable; undated ACTIVE and recently overdue manual tasks remain discoverable. Return manual and imported work faithfully even when they look alike: ChatGPT owns semantic duplicate reasoning and must ask before deleting a manual copy. College work uses one stable work_id, separate evidence, manual overrides, and source precedence manual override > live Blackboard ICS > course-plan PDF > optional REST. When a college course has no work in the requested ordinary window, college.work_items includes up to three nearest unfinished upcoming items marked selection_mode NEAREST_UPCOMING, so the course must not be treated as empty or omitted. Ordinary non-conflicting college items carry only the selected authoritative evidence; conflicting items retain their full evidence set. Do not infer that an absent source item was deleted; inspect reconciliation, reconciliation_summary, integrity, and source health. Pass source_ref directly to set_manual_note when the user supplies timing or other context for that legacy source row; no spreadsheet lookup is needed. Schoology is not the sole source of work: teacher-source rows are first-class evidence, and manual_note is first-class evidence alongside Schoology. The manual_note is opaque, unstructured natural-language context from the spreadsheet; ChatGPT interprets it itself. For every broad current-schoolwork answer, inspect the relevant teacher-source rows for every course, including courses with no Schoology assignment, and account for every distinct plausibly actionable item. Split rows containing multiple actions and semantically deduplicate repeated mentions. A source item does not need a due date, an HW/homework label, or a matching Schoology assignment. Surface ambiguous plausible work with a clear qualification instead of silently discarding it; explicitly classify genuinely non-actionable items. Distinguish facts from interpretation and tonight/tomorrow/upcoming timing. Reconcile ManualDone and confirmed Schoology submissions so completed items are not presented as unfinished, without letting one completed item hide other source work. Treat stale, failed, pending-rollover, unavailable, or missing teacher sources as incomplete evidence rather than proof that no work exists. The source row date is only an anchor date, not necessarily a due date; teacher text and manual_note must be interpreted by ChatGPT. For broad current-work questions, make one get_context call spanning 7 days before today through 7 days after today. Do not split that window across multiple calls unless the user specifically asks about a date outside it.";
+	"Primary SCC Lite read tool for ordinary schoolwork questions such as what do I have to do tonight, what else do I still need to do, what homework do I have, what do I need to work on, am I done for tonight, what's due tomorrow, what should I work on next, or what's coming up. Returns first-class active user-authored work in manual_tasks, live formal Schoology assignment facts, the additive college LMS work_items/evidence model when configured, Schoology section events as agenda evidence (not automatically homework), dated raw teacher-source rows, each row's stable source_ref and raw manual_note when present, machine-readable source health/warnings, and the legacy ManualDone overlay. Teacher rows identify source_authority as CURRENT or HISTORICAL; historical retention can satisfy past date ranges but never controls current planning when a current row exists for that course/date. DONE and DELETED manual_tasks are not actionable; undated ACTIVE and recently overdue manual tasks remain discoverable. Return manual and imported work faithfully even when they look alike: ChatGPT owns semantic duplicate reasoning and must ask before deleting a manual copy. College work uses one stable work_id, separate evidence, manual overrides, and source precedence manual override > live Blackboard ICS > course-plan PDF > optional REST. When a college course has no work in the requested ordinary window, college.work_items includes up to three nearest unfinished upcoming items marked selection_mode NEAREST_UPCOMING, so the course must not be treated as empty or omitted. Ordinary non-conflicting college items carry only the selected authoritative evidence; conflicting items retain their full evidence set. Do not infer that an absent source item was deleted; inspect reconciliation, reconciliation_summary, integrity, and source health. Pass source_ref directly to set_manual_note when the user supplies timing or other context for that legacy source row; no spreadsheet lookup is needed. Schoology is not the sole source of work: teacher-source rows are first-class evidence, and manual_note is first-class evidence alongside Schoology. The manual_note is opaque, unstructured natural-language context from the spreadsheet; ChatGPT interprets it itself. For every broad current-schoolwork answer, inspect the relevant teacher-source rows for every course, including courses with no Schoology assignment, and account for every distinct plausibly actionable item. Split rows containing multiple actions and semantically deduplicate repeated mentions. A source item does not need a due date, an HW/homework label, or a matching Schoology assignment. Surface ambiguous plausible work with a clear qualification instead of silently discarding it; explicitly classify genuinely non-actionable items. Distinguish facts from interpretation and tonight/tomorrow/upcoming timing. Reconcile ManualDone and confirmed Schoology submissions so completed items are not presented as unfinished, without letting one completed item hide other source work. Treat stale, failed, pending-rollover, unavailable, or missing teacher sources as incomplete evidence rather than proof that no work exists. The source row date is only an anchor date, not necessarily a due date; teacher text and manual_note must be interpreted by ChatGPT. For broad current-work questions, make one get_context call spanning 7 days before today through 7 days after today. Do not split that window across multiple calls unless the user specifically asks about a date outside it.";
 
 export const CREATE_MANUAL_TASK_TOOL_DESCRIPTION =
 	"Create one first-class manual school task for an exact canonical high-school section_id. Send a concise title and optional exact ISO due_at with a timezone; the Worker stores structured time and does not parse natural-language dates. ChatGPT/caller must interpret day/date language before calling. When a due day is clear but no clock time is given, the caller convention is 11:59 PM America/New_York on that date; use a clearly stated time exactly when one is given. Supply the same mutation_id when retrying the same logical create so the retry is idempotent and returns the same task; different mutation IDs intentionally allow identical tasks.";
@@ -209,6 +209,9 @@ export const CHECK_INTEGRITY_TOOL_DESCRIPTION =
 export const DIAGNOSE_SYSTEM_TOOL_DESCRIPTION =
 	"Run one comprehensive, bounded, read-only SCC Lite health diagnostic across canonical SQLite authority and integrity, read-path retirement boundaries, collectors, the SCHOOL bridge, scheduler/TTL/retries, write-budget breaker and alerting, Google downstream outbox, reconciliation, safe auth metadata, deployment configuration, performance evidence, and write amplification. It never repairs, refreshes providers, mutates health or counters, emits alerts, drains outboxes, changes alarms, runs migrations, or deploys anything.";
 
+export const QUERY_DATABASE_READONLY_TOOL_DESCRIPTION =
+	"Run one bounded, read-only SQL statement against the entire canonical SCC SQLite database for debugging. It can inspect every table or view, sqlite_schema, SELECT and WITH queries, EXPLAIN QUERY PLAN, and an explicit set of read-only PRAGMAs. Writes, transactions, writable PRAGMAs, and stacked statements are rejected before execution, and SQLite's compiled statement plan is checked for persistent-write opcodes.";
+
 export const RESOLVE_BLACKBOARD_DUE_CONFLICT_TOOL_DESCRIPTION =
 	"Resolve one explicitly audited college due-date conflict by selecting an exact active Blackboard ICS claim as the canonical planning date while preserving the conflicting course-plan PDF evidence and stable work_id. The operation requires the exact course, canonical title, and both expected dates, changes only WorkItems and the matching Reconciliation record, and leaves ManualState and legacy ManualDone untouched. A later change to either source claim reopens conflict detection.";
 
@@ -229,6 +232,7 @@ export const SCC_TOOL_NAMES = Object.freeze({
 	RESOLVE_BLACKBOARD_DUE_CONFLICT: "resolve_blackboard_due_conflict",
 	CHECK_INTEGRITY: "check_integrity",
 	DIAGNOSE_SYSTEM: "diagnose_system",
+	QUERY_DATABASE_READONLY: "query_database_readonly",
 	REFRESH_BLACKBOARD_ICS: "refresh_blackboard_ics",
 });
 
@@ -243,6 +247,8 @@ export const CONTEXT_SEMANTICS = Object.freeze({
 	manual_task_semantic_deduplication_is_model_owned: true,
 	manual_task_due_at_is_structured_not_natural_language: true,
 	source_ref_is_stable_write_identity: true,
+	teacher_source_history_is_retained: true,
+	teacher_source_authority_is_explicit: true,
 	source_health_is_machine_readable: true,
 	schoology_is_not_the_only_source_of_work: true,
 	teacher_source_rows_are_first_class_evidence: true,
@@ -1786,6 +1792,23 @@ export async function getSqliteIntegrity(env: Pick<SccEnv, "SCC_SQLITE">, course
 	return courseId ? { ...result, course_id: courseId } : result;
 }
 
+export async function querySqliteDatabaseReadonly(
+	env: Pick<SccEnv, "SCC_SQLITE">,
+	sql: string,
+	maxRows?: number,
+) {
+	const response = await sqliteStub(env).fetch("https://scc-sqlite.internal/query/readonly", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ sql, max_rows: maxRows }),
+	});
+	const result: Record<string, unknown> = await response
+		.json<Record<string, unknown>>()
+		.catch(() => ({}));
+	if (!response.ok) throw new Error(String(result.error || "SQLite read-only query failed"));
+	return result;
+}
+
 /** COLD / OPERATOR-ONLY legacy authority reader; intentionally not routed. */
 export async function getGoogleStorageContext(
 	env: SccEnv,
@@ -2469,6 +2492,49 @@ export function createServer(
 						{
 							type: "text",
 							text: `SCC Lite context failed: ${safeErrorMessage(error)}`,
+						},
+					],
+					isError: true,
+				};
+			}
+		},
+	);
+
+	server.registerTool(
+		SCC_TOOL_NAMES.QUERY_DATABASE_READONLY,
+		{
+			description: QUERY_DATABASE_READONLY_TOOL_DESCRIPTION,
+			inputSchema: z.object({
+				sql: z.string().trim().min(1).max(20_000),
+				max_rows: z.number().int().min(1).max(1_000).optional(),
+			}),
+			annotations: {
+				title: "Query SCC SQLite Read Only",
+				readOnlyHint: true,
+				destructiveHint: false,
+				idempotentHint: true,
+				openWorldHint: false,
+			},
+			...toolAuthRead,
+		},
+		async ({ sql, max_rows }) => {
+			if (!hasScope(principal, READ_SCOPE))
+				return {
+					content: [{ type: "text", text: "SCC Lite read permission is missing." }],
+					isError: true,
+				};
+			try {
+				const result = await querySqliteDatabaseReadonly(env, sql, max_rows);
+				return {
+					content: [{ type: "text", text: JSON.stringify(result) }],
+					structuredContent: result,
+				};
+			} catch (error) {
+				return {
+					content: [
+						{
+							type: "text",
+							text: `SCC Lite query_database_readonly failed: ${safeErrorMessage(error)}`,
 						},
 					],
 					isError: true,

@@ -85,6 +85,9 @@ describe("ManualTask schema and canonical mutations", () => {
 			state.storage.sql.exec("DROP INDEX manual_tasks_section_status_due");
 			state.storage.sql.exec("DROP INDEX manual_tasks_status_due");
 			state.storage.sql.exec("DROP TABLE manual_tasks");
+			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 8");
+			state.storage.sql.exec("DROP TABLE source_context_history_certifications");
+			state.storage.sql.exec("DROP TABLE source_context_history");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 7");
 			state.storage.sql.exec(
 				"UPDATE system_state SET state_value = '6' WHERE state_key = 'schema_version'",
@@ -92,6 +95,10 @@ describe("ManualTask schema and canonical mutations", () => {
 
 			expect(applySccMigrations(state.storage, 7, () => T1)).toBe(7);
 			expect(applySccMigrations(state.storage, 7, () => T1)).toBe(7);
+			expect(repository.schemaInfo().version).toBe(7);
+			expect(applySccMigrations(state.storage, SCC_SQLITE_SCHEMA_VERSION, () => T1)).toBe(
+				SCC_SQLITE_SCHEMA_VERSION,
+			);
 			expect(repository.schemaInfo().version).toBe(SCC_SQLITE_SCHEMA_VERSION);
 			expect(repository.getById("work_items", "work_id", "legacy-work")?.title).toBe(
 				"Imported work",

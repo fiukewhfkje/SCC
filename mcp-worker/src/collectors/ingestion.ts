@@ -84,6 +84,30 @@ function deterministicId(prefix: string, ...parts: unknown[]): string {
 	return `${prefix}:${parts.map((part) => encodeURIComponent(text(part))).join(":")}`;
 }
 
+function compactHash(value: string, seed: number): string {
+	let hash = seed >>> 0;
+	for (let index = 0; index < value.length; index += 1) {
+		hash ^= value.charCodeAt(index);
+		hash = Math.imul(hash, 16_777_619) >>> 0;
+	}
+	return hash.toString(16).padStart(8, "0");
+}
+
+function contextHistoryFingerprint(row: SqlRow): string {
+	const value = stableJson({
+		source_ref: text(row.source_ref),
+		source_id: text(row.source_id),
+		section_id: text(row.section_id),
+		context_date: text(row.context_date),
+		source_title: text(row.source_title),
+		source_locator: text(row.source_locator),
+		context_text: text(row.context_text),
+		owner: text(row.owner),
+		origin: text(row.origin),
+	});
+	return `${compactHash(value, 2_166_136_261)}${compactHash(value, 3_332_666_593)}`;
+}
+
 function ownerFor(provider: CollectorProvider): "HOME" | "SCHOOL" | "COLLEGE" {
 	if (provider === "HOME_GOOGLE") return "HOME";
 	if (provider === "SCHOOLOGY" || provider === "SCHOOL_GOOGLE_BRIDGE") return "SCHOOL";
@@ -468,6 +492,8 @@ export class CollectorIngestor {
 				updated_at: result.observed_at,
 			};
 			if (!changed(prior, next, ["observed_at", "last_success_at", "updated_at"])) continue;
+			if (prior && Number(prior.active) === 1)
+				this.archiveContext(prior, result.observed_at, counters);
 			this.sql.exec(
 				`INSERT INTO source_context (source_context_id, source_ref, source_id, course_id, section_id,
 				 course_name, context_date, source_title, source_locator, context_text, owner, origin,
@@ -486,13 +512,14 @@ export class CollectorIngestor {
 		}
 		const existing = this.sql
 			.exec<SqlRow>(
-				"SELECT source_ref FROM source_context WHERE source_id = ? AND active = 1",
+				"SELECT * FROM source_context WHERE source_id = ? AND active = 1",
 				result.source.source_id,
 			)
 			.toArray();
 		for (const row of existing) {
 			const sourceRef = text(row.source_ref);
 			if (expected.has(sourceRef)) continue;
+			this.archiveContext(row, result.observed_at, counters);
 			this.sql.exec(
 				"UPDATE source_context SET active = 0, updated_at = ? WHERE source_ref = ? AND active = 1",
 				result.observed_at,
@@ -502,6 +529,55 @@ export class CollectorIngestor {
 			counters.inactiveContext += 1;
 		}
 		if (result.disappeared) this.putSourceDisappearance(result, counters);
+	}
+
+	private archiveContext(
+		row: SqlRow,
+		archivedAt: string,
+		counters: { application: number },
+	): void {
+		const fingerprint = contextHistoryFingerprint(row);
+		const historyId = deterministicId(
+			"history",
+			row.source_context_id,
+			row.source_locator,
+			fingerprint,
+		);
+		if (
+			one(
+				this.sql.exec<{ history_id: string }>(
+					"SELECT history_id FROM source_context_history WHERE history_id = ?",
+					historyId,
+				),
+			)
+		)
+			return;
+		this.sql.exec(
+			`INSERT INTO source_context_history
+			 (history_id, source_context_id, source_ref, source_id, course_id, section_id,
+			  course_name, context_date, source_title, source_locator, context_text, owner,
+			  origin, observed_at, last_success_at, content_fingerprint, archived_at, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			historyId,
+			text(row.source_context_id),
+			text(row.source_ref),
+			text(row.source_id) || null,
+			text(row.course_id) || null,
+			text(row.section_id),
+			text(row.course_name),
+			text(row.context_date),
+			text(row.source_title),
+			text(row.source_locator),
+			text(row.context_text),
+			text(row.owner),
+			text(row.origin),
+			iso(row.observed_at),
+			iso(row.last_success_at),
+			fingerprint,
+			archivedAt,
+			text(row.created_at) || archivedAt,
+		);
+		counters.application += 1;
 	}
 
 	private applyWork(

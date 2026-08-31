@@ -85,6 +85,43 @@ async function result(
 	});
 }
 
+async function schoolContextResult(
+	title: string,
+	fileId: string,
+	observedAt: string,
+	rows: Array<{ date: string; text: string }>,
+	previousFingerprint?: string | null,
+) {
+	return createCollectorResult({
+		source: {
+			provider: "SCHOOL_GOOGLE_BRIDGE",
+			source_id: "legacy-source:SCHOOL:1000000003",
+			scope_id: "1000000003",
+			source_type: "GOOGLE_DOC",
+		},
+		observed_at: observedAt,
+		complete: true,
+		disappeared: false,
+		items: rows.map((row, index) => ({
+			item_id: `school-google:${fileId}:${index}`,
+			kind: "GOOGLE_DOC_TABLE_ROW",
+			content: row,
+			provider_metadata: { row_index: index },
+		})),
+		provider_metadata: { file_id: fileId, title, name: title },
+		health: {
+			status: "HEALTHY",
+			observed_at: observedAt,
+			fresh_until: new Date(Date.parse(observedAt) + 600_000).toISOString(),
+			last_modified: null,
+			etag: null,
+			retry_after_seconds: null,
+			errors: [],
+		},
+		previous_fingerprint: previousFingerprint,
+	});
+}
+
 describe("collector to canonical SQLite ingestion", () => {
 	it("creates stable WorkItem/evidence state and makes an identical pass application-write-free", async () => {
 		await inObject("differential", async (object, repository) => {
@@ -294,6 +331,139 @@ describe("collector to canonical SQLite ingestion", () => {
 					},
 				],
 			});
+		});
+	});
+
+	it("retains and recovers the exact Calc Week 2 rows after Week 3 becomes current", async () => {
+		await inObject("calc-week-history", async (object, repository) => {
+			repository.insertCourse({
+				course_id: "schoology:calc-bc",
+				course_name: "AP Calculus BC",
+				lms: "SCHOOLOGY",
+				timezone: "America/New_York",
+				active: true,
+				metadata_json: JSON.stringify({ section_id: "1000000003" }),
+				created_at: NOW,
+				updated_at: NOW,
+			});
+			const week2Rows = [
+				{
+					date: "2026-08-24",
+					text: "Monday, 8/24 Chapter 1.2: Limits Graphically and Numerically\nNotes\nHomework: Pg 72. 1, 3, 5, 17-23 odd, 25, 27, 29, 65-70, and 77-80",
+				},
+				{
+					date: "2026-08-25",
+					text: "Tuesday, 8/25 Chapter 1.3: Limits Analytically Day 1\nNotes\nHomework: Pg. 84 7-85 odd, 87-93 odd (do analytically only), 95, 97, 99, 109, 111, 123-125",
+				},
+				{
+					date: "2026-08-26",
+					text: "Wednesday, 8/26 Chapter 1.3: Limits Analytically Day 2\nNotes\nHomework",
+				},
+				{ date: "2026-08-27", text: "Thursday, 8/27 Work Day" },
+				{
+					date: "2026-08-28",
+					text: "Friday, 8/28 Chapter 1.4: Continuity Day 1\nNotes\nHomework:",
+				},
+			];
+			const week2 = await schoolContextResult(
+				"BC Week 2",
+				"fixtureCalcWeek2DocumentIdPlaceholder0001",
+				NOW,
+				week2Rows,
+			);
+			expect(object.collectorIngestor.ingest(week2)).toMatchObject({
+				status: "APPLIED",
+				upserted_context: 5,
+				inactivated_context: 0,
+			});
+
+			const week3Rows = [
+				{ date: "2026-08-31", text: "Monday, 8/31 Chapter 1.4: Continuity Day 2" },
+				{ date: "2026-09-01", text: "Tuesday, 9/1 Chapter 1.5" },
+			];
+			const week3 = await schoolContextResult(
+				"BC Week 3",
+				"fixtureCalcWeek3DocumentIdPlaceholder0003",
+				LATER,
+				week3Rows,
+				week2.semantic_fingerprint,
+			);
+			expect(object.collectorIngestor.ingest(week3)).toMatchObject({
+				status: "APPLIED",
+				upserted_context: 2,
+				inactivated_context: 5,
+			});
+
+			const history = repository.queryDatabaseReadonly(
+				"SELECT section_id, context_date, source_title, source_locator, context_text FROM source_context_history ORDER BY context_date",
+			);
+			expect(history.rows).toHaveLength(5);
+			expect(history.rows.map((row) => row.context_date)).toEqual(
+				week2Rows.map((row) => row.date),
+			);
+			expect(history.rows).toEqual(
+				expect.arrayContaining(
+					week2Rows.map((row) =>
+						expect.objectContaining({
+							section_id: "1000000003",
+							context_date: row.date,
+							source_title: "BC Week 2",
+							source_locator: "fixtureCalcWeek2DocumentIdPlaceholder0001",
+							context_text: row.text,
+						}),
+					),
+				),
+			);
+			const historical = repository.phase4Context(
+				"2026-08-24",
+				"2026-08-28",
+				"2026-08-31",
+				new Date(LATER),
+			).context as any;
+			expect(historical.source_context).toHaveLength(5);
+			expect(historical.source_context).toEqual(
+				expect.arrayContaining(
+					week2Rows.map((row) =>
+						expect.objectContaining({
+							section_id: "1000000003",
+							date: row.date,
+							source_title: "BC Week 2",
+							source_authority: "HISTORICAL",
+							text: row.text,
+						}),
+					),
+				),
+			);
+			const current = repository.phase4Context(
+				"2026-08-31",
+				"2026-09-01",
+				"2026-08-31",
+				new Date(LATER),
+			).context as any;
+			expect(current.source_context).toEqual(
+				expect.arrayContaining([
+					expect.objectContaining({
+						date: "2026-08-31",
+						source_title: "BC Week 3",
+						source_authority: "CURRENT",
+					}),
+				]),
+			);
+
+			const unchangedWeek3 = await schoolContextResult(
+				"BC Week 3",
+				"fixtureCalcWeek3DocumentIdPlaceholder0003",
+				"2026-08-29T12:20:00.000Z",
+				week3Rows,
+				week3.semantic_fingerprint,
+			);
+			expect(object.collectorIngestor.ingest(unchangedWeek3)).toMatchObject({
+				status: "UNCHANGED",
+				application_rows_written: 0,
+			});
+			expect(
+				repository.queryDatabaseReadonly("SELECT * FROM source_context_history").row_count,
+			).toBe(5);
 		});
 	});
 

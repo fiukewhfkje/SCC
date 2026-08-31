@@ -80,10 +80,10 @@ describe("SCC Durable Object SQLite foundation", () => {
 			expect(repository.schemaInfo().version).toBe(SCC_SQLITE_SCHEMA_VERSION);
 			expect(
 				repository.schemaInfo().migrations.map((migration) => migration.version),
-			).toEqual([1, 2, 3, 4, 5, 6, 7]);
+			).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
 			expect(repository.count("work_items")).toBe(0);
 			expect(applySccMigrations(state.storage)).toBe(SCC_SQLITE_SCHEMA_VERSION);
-			expect(repository.schemaInfo().migrations).toHaveLength(7);
+			expect(repository.schemaInfo().migrations).toHaveLength(8);
 			const tables = state.storage.sql
 				.exec<{ name: string }>(
 					"SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE '_cf_%' ORDER BY name",
@@ -103,6 +103,8 @@ describe("SCC Durable Object SQLite foundation", () => {
 				"mutation_receipts",
 				"reconciliation",
 				"source_context",
+				"source_context_history",
+				"source_context_history_certifications",
 				"source_health",
 				"sources",
 				"system_state",
@@ -155,6 +157,9 @@ describe("SCC Durable Object SQLite foundation", () => {
 
 	it("upgrades certified Phase 6 schema version three with nullable assessment fields", async () => {
 		await withRepository("version-four-upgrade", (_repository, state) => {
+			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 8");
+			state.storage.sql.exec("DROP TABLE source_context_history_certifications");
+			state.storage.sql.exec("DROP TABLE source_context_history");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 7");
 			state.storage.sql.exec("DROP TABLE manual_tasks");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 6");
@@ -198,6 +203,146 @@ describe("SCC Durable Object SQLite foundation", () => {
 					"observed_available_until",
 				]),
 			);
+		});
+	});
+
+	it("migrates inactive teacher rows into certified history without changing current authority", async () => {
+		await withRepository("teacher-history-upgrade", (repository, state) => {
+			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 8");
+			state.storage.sql.exec("DROP TABLE source_context_history_certifications");
+			state.storage.sql.exec("DROP TABLE source_context_history");
+			repository.insertCourse({
+				course_id: "schoology:calc-bc",
+				course_name: "AP Calculus BC",
+				lms: "SCHOOLOGY",
+				timezone: "America/New_York",
+				active: true,
+				metadata_json: JSON.stringify({ section_id: "1000000003" }),
+				created_at: NOW,
+				updated_at: NOW,
+			});
+			repository.insertSource({
+				source_id: "legacy-source:SCHOOL:1000000003",
+				course_id: "schoology:calc-bc",
+				source_type: "GOOGLE_DOC",
+				source_title: "BC Week 3",
+				owner: "SCHOOL",
+				active: true,
+				created_at: NOW,
+				updated_at: NOW,
+			});
+			repository.insertSourceContext({
+				source_context_id: "context:calc:week2:monday",
+				source_ref: "SCCSRC1|SCHOOL|1000000003|2026-08-24",
+				source_id: "legacy-source:SCHOOL:1000000003",
+				course_id: "schoology:calc-bc",
+				section_id: "1000000003",
+				course_name: "AP Calculus BC",
+				context_date: "2026-08-24",
+				source_title: "BC Week 2",
+				source_locator:
+					"https://docs.google.com/document/d/fixtureCalcWeek2DocumentIdPlaceholder0001/edit",
+				context_text: "Monday, 8/24 Chapter 1.2: Limits Graphically and Numerically",
+				owner: "SCHOOL",
+				origin: "SchoolSourceCache",
+				observed_at: NOW,
+				last_success_at: NOW,
+				active: false,
+				created_at: NOW,
+				updated_at: NOW,
+			});
+
+			expect(applySccMigrations(state.storage, 8, () => LATER)).toBe(8);
+			const history = state.storage.sql
+				.exec<Record<string, any>>("SELECT * FROM source_context_history")
+				.one();
+			expect(history).toMatchObject({
+				source_ref: "SCCSRC1|SCHOOL|1000000003|2026-08-24",
+				context_date: "2026-08-24",
+				source_title: "BC Week 2",
+				context_text: "Monday, 8/24 Chapter 1.2: Limits Graphically and Numerically",
+			});
+			expect(
+				state.storage.sql
+					.exec<{ history_id: string }>(
+						"SELECT history_id FROM source_context_history_certifications",
+					)
+					.one().history_id,
+			).toBe(history.history_id);
+			expect(repository.currentIntegrity(new Date("2026-08-30T12:00:00.000Z"))).toMatchObject(
+				{
+					ok: true,
+					source_history: { ok: true, total: 1, migration_certified: 1 },
+				},
+			);
+
+			state.storage.sql.exec(
+				"UPDATE source_context_history SET source_ref = 'corrupt' WHERE history_id = ?",
+				history.history_id,
+			);
+			expect(repository.currentIntegrity(new Date("2026-08-30T12:00:00.000Z"))).toMatchObject(
+				{
+					ok: false,
+					source_history: { ok: false },
+				},
+			);
+		});
+	});
+
+	it("runs bounded database-wide read-only SQL and rejects every mutation path", async () => {
+		await withRepository("readonly-sql", (repository) => {
+			seedCourse(repository);
+			const schema = repository.queryDatabaseReadonly(
+				"SELECT name FROM sqlite_schema WHERE type IN ('table','view') ORDER BY name",
+			);
+			expect(schema.columns).toEqual(["name"]);
+			expect(schema.rows).toEqual(
+				expect.arrayContaining([{ name: "courses" }, { name: "source_context_history" }]),
+			);
+			expect(repository.queryDatabaseReadonly("PRAGMA table_info(courses)").rows).toEqual(
+				expect.arrayContaining([expect.objectContaining({ name: "course_id" })]),
+			);
+			expect(
+				repository.queryDatabaseReadonly(
+					"WITH selected AS (SELECT course_id FROM courses) SELECT * FROM selected",
+				).rows,
+			).toEqual([{ course_id: COURSE_ID }]);
+			expect(
+				repository.queryDatabaseReadonly(
+					"EXPLAIN QUERY PLAN SELECT * FROM courses WHERE course_id = 'missing'",
+				).row_count,
+			).toBeGreaterThan(0);
+			expect(
+				repository.queryDatabaseReadonly(
+					"SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name",
+					1,
+				),
+			).toMatchObject({ row_count: 1, truncated: true, max_rows: 1 });
+
+			for (const sql of [
+				"INSERT INTO courses (course_id) VALUES ('bad')",
+				"UPDATE courses SET course_name = 'bad'",
+				"DELETE FROM courses",
+				"REPLACE INTO courses (course_id) VALUES ('bad')",
+				"CREATE TABLE bad (id TEXT)",
+				"DROP TABLE courses",
+				"ALTER TABLE courses ADD COLUMN bad TEXT",
+				"VACUUM",
+				"ATTACH DATABASE 'bad.db' AS bad",
+				"DETACH DATABASE main",
+				"BEGIN",
+				"PRAGMA user_version = 9",
+				"WITH doomed AS (SELECT course_id FROM courses) DELETE FROM courses",
+				"SELECT course_id FROM courses; DELETE FROM courses",
+			]) {
+				expect(() => repository.queryDatabaseReadonly(sql), sql).toThrow(/READONLY_SQL/);
+			}
+			expect(repository.getById("courses", "course_id", COURSE_ID)?.course_name).toBe(
+				"Introduction to Psychology",
+			);
+			expect(() => repository.queryDatabaseReadonly("SELECT * FROM missing_table")).toThrow();
+			seedSource(repository);
+			expect(repository.getById("sources", "source_id", SOURCE_ID)).not.toBeNull();
 		});
 	});
 
