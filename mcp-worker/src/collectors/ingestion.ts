@@ -10,9 +10,12 @@ import {
 import { parseStructuralDate } from "./google-structure.ts";
 import {
 	combineSourceStructures,
+	normalizeSourceDocumentStructure,
 	normalizeSourceStructure,
+	serializeSourceDocumentStructure,
 	serializeSourceStructure,
 	type SingularSourceStructure,
+	type SourceDocumentStructure,
 } from "../source-structure.ts";
 
 type SqlValue = string | number | ArrayBuffer | null;
@@ -33,6 +36,8 @@ export type CollectorIngestionResult = {
 	inactivated_evidence: number;
 	upserted_context: number;
 	inactivated_context: number;
+	upserted_document_context: number;
+	inactivated_document_context: number;
 	upserted_reconciliation: number;
 	google_outbox_entries: 0;
 	write_budget?: WriteBudgetReport;
@@ -49,6 +54,7 @@ type WorkObservation = {
 };
 
 type ContextUnit = { date: string; text: string; structure?: SingularSourceStructure };
+type DocumentContextUnit = { text: string; structure: SourceDocumentStructure };
 
 function one<T extends SqlRow>(cursor: SqlStorageCursor<T>): T | null {
 	return cursor.toArray()[0] ?? null;
@@ -135,6 +141,7 @@ function dateKey(value: unknown, observedAt: string): string | null {
 }
 
 function contextUnits(item: CollectorItem, observedAt: string): ContextUnit[] {
+	if (item.kind === "GOOGLE_SOURCE_PARAGRAPHS") return [];
 	const content = record(item.content);
 	const normalizedStructure = normalizeSourceStructure(content.structure);
 	const structure =
@@ -174,6 +181,14 @@ function contextUnits(item: CollectorItem, observedAt: string): ContextUnit[] {
 	}
 	if (current?.text) units.push(current);
 	return units;
+}
+
+function documentContextUnit(item: CollectorItem): DocumentContextUnit | null {
+	if (item.kind !== "GOOGLE_SOURCE_PARAGRAPHS") return null;
+	const content = record(item.content);
+	const structure = normalizeSourceDocumentStructure(content.structure);
+	const contextText = text(content.text);
+	return structure && contextText ? { text: contextText, structure } : null;
 }
 
 function workObservation(
@@ -298,6 +313,8 @@ export class CollectorIngestor {
 			inactiveEvidence: 0,
 			context: 0,
 			inactiveContext: 0,
+			documentContext: 0,
+			inactiveDocumentContext: 0,
 			reconciliation: 0,
 		};
 		const owner = ownerFor(result.source.provider);
@@ -318,9 +335,10 @@ export class CollectorIngestor {
 			if (
 				result.source.provider === "HOME_GOOGLE" ||
 				result.source.provider === "SCHOOL_GOOGLE_BRIDGE"
-			)
+			) {
 				this.applyContext(result, owner as "HOME" | "SCHOOL", counters);
-			else this.applyWork(result, counters);
+				this.applyDocumentContext(result, owner as "HOME" | "SCHOOL", counters);
+			} else this.applyWork(result, counters);
 		}
 
 		this.upsertHealth(result, owner, state, counters);
@@ -346,6 +364,8 @@ export class CollectorIngestor {
 			inactiveEvidence: 0,
 			context: 0,
 			inactiveContext: 0,
+			documentContext: 0,
+			inactiveDocumentContext: 0,
 			reconciliation: 0,
 		},
 	): CollectorIngestionResult {
@@ -362,6 +382,8 @@ export class CollectorIngestor {
 			inactivated_evidence: counters.inactiveEvidence,
 			upserted_context: counters.context,
 			inactivated_context: counters.inactiveContext,
+			upserted_document_context: counters.documentContext,
+			inactivated_document_context: counters.inactiveDocumentContext,
 			upserted_reconciliation: counters.reconciliation,
 			google_outbox_entries: 0,
 		};
@@ -600,6 +622,156 @@ export class CollectorIngestor {
 			text(row.source_locator),
 			text(row.context_text),
 			text(row.structure_json) || "{}",
+			text(row.owner),
+			text(row.origin),
+			iso(row.observed_at),
+			iso(row.last_success_at),
+			fingerprint,
+			archivedAt,
+			text(row.created_at) || archivedAt,
+		);
+		counters.application += 1;
+	}
+
+	private applyDocumentContext(
+		result: CollectorResult,
+		owner: "HOME" | "SCHOOL",
+		counters: {
+			application: number;
+			documentContext: number;
+			inactiveDocumentContext: number;
+		},
+	): void {
+		const source = one(
+			this.sql.exec<SqlRow>(
+				"SELECT * FROM sources WHERE source_id = ?",
+				result.source.source_id,
+			),
+		);
+		const course = source?.course_id
+			? one(
+					this.sql.exec<SqlRow>(
+						"SELECT * FROM courses WHERE course_id = ?",
+						source.course_id,
+					),
+				)
+			: null;
+		const units = result.items
+			.map(documentContextUnit)
+			.filter((unit): unit is DocumentContextUnit => unit !== null);
+		const prior = one(
+			this.sql.exec<SqlRow>(
+				"SELECT * FROM source_document_context WHERE source_id = ?",
+				result.source.source_id,
+			),
+		);
+		if (!units.length) {
+			if (!prior || Number(prior.active) !== 1) return;
+			this.archiveDocumentContext(prior, result.observed_at, counters);
+			this.sql.exec(
+				"UPDATE source_document_context SET active = 0, updated_at = ? WHERE source_id = ? AND active = 1",
+				result.observed_at,
+				result.source.source_id,
+			);
+			counters.application += 1;
+			counters.inactiveDocumentContext += 1;
+			return;
+		}
+		const paragraphs = units
+			.flatMap((unit) => unit.structure.paragraphs)
+			.map((paragraph, index) => ({
+				index,
+				text: paragraph.text,
+			}));
+		const contextText = paragraphs.map((paragraph) => paragraph.text).join("\n");
+		const next: Record<string, SqlValue> = {
+			source_document_context_id:
+				text(prior?.source_document_context_id) ||
+				deterministicId("document-context", result.source.source_id),
+			source_id: result.source.source_id,
+			course_id: text(source?.course_id) || null,
+			section_id: result.source.scope_id,
+			course_name: text(course?.course_name),
+			source_title: text(source?.source_title),
+			source_locator: text(result.provider_metadata.file_id),
+			context_text: contextText,
+			structure_json: serializeSourceDocumentStructure({ kind: "PARAGRAPHS", paragraphs }),
+			owner,
+			origin: "CLOUDFLARE_COLLECTOR",
+			observed_at: result.observed_at,
+			last_success_at: result.observed_at,
+			active: 1,
+			created_at: text(prior?.created_at) || result.observed_at,
+			updated_at: result.observed_at,
+		};
+		if (!changed(prior, next, ["observed_at", "last_success_at", "updated_at"])) return;
+		if (prior && Number(prior.active) === 1)
+			this.archiveDocumentContext(prior, result.observed_at, counters);
+		this.sql.exec(
+			`INSERT INTO source_document_context
+			 (source_document_context_id, source_id, course_id, section_id, course_name, source_title,
+			  source_locator, context_text, structure_json, owner, origin, observed_at, last_success_at,
+			  active, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			 ON CONFLICT(source_id) DO UPDATE SET course_id = excluded.course_id,
+			 section_id = excluded.section_id, course_name = excluded.course_name,
+			 source_title = excluded.source_title, source_locator = excluded.source_locator,
+			 context_text = excluded.context_text, structure_json = excluded.structure_json,
+			 owner = excluded.owner, origin = excluded.origin, observed_at = excluded.observed_at,
+			 last_success_at = excluded.last_success_at, active = 1, updated_at = excluded.updated_at`,
+			...Object.values(next),
+		);
+		counters.application += 1;
+		counters.documentContext += 1;
+	}
+
+	private archiveDocumentContext(
+		row: SqlRow,
+		archivedAt: string,
+		counters: { application: number },
+	): void {
+		const value = stableJson({
+			source_id: text(row.source_id),
+			section_id: text(row.section_id),
+			source_title: text(row.source_title),
+			source_locator: text(row.source_locator),
+			context_text: text(row.context_text),
+			structure_json: text(row.structure_json),
+			owner: text(row.owner),
+			origin: text(row.origin),
+		});
+		const fingerprint = `${compactHash(value, 2_166_136_261)}${compactHash(value, 3_332_666_593)}`;
+		const historyId = deterministicId(
+			"document-history",
+			row.source_document_context_id,
+			row.source_locator,
+			fingerprint,
+		);
+		if (
+			one(
+				this.sql.exec<{ history_id: string }>(
+					"SELECT history_id FROM source_document_context_history WHERE history_id = ?",
+					historyId,
+				),
+			)
+		)
+			return;
+		this.sql.exec(
+			`INSERT INTO source_document_context_history
+			 (history_id, source_document_context_id, source_id, course_id, section_id, course_name,
+			  source_title, source_locator, context_text, structure_json, owner, origin, observed_at,
+			  last_success_at, content_fingerprint, archived_at, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			historyId,
+			text(row.source_document_context_id),
+			text(row.source_id) || null,
+			text(row.course_id) || null,
+			text(row.section_id),
+			text(row.course_name),
+			text(row.source_title),
+			text(row.source_locator),
+			text(row.context_text),
+			text(row.structure_json),
 			text(row.owner),
 			text(row.origin),
 			iso(row.observed_at),

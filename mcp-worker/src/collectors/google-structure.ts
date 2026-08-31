@@ -20,7 +20,8 @@ export type StructuralBlock = {
 export type StructuralLayout =
 	| "ROW_PER_DATE_TABLE"
 	| "PAIRED_ROW_CALENDAR_GRID"
-	| "EXPLICIT_DATED_BLOCKS";
+	| "EXPLICIT_DATED_BLOCKS"
+	| "SOURCE_PARAGRAPHS";
 
 export type StructuralParse = {
 	layout: StructuralLayout | null;
@@ -122,7 +123,7 @@ function monthHeading(row: StructuralRow): MonthContext | null {
 function precedingMonthHeading(
 	blocks: StructuralBlock[],
 	table: StructuralRow[],
-): MonthContext | null {
+): { blockIndex: number; heading: MonthContext } | null {
 	const tableIndex = Number(table[0]?.tableId);
 	if (!Number.isFinite(tableIndex)) return null;
 	let closest: { blockIndex: number; heading: MonthContext } | null = null;
@@ -132,7 +133,7 @@ function precedingMonthHeading(
 		const heading = parseMonthHeading(block.text);
 		if (heading) closest = { blockIndex: block.blockIndex, heading };
 	}
-	return closest?.heading ?? null;
+	return closest;
 }
 
 function isCalendarHeader(row: StructuralRow): boolean {
@@ -387,14 +388,17 @@ function parseCalendarTables(
 	rows: StructuralRow[],
 	fileId: string,
 	blocks: StructuralBlock[],
-): CollectorItem[] {
+): { items: CollectorItem[]; consumedBlockIndexes: Set<number> } {
 	const items: CollectorItem[] = [];
+	const consumedBlockIndexes = new Set<number>();
 	let context: MonthContext | null = null;
 	const seenMonths = new Set<string>();
 	for (const table of groupRows(rows)) {
 		const headerIndex = table.findIndex(isCalendarHeader);
 		if (headerIndex < 0) continue;
-		context = precedingMonthHeading(blocks, table) ?? context;
+		const preceding = precedingMonthHeading(blocks, table);
+		context = preceding?.heading ?? context;
+		const itemCountBeforeTable = items.length;
 		for (let index = 0; index < table.length; index += 1) {
 			const heading = monthHeading(table[index]);
 			if (heading) context = heading;
@@ -427,13 +431,69 @@ function parseCalendarTables(
 			seenMonths.add(key);
 			if (hasContent) index += 1;
 		}
+		if (preceding && items.length > itemCountBeforeTable)
+			consumedBlockIndexes.add(preceding.blockIndex);
 	}
-	return items;
+	return { items, consumedBlockIndexes };
+}
+
+function sourceParagraphItems(
+	blocks: StructuralBlock[],
+	fileId: string,
+	observedAt: string,
+	excludedBlockIndexes = new Set<number>(),
+): CollectorItem[] {
+	const undatedBlocks = blocks
+		.filter(
+			(block) =>
+				!excludedBlockIndexes.has(block.blockIndex) &&
+				!parseStructuralDate(block.anchor || block.text, observedAt),
+		)
+		.sort((left, right) => {
+			const leftItem: CollectorItem = {
+				item_id: String(left.blockIndex),
+				kind: "BLOCK",
+				content: {},
+				source_order: left.sourceOrder,
+			};
+			const rightItem: CollectorItem = {
+				item_id: String(right.blockIndex),
+				kind: "BLOCK",
+				content: {},
+				source_order: right.sourceOrder,
+			};
+			return compareCollectorItems(leftItem, rightItem);
+		})
+		.map((block) => ({ text: clean(block.text), sourceOrder: block.sourceOrder }))
+		.filter((block) => Boolean(block.text));
+	return undatedBlocks.length
+		? [
+				{
+					item_id: `google-structure:${fileId}:source-paragraphs`,
+					kind: "GOOGLE_SOURCE_PARAGRAPHS",
+					content: {
+						text: undatedBlocks.map((block) => block.text).join("\n"),
+						structure: {
+							kind: "PARAGRAPHS",
+							paragraphs: undatedBlocks.map((block, index) => ({
+								index,
+								text: block.text,
+							})),
+						},
+					},
+					...(undatedBlocks[0].sourceOrder
+						? { source_order: undatedBlocks[0].sourceOrder }
+						: {}),
+					provider_metadata: { context_scope: "SOURCE" },
+				} satisfies CollectorItem,
+			]
+		: [];
 }
 
 function composeStructuralItems(
 	parsed: CollectorItem[],
 	explicit: CollectorItem[],
+	undated: CollectorItem[],
 ): CollectorItem[] {
 	const represented = new Set(
 		parsed.map(
@@ -449,6 +509,7 @@ function composeStructuralItems(
 					`${String(candidate.content.date)}\u0000${clean(candidate.content.text)}`,
 				),
 		),
+		...undated,
 	].sort(compareCollectorItems);
 }
 
@@ -487,12 +548,17 @@ export function classifyGoogleStructure(
 				]
 			: [];
 	});
+	const undated = sourceParagraphItems(blocks, fileId, observedAt);
 	if (diagnostic.calendar_header_rows) {
-		const items = parseCalendarTables(rows, fileId, blocks);
+		const { items, consumedBlockIndexes } = parseCalendarTables(rows, fileId, blocks);
 		if (items.length)
 			return {
 				layout: "PAIRED_ROW_CALENDAR_GRID",
-				items: composeStructuralItems(items, explicit),
+				items: composeStructuralItems(
+					items,
+					explicit,
+					sourceParagraphItems(blocks, fileId, observedAt, consumedBlockIndexes),
+				),
 				diagnostic,
 			};
 	}
@@ -500,13 +566,13 @@ export function classifyGoogleStructure(
 	if (rowItems.length)
 		return {
 			layout: "ROW_PER_DATE_TABLE",
-			items: composeStructuralItems(rowItems, explicit),
+			items: composeStructuralItems(rowItems, explicit, undated),
 			diagnostic,
 		};
-	return explicit.length
+	return explicit.length || undated.length
 		? {
-				layout: "EXPLICIT_DATED_BLOCKS",
-				items: [...explicit].sort(compareCollectorItems),
+				layout: explicit.length ? "EXPLICIT_DATED_BLOCKS" : "SOURCE_PARAGRAPHS",
+				items: [...explicit, ...undated].sort(compareCollectorItems),
 				diagnostic,
 			}
 		: { layout: null, items: [], diagnostic };

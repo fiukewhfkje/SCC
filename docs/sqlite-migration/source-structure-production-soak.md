@@ -82,3 +82,32 @@ task counts. The next ordinary scheduler slot completed at 22:00:56 EDT: SCHOOL 
 `HEALTHY` and `UNCHANGED`, with successful authentication, no error, and its next natural
 eligibility at 22:10:56 EDT. No forced refresh, synthetic task, or production-data
 mutation was used for this certification.
+
+## Undated source-document extension procedure
+
+Schema version 10 additively introduces `source_document_context` and
+`source_document_context_history`. These tables preserve non-empty undated Google Doc
+paragraphs/list items outside tables as one ordered `PARAGRAPHS` record per source. They
+retain source, course/section, title, normalized text, and deterministic structure without
+inventing a date or backend category. Existing `source_context` and its history remain the
+dated path; no historical undated records are fabricated during migration.
+
+HOME Google Docs API extraction and SCHOOL raw Apps Script bridge extraction feed the
+same Worker classifier. Explicitly dated prose remains dated and is not duplicated into
+the source-level record. Identical collection updates only freshness/collector state and
+causes zero semantic application writes; a real paragraph change/removal archives the
+prior source-level fingerprint and applies a bounded current-record transition.
+
+`get_context` reads the new branch only from canonical SQLite, labels records
+`context_scope: SOURCE`, and bounds the active result. It performs no synchronous Google,
+Apps Script, Schoology, or Blackboard call. Malformed current/history paragraph structure
+is reported by integrity; current text remains readable with `structure: null` rather than
+crashing the request.
+
+For this extension and every later Worker release, the deployment procedure remains:
+upload with all existing bindings/secrets preserved, attach the candidate at 0%, run the
+permanent SCHOOL pre-traffic gate against the exact candidate, and shift no traffic unless
+the gate proves version identity and the no-data `probe_auth` exchange. Then promote the
+same version and observe at least one natural scheduler cycle before final read-only
+diagnostics/integrity certification. The secret value is never read back, compared,
+printed, logged, persisted, or returned.

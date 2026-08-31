@@ -15,9 +15,13 @@ import {
 	readonlyQueryRowLimit,
 	validateReadonlySql,
 } from "./readonly-sql.ts";
-import { parseSourceStructureJson, serializeSourceStructure } from "./source-structure.ts";
+import {
+	parseSourceDocumentStructureJson,
+	parseSourceStructureJson,
+	serializeSourceStructure,
+} from "./source-structure.ts";
 
-export const SCC_SQLITE_SCHEMA_VERSION = 9;
+export const SCC_SQLITE_SCHEMA_VERSION = 10;
 export const SCC_SQLITE_BACKFILL_VERSION = 1;
 
 export type SccMirrorCategory =
@@ -481,6 +485,52 @@ const MIGRATIONS: readonly Migration[] = [
 		statements: [
 			"ALTER TABLE source_context ADD COLUMN structure_json TEXT NOT NULL DEFAULT '{}'",
 			"ALTER TABLE source_context_history ADD COLUMN structure_json TEXT NOT NULL DEFAULT '{}'",
+		],
+	},
+	{
+		version: 10,
+		name: "preserve_undated_source_document_context",
+		statements: [
+			`CREATE TABLE source_document_context (
+				source_document_context_id TEXT PRIMARY KEY,
+				source_id TEXT NOT NULL UNIQUE REFERENCES sources(source_id),
+				course_id TEXT REFERENCES courses(course_id),
+				section_id TEXT NOT NULL,
+				course_name TEXT NOT NULL DEFAULT '',
+				source_title TEXT NOT NULL DEFAULT '',
+				source_locator TEXT NOT NULL DEFAULT '',
+				context_text TEXT NOT NULL DEFAULT '',
+				structure_json TEXT NOT NULL,
+				owner TEXT NOT NULL CHECK (owner IN ('HOME', 'SCHOOL')),
+				origin TEXT NOT NULL DEFAULT '',
+				observed_at TEXT,
+				last_success_at TEXT,
+				active INTEGER NOT NULL CHECK (active IN (0, 1)),
+				created_at TEXT NOT NULL,
+				updated_at TEXT NOT NULL
+			)`,
+			"CREATE INDEX source_document_context_section ON source_document_context (section_id, active)",
+			`CREATE TABLE source_document_context_history (
+				history_id TEXT PRIMARY KEY,
+				source_document_context_id TEXT NOT NULL,
+				source_id TEXT REFERENCES sources(source_id),
+				course_id TEXT REFERENCES courses(course_id),
+				section_id TEXT NOT NULL,
+				course_name TEXT NOT NULL DEFAULT '',
+				source_title TEXT NOT NULL DEFAULT '',
+				source_locator TEXT NOT NULL DEFAULT '',
+				context_text TEXT NOT NULL DEFAULT '',
+				structure_json TEXT NOT NULL,
+				owner TEXT NOT NULL CHECK (owner IN ('HOME', 'SCHOOL')),
+				origin TEXT NOT NULL DEFAULT '',
+				observed_at TEXT,
+				last_success_at TEXT,
+				content_fingerprint TEXT NOT NULL,
+				archived_at TEXT NOT NULL,
+				created_at TEXT NOT NULL,
+				UNIQUE (source_id, source_locator, content_fingerprint)
+			)`,
+			"CREATE INDEX source_document_context_history_source ON source_document_context_history (source_id, archived_at)",
 		],
 	},
 ];
@@ -2370,10 +2420,39 @@ export class SccRepository {
 				}));
 		const invalidCurrent = invalid("source_context", "source_context_id");
 		const invalidHistory = invalid("source_context_history", "history_id");
+		const invalidDocument = (
+			table: "source_document_context" | "source_document_context_history",
+			id: string,
+		) =>
+			this.sql
+				.exec<SqlRow>(
+					`SELECT ${id}, source_id, structure_json FROM ${table} ORDER BY ${id}`,
+				)
+				.toArray()
+				.filter((row) => !parseSourceDocumentStructureJson(row.structure_json).valid)
+				.slice(0, 100)
+				.map((row) => ({
+					[id]: textValue(row[id]),
+					source_id: textValue(row.source_id),
+				}));
+		const invalidDocumentCurrent = invalidDocument(
+			"source_document_context",
+			"source_document_context_id",
+		);
+		const invalidDocumentHistory = invalidDocument(
+			"source_document_context_history",
+			"history_id",
+		);
 		return {
-			ok: invalidCurrent.length === 0 && invalidHistory.length === 0,
+			ok:
+				invalidCurrent.length === 0 &&
+				invalidHistory.length === 0 &&
+				invalidDocumentCurrent.length === 0 &&
+				invalidDocumentHistory.length === 0,
 			invalid_current: invalidCurrent,
 			invalid_history: invalidHistory,
+			invalid_document_current: invalidDocumentCurrent,
+			invalid_document_history: invalidDocumentHistory,
 		};
 	}
 

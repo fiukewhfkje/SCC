@@ -1,5 +1,9 @@
 import type { SccSql } from "./scc-sqlite.ts";
-import { emptySourceStructure, parseSourceStructureJson } from "./source-structure.ts";
+import {
+	emptySourceStructure,
+	parseSourceDocumentStructureJson,
+	parseSourceStructureJson,
+} from "./source-structure.ts";
 import {
 	shouldAutomaticallySurfaceAssessment,
 	type CoursePlanWorkType,
@@ -81,6 +85,7 @@ export type SqliteContextResult = {
 };
 
 const MAX_CONTEXT_ROWS = 2500;
+const MAX_SOURCE_DOCUMENT_CONTEXT_ROWS = 250;
 const MAX_MANUAL_ROWS = 500;
 const MAX_MANUAL_TASK_ROWS = 500;
 const SOURCE_PRECEDENCE = [
@@ -458,6 +463,14 @@ export function buildSqliteGoogleContext(
 		today,
 		MAX_CONTEXT_ROWS,
 	);
+	const documentContextRows = rows(
+		sql,
+		`SELECT source_document_context_id, source_id, section_id, course_name, source_title,
+		 source_locator, context_text, structure_json, last_success_at
+		 FROM source_document_context WHERE active = 1
+		 ORDER BY course_name, source_title, source_id LIMIT ?`,
+		MAX_SOURCE_DOCUMENT_CONTEXT_ROWS,
+	);
 	const healthRows = rows(sql, "SELECT * FROM source_health ORDER BY health_id");
 	const manualDoneRows = rows(
 		sql,
@@ -543,6 +556,21 @@ export function buildSqliteGoogleContext(
 		}));
 	const notes = new Map(noteRows.map((row) => [text(row.source_ref), text(row.note)]));
 	for (const row of sourceContext) row.manual_note = notes.get(row.source_ref) ?? "";
+	const sourceDocumentContext = documentContextRows
+		.filter((row) => enabledSections.has(text(row.section_id)))
+		.map((row) => ({
+			source_document_context_id: text(row.source_document_context_id),
+			source_id: text(row.source_id),
+			section_id: text(row.section_id),
+			course_name: text(row.course_name),
+			context_scope: "SOURCE",
+			source_title: text(row.source_title),
+			source_url: text(row.source_locator),
+			text: text(row.context_text),
+			structure: parseSourceDocumentStructureJson(row.structure_json).structure,
+			last_success_at: apiValue(row.last_success_at),
+			source_authority: "CURRENT",
+		}));
 	const sourceHealth = healthRows
 		.filter(
 			(row) =>
@@ -871,6 +899,7 @@ export function buildSqliteGoogleContext(
 			timing_ms: { branch_total: 0, source: "SQLITE_COLLECTOR_CACHE" },
 		},
 		source_context: sourceContext,
+		source_document_context: sourceDocumentContext,
 		source_health: sourceHealth,
 		source_system: Object.fromEntries(
 			[

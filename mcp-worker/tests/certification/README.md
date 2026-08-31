@@ -54,6 +54,7 @@ authentication has not been proven.
 | Multi-tab Sheet                | Every relevant tab, semantic columns, academic-year rollover, and every dated unit          | Mock Google APIs → HOME collector → SQLite `source_context` → read model   |
 | Row-per-date Doc               | Cell roles, literal headers, neighboring-row isolation, stable identity, and bounded change | Mock Docs API → classifier → collector ingestion → SQLite → read model     |
 | Paired-row calendar            | Month context, repeated weekday headers, literal content, and cross-month dates             | Mock Docs API → classifier → collector ingestion → SQLite → read model     |
+| Undated Doc paragraphs         | Outside-table order, no fake date/category, convergence, history, HOME/SCHOOL parity        | Mock Docs/bridge → classifier → document context/history → read model      |
 | Weekday-prefixed bridge rows   | Structured cells and anchors such as `Monday, 8/24`                                         | SCHOOL bridge parser → collector ingestion → SQLite → read model           |
 | Weekly rotation                | Newly published authoritative current/next source selection without course branching        | Sanitized discovery candidates → generic selector                          |
 | Routine discovery/rotation     | Discovery, one selected bridge fetch, one stable context set, and replay convergence        | Mock Schoology + bridge → scheduled collector entrypoint → isolated SQLite |
@@ -74,6 +75,14 @@ structure is stored alongside it in `source_context.structure_json` and archived
 - `CALENDAR_CELL` for the existing paired-row calendar extraction;
 - `SOURCE_ITEMS` for multiple structured items contributing to one canonical date.
 
+Non-empty undated paragraphs and list items outside tables use the separate source-level
+`source_document_context` record and `source_document_context_history`. Its generic
+structure is `PARAGRAPHS`, an ordered array of `{index,text}` values. It retains explicit
+source and section identity but has no context date and no backend semantic category.
+Explicitly dated paragraphs remain on the dated path and are not duplicated. A month
+heading actually consumed as a calendar anchor is likewise not duplicated, while
+unrelated outside-table prose in that document remains source-level context.
+
 Structure is deterministic and participates in semantic change and history behavior. A
 pre-existing `{}` row may receive one bounded adoption update when structure is first
 learned. The next equivalent collection must produce zero application writes and no new
@@ -86,10 +95,12 @@ scoped to each table, and malformed individual SCHOOL items cannot discard healt
 siblings or imply source disappearance.
 
 The normal read path is collector/extractor → structural classifier → canonical SQLite
-`source_context` → `get_context`. It never reconstructs structure from
-`collector_state.result_json`, and it adds no synchronous Google read. `get_context`
-returns parsed `structure` beside the existing `text`; malformed stored JSON falls back
-per row to `{}` while integrity and diagnostics report the canonical defect.
+→ `get_context`. Dated rows are returned in `source_context`; current undated paragraphs
+are returned in the bounded `source_document_context` branch with `context_scope: SOURCE`.
+It never reconstructs structure from `collector_state.result_json`, and it adds no
+synchronous Google or Apps Script read. Malformed dated structure falls back per row to
+`{}`; malformed source-document structure becomes `null`. Both remain text-readable while
+integrity and diagnostics report malformed current and historical canonical structure.
 
 The backend preserves source facts only. Homework/classwork/test interpretation remains
 the model's responsibility. `ManualTask` is independent user authority with separate
@@ -106,6 +117,8 @@ The suites assert intermediate and persisted behavior where applicable:
 - stable provider, source, item, evidence, context, and structure identity;
 - physical source ordering rather than lexical row-ID ordering;
 - mixed table/prose preservation without duplicate canonical emission;
+- undated paragraph order, no fabricated dates, HOME/SCHOOL parity, source-level read
+  visibility, deterministic fingerprint/history, no-op replay, and bounded removal;
 - WorkItem/Evidence creation and merge-versus-separation behavior;
 - read-model fidelity and machine-readable source completeness;
 - semantic no-op on identical replay and bounded writes for a real change;

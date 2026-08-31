@@ -80,10 +80,10 @@ describe("SCC Durable Object SQLite foundation", () => {
 			expect(repository.schemaInfo().version).toBe(SCC_SQLITE_SCHEMA_VERSION);
 			expect(
 				repository.schemaInfo().migrations.map((migration) => migration.version),
-			).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+			).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
 			expect(repository.count("work_items")).toBe(0);
 			expect(applySccMigrations(state.storage)).toBe(SCC_SQLITE_SCHEMA_VERSION);
-			expect(repository.schemaInfo().migrations).toHaveLength(9);
+			expect(repository.schemaInfo().migrations).toHaveLength(10);
 			const tables = state.storage.sql
 				.exec<{ name: string }>(
 					"SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE '_cf_%' ORDER BY name",
@@ -105,6 +105,8 @@ describe("SCC Durable Object SQLite foundation", () => {
 				"source_context",
 				"source_context_history",
 				"source_context_history_certifications",
+				"source_document_context",
+				"source_document_context_history",
 				"source_health",
 				"sources",
 				"system_state",
@@ -157,6 +159,9 @@ describe("SCC Durable Object SQLite foundation", () => {
 
 	it("upgrades certified Phase 6 schema version three with nullable assessment fields", async () => {
 		await withRepository("version-four-upgrade", (_repository, state) => {
+			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 10");
+			state.storage.sql.exec("DROP TABLE source_document_context_history");
+			state.storage.sql.exec("DROP TABLE source_document_context");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 9");
 			state.storage.sql.exec("ALTER TABLE source_context DROP COLUMN structure_json");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 8");
@@ -255,6 +260,9 @@ describe("SCC Durable Object SQLite foundation", () => {
 			});
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 9");
 			state.storage.sql.exec("ALTER TABLE source_context DROP COLUMN structure_json");
+			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 10");
+			state.storage.sql.exec("DROP TABLE source_document_context_history");
+			state.storage.sql.exec("DROP TABLE source_document_context");
 
 			expect(applySccMigrations(state.storage, 9, () => LATER)).toBe(9);
 			const history = state.storage.sql
@@ -274,6 +282,21 @@ describe("SCC Durable Object SQLite foundation", () => {
 					)
 					.one().history_id,
 			).toBe(history.history_id);
+			expect(applySccMigrations(state.storage, 10, () => LATER)).toBe(10);
+			expect(
+				state.storage.sql
+					.exec<{ total: number }>(
+						"SELECT COUNT(*) AS total FROM source_document_context",
+					)
+					.one().total,
+			).toBe(0);
+			expect(
+				state.storage.sql
+					.exec<{ total: number }>(
+						"SELECT COUNT(*) AS total FROM source_document_context_history",
+					)
+					.one().total,
+			).toBe(0);
 			expect(repository.currentIntegrity(new Date("2026-08-30T12:00:00.000Z"))).toMatchObject(
 				{
 					ok: true,

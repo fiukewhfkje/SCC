@@ -2,7 +2,7 @@
 
 This Worker exposes the existing school tools plus additive college LMS tools:
 
-- `get_context` — live Schoology facts, first-class dated teacher evidence, machine-readable source health, `ManualDone`, and compact college work. If a college course has no work in the requested window, it returns up to three nearest unfinished upcoming items instead of silently omitting the course. Broad current-work answers must account for every distinct plausibly actionable teacher-source item in every relevant course; ambiguity is surfaced with a qualification instead of silently omitted.
+- `get_context` — live Schoology facts, first-class dated teacher evidence, undated source-level Google Doc paragraphs, machine-readable source health, `ManualDone`, and compact college work. If a college course has no work in the requested window, it returns up to three nearest unfinished upcoming items instead of silently omitting the course. Broad current-work answers must account for every distinct plausibly actionable teacher-source item in every relevant course; ambiguity is surfaced with a qualification instead of silently omitted.
 - `mark_done` — authenticated `ManualDone=true` overlay.
 - `unmark_done` — authenticated `ManualDone=false` overlay.
 - `set_manual_note` — authenticated, idempotent append to the `ManualNote` cell identified by a stable `source_ref` from `get_context`.
@@ -20,22 +20,35 @@ Teacher text remains raw for semantic interpretation. It does not need a Schoolo
 
 ### Canonical teacher-source structure
 
-`source_context.context_text` remains the backward-compatible normalized teacher text.
-`source_context.structure_json` preserves optional literal table headers and cell
-boundaries; history rows carry the same field. Generic structures are `{}`, `TABLE_ROW`,
-`CALENDAR_CELL`, and `SOURCE_ITEMS`. The backend does not classify headers as homework,
-classwork, tests, or other semantic work types.
+`source_context.context_text` remains the backward-compatible normalized dated teacher
+text. `source_context.structure_json` preserves optional literal table headers and cell
+boundaries; history rows carry the same field. Generic dated structures are `{}`,
+`TABLE_ROW`, `CALENDAR_CELL`, and `SOURCE_ITEMS`.
+
+Undated, non-empty Google Doc paragraphs and list items outside tables are canonicalized
+once per source in `source_document_context`, with prior revisions in
+`source_document_context_history`. They retain readable text plus ordered
+`{"kind":"PARAGRAPHS","paragraphs":[...]}` structure, source identity, course/section,
+and source title. They have `context_scope: "SOURCE"` and no date. The backend does not
+classify either headers or paragraphs as homework, classwork, policy, reminders, tests,
+or other semantic work types, and it never fabricates a date.
 
 Extractors attach deterministic numeric source-position paths so same-date content retains
-physical source order instead of lexical item-ID order. Dated prose and parsed table rows
-are composed without dropping unique content or double-emitting prose already represented
-by a table row. A row may receive one bounded update when structure is first learned;
-equivalent later collections converge without application writes or history churn.
+physical source order instead of lexical item-ID order. Dated prose stays on the existing
+dated path and is not duplicated into source-level paragraphs. Dated prose and parsed
+table rows are composed without dropping unique content or double-emitting prose already
+represented by a table row. A dated row or undated document record may receive one bounded
+update when structure is first learned; equivalent later collections converge without
+application writes or history churn. A real undated paragraph change or removal archives
+the prior deterministic fingerprint and performs only the bounded current-record update.
 
-The normal path is extractor/classifier → collector ingestion → canonical SQLite →
-`get_context`. It does not reconstruct structure from raw collector state or add a Google
-dependency to reads. Invalid stored structure is isolated to its row, returned as
-unavailable structure, and surfaced by integrity and diagnostics. First-class
+The HOME path is Google Docs API extraction → shared classifier → collector ingestion;
+the SCHOOL path is raw Apps Script bridge extraction → the same Worker classifier →
+collector ingestion. Both land in canonical SQLite before `get_context`. The normal read
+is SQLite-only, bounds source-level document context to 250 active sources, does not
+reconstruct structure from raw collector state, and adds no Google or Apps Script call.
+Invalid stored structure is isolated to its record, returned as unavailable structure,
+and surfaced for both current and historical records by integrity and diagnostics. First-class
 `ManualTask` records remain separate user authority and are not derived from or mutated by
 teacher-source parsing.
 

@@ -196,6 +196,74 @@ test("refreshes access, rotates encrypted refresh credentials, and normalizes st
 	);
 });
 
+test("HOME Google Docs preserve undated body paragraphs and list items outside dated tables", async () => {
+	const store = await grantStore();
+	const paragraph = (content, startIndex, bullet = false) => ({
+		startIndex,
+		paragraph: {
+			...(bullet ? { bullet: { listId: "fixture-list" } } : {}),
+			elements: [{ textRun: { content: `${content}\n` } }],
+		},
+	});
+	const result = await collectHomeGoogle(
+		baseInput(store, async (input) => {
+			const url = new URL(String(input));
+			if (url.hostname === "oauth2.googleapis.com") return json({ access_token: "access" });
+			if (url.hostname === "www.googleapis.com")
+				return json({
+					id: "document-id",
+					name: "Physics agenda",
+					mimeType: "application/vnd.google-apps.document",
+					modifiedTime: OBSERVED_AT,
+				});
+			return json({
+				documentId: "document-id",
+				title: "Physics agenda",
+				body: {
+					content: [
+						paragraph("Bring your calculator every day.", 1),
+						paragraph("Homework is due before the next class.", 20, true),
+						{
+							startIndex: 40,
+							table: {
+								tableRows: [
+									{
+										tableCells: [
+											{ content: [paragraph("Date", 41)] },
+											{ content: [paragraph("Task", 42)] },
+										],
+									},
+									{
+										tableCells: [
+											{ content: [paragraph("9/1", 43)] },
+											{ content: [paragraph("Problems 1–10", 44)] },
+										],
+									},
+								],
+							},
+						},
+						paragraph("Extra note after the table.", 80),
+					],
+				},
+			});
+		}),
+	);
+	assert.equal(result.complete, true);
+	assert.equal(result.provider_metadata.layout, "ROW_PER_DATE_TABLE");
+	assert.deepEqual(
+		result.items.map((item) => item.kind),
+		["GOOGLE_SOURCE_PARAGRAPHS", "GOOGLE_STRUCTURED_DATE_UNIT"],
+	);
+	assert.deepEqual(result.items[0].content.structure, {
+		kind: "PARAGRAPHS",
+		paragraphs: [
+			{ index: 0, text: "Bring your calculator every day." },
+			{ index: 1, text: "Homework is due before the next class." },
+			{ index: 2, text: "Extra note after the table." },
+		],
+	});
+});
+
 test("normalizes a bounded Sheets ValueRange", async () => {
 	const store = await grantStore();
 	const result = await collectHomeGoogle(

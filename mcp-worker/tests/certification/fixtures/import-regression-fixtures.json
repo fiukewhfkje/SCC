@@ -212,9 +212,9 @@
 		"file_id": "fixture-unsupported-doc",
 		"source_id": "fixture:source:unsupported",
 		"section_id": "fixture-section-unsupported",
-		"paragraphs": [
-			"Color key: blue means prepare and green means submit.",
-			"Cards are positioned visually on a two-dimensional canvas without textual dates."
+		"rows": [
+			["Color key", "Blue means prepare", "Green means submit"],
+			["Canvas card", "Positioned visually", "No textual date anchor"]
 		],
 		"expected_error": "SOURCE_LAYOUT_UNSUPPORTED"
 	},

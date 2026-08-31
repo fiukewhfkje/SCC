@@ -15,10 +15,22 @@ export type SourceStructure =
 	| SingularSourceStructure
 	| { kind: "SOURCE_ITEMS"; items: SingularSourceStructure[] };
 
+export type SourceDocumentParagraph = {
+	index: number;
+	text: string;
+};
+
+export type SourceDocumentStructure = {
+	kind: "PARAGRAPHS";
+	paragraphs: SourceDocumentParagraph[];
+};
+
 const MAX_STRUCTURE_CELLS = 200;
 const MAX_STRUCTURE_ITEMS = 2_000;
 const MAX_STRUCTURE_TEXT = 50_000;
 const MAX_HEADER_TEXT = 2_000;
+const MAX_DOCUMENT_PARAGRAPHS = 2_000;
+const MAX_DOCUMENT_PARAGRAPH_TEXT = 200_000;
 
 function record(value: unknown): Record<string, unknown> | null {
 	return value && typeof value === "object" && !Array.isArray(value)
@@ -116,4 +128,50 @@ export function combineSourceStructures(structures: SingularSourceStructure[]): 
 	if (structures.length === 0) return emptySourceStructure();
 	if (structures.length === 1) return structures[0];
 	return { kind: "SOURCE_ITEMS", items: structures };
+}
+
+export function normalizeSourceDocumentStructure(value: unknown): SourceDocumentStructure | null {
+	const candidate = record(value);
+	if (
+		!candidate ||
+		candidate.kind !== "PARAGRAPHS" ||
+		!onlyKeys(candidate, ["kind", "paragraphs"]) ||
+		!Array.isArray(candidate.paragraphs) ||
+		candidate.paragraphs.length === 0 ||
+		candidate.paragraphs.length > MAX_DOCUMENT_PARAGRAPHS
+	)
+		return null;
+	const paragraphs = candidate.paragraphs.map((value, index) => {
+		const paragraph = record(value);
+		return paragraph &&
+			onlyKeys(paragraph, ["index", "text"]) &&
+			paragraph.index === index &&
+			typeof paragraph.text === "string" &&
+			paragraph.text.trim() &&
+			paragraph.text.length <= MAX_DOCUMENT_PARAGRAPH_TEXT
+			? { index, text: paragraph.text }
+			: null;
+	});
+	return paragraphs.every((paragraph): paragraph is SourceDocumentParagraph => paragraph !== null)
+		? { kind: "PARAGRAPHS", paragraphs }
+		: null;
+}
+
+export function serializeSourceDocumentStructure(value: unknown): string {
+	const normalized = normalizeSourceDocumentStructure(value);
+	if (!normalized) throw new Error("invalid_source_document_structure");
+	return stableJson(normalized);
+}
+
+export function parseSourceDocumentStructureJson(value: unknown): {
+	valid: boolean;
+	structure: SourceDocumentStructure | null;
+} {
+	if (typeof value !== "string") return { valid: false, structure: null };
+	try {
+		const structure = normalizeSourceDocumentStructure(JSON.parse(value));
+		return structure ? { valid: true, structure } : { valid: false, structure: null };
+	} catch {
+		return { valid: false, structure: null };
+	}
 }
