@@ -9,6 +9,7 @@ import {
 import {
 	classifyGoogleStructure,
 	inferGoogleTableRowStructures,
+	type StructuralBlock,
 	type StructuralRow,
 } from "./google-structure.ts";
 
@@ -228,7 +229,7 @@ function normalizeDocument(
 		throw new GoogleCollectorError(200, "malformed_document_response");
 	let totalChars = 0;
 	const rows: StructuralRow[] = [];
-	const blocks: Array<{ text: string; anchor: string; blockIndex: number }> = [];
+	const blocks: StructuralBlock[] = [];
 	content.forEach((element, index) => {
 		const startIndex =
 			isRecord(element) && typeof element.startIndex === "number"
@@ -252,6 +253,7 @@ function normalizeDocument(
 					cells,
 					anchor: cells[0] ?? "",
 					rowIndex,
+					sourceOrder: [startIndex, rowIndex],
 					tableId: String(startIndex),
 					providerMetadata: { start_index: startIndex },
 				});
@@ -263,7 +265,12 @@ function normalizeDocument(
 		const text = chunks.join("").replace(/\r\n/g, "\n").trim();
 		if (!text) return;
 		totalChars += text.length;
-		blocks.push({ text, anchor: text.split(/\r?\n/, 1)[0] ?? "", blockIndex: startIndex });
+		blocks.push({
+			text,
+			anchor: text.split(/\r?\n/, 1)[0] ?? "",
+			blockIndex: startIndex,
+			sourceOrder: [startIndex],
+		});
 	});
 	if (totalChars > MAX_DOCUMENT_CHARS)
 		throw new GoogleCollectorError(200, "document_content_too_large");
@@ -282,6 +289,7 @@ function normalizeSheet(
 	observedAt: string,
 	tabKey = "sheet",
 	rowOffset = 0,
+	tabOrder = 0,
 ): { items: CollectorItem[]; returnedRange: string } {
 	const returnedRange = safeString(data.range, 300);
 	if (!returnedRange || !Array.isArray(data.values) || data.values.length > MAX_SHEET_ROWS)
@@ -303,12 +311,14 @@ function normalizeSheet(
 		structuralRows.push({
 			cells: values.map((value) => String(value ?? "")),
 			rowIndex: rowIndex + rowOffset,
+			sourceOrder: [tabOrder, rowIndex + rowOffset],
 			tableId: tabKey,
 		});
 		items.push({
 			item_id: `google-sheet:${fileId}:${encodeURIComponent(tabKey)}:${rowIndex + 1 + rowOffset}`,
 			kind: "GOOGLE_SHEET_ROW",
 			content: { cells: values },
+			source_order: [tabOrder, rowIndex + rowOffset],
 			provider_metadata: {
 				row_number: rowIndex + 1,
 				row_index: rowIndex + rowOffset,
@@ -479,7 +489,7 @@ export async function collectHomeGoogle(input: HomeGoogleCollectorInput): Promis
 			if (!tabs.length) throw new GoogleCollectorError(200, "malformed_spreadsheet_metadata");
 			const allItems: CollectorItem[] = [];
 			const ranges: string[] = [];
-			for (const properties of tabs.slice(0, 100)) {
+			for (const [tabOrder, properties] of tabs.slice(0, 100).entries()) {
 				const title = safeString(properties.title, 200) as string;
 				const range = boundedTabRange(title, input.target.sheet_range ?? "A:ZZ");
 				const url = new URL(
@@ -493,6 +503,8 @@ export async function collectHomeGoogle(input: HomeGoogleCollectorInput): Promis
 					input.target.file_id,
 					observedAt,
 					title,
+					0,
+					tabOrder,
 				);
 				allItems.push(...sheet.items);
 				ranges.push(sheet.returnedRange);

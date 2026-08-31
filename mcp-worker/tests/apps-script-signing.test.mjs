@@ -55,31 +55,50 @@ test("large sync_ics bodies use a UTF-8 digest in the Apps Script HMAC and rejec
 	const originalFetch = globalThis.fetch;
 	globalThis.fetch = async (input, init) => {
 		requests.push({ url: new URL(String(input)), init });
-		return new Response(JSON.stringify({ ok: true, result: { operation: "sync_ics", event_count: 600 } }), {
-			status: 200,
-			headers: { "content-type": "application/json" },
-		});
+		return new Response(
+			JSON.stringify({ ok: true, result: { operation: "sync_ics", event_count: 600 } }),
+			{
+				status: 200,
+				headers: { "content-type": "application/json" },
+			},
+		);
 	};
 	try {
 		const result = await runAppsScriptMutation(workerEnv, "sync_ics", bodyFixture());
 		assert.equal(result.operation, "sync_ics");
 		assert.equal(requests.length, 1);
 		const body = String(requests[0].init.body);
-		assert.ok(body.length > 100000, "auth fixture must exercise a realistically large sync_ics body");
-		assert.equal(verifies(requests[0].url, body, workerEnv.SCC_APPS_SCRIPT_SHARED_SECRET), true);
-		assert.equal(verifies(requests[0].url, body.replace("résumé", "resume"), workerEnv.SCC_APPS_SCRIPT_SHARED_SECRET), false);
+		assert.ok(
+			body.length > 100000,
+			"auth fixture must exercise a realistically large sync_ics body",
+		);
+		assert.equal(
+			verifies(requests[0].url, body, workerEnv.SCC_APPS_SCRIPT_SHARED_SECRET),
+			true,
+		);
+		assert.equal(
+			verifies(
+				requests[0].url,
+				body.replace("résumé", "resume"),
+				workerEnv.SCC_APPS_SCRIPT_SHARED_SECRET,
+			),
+			false,
+		);
 		assert.notEqual(
 			requests[0].url.searchParams.get("sig"),
 			createHmac("sha256", workerEnv.SCC_APPS_SCRIPT_SHARED_SECRET)
-				.update([
-					"POST",
-					requests[0].url.searchParams.get("op"),
-					"",
-					"",
-					requests[0].url.searchParams.get("ts"),
-					requests[0].url.searchParams.get("nonce"),
-					body,
-				].join("\n"), "utf8")
+				.update(
+					[
+						"POST",
+						requests[0].url.searchParams.get("op"),
+						"",
+						"",
+						requests[0].url.searchParams.get("ts"),
+						requests[0].url.searchParams.get("nonce"),
+						body,
+					].join("\n"),
+					"utf8",
+				)
 				.digest("base64url"),
 			"the raw body must not be part of the HMAC canonical string",
 		);

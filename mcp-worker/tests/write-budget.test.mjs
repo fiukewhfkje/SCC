@@ -146,8 +146,7 @@ test("bounded import-fidelity repair requires the migration secret, exact plan, 
 					headers: {
 						...authorization,
 						"content-type": "application/json",
-						"x-scc-import-fidelity-authorization":
-							"BOUNDED_CANONICAL_REPAIR_CONFIRMED",
+						"x-scc-import-fidelity-authorization": "BOUNDED_CANONICAL_REPAIR_CONFIRMED",
 					},
 					body: JSON.stringify({ expected_plan: expectedPlan }),
 				}),

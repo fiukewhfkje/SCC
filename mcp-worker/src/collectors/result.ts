@@ -30,6 +30,7 @@ export type CollectorItem = {
 	item_id: string;
 	kind: string;
 	content: Record<string, unknown>;
+	source_order?: number[];
 	provider_metadata?: Record<string, unknown>;
 };
 
@@ -109,8 +110,34 @@ function assertIsoDate(value: string, label: string): void {
 	if (!value || Number.isNaN(Date.parse(value))) throw new Error(`${label}_must_be_iso_date`);
 }
 
+function validSourceOrder(value: unknown): value is number[] {
+	return (
+		Array.isArray(value) &&
+		value.length > 0 &&
+		value.length <= 8 &&
+		value.every((part) => Number.isSafeInteger(part) && part >= 0)
+	);
+}
+
+export function compareCollectorItems(left: CollectorItem, right: CollectorItem): number {
+	if (left.source_order && right.source_order) {
+		const width = Math.max(left.source_order.length, right.source_order.length);
+		for (let index = 0; index < width; index += 1) {
+			if (index >= left.source_order.length) return -1;
+			if (index >= right.source_order.length) return 1;
+			const difference = left.source_order[index] - right.source_order[index];
+			if (difference) return difference;
+		}
+	}
+	return left.item_id.localeCompare(right.item_id);
+}
+
 function normalizeItems(items: CollectorItem[]): CollectorItem[] {
-	const sorted = [...items].sort((left, right) => left.item_id.localeCompare(right.item_id));
+	for (const item of items) {
+		if (item.source_order !== undefined && !validSourceOrder(item.source_order))
+			throw new Error("invalid_collector_source_order");
+	}
+	const sorted = [...items].sort(compareCollectorItems);
 	for (let index = 0; index < sorted.length; index += 1) {
 		if (!sorted[index].item_id || !sorted[index].kind)
 			throw new Error("collector_item_identity_required");

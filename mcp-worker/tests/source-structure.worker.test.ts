@@ -211,6 +211,96 @@ describe("canonical source structure", () => {
 		});
 	});
 
+	it("preserves numeric same-date source order and treats a real order change as canonical", async () => {
+		await inObject("source-order", async (object, repository) => {
+			seed(repository);
+			const orderedResult = async (
+				observedAt: string,
+				previousFingerprint?: string | null,
+				swap = false,
+				reverseInput = false,
+			) => {
+				const rows = Array.from({ length: 11 }, (_, index) => index + 1);
+				if (reverseInput) rows.reverse();
+				return createCollectorResult({
+					source: {
+						provider: "HOME_GOOGLE",
+						source_id: SOURCE_ID,
+						scope_id: SECTION_ID,
+						source_type: "DOC",
+					},
+					observed_at: observedAt,
+					complete: true,
+					disappeared: false,
+					items: rows.map((row) => ({
+						item_id: `row-${row}`,
+						kind: "GOOGLE_STRUCTURED_DATE_UNIT",
+						content: {
+							date: "2026-08-31",
+							text: `row ${row}`,
+							structure: {
+								kind: "TABLE_ROW",
+								cells: [{ index: 0, text: `row ${row}` }],
+							},
+						},
+						source_order: [swap ? (row === 2 ? 10 : row === 10 ? 2 : row) : row],
+					})),
+					provider_metadata: { file_id: "ordered-doc" },
+					health: {
+						status: "HEALTHY",
+						observed_at: observedAt,
+						fresh_until: new Date(Date.parse(observedAt) + 600_000).toISOString(),
+						last_modified: null,
+						etag: null,
+						retry_after_seconds: null,
+						errors: [],
+					},
+					previous_fingerprint: previousFingerprint,
+				});
+			};
+
+			const first = await orderedResult(T0, undefined, false, true);
+			expect(object.collectorIngestor.ingest(first).status).toBe("APPLIED");
+			const expected = Array.from({ length: 11 }, (_, index) => `row ${index + 1}`);
+			const ordered = repository.queryDatabaseReadonly(
+				"SELECT context_text, structure_json FROM source_context",
+			).rows[0];
+			expect(ordered.context_text).toBe(expected.join("\n"));
+			expect(JSON.parse(String(ordered.structure_json))).toMatchObject({
+				kind: "SOURCE_ITEMS",
+				items: expected.map((text) => ({
+					kind: "TABLE_ROW",
+					cells: [{ index: 0, text }],
+				})),
+			});
+
+			const repeated = await orderedResult(T1, first.semantic_fingerprint);
+			expect(repeated.semantic_fingerprint).toBe(first.semantic_fingerprint);
+			expect(object.collectorIngestor.ingest(repeated)).toMatchObject({
+				status: "UNCHANGED",
+				application_rows_written: 0,
+			});
+
+			const swapped = await orderedResult(T2, repeated.semantic_fingerprint, true);
+			expect(swapped.semantic_fingerprint).not.toBe(repeated.semantic_fingerprint);
+			expect(object.collectorIngestor.ingest(swapped).status).toBe("APPLIED");
+			const swappedText = [...expected];
+			[swappedText[1], swappedText[9]] = [swappedText[9], swappedText[1]];
+			expect(
+				repository.queryDatabaseReadonly("SELECT context_text FROM source_context").rows[0]
+					.context_text,
+			).toBe(swappedText.join("\n"));
+			expect(repository.count("source_context_history")).toBe(1);
+
+			const converged = await orderedResult(T3, swapped.semantic_fingerprint, true, true);
+			expect(object.collectorIngestor.ingest(converged)).toMatchObject({
+				status: "UNCHANGED",
+				application_rows_written: 0,
+			});
+			expect(repository.count("source_context_history")).toBe(1);
+		});
+	});
+
 	it("isolates malformed stored structure while integrity and diagnostics expose it", async () => {
 		await inObject("malformed", (_object, repository, state) => {
 			seed(repository);

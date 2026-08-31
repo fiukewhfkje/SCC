@@ -271,6 +271,240 @@ test("SCHOOL bridge carries generic Doc table headers into canonical row structu
 	});
 });
 
+test("SCHOOL bridge composes table rows with unrelated dated prose in physical order", async () => {
+	const result = await parseSchoolBridgePayload(
+		{
+			ok: true,
+			contract_version: 1,
+			items: [
+				{
+					item_id: "school-doc:prose",
+					kind: "GOOGLE_DOC_BLOCK",
+					content: { text: "8/31 — Read the lab overview" },
+					source_order: [0],
+					provider_metadata: { anchor: "8/31", block_index: 0 },
+				},
+				{
+					item_id: "school-doc:header",
+					kind: "GOOGLE_DOC_BLOCK",
+					content: { cells: ["Date", "What we are doing..."] },
+					source_order: [1],
+					provider_metadata: { table_id: "root|table|1", row_index: 0 },
+				},
+				{
+					item_id: "school-doc:row",
+					kind: "GOOGLE_DOC_BLOCK",
+					content: { cells: ["8/31", "Limits graphically"] },
+					source_order: [2],
+					provider_metadata: { table_id: "root|table|1", row_index: 1 },
+				},
+			],
+			provider_metadata: {},
+		},
+		{ target: schoolTarget, observed_at: OBSERVED_AT },
+	);
+	assert.deepEqual(
+		result.items.map((item) => item.content.text),
+		["Read the lab overview", "Limits graphically"],
+	);
+});
+
+test("unchanged mixed SCHOOL content has a stable fingerprint", async () => {
+	const payload = {
+		ok: true,
+		contract_version: 1,
+		items: [
+			{
+				item_id: "school-doc:header",
+				kind: "GOOGLE_DOC_BLOCK",
+				content: { cells: ["Date", "Task"] },
+				provider_metadata: { table_id: "root|table|1", row_index: 0 },
+			},
+			{
+				item_id: "school-doc:row",
+				kind: "GOOGLE_DOC_BLOCK",
+				content: { cells: ["8/31", "Table task"] },
+				provider_metadata: { table_id: "root|table|1", row_index: 1 },
+			},
+			{
+				item_id: "school-doc:prose",
+				kind: "GOOGLE_DOC_BLOCK",
+				content: { text: "8/31 — Prose task" },
+				provider_metadata: { anchor: "8/31" },
+			},
+		],
+		provider_metadata: {},
+	};
+	const first = await parseSchoolBridgePayload(payload, {
+		target: schoolTarget,
+		observed_at: OBSERVED_AT,
+	});
+	const repeated = await parseSchoolBridgePayload(payload, {
+		target: schoolTarget,
+		observed_at: "2026-08-29T12:10:00.000Z",
+		previous_fingerprint: first.semantic_fingerprint,
+	});
+	assert.equal(repeated.semantic_fingerprint, first.semantic_fingerprint);
+	assert.equal(repeated.changed, false);
+	assert.equal(repeated.health.status, "UNCHANGED");
+});
+
+test("SCHOOL bridge does not double emit prose already represented by a table row", async () => {
+	const result = await parseSchoolBridgePayload(
+		{
+			ok: true,
+			contract_version: 1,
+			items: [
+				{
+					item_id: "school-doc:header",
+					kind: "GOOGLE_DOC_BLOCK",
+					content: { cells: ["Date", "Task"] },
+					provider_metadata: { table_id: "root|table|1", row_index: 0 },
+				},
+				{
+					item_id: "school-doc:row",
+					kind: "GOOGLE_DOC_BLOCK",
+					content: { cells: ["8/31", "Limits graphically"] },
+					provider_metadata: { table_id: "root|table|1", row_index: 1 },
+				},
+				{
+					item_id: "school-doc:duplicate",
+					kind: "GOOGLE_DOC_BLOCK",
+					content: { text: "8/31 — Limits graphically" },
+					provider_metadata: { anchor: "8/31" },
+				},
+			],
+			provider_metadata: {},
+		},
+		{ target: schoolTarget, observed_at: OBSERVED_AT },
+	);
+	assert.equal(result.items.length, 1);
+	assert.equal(result.items[0].content.text, "Limits graphically");
+	assert.equal(result.items[0].content.structure.kind, "TABLE_ROW");
+});
+
+test("SCHOOL bridge preserves multiple tables and intervening prose without cross-table headers", async () => {
+	const result = await parseSchoolBridgePayload(
+		{
+			ok: true,
+			contract_version: 1,
+			items: [
+				{
+					item_id: "school-doc:first-header",
+					kind: "GOOGLE_DOC_BLOCK",
+					content: { cells: ["Date", "First heading"] },
+					source_order: [0],
+					provider_metadata: { table_id: "root|table|1", row_index: 0 },
+				},
+				{
+					item_id: "school-doc:first-row",
+					kind: "GOOGLE_DOC_BLOCK",
+					content: { cells: ["8/31", "First table"] },
+					source_order: [1],
+					provider_metadata: { table_id: "root|table|1", row_index: 1 },
+				},
+				{
+					item_id: "school-doc:prose",
+					kind: "GOOGLE_DOC_BLOCK",
+					content: { text: "8/31 — Between tables" },
+					source_order: [2],
+					provider_metadata: { anchor: "8/31", block_index: 2 },
+				},
+				{
+					item_id: "school-doc:second-header",
+					kind: "GOOGLE_DOC_BLOCK",
+					content: { cells: ["Date", "Second heading"] },
+					source_order: [3],
+					provider_metadata: { table_id: "root|table|2", row_index: 0 },
+				},
+				{
+					item_id: "school-doc:second-row",
+					kind: "GOOGLE_DOC_BLOCK",
+					content: { cells: ["8/31", "Second table"] },
+					source_order: [4],
+					provider_metadata: { table_id: "root|table|2", row_index: 1 },
+				},
+			],
+			provider_metadata: {},
+		},
+		{ target: schoolTarget, observed_at: OBSERVED_AT },
+	);
+	assert.deepEqual(
+		result.items.map((item) => item.content.text),
+		["First table", "Between tables", "Second table"],
+	);
+	assert.deepEqual(
+		result.items.filter((item) => item.content.structure).map((item) => item.content.structure),
+		[
+			{
+				kind: "TABLE_ROW",
+				cells: [{ index: 0, header: "First heading", text: "First table" }],
+			},
+			{
+				kind: "TABLE_ROW",
+				cells: [{ index: 0, header: "Second heading", text: "Second table" }],
+			},
+		],
+	);
+});
+
+test("SCHOOL bridge keeps valid prose when a sibling table is unusable", async () => {
+	const result = await parseSchoolBridgePayload(
+		{
+			ok: true,
+			contract_version: 1,
+			items: [
+				{
+					item_id: "school-doc:bad-table",
+					kind: "GOOGLE_DOC_BLOCK",
+					content: { cells: ["Topic", "Not a dated row"] },
+					provider_metadata: { table_id: "root|table|bad", row_index: 0 },
+				},
+				{
+					item_id: "school-doc:valid-prose",
+					kind: "GOOGLE_DOC_BLOCK",
+					content: { text: "8/31 — Valid prose" },
+					provider_metadata: { anchor: "8/31" },
+				},
+			],
+			provider_metadata: {},
+		},
+		{ target: schoolTarget, observed_at: OBSERVED_AT },
+	);
+	assert.deepEqual(
+		result.items.map((item) => item.content.text),
+		["Valid prose"],
+	);
+});
+
+test("SCHOOL bridge isolates one malformed item without masking healthy siblings", async () => {
+	const result = await parseSchoolBridgePayload(
+		{
+			ok: true,
+			contract_version: 1,
+			items: [
+				{ item_id: "broken", kind: "GOOGLE_DOC_BLOCK", content: "not-an-object" },
+				{
+					item_id: "school-doc:valid-prose",
+					kind: "GOOGLE_DOC_BLOCK",
+					content: { text: "8/31 — Healthy sibling" },
+					provider_metadata: { anchor: "8/31" },
+				},
+			],
+			provider_metadata: {},
+		},
+		{ target: schoolTarget, observed_at: OBSERVED_AT, previous_item_count: 2 },
+	);
+	assert.equal(result.complete, false);
+	assert.equal(result.disappeared, false);
+	assert.equal(result.health.status, "PARTIAL");
+	assert.equal(result.health.errors[0].code, "malformed_bridge_item");
+	assert.deepEqual(
+		result.items.map((item) => item.content.text),
+		["Healthy sibling"],
+	);
+});
+
 test("current trigger-only SCHOOL bridge response is explicitly degraded, not empty success", async () => {
 	const bodies = [];
 	const result = await collectSchoolGoogleBridge({

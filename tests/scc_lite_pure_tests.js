@@ -109,10 +109,54 @@ assert.deepStrictEqual(bridgePayload, {
     item_id: 'school-google:teacher-file:0',
     kind: 'GOOGLE_DOC_BLOCK',
     content: {text: '2026-08-31 Momentum practice'},
-    provider_metadata: {block_kind: 'DOC_PARAGRAPH', anchor: '2026-08-31 Momentum practice', row_index: null, table_id: '', sheet_name: ''},
+    source_order: [0],
+    provider_metadata: {block_kind: 'DOC_PARAGRAPH', anchor: '2026-08-31 Momentum practice', block_index: 0, row_index: null, table_id: '', sheet_name: ''},
   }],
   provider_metadata: {file_id: 'teacher-file', title: 'Teacher plan teacher-file', source_type: 'DOC'},
 });
+const bridgeStructuredCollector = loadHooks(path.join(root, 'SCC_Lite_Bridge.gs'), 'SCC_LITE_BRIDGE_TEST_HOOKS', {
+  DocumentApp: {
+    ElementType: {TABLE: 'TABLE', PARAGRAPH: 'PARAGRAPH', LIST_ITEM: 'LIST_ITEM'},
+    openById: () => {
+      const tableRows = [
+        ['Date', 'Task'],
+        ['2026-08-31', 'Table task'],
+      ].map((values) => ({
+        getNumCells: () => values.length,
+        getCell: (index) => ({getText: () => values[index]}),
+      }));
+      const children = [
+        {getType: () => 'PARAGRAPH', asText: () => ({getText: () => '2026-08-31 Before table'})},
+        {
+          getType: () => 'TABLE',
+          asTable: () => ({
+            getNumRows: () => tableRows.length,
+            getRow: (index) => tableRows[index],
+          }),
+        },
+        {getType: () => 'PARAGRAPH', asText: () => ({getText: () => '2026-08-31 After table'})},
+      ];
+      return {
+        getName: () => 'Structured teacher plan',
+        getTabs: () => [],
+        getBody: () => ({
+          getNumChildren: () => children.length,
+          getChild: (index) => children[index],
+        }),
+      };
+    },
+  },
+});
+const structuredBridgePayload = JSON.parse(JSON.stringify(bridgeStructuredCollector.collectSource({
+  source_id: 'school-source',
+  section_id: 'physics-section',
+  file_id: 'teacher-file',
+  source_type: 'DOC',
+})));
+assert.deepStrictEqual(structuredBridgePayload.items.map((item) => item.source_order), [[0], [1], [2], [3]]);
+assert.equal(structuredBridgePayload.items[1].provider_metadata.table_id, 'root|table|1|1');
+assert.equal(structuredBridgePayload.items[2].provider_metadata.table_id, 'root|table|1|1');
+assert.deepStrictEqual(structuredBridgePayload.items[2].content.cells, ['2026-08-31', 'Table task']);
 assert.throws(
   () => bridgeCollector.collectSource({source_id: 'school-source', section_id: 'physics-section', file_id: '../bad', source_type: 'DOC'}),
   /Invalid collect_source target/

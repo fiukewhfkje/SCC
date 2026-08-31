@@ -319,8 +319,10 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 			});
 
 			const revisedItems = structuredClone(collected.items);
-			const revisedRow = revisedItems.find((item) =>
-				Array.isArray(item.content.cells) && item.content.cells.includes("Practice set"),
+			const revisedRow = revisedItems.find(
+				(item) =>
+					Array.isArray(item.content.cells) &&
+					item.content.cells.includes("Practice set"),
 			);
 			expect.soft(revisedRow).toBeDefined();
 			if (revisedRow && Array.isArray(revisedRow.content.cells))
@@ -339,7 +341,11 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 			expect.soft(revision.upserted_context).toBe(1);
 			expect.soft(repository.count("source_context")).toBe(fixture.expected.length);
 			expect
-				.soft(sourceRows(repository, fixture.section_id).find((row) => row.date === "2026-08-25")?.text)
+				.soft(
+					sourceRows(repository, fixture.section_id).find(
+						(row) => row.date === "2026-08-25",
+					)?.text,
+				)
 				.toContain("Practice set — revised once");
 		});
 	});
@@ -932,8 +938,20 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 				});
 			}
 			for (const [evidenceId, workId, sourceId, itemId, title] of [
-				["fixture:evidence:course-plan", targetWorkId, coursePlanSource, "plan:2", "Chapter 2 SmartBook"],
-				["fixture:evidence:blackboard", aliasWorkId, blackboardSource, "ics:2", "Ch. 2 - SmartBook"],
+				[
+					"fixture:evidence:course-plan",
+					targetWorkId,
+					coursePlanSource,
+					"plan:2",
+					"Chapter 2 SmartBook",
+				],
+				[
+					"fixture:evidence:blackboard",
+					aliasWorkId,
+					blackboardSource,
+					"ics:2",
+					"Ch. 2 - SmartBook",
+				],
 			] as const) {
 				repository.insertWorkEvidence({
 					evidence_id: evidenceId,
@@ -999,9 +1017,9 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 			const plan = repairRepository.importFidelityRepairPlan();
 			expect.soft(plan.blockers).toEqual([]);
 			expect.soft(plan.duplicate_groups).toHaveLength(1);
-			expect.soft(plan.synthetic_evidence_ids).toEqual([
-				"fixture:evidence:synthetic-bounded",
-			]);
+			expect
+				.soft(plan.synthetic_evidence_ids)
+				.toEqual(["fixture:evidence:synthetic-bounded"]);
 			const repaired = repairRepository.applyImportFidelityRepair(plan, LATER);
 			expect.soft(repaired).toMatchObject({
 				changed: true,
@@ -1009,12 +1027,41 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 				quarantined_synthetic_evidence: 1,
 			});
 			expect.soft(repository.currentIntegrity(new Date(LATER)).ok).toBe(true);
-			expect.soft(repository.getById("work_evidence", "evidence_id", "fixture:evidence:blackboard")?.work_id).toBe(targetWorkId);
-			expect.soft(repository.getById("manual_state", "work_id", targetWorkId)?.manual_note).toBe("Preserve this manual state");
-			expect.soft(repository.getById("reconciliation", "issue_id", "fixture:issue:bounded-alias")?.work_id).toBe(targetWorkId);
-			expect.soft(repository.getById("work_items", "work_id", aliasWorkId)?.canonical_status).toBe("ARCHIVED");
-			expect.soft(repository.getById("work_evidence", "evidence_id", "fixture:evidence:synthetic-bounded")?.active).toBe(0);
-			expect.soft(repository.getById("work_items", "work_id", syntheticWorkId)?.canonical_status).toBe("ARCHIVED");
+			expect
+				.soft(
+					repository.getById(
+						"work_evidence",
+						"evidence_id",
+						"fixture:evidence:blackboard",
+					)?.work_id,
+				)
+				.toBe(targetWorkId);
+			expect
+				.soft(repository.getById("manual_state", "work_id", targetWorkId)?.manual_note)
+				.toBe("Preserve this manual state");
+			expect
+				.soft(
+					repository.getById("reconciliation", "issue_id", "fixture:issue:bounded-alias")
+						?.work_id,
+				)
+				.toBe(targetWorkId);
+			expect
+				.soft(repository.getById("work_items", "work_id", aliasWorkId)?.canonical_status)
+				.toBe("ARCHIVED");
+			expect
+				.soft(
+					repository.getById(
+						"work_evidence",
+						"evidence_id",
+						"fixture:evidence:synthetic-bounded",
+					)?.active,
+				)
+				.toBe(0);
+			expect
+				.soft(
+					repository.getById("work_items", "work_id", syntheticWorkId)?.canonical_status,
+				)
+				.toBe("ARCHIVED");
 		});
 	});
 
@@ -1156,9 +1203,9 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 				)
 				.toBe(false);
 			const integrity = repository.currentIntegrity(new Date(NOW)) as any;
-			expect.soft(integrity.synthetic_evidence_ids).toEqual([
-				"fixture:evidence:certification-only",
-			]);
+			expect
+				.soft(integrity.synthetic_evidence_ids)
+				.toEqual(["fixture:evidence:certification-only"]);
 			expect.soft(integrity.synthetic_work_ids).toEqual([fixture.work_id]);
 			expect.soft(integrity.ok).toBe(false);
 		});

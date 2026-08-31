@@ -1,15 +1,21 @@
-import type { CollectorItem } from "./result.ts";
+import { compareCollectorItems, type CollectorItem } from "./result.ts";
 import type { SingularSourceStructure, SourceStructureCell } from "../source-structure.ts";
 
 export type StructuralRow = {
 	cells: string[];
 	anchor?: string;
 	rowIndex: number;
+	sourceOrder?: number[];
 	tableId: string;
 	providerMetadata?: Record<string, unknown>;
 };
 
-type StructuralBlock = { text: string; anchor: string; blockIndex: number };
+export type StructuralBlock = {
+	text: string;
+	anchor: string;
+	blockIndex: number;
+	sourceOrder?: number[];
+};
 
 export type StructuralLayout =
 	| "ROW_PER_DATE_TABLE"
@@ -246,11 +252,13 @@ function item(
 	text: string,
 	suffix = "",
 	structure?: SingularSourceStructure,
+	sourceOrder = row.sourceOrder,
 ): CollectorItem {
 	return {
 		item_id: `google-structure:${fileId}:${row.tableId}:${row.rowIndex}${suffix}`,
 		kind: "GOOGLE_STRUCTURED_DATE_UNIT",
 		content: { date, text, cells: row.cells, ...(structure ? { structure } : {}) },
+		...(sourceOrder ? { source_order: sourceOrder } : {}),
 		provider_metadata: {
 			anchor: row.anchor ?? row.cells[0] ?? "",
 			table_id: row.tableId,
@@ -397,14 +405,23 @@ function parseCalendarTables(
 			if (!dates) continue;
 			const next = table[index + 1];
 			const hasContent = Boolean(next && !monthHeading(next) && !isCalendarHeader(next));
+			const sourceOrder = table[index].sourceOrder;
 			dates.forEach((date, column) => {
 				if (!date) return;
 				const text = clean(hasContent ? next.cells[column] : "");
 				if (text)
 					items.push(
-						item(fileId, table[index], date, text, `:${column}`, {
-							kind: "CALENDAR_CELL",
-						}),
+						item(
+							fileId,
+							table[index],
+							date,
+							text,
+							`:${column}`,
+							{
+								kind: "CALENDAR_CELL",
+							},
+							sourceOrder ? [...sourceOrder, column] : undefined,
+						),
 					);
 			});
 			seenMonths.add(key);
@@ -412,6 +429,27 @@ function parseCalendarTables(
 		}
 	}
 	return items;
+}
+
+function composeStructuralItems(
+	parsed: CollectorItem[],
+	explicit: CollectorItem[],
+): CollectorItem[] {
+	const represented = new Set(
+		parsed.map(
+			(candidate) =>
+				`${String(candidate.content.date)}\u0000${clean(candidate.content.text)}`,
+		),
+	);
+	return [
+		...parsed,
+		...explicit.filter(
+			(candidate) =>
+				!represented.has(
+					`${String(candidate.content.date)}\u0000${clean(candidate.content.text)}`,
+				),
+		),
+	].sort(compareCollectorItems);
 }
 
 export function classifyGoogleStructure(
@@ -443,6 +481,7 @@ export function classifyGoogleStructure(
 						item_id: `google-structure:${fileId}:block:${block.blockIndex}`,
 						kind: "GOOGLE_STRUCTURED_DATE_UNIT",
 						content: { date, text },
+						...(block.sourceOrder ? { source_order: block.sourceOrder } : {}),
 						provider_metadata: { anchor: block.anchor, block_index: block.blockIndex },
 					},
 				]
@@ -453,7 +492,7 @@ export function classifyGoogleStructure(
 		if (items.length)
 			return {
 				layout: "PAIRED_ROW_CALENDAR_GRID",
-				items: [...items, ...explicit],
+				items: composeStructuralItems(items, explicit),
 				diagnostic,
 			};
 	}
@@ -461,10 +500,14 @@ export function classifyGoogleStructure(
 	if (rowItems.length)
 		return {
 			layout: "ROW_PER_DATE_TABLE",
-			items: [...rowItems, ...explicit],
+			items: composeStructuralItems(rowItems, explicit),
 			diagnostic,
 		};
 	return explicit.length
-		? { layout: "EXPLICIT_DATED_BLOCKS", items: explicit, diagnostic }
+		? {
+				layout: "EXPLICIT_DATED_BLOCKS",
+				items: [...explicit].sort(compareCollectorItems),
+				diagnostic,
+			}
 		: { layout: null, items: [], diagnostic };
 }

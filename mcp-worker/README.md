@@ -11,9 +11,33 @@ This Worker exposes the existing school tools plus additive college LMS tools:
 - `check_integrity` — read-only audit of duplicates, orphaned state, conflicts, unresolved reconciliation, and stale sources.
 - `refresh_blackboard_ics` — fetch the private ICS only from the Worker secret, parse structured events, and synchronize evidence.
 
-Schoology stays GET-only. Teacher source discovery and cache refresh run in Apps Script; the question-time Worker never crawls Schoology folders or opens Google source files.
+Schoology stays GET-only. Scheduled Worker collectors own routine source discovery and
+canonical ingestion; the question-time `get_context` path never crawls Schoology folders
+or opens Google source files. The SCHOOL Apps Script bridge remains a narrow authenticated
+read boundary for Google sources the Worker account cannot open directly.
 
 Teacher text remains raw for semantic interpretation. It does not need a Schoology match, explicit due date, or homework label to be relevant. The response contract tells the assistant to split multi-action rows, semantically deduplicate repeated mentions, distinguish tonight/tomorrow/upcoming work, respect Schoology submissions and `ManualDone`, and disclose incomplete source health.
+
+### Canonical teacher-source structure
+
+`source_context.context_text` remains the backward-compatible normalized teacher text.
+`source_context.structure_json` preserves optional literal table headers and cell
+boundaries; history rows carry the same field. Generic structures are `{}`, `TABLE_ROW`,
+`CALENDAR_CELL`, and `SOURCE_ITEMS`. The backend does not classify headers as homework,
+classwork, tests, or other semantic work types.
+
+Extractors attach deterministic numeric source-position paths so same-date content retains
+physical source order instead of lexical item-ID order. Dated prose and parsed table rows
+are composed without dropping unique content or double-emitting prose already represented
+by a table row. A row may receive one bounded update when structure is first learned;
+equivalent later collections converge without application writes or history churn.
+
+The normal path is extractor/classifier → collector ingestion → canonical SQLite →
+`get_context`. It does not reconstruct structure from raw collector state or add a Google
+dependency to reads. Invalid stored structure is isolated to its row, returned as
+unavailable structure, and surfaced by integrity and diagnostics. First-class
+`ManualTask` records remain separate user authority and are not derived from or mutated by
+teacher-source parsing.
 
 The college model is additive and does not migrate or rewrite legacy `ManualDone`. Every canonical college item has a stable `work_id`; every source observation is separate `WorkEvidence`; source disappearance marks evidence inactive and opens `Reconciliation` without deleting the work item. Due precedence is `ManualState` override, active Blackboard ICS, course-plan PDF, optional REST, then the canonical work row. Ambiguous source matches remain visible as reconciliation issues. The broad context endpoint accepts a bounded explicit term window (up to 370 days) while preserving the legacy seven-day default. Normal non-conflicting items return only their authoritative evidence record; conflicting items retain their complete evidence set, and unresolved reconciliation is filtered to returned work plus course-level issues with summary counts.
 

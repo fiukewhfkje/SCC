@@ -1,10 +1,15 @@
 import {
 	collectorError,
+	compareCollectorItems,
 	createCollectorResult,
 	type CollectorItem,
 	type CollectorResult,
 } from "./result.ts";
-import { classifyGoogleStructure, type StructuralRow } from "./google-structure.ts";
+import {
+	classifyGoogleStructure,
+	type StructuralBlock,
+	type StructuralRow,
+} from "./google-structure.ts";
 
 const MAX_BRIDGE_RESPONSE_CHARS = 2_000_000;
 const MAX_BRIDGE_ITEMS = 2_000;
@@ -72,27 +77,42 @@ export function buildSchoolBridgeRequest(
 	};
 }
 
-function safeItems(value: unknown): CollectorItem[] {
+function safeItems(value: unknown): { items: CollectorItem[]; rejected: number } {
 	if (!Array.isArray(value) || value.length > MAX_BRIDGE_ITEMS)
 		throw new Error("malformed_bridge_items");
-	return value.map((item) => {
+	let rejected = 0;
+	const items = value.flatMap((item, index) => {
 		if (
 			!isRecord(item) ||
 			typeof item.item_id !== "string" ||
 			!item.item_id ||
 			typeof item.kind !== "string" ||
 			!isRecord(item.content)
-		)
-			throw new Error("malformed_bridge_item");
-		return {
-			item_id: item.item_id.slice(0, 500),
-			kind: item.kind.slice(0, 100),
-			content: item.content,
-			...(isRecord(item.provider_metadata)
-				? { provider_metadata: item.provider_metadata }
-				: {}),
-		};
+		) {
+			rejected += 1;
+			return [];
+		}
+		return [
+			{
+				item_id: item.item_id.slice(0, 500),
+				kind: item.kind.slice(0, 100),
+				content: item.content,
+				source_order:
+					Array.isArray(item.source_order) &&
+					item.source_order.length > 0 &&
+					item.source_order.length <= 8 &&
+					item.source_order.every(
+						(part) => Number.isSafeInteger(part) && Number(part) >= 0,
+					)
+						? item.source_order.map(Number)
+						: [index],
+				...(isRecord(item.provider_metadata)
+					? { provider_metadata: item.provider_metadata }
+					: {}),
+			},
+		];
 	});
+	return { items, rejected };
 }
 
 export async function parseSchoolBridgePayload(
@@ -108,7 +128,8 @@ export async function parseSchoolBridgePayload(
 	};
 	if (!isRecord(payload) || payload.ok !== true || payload.contract_version !== 1)
 		throw new Error("malformed_bridge_response");
-	let items = safeItems(payload.items);
+	const safe = safeItems(payload.items);
+	let items = safe.items;
 	const metadata = isRecord(payload.provider_metadata) ? payload.provider_metadata : {};
 	const structuralRows: StructuralRow[] = items.flatMap((item, index) => {
 		const cells = Array.isArray(item.content.cells)
@@ -120,6 +141,7 @@ export async function parseSchoolBridgePayload(
 				cells,
 				anchor: String(item.provider_metadata?.anchor ?? cells[0] ?? ""),
 				rowIndex: Number(item.provider_metadata?.row_index ?? index),
+				sourceOrder: item.source_order,
 				tableId: String(
 					item.provider_metadata?.table_id ??
 						item.provider_metadata?.sheet_name ??
@@ -129,16 +151,54 @@ export async function parseSchoolBridgePayload(
 			},
 		];
 	});
-	if (structuralRows.length) {
-		const parsed = classifyGoogleStructure(structuralRows, input.target.file_id, observedAt);
-		if (parsed.items.length) items = parsed.items;
+	const structuralBlocks: StructuralBlock[] = items.flatMap((item, index) => {
+		if (Array.isArray(item.content.cells) || item.content.date) return [];
+		const text = typeof item.content.text === "string" ? item.content.text : "";
+		if (!text.trim()) return [];
+		return [
+			{
+				text,
+				anchor: String(item.provider_metadata?.anchor ?? text.split(/\r?\n/, 1)[0] ?? ""),
+				blockIndex: Number(
+					item.provider_metadata?.block_index ?? item.source_order?.[0] ?? index,
+				),
+				sourceOrder: item.source_order,
+			},
+		];
+	});
+	if (structuralRows.length || structuralBlocks.length) {
+		const parsed = classifyGoogleStructure(
+			structuralRows,
+			input.target.file_id,
+			observedAt,
+			structuralBlocks,
+		);
+		if (parsed.items.length) {
+			const represented = new Set(parsed.items.map((item) => item.source_order?.[0]));
+			const representedContent = new Set(
+				parsed.items.map(
+					(item) =>
+						`${String(item.content.date)}\u0000${String(item.content.text).trim()}`,
+				),
+			);
+			const passthrough = items.filter(
+				(item) =>
+					item.content.date &&
+					!represented.has(item.source_order?.[0]) &&
+					!representedContent.has(
+						`${String(item.content.date)}\u0000${String(item.content.text).trim()}`,
+					),
+			);
+			items = [...parsed.items, ...passthrough].sort(compareCollectorItems);
+		}
 	}
 	const freshnessSeconds = Math.max(60, input.freshness_target_seconds ?? 3_600);
 	return createCollectorResult({
 		source,
 		observed_at: observedAt,
-		complete: true,
-		disappeared: (input.previous_item_count ?? 0) > 0 && items.length === 0,
+		complete: safe.rejected === 0,
+		disappeared:
+			safe.rejected === 0 && (input.previous_item_count ?? 0) > 0 && items.length === 0,
 		items,
 		provider_metadata: {
 			bridge_contract_version: 1,
@@ -146,14 +206,24 @@ export async function parseSchoolBridgePayload(
 			...metadata,
 		},
 		health: {
-			status: "HEALTHY",
+			status: safe.rejected === 0 ? "HEALTHY" : "PARTIAL",
 			observed_at: observedAt,
 			fresh_until: new Date(Date.parse(observedAt) + freshnessSeconds * 1_000).toISOString(),
 			last_modified:
 				typeof metadata.modified_time === "string" ? metadata.modified_time : null,
 			etag: typeof metadata.etag === "string" ? metadata.etag : null,
 			retry_after_seconds: null,
-			errors: [],
+			errors:
+				safe.rejected === 0
+					? []
+					: [
+							collectorError(
+								"malformed_bridge_item",
+								200,
+								false,
+								`${safe.rejected} bridge item(s) rejected`,
+							),
+						],
 		},
 		previous_fingerprint: input.previous_fingerprint,
 	});

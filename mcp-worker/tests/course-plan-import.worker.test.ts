@@ -6,10 +6,7 @@ import {
 	shouldAutomaticallySurfaceAssessment,
 	type CoursePlanProposal,
 } from "../src/course-plan-import.ts";
-import type {
-	SccDurableObject,
-	SccRepository,
-} from "../src/scc-sqlite.ts";
+import type { SccDurableObject, SccRepository } from "../src/scc-sqlite.ts";
 
 const NOW = "2026-08-28T18:00:00.000Z";
 const LATER = "2026-08-29T18:00:00.000Z";

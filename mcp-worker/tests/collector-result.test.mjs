@@ -65,6 +65,24 @@ test("normalizes item order and produces a stable semantic fingerprint", async (
 	assert.equal(first.semantic_fingerprint?.length, 64);
 });
 
+test("explicit numeric source order wins over lexical item identifiers", async () => {
+	const rowNumbers = [10, 2, 11, 1, 9, 4, 7, 3, 8, 6, 5];
+	const result = await createCollectorResult(
+		healthyInput({
+			items: rowNumbers.map((row) => ({
+				item_id: `row-${row}`,
+				kind: "ROW",
+				content: { text: `row ${row}` },
+				source_order: [row],
+			})),
+		}),
+	);
+	assert.deepEqual(
+		result.items.map((item) => item.item_id),
+		Array.from({ length: 11 }, (_, index) => `row-${index + 1}`),
+	);
+});
+
 test("marks a complete semantic no-change as UNCHANGED", async () => {
 	const baseline = await createCollectorResult(healthyInput());
 	const repeated = await createCollectorResult(

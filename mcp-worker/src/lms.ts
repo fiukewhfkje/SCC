@@ -60,7 +60,10 @@ export function redactIcsLocation(value: string): string {
 }
 
 function unfoldIcs(text: string): string[] {
-	const lines = String(text || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+	const lines = String(text || "")
+		.replace(/\r\n/g, "\n")
+		.replace(/\r/g, "\n")
+		.split("\n");
 	const unfolded: string[] = [];
 	for (const line of lines) {
 		if (/^[ \t]/.test(line) && unfolded.length) unfolded[unfolded.length - 1] += line.slice(1);
@@ -69,7 +72,11 @@ function unfoldIcs(text: string): string[] {
 	return unfolded.filter((line, index, all) => line !== "" || index < all.length - 1);
 }
 
-function parseContentLine(line: string): { name: string; params: Record<string, string>; value: string } {
+function parseContentLine(line: string): {
+	name: string;
+	params: Record<string, string>;
+	value: string;
+} {
 	const colon = line.indexOf(":");
 	if (colon <= 0) throw new Error("Blackboard ICS contains a malformed property line");
 	const left = line.slice(0, colon).split(";");
@@ -134,9 +141,11 @@ function parseIcsDateTime(
 ): { value: string; allDay: boolean; timeZone: string } {
 	const raw = value.trim();
 	if (/^\d{8}$/.test(raw) || params.VALUE?.toUpperCase() === "DATE") {
-		if (!/^\d{8}$/.test(raw)) throw new Error("Blackboard ICS contains an invalid all-day date");
+		if (!/^\d{8}$/.test(raw))
+			throw new Error("Blackboard ICS contains an invalid all-day date");
 		const dateKey = `${raw.slice(0, 4)}-${raw.slice(4, 6)}-${raw.slice(6, 8)}`;
-		if (!isValidDateKey(dateKey)) throw new Error("Blackboard ICS contains an impossible all-day date");
+		if (!isValidDateKey(dateKey))
+			throw new Error("Blackboard ICS contains an impossible all-day date");
 		return { value: dateKey, allDay: true, timeZone: params.TZID || defaultTimeZone };
 	}
 	const match = /^(\d{8})T(\d{6})(Z)?$/.exec(raw);
@@ -201,8 +210,10 @@ export function parseBlackboardIcs(
 	defaultTimeZone = "America/New_York",
 ): ParsedBlackboardIcs {
 	const lines = unfoldIcs(text);
-	if (!lines.some((line) => line.toUpperCase() === "BEGIN:VCALENDAR") ||
-		!lines.some((line) => line.toUpperCase() === "END:VCALENDAR"))
+	if (
+		!lines.some((line) => line.toUpperCase() === "BEGIN:VCALENDAR") ||
+		!lines.some((line) => line.toUpperCase() === "END:VCALENDAR")
+	)
 		throw new Error("Blackboard ICS calendar envelope is malformed");
 
 	let ttlSeconds = DEFAULT_ICS_TTL_SECONDS;
@@ -264,7 +275,10 @@ export function parseBlackboardIcs(
 		if (current) current[property.name] = { params: property.params, value: property.value };
 	}
 	if (current) throw new Error("Blackboard ICS contains an unterminated VEVENT");
-	events.sort((left, right) => left.due_at.localeCompare(right.due_at) || left.uid.localeCompare(right.uid));
+	events.sort(
+		(left, right) =>
+			left.due_at.localeCompare(right.due_at) || left.uid.localeCompare(right.uid),
+	);
 	return { events, ttl_seconds: ttlSeconds, warnings: [] };
 }
 
@@ -272,7 +286,11 @@ export function icsDateKey(value: string): string {
 	return /^\d{4}-\d{2}-\d{2}/.test(value) ? value.slice(0, 10) : "";
 }
 
-export function filterIcsEvents(events: BlackboardIcsEvent[], from: string, to: string): BlackboardIcsEvent[] {
+export function filterIcsEvents(
+	events: BlackboardIcsEvent[],
+	from: string,
+	to: string,
+): BlackboardIcsEvent[] {
 	return events.filter((event) => {
 		const dateKey = icsDateKey(event.due_at);
 		return dateKey >= from && dateKey <= to;

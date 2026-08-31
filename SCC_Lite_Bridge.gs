@@ -114,9 +114,11 @@ function bridgeCollectSource_(target) {
       item_id: 'school-google:' + fileId + ':' + index,
       kind: cells ? 'GOOGLE_SHEET_ROW' : 'GOOGLE_DOC_BLOCK',
       content: cells ? {cells: cells} : {text: String(block.text || '')},
+      source_order: [index],
       provider_metadata: {
         block_kind: String(block.kind || ''),
         anchor: String(block.anchor || ''),
+        block_index: index,
         row_index: block.rowIndex == null ? null : Number(block.rowIndex),
         table_id: String(block.tableId || block.sheetName || ''),
         sheet_name: String(block.sheetName || '')
