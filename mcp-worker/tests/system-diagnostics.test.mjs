@@ -123,6 +123,50 @@ test("healthy canonical system is HEALTHY and resolved history is expected", () 
 	assert.equal(report.collectors.canvas.status, "EXPECTED_DISABLED");
 });
 
+test("two valid ManualDone additions above the certified baseline stay healthy", () => {
+	const snapshot = healthySnapshot();
+	snapshot.counts.legacy_manual_done += 2;
+	const report = diagnose(snapshot);
+	assert.equal(report.overall.status, "HEALTHY");
+	assert.deepEqual(report.integrity.authority_count_telemetry.legacy_manual_done, {
+		actual: 18,
+		mutable: true,
+		health_policy: "MIGRATION_MINIMUM",
+	});
+	assert.deepEqual(report.integrity.migration_baselines.legacy_manual_done, {
+		minimum: 16,
+		actual: 18,
+		satisfied: true,
+	});
+});
+
+test("mutable ManualState and additive ManualDone counts are informational", () => {
+	for (const [manualState, manualDone] of [
+		[1, 17],
+		[4, 24],
+	]) {
+		const snapshot = healthySnapshot();
+		snapshot.counts.manual_state = manualState;
+		snapshot.counts.legacy_manual_done = manualDone;
+		const report = diagnose(snapshot);
+		assert.equal(report.overall.status, "HEALTHY");
+		assert.deepEqual(report.integrity.authority_count_telemetry.manual_state, {
+			actual: manualState,
+			mutable: true,
+			health_policy: "INFORMATIONAL",
+		});
+	}
+});
+
+test("loss below the certified ManualDone migration baseline needs action", () => {
+	const snapshot = healthySnapshot();
+	snapshot.counts.legacy_manual_done = 15;
+	const report = diagnose(snapshot);
+	assert.equal(report.overall.status, "ACTION_REQUIRED");
+	assert.equal(report.integrity.migration_baselines.legacy_manual_done.satisfied, false);
+	assert.match(report.overall.summary, /migration baseline is incomplete/);
+});
+
 function addCollector(snapshot, provider, sourceId, source = {}) {
 	snapshot.sources.push({
 		source_id: sourceId,

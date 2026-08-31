@@ -102,6 +102,8 @@ const PROVIDERS = [
 	"CANVAS",
 ] as const;
 
+const LEGACY_MANUAL_DONE_MIGRATION_MINIMUM = 16;
+
 function text(value: unknown): string {
 	return typeof value === "string" ? value : value == null ? "" : String(value);
 }
@@ -479,15 +481,12 @@ export function buildSystemDiagnostic(input: BuildDiagnosticInput): Json {
 	)
 		action("Canonical SQLite integrity audit failed for an unknown reason.");
 	if (!invariantsOk) action("MM #3/MM #5 historical invariants are not intact.");
-	const expectedAuthorityCounts = {
-		manual_state: { expected: 0, actual: sqlite.counts.manual_state ?? 0 },
-		legacy_manual_done: { expected: 16, actual: sqlite.counts.legacy_manual_done ?? 0 },
-	};
-	const expectedAuthorityCountsMatch = Object.values(expectedAuthorityCounts).every(
-		(value) => value.expected === value.actual,
-	);
-	if (!expectedAuthorityCountsMatch)
-		action("ManualState/legacy ManualDone qualified authority counts changed unexpectedly.");
+	const manualStateCount = sqlite.counts.manual_state ?? 0;
+	const legacyManualDoneCount = sqlite.counts.legacy_manual_done ?? 0;
+	const legacyManualDoneMigrationBaselineSatisfied =
+		legacyManualDoneCount >= LEGACY_MANUAL_DONE_MIGRATION_MINIMUM;
+	if (!legacyManualDoneMigrationBaselineSatisfied)
+		action("Legacy ManualDone migration baseline is incomplete.");
 	if (sqlite.reconciliation.ambiguous_identity > 0)
 		action("Ambiguous canonical identity issues are unresolved.");
 	if (sqlite.reconciliation.critical_unresolved > 0)
@@ -604,8 +603,25 @@ export function buildSystemDiagnostic(input: BuildDiagnosticInput): Json {
 		integrity: {
 			...sqlite.integrity,
 			historical_invariants: sqlite.invariants,
-			expected_authority_counts: expectedAuthorityCounts,
-			expected_authority_counts_match: expectedAuthorityCountsMatch,
+			authority_count_telemetry: {
+				manual_state: {
+					actual: manualStateCount,
+					mutable: true,
+					health_policy: "INFORMATIONAL",
+				},
+				legacy_manual_done: {
+					actual: legacyManualDoneCount,
+					mutable: true,
+					health_policy: "MIGRATION_MINIMUM",
+				},
+			},
+			migration_baselines: {
+				legacy_manual_done: {
+					minimum: LEGACY_MANUAL_DONE_MIGRATION_MINIMUM,
+					actual: legacyManualDoneCount,
+					satisfied: legacyManualDoneMigrationBaselineSatisfied,
+				},
+			},
 		},
 		read_path: {
 			authority: "SQLITE_PRIMARY",

@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
+import { buildSystemDiagnostic } from "../src/diagnostics.ts";
 import type { SccDurableObject, SccRepository } from "../src/scc-sqlite.ts";
 
 const T0 = "2026-08-29T05:00:00.000Z";
@@ -117,6 +118,128 @@ describe("Phase 6 SQLite-first manual writes", () => {
 				google_generation: 0,
 				pending_outbox: 1,
 			});
+		});
+	});
+
+	it("keeps diagnose_system healthy after two valid ManualDone writes and one ManualState write", async () => {
+		const snapshot = await withRepository("phase6-diagnostic-mutable-counts", (repository) => {
+			for (let index = 0; index < 16; index += 1)
+				repository.setLegacyManualDone({
+					item_key: `migration-certified:${index}`,
+					done: true,
+					marked_at: T0,
+					updated_at: T0,
+				});
+			repository.insertCourse({
+				course_id: COURSE,
+				institution: "COLLEGE",
+				course_code: "TEST 1000",
+				course_name: "Diagnostic fixture",
+				term: "AU26",
+				lms: "BLACKBOARD",
+				timezone: "America/New_York",
+				active: true,
+				created_at: T0,
+				updated_at: T0,
+			});
+			repository.insertWorkItem({
+				work_id: WORK,
+				course_id: COURSE,
+				title: "Diagnostic status fixture",
+				work_type: "ASSIGNMENT",
+				requirement: "REQUIRED",
+				due_mode: "DUE",
+				due_at: "2026-09-03T03:59:00.000Z",
+				canonical_status: "ACTIVE",
+				primary_source_id: null,
+				created_at: T0,
+				updated_at: T0,
+			});
+			for (const [generation, itemKey, mutationId, now] of [
+				[1, "valid-completion:one", "diagnostic_manual_done_one", T1],
+				[2, "valid-completion:two", "diagnostic_manual_done_two", T2],
+			] as const) {
+				repository.mutateManual(
+					{
+						mutation_id: mutationId,
+						operation: "mark_done",
+						updated_by: "diagnostic-test",
+						input: { item_key: itemKey, title: "Valid completion" },
+					},
+					() => now,
+				);
+				repository.ackGoogleOutbox(
+					generation,
+					generation,
+					`legacy_manual_done:${itemKey}`,
+					now,
+				);
+			}
+			repository.mutateManual(
+				{
+					mutation_id: "diagnostic_manual_state_one",
+					operation: "set_work_status",
+					updated_by: "diagnostic-test",
+					input: { work_id: WORK, status: "DONE" },
+				},
+				() => T2,
+			);
+			repository.ackGoogleOutbox(3, 3, `manual_state:${WORK}`, T2);
+
+			const diagnostic = repository.diagnosticSnapshot(
+				{
+					profile: "PAID_MIGRATION",
+					period: "2026-08",
+					used_rows: 100,
+					warning_limit: 5_000_000,
+					degraded_limit: 10_000_000,
+					hard_limit: 20_000_000,
+					mode: "NORMAL",
+					initialized_at: T0,
+					updated_at: T2,
+					last_recovery_at: null,
+					last_recovery_reason: "",
+					last_recovery_actor: "",
+					state_valid: true,
+				},
+				null,
+				new Date(T2),
+			);
+			diagnostic.invariants = { ok: true, items: [] };
+			return diagnostic;
+		});
+
+		const report = buildSystemDiagnostic({
+			now: new Date(T2),
+			sqlite: snapshot,
+			sqlite_round_trip_ms: 1,
+			auth: null,
+			runtime: {
+				worker_version: "2.0.0",
+				build_commit: "test",
+				cron: "*/10 * * * *",
+				placement: "gcp:us-east4",
+				write_budget_profile: "PAID_MIGRATION",
+				cold_recovery_enabled: false,
+				recovery_endpoint_configured: true,
+				school_bridge_configured: true,
+				school_bridge_authenticated_relay_configured: true,
+				apps_script_configured: true,
+				blackboard_configured: true,
+				schoology_configured: true,
+				home_google_client_configured: true,
+				home_google_encryption_configured: true,
+			},
+		});
+		expect(report).toMatchObject({
+			overall: { status: "HEALTHY" },
+			authority: { counts: { manual_state: 1, legacy_manual_done: 18 } },
+			integrity: {
+				ok: true,
+				migration_baselines: {
+					legacy_manual_done: { minimum: 16, actual: 18, satisfied: true },
+				},
+			},
 		});
 	});
 
