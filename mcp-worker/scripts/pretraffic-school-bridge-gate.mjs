@@ -190,7 +190,7 @@ async function accessToken(endpoint) {
 			redirect_uri: redirectUri,
 			response_type: "code",
 			state,
-			scope: "scc:read",
+			scope: "scc:read scc:write",
 			resource: endpoint,
 			code_challenge: challenge,
 			code_challenge_method: "S256",
@@ -221,7 +221,8 @@ async function accessToken(endpoint) {
 		}),
 		signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 	});
-	if (!tokenResponse.ok) throw new Error("SCC OAuth token exchange failed");
+	if (!tokenResponse.ok)
+		throw new Error(`SCC OAuth token exchange failed (HTTP ${tokenResponse.status})`);
 	const payload = await tokenResponse.json();
 	if (typeof payload.access_token !== "string" || !payload.access_token)
 		throw new Error("SCC OAuth token response was invalid");

@@ -60,3 +60,25 @@ Failure to prove candidate SCHOOL authentication exits nonzero and leaves the de
 at 100% current / 0% candidate. Secret values are not read back, compared, printed,
 logged, placed in diagnostics, persisted, or returned in errors; only binding metadata
 and fixed result codes are examined.
+
+## Guard deployment certification
+
+Guard implementation commit `63312324759949020093914854b33c4b5f2e9088` was deployed
+to Apps Script web-app version 7 without changing its deployment ID, execute-as identity,
+or `Anyone` access setting. Worker candidate
+`fe013b32-4d21-425f-ae49-132935b1b475` was uploaded with existing secrets preserved and
+the SCHOOL binding supplied through a temporary mode-0600 file that was removed
+immediately after upload.
+
+The permanent gate first attached that candidate at 0% while keeping
+`85fc6801-708b-42f8-8d5a-fca90f0909a6` at 100%. Its live version-override request reached
+the exact candidate, and the candidate successfully authenticated to Apps Script version
+7. Only after the fixed PASS result was Worker candidate
+`fe013b32-4d21-425f-ae49-132935b1b475` promoted to 100% at 21:58:25 EDT.
+
+Immediate read-only diagnostics and integrity were healthy with no warnings or errors,
+zero malformed current/history structure rows, 443 history rows, and unchanged manual
+task counts. The next ordinary scheduler slot completed at 22:00:56 EDT: SCHOOL was
+`HEALTHY` and `UNCHANGED`, with successful authentication, no error, and its next natural
+eligibility at 22:10:56 EDT. No forced refresh, synthetic task, or production-data
+mutation was used for this certification.
