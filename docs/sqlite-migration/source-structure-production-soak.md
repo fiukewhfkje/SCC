@@ -72,8 +72,7 @@ immediately after upload.
 
 The permanent gate first attached that candidate at 0% while keeping
 `85fc6801-708b-42f8-8d5a-fca90f0909a6` at 100%. Its live version-override request reached
-the exact candidate, and the candidate successfully authenticated to Apps Script version
-7. Only after the fixed PASS result was Worker candidate
+the exact candidate, and the candidate successfully authenticated to Apps Script version 7. Only after the fixed PASS result was Worker candidate
 `fe013b32-4d21-425f-ae49-132935b1b475` promoted to 100% at 21:58:25 EDT.
 
 Immediate read-only diagnostics and integrity were healthy with no warnings or errors,
@@ -111,3 +110,29 @@ the gate proves version identity and the no-data `probe_auth` exchange. Then pro
 same version and observe at least one natural scheduler cycle before final read-only
 diagnostics/integrity certification. The secret value is never read back, compared,
 printed, logged, persisted, or returned.
+
+## Schema v10 rollout certification
+
+Feature commit `942ba71d3cc7ed047c3efc4867a21441bc289b67` was uploaded as Worker
+version `c837460c-011b-4ffd-83ea-7682e39bf83a`. Apps Script source and the
+existing version 7 deployment were unchanged. Before upload, the previously exposed SCHOOL
+bridge shared secret was treated as compromised and replaced with one new 256-bit value on
+exactly the existing `BRIDGE_SECRET` Script Property and `SCHOOL_BRIDGE_SECRET` Worker
+binding. No other property, secret, binding, provider credential, configuration, or
+deployment identity changed. Temporary credential material was mode `0600`, deleted after
+promotion, and never emitted by application/deployment diagnostics or responses.
+
+The candidate preserved the complete 19-binding name/type set from production. The
+permanent pre-traffic gate attached it at 0%, proved its exact version ID and authenticated
+the no-data `probe_auth`, then returned PASS. Only that tested version was promoted to 100%
+at 2026-08-31 23:51:37 UTC.
+
+The natural 2026-09-01 00:00 UTC scheduler cycle completed successfully. SCHOOL, all HOME
+sources, Schoology, and Blackboard were healthy; Canvas remained intentionally dormant.
+The first promoted collection created three truthful active source-document records (two
+HOME, one SCHOOL), all `PARAGRAPHS`, with zero source-document history rows and zero
+malformed current/history structures. Existing dated current/history counts remained
+434/443. A bounded `get_context` returned all three records as current, undated
+`context_scope: SOURCE` evidence with no synchronous provider calls or upstream errors.
+Final diagnostics were HEALTHY with `action_required: false`; integrity, ManualTask,
+reconciliation, outbox, read-path isolation, and write-amplification checks were healthy.
