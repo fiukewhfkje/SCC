@@ -45,6 +45,13 @@ authentication is not proven.
 No production canonical data was rewritten for Phase 8B, and no recovery secret was deleted or
 rotated.
 
+The pre-traffic deployment guard treats `SCC_COLD_RECOVERY_ENABLED` as the sole explicit Phase 8B
+binding retirement. It computes the required final set from current production minus that one name,
+requires every surviving binding name/type/configuration, rejects arbitrary additions, requires the
+obsolete flag to be absent, and still requires version-specific SCHOOL authentication before any
+traffic promotion. This narrow allowlist replaces the earlier blanket preservation rule that
+correctly failed closed on the first Phase 8B candidate.
+
 ## Permanent acceptance invariants
 
 `phase8b-final-retirement.test.mjs` freezes the absence of retired routes, flags, entrypoints,

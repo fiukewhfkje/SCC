@@ -8,6 +8,7 @@ import {
 import { handleSchoolBridgeAuthProbe, signOAuthPayload } from "../src/index.ts";
 import {
 	candidateConfigurationProblems,
+	pretrafficDeploymentPlan,
 	validateProbeResponse,
 	zeroTrafficVersionSpecs,
 } from "../scripts/pretraffic-school-bridge-gate.mjs";
@@ -185,18 +186,99 @@ const preservedBindings = [
 	{ name: "SCC_MCP_LOGIN_SECRET", type: "secret_text" },
 	{ name: "SCC_OAUTH_SIGNING_SECRET", type: "secret_text" },
 ];
+const retiredColdBinding = {
+	name: "SCC_COLD_RECOVERY_ENABLED",
+	type: "plain_text",
+	text: "false",
+};
+const versionMetadata = { name: "CF_VERSION_METADATA", type: "version_metadata" };
 
-test("deployment gate requires preserved configuration and pins the candidate at zero traffic", () => {
-	const current = version(preservedBindings);
-	const candidate = version([
-		...preservedBindings,
-		{ name: "CF_VERSION_METADATA", type: "version_metadata" },
-	]);
+test("deployment gate permits only the exact Phase 8B cold-binding retirement", () => {
+	const current = version([...preservedBindings, retiredColdBinding]);
+	const candidate = version([...preservedBindings, versionMetadata]);
 	assert.deepEqual(candidateConfigurationProblems(current, candidate), []);
+	assert.deepEqual(pretrafficDeploymentPlan(current, candidate, "current", "candidate"), {
+		problems: [],
+		versionSpecs: ["candidate@0%", "current@100%"],
+	});
 	assert.deepEqual(zeroTrafficVersionSpecs("current", "candidate"), [
 		"candidate@0%",
 		"current@100%",
 	]);
+});
+
+test("deployment gate rejects retention, unrelated loss, type changes, and arbitrary additions", () => {
+	const current = version([...preservedBindings, retiredColdBinding]);
+	const candidateBindings = [...preservedBindings, versionMetadata];
+	const retained = version([...candidateBindings, retiredColdBinding]);
+	assert.deepEqual(candidateConfigurationProblems(current, retained), [
+		"retired binding still present SCC_COLD_RECOVERY_ENABLED",
+	]);
+
+	const unrelatedMissing = version(
+		candidateBindings.filter((binding) => binding.name !== "SCC_SQLITE"),
+	);
+	assert.equal(
+		candidateConfigurationProblems(current, unrelatedMissing).includes(
+			"preserved binding SCC_SQLITE",
+		),
+		true,
+	);
+
+	const changedType = version(
+		candidateBindings.map((binding) =>
+			binding.name === "SCHOOL_BRIDGE_URL" ? { ...binding, type: "secret_text" } : binding,
+		),
+	);
+	assert.equal(
+		candidateConfigurationProblems(current, changedType).includes(
+			"binding configuration SCHOOL_BRIDGE_URL",
+		),
+		true,
+	);
+
+	const arbitraryAddition = version([
+		...candidateBindings,
+		{ name: "UNREVIEWED_BINDING", type: "plain_text", text: "unexpected" },
+	]);
+	assert.equal(
+		candidateConfigurationProblems(current, arbitraryAddition).includes(
+			"unexpected binding UNREVIEWED_BINDING",
+		),
+		true,
+	);
+});
+
+test("multiple missing bindings cannot hide behind the retirement allowlist and block attachment", () => {
+	const current = version([...preservedBindings, retiredColdBinding]);
+	const candidate = version([
+		...preservedBindings.filter(
+			(binding) => !["SCC_AUTH_STATE", "SCHOOL_BRIDGE_URL"].includes(binding.name),
+		),
+		versionMetadata,
+	]);
+	const plan = pretrafficDeploymentPlan(current, candidate, "current", "candidate");
+	assert.equal(plan.problems.includes("preserved binding SCC_AUTH_STATE"), true);
+	assert.equal(plan.problems.includes("preserved binding SCHOOL_BRIDGE_URL"), true);
+	assert.equal(plan.versionSpecs, null, "unexpected config must block even a 0% attachment");
+});
+
+test("SCHOOL authentication remains mandatory after the Phase 8B retirement", () => {
+	const current = version([...preservedBindings, retiredColdBinding]);
+	const missingSecret = version([
+		...preservedBindings.filter((binding) => binding.name !== "SCHOOL_BRIDGE_SECRET"),
+		versionMetadata,
+	]);
+	const problems = candidateConfigurationProblems(current, missingSecret);
+	assert.equal(problems.includes("required binding SCHOOL_BRIDGE_SECRET"), true);
+	assert.equal(problems.includes("preserved binding SCHOOL_BRIDGE_SECRET"), true);
+	assert.equal(
+		pretrafficDeploymentPlan(current, missingSecret, "current", "candidate").versionSpecs,
+		null,
+	);
+});
+
+test("a valid retired-binding candidate still requires exact-version authenticated probe success", () => {
 	assert.doesNotThrow(() =>
 		validateProbeResponse(
 			200,
@@ -209,16 +291,6 @@ test("deployment gate requires preserved configuration and pins the candidate at
 		),
 	);
 
-	const missingSecret = version([
-		...preservedBindings.filter((binding) => binding.name !== "SCHOOL_BRIDGE_SECRET"),
-		{ name: "CF_VERSION_METADATA", type: "version_metadata" },
-	]);
-	assert.equal(
-		candidateConfigurationProblems(current, missingSecret).includes(
-			"required binding SCHOOL_BRIDGE_SECRET",
-		),
-		true,
-	);
 	assert.throws(
 		() =>
 			validateProbeResponse(

@@ -17,6 +17,7 @@ const REQUIRED_BINDINGS = new Map([
 	["SCC_MCP_LOGIN_SECRET", "secret_text"],
 	["SCC_OAUTH_SIGNING_SECRET", "secret_text"],
 ]);
+const PHASE8B_RETIRED_BINDINGS = new Set(["SCC_COLD_RECOVERY_ENABLED"]);
 
 function stable(value) {
 	if (Array.isArray(value)) return value.map(stable);
@@ -45,6 +46,10 @@ export function candidateConfigurationProblems(current, candidate) {
 		if (candidateBindings.get(name)?.type !== type) problems.push(`required binding ${name}`);
 	}
 	for (const [name, binding] of currentBindings) {
+		if (PHASE8B_RETIRED_BINDINGS.has(name)) {
+			if (candidateBindings.has(name)) problems.push(`retired binding still present ${name}`);
+			continue;
+		}
 		const next = candidateBindings.get(name);
 		if (!next) {
 			problems.push(`preserved binding ${name}`);
@@ -55,6 +60,12 @@ export function candidateConfigurationProblems(current, candidate) {
 		} else if (!same(binding, next)) {
 			problems.push(`binding configuration ${name}`);
 		}
+	}
+	for (const name of candidateBindings.keys()) {
+		if (!currentBindings.has(name) && name !== "CF_VERSION_METADATA")
+			problems.push(`unexpected binding ${name}`);
+		if (PHASE8B_RETIRED_BINDINGS.has(name) && !currentBindings.has(name))
+			problems.push(`retired binding still present ${name}`);
 	}
 	if (!candidateBindings.has("CF_VERSION_METADATA"))
 		problems.push("candidate version metadata binding");
@@ -68,6 +79,17 @@ export function candidateConfigurationProblems(current, candidate) {
 		if (!candidateHandlers.has(handler)) problems.push(`script handler ${handler}`);
 	}
 	return problems;
+}
+
+export function pretrafficDeploymentPlan(current, candidate, currentVersion, candidateVersion) {
+	const problems = candidateConfigurationProblems(current, candidate);
+	return {
+		problems,
+		versionSpecs:
+			problems.length === 0
+				? zeroTrafficVersionSpecs(currentVersion, candidateVersion)
+				: null,
+	};
 }
 
 export function zeroTrafficVersionSpecs(currentVersion, candidateVersion) {
@@ -266,9 +288,9 @@ export async function main() {
 		throw new Error("--endpoint must be an HTTPS /mcp URL");
 	const current = wranglerJson(["versions", "view", currentVersion, "--json"]);
 	const candidate = wranglerJson(["versions", "view", candidateVersion, "--json"]);
-	const problems = candidateConfigurationProblems(current, candidate);
-	if (problems.length)
-		throw new Error(`Candidate configuration is incomplete: ${problems.join(", ")}`);
+	const plan = pretrafficDeploymentPlan(current, candidate, currentVersion, candidateVersion);
+	if (plan.problems.length)
+		throw new Error(`Candidate configuration is incomplete: ${plan.problems.join(", ")}`);
 	attachCandidateAtZero(currentVersion, candidateVersion);
 	await probeCandidate(endpoint, WORKER_NAME, candidateVersion);
 	console.log(`SCHOOL bridge pre-traffic gate: PASS (${candidateVersion} remains at 0% traffic)`);
