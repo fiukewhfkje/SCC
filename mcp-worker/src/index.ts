@@ -24,7 +24,11 @@ import {
 	type EncryptedGoogleGrant,
 	type GoogleGrantStore,
 } from "./collectors/index.ts";
-import type { ManualTaskMutationOperation, SccManualMutationOperation } from "./scc-sqlite.ts";
+import type {
+	InboxResolveMutationRequest,
+	ManualTaskMutationOperation,
+	SccManualMutationOperation,
+} from "./scc-sqlite.ts";
 import {
 	buildSystemDiagnostic,
 	type RuntimeDiagnosticConfig,
@@ -46,6 +50,7 @@ type SccEnv = Env & {
 	SCC_MCP_LOGIN_SECRET: string;
 	SCC_MCP_RESOURCE_URL?: string;
 	SCC_SQLITE_MIGRATION_SECRET?: string;
+	SCC_INBOX_CAPTURE_SECRET?: string;
 	SCC_WRITE_BUDGET_RECOVERY_SECRET?: string;
 	WRITE_BUDGET_PROFILE?: string;
 	SCC_BUILD_COMMIT?: string;
@@ -184,6 +189,12 @@ export const RESOLVE_BLACKBOARD_DUE_CONFLICT_TOOL_DESCRIPTION =
 export const SET_MANUAL_NOTE_TOOL_DESCRIPTION =
 	"Append a short user-provided fact to the ManualNote on one dated teacher-source row. Pass the exact stable source_ref returned by get_context. Existing notes are preserved, exact retries do not duplicate text, and the confirmed stored note is returned so no follow-up context read is needed. ChatGPT interprets user language before calling this tool; SCC Lite stores the note without parsing teacher English or changing source evidence.";
 
+export const GET_INBOX_ENTRIES_TOOL_DESCRIPTION =
+	"Read a bounded chronological list of NEW SCC Inbox entries exactly as captured. This is a fast SQLite-only staging read: it does not parse, normalize, deduplicate, mutate, resolve, or clean up entries.";
+
+export const RESOLVE_INBOX_ENTRIES_TOOL_DESCRIPTION =
+	"After all intended canonical SCC writes have succeeded, mark one or more explicit NEW SCC Inbox IDs APPLIED or DISMISSED. Raw text remains available for the 7-day audit window. Reuse mutation_id for an idempotent retry. This tool changes only inbox_entries and performs no semantic interpretation or canonical schoolwork mutation.";
+
 export const SCC_TOOL_NAMES = Object.freeze({
 	GET_CONTEXT: "get_context",
 	MARK_DONE: "mark_done",
@@ -200,6 +211,8 @@ export const SCC_TOOL_NAMES = Object.freeze({
 	DIAGNOSE_SYSTEM: "diagnose_system",
 	QUERY_DATABASE_READONLY: "query_database_readonly",
 	REFRESH_BLACKBOARD_ICS: "refresh_blackboard_ics",
+	GET_INBOX_ENTRIES: "get_inbox_entries",
+	RESOLVE_INBOX_ENTRIES: "resolve_inbox_entries",
 });
 
 export const CONTEXT_SEMANTICS = Object.freeze({
@@ -1125,6 +1138,105 @@ export async function runManualTaskMutation(
 	};
 }
 
+export async function getInboxEntries(
+	env: Pick<SccEnv, "SCC_SQLITE">,
+	limit = 50,
+): Promise<Record<string, unknown>> {
+	const response = await sqliteStub(env).fetch(
+		`https://scc-sqlite.internal/inbox/entries?limit=${limit}`,
+	);
+	const result = await response.json<Record<string, unknown>>();
+	if (!response.ok || result.ok !== true)
+		throw new Error(String(result.error || "SCC Inbox read failed"));
+	return { entries: Array.isArray(result.entries) ? result.entries : [] };
+}
+
+export async function resolveInboxEntries(
+	env: Pick<SccEnv, "SCC_SQLITE">,
+	input: Omit<InboxResolveMutationRequest, "mutation_id" | "updated_by"> & {
+		mutation_id?: string;
+	},
+	updatedBy: string,
+): Promise<Record<string, unknown>> {
+	const response = await postSqlitePhase6(env, "/inbox/resolve", {
+		...input,
+		mutation_id: input.mutation_id || crypto.randomUUID(),
+		updated_by: updatedBy || "chatgpt",
+	});
+	const result = response.result;
+	if (!result || typeof result !== "object" || Array.isArray(result))
+		throw new Error("SCC Inbox resolution response was malformed");
+	return result as Record<string, unknown>;
+}
+
+export async function handleInboxCapture(request: Request, env: SccEnv): Promise<Response> {
+	if (!env.SCC_INBOX_CAPTURE_SECRET) return new Response("Not found", { status: 404 });
+	if (request.method !== "POST") return new Response("Not found", { status: 404 });
+	const authorization = request.headers.get("authorization") || "";
+	if (
+		!authorization.startsWith("Bearer ") ||
+		!(await constantTimeStringEqual(
+			authorization.slice("Bearer ".length).trim(),
+			env.SCC_INBOX_CAPTURE_SECRET,
+		))
+	)
+		return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+	const contentLength = Number(request.headers.get("content-length") || 0);
+	if (contentLength > 8_192)
+		return Response.json({ ok: false, error: "Request body is too large" }, { status: 413 });
+	let body: { raw_text?: unknown; source?: unknown; mutation_id?: unknown };
+	try {
+		const bodyText = await request.text();
+		if (bodyText.length > 8_192)
+			return Response.json(
+				{ ok: false, error: "Request body is too large" },
+				{ status: 413 },
+			);
+		const parsed = JSON.parse(bodyText);
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
+		body = parsed as typeof body;
+	} catch {
+		return Response.json(
+			{ ok: false, error: "A JSON request body is required" },
+			{ status: 400 },
+		);
+	}
+	if (typeof body.raw_text !== "string" || !body.raw_text.trim())
+		return Response.json({ ok: false, error: "raw_text is required" }, { status: 400 });
+	if (body.raw_text.length > 5000)
+		return Response.json({ ok: false, error: "raw_text is too long" }, { status: 400 });
+	const source = typeof body.source === "string" ? body.source.trim() : "school-capture";
+	if (!source || source.length > 80)
+		return Response.json({ ok: false, error: "source is invalid" }, { status: 400 });
+	const mutationId =
+		typeof body.mutation_id === "string" && body.mutation_id
+			? body.mutation_id
+			: request.headers.get("x-idempotency-key") || crypto.randomUUID();
+	if (!/^[A-Za-z0-9_-]{8,160}$/.test(mutationId))
+		return Response.json({ ok: false, error: "mutation_id is invalid" }, { status: 400 });
+	try {
+		const response = await postSqlitePhase6(env, "/inbox/capture", {
+			mutation_id: mutationId,
+			raw_text: body.raw_text,
+			source,
+		});
+		const result = response.result as Record<string, unknown> | undefined;
+		if (!result || typeof result !== "object" || Array.isArray(result))
+			throw new Error("SCC Inbox capture response was malformed");
+		return Response.json(
+			{
+				ok: true,
+				entry: result.entry,
+				mutation_id: result.mutation_id,
+				replay: result.replay,
+			},
+			{ status: result.replay === true ? 200 : 201 },
+		);
+	} catch (error) {
+		return Response.json({ ok: false, error: safeErrorMessage(error) }, { status: 400 });
+	}
+}
+
 export async function refreshBlackboardIcs(
 	env: SccEnv,
 	force = false,
@@ -1996,6 +2108,91 @@ export function createServer(
 						{
 							type: "text",
 							text: `SCC Lite query_database_readonly failed: ${safeErrorMessage(error)}`,
+						},
+					],
+					isError: true,
+				};
+			}
+		},
+	);
+
+	server.registerTool(
+		SCC_TOOL_NAMES.GET_INBOX_ENTRIES,
+		{
+			description: GET_INBOX_ENTRIES_TOOL_DESCRIPTION,
+			inputSchema: z.object({ limit: z.number().int().min(1).max(100).optional() }),
+			annotations: {
+				title: "Get SCC Inbox Entries",
+				readOnlyHint: true,
+				destructiveHint: false,
+				idempotentHint: true,
+				openWorldHint: false,
+			},
+			...toolAuthRead,
+		},
+		async ({ limit }) => {
+			if (!hasScope(principal, READ_SCOPE))
+				return {
+					content: [{ type: "text", text: "SCC Lite read permission is missing." }],
+					isError: true,
+				};
+			try {
+				const result = await getInboxEntries(env, limit);
+				return {
+					content: [{ type: "text", text: JSON.stringify(result) }],
+					structuredContent: result,
+				};
+			} catch (error) {
+				return {
+					content: [
+						{
+							type: "text",
+							text: `SCC Lite get_inbox_entries failed: ${safeErrorMessage(error)}`,
+						},
+					],
+					isError: true,
+				};
+			}
+		},
+	);
+
+	server.registerTool(
+		SCC_TOOL_NAMES.RESOLVE_INBOX_ENTRIES,
+		{
+			description: RESOLVE_INBOX_ENTRIES_TOOL_DESCRIPTION,
+			inputSchema: z.object({
+				entry_ids: z.array(z.string().trim().min(1).max(200)).min(1).max(100),
+				status: z.enum(["APPLIED", "DISMISSED"]),
+				processing_note: z.string().max(1000).optional(),
+				mutation_id: z.string().min(8).max(160).optional(),
+			}),
+			annotations: {
+				title: "Resolve SCC Inbox Entries",
+				readOnlyHint: false,
+				destructiveHint: false,
+				idempotentHint: true,
+				openWorldHint: false,
+			},
+			...toolAuthWrite,
+		},
+		async (input) => {
+			if (!hasScope(principal, WRITE_SCOPE))
+				return {
+					content: [{ type: "text", text: "SCC Lite write permission is missing." }],
+					isError: true,
+				};
+			try {
+				const result = await resolveInboxEntries(env, input, principal.sub);
+				return {
+					content: [{ type: "text", text: JSON.stringify(result) }],
+					structuredContent: result,
+				};
+			} catch (error) {
+				return {
+					content: [
+						{
+							type: "text",
+							text: `SCC Lite resolve_inbox_entries failed: ${safeErrorMessage(error)}`,
 						},
 					],
 					isError: true,
@@ -3336,6 +3533,7 @@ export async function scheduled(
 export default {
 	async fetch(request: Request, env: SccEnv, ctx: ExecutionContext) {
 		const path = new URL(request.url).pathname;
+		if (path === "/inbox/capture") return handleInboxCapture(request, env);
 		if (path === "/collector/google/start")
 			return handleHomeGoogleAuthorizationStart(request, env);
 		if (path === "/collector/google/callback" && request.method === "GET")

@@ -17,7 +17,7 @@ import {
 	serializeSourceStructure,
 } from "./source-structure.ts";
 
-export const SCC_SQLITE_SCHEMA_VERSION = 10;
+export const SCC_SQLITE_SCHEMA_VERSION = 11;
 export const SCC_SQLITE_BACKFILL_VERSION = 1;
 
 export type SccMirrorCategory =
@@ -55,6 +55,20 @@ export type ManualTaskMutationRequest = {
 	mutation_id: string;
 	operation: ManualTaskMutationOperation;
 	input: JsonRecord;
+	updated_by: string;
+};
+
+export type InboxCaptureMutationRequest = {
+	mutation_id: string;
+	raw_text: string;
+	source: string;
+};
+
+export type InboxResolveMutationRequest = {
+	mutation_id: string;
+	entry_ids: string[];
+	status: "APPLIED" | "DISMISSED";
+	processing_note?: string;
 	updated_by: string;
 };
 
@@ -527,6 +541,27 @@ const MIGRATIONS: readonly Migration[] = [
 				UNIQUE (source_id, source_locator, content_fingerprint)
 			)`,
 			"CREATE INDEX source_document_context_history_source ON source_document_context_history (source_id, archived_at)",
+		],
+	},
+	{
+		version: 11,
+		name: "add_raw_scc_inbox",
+		statements: [
+			`CREATE TABLE inbox_entries (
+				id TEXT PRIMARY KEY,
+				created_at TEXT NOT NULL,
+				raw_text TEXT NOT NULL CHECK (length(raw_text) BETWEEN 1 AND 5000),
+				source TEXT NOT NULL CHECK (length(trim(source)) BETWEEN 1 AND 80),
+				status TEXT NOT NULL CHECK (status IN ('NEW', 'APPLIED', 'DISMISSED')),
+				processed_at TEXT,
+				processing_note TEXT CHECK (processing_note IS NULL OR length(processing_note) <= 1000),
+				CHECK (
+					(status = 'NEW' AND processed_at IS NULL) OR
+					(status IN ('APPLIED', 'DISMISSED') AND processed_at IS NOT NULL)
+				)
+			)`,
+			"CREATE INDEX inbox_entries_status_created ON inbox_entries (status, created_at, id)",
+			"CREATE INDEX inbox_entries_resolved_cleanup ON inbox_entries (processed_at) WHERE status IN ('APPLIED', 'DISMISSED')",
 		],
 	},
 ];
@@ -2343,16 +2378,57 @@ export class SccRepository {
 		const manualTasks = this.manualTaskIntegrity();
 		const sourceHistory = this.sourceHistoryIntegrity();
 		const sourceStructure = this.sourceStructureIntegrity();
+		const inbox = this.inboxIntegrity();
 		return {
 			...importedIntegrity,
 			ok:
 				importedIntegrity.ok === true &&
 				manualTasks.ok &&
 				sourceHistory.ok &&
-				sourceStructure.ok,
+				sourceStructure.ok &&
+				inbox.ok,
 			manual_tasks: manualTasks,
 			source_history: sourceHistory,
 			source_structure: sourceStructure,
+			inbox,
+		};
+	}
+
+	private inboxIntegrity() {
+		const available = Boolean(
+			one(
+				this.sql.exec<{ name: string }>(
+					"SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'inbox_entries'",
+				),
+			),
+		);
+		if (!available) return { ok: true, available: false, malformed_entries: [] };
+		const invalidState = this.sql
+			.exec<SqlRow>(
+				`SELECT id, status FROM inbox_entries
+				 WHERE status NOT IN ('NEW', 'APPLIED', 'DISMISSED')
+				    OR (status = 'NEW' AND processed_at IS NOT NULL)
+				    OR (status IN ('APPLIED', 'DISMISSED') AND processed_at IS NULL)
+				 ORDER BY id LIMIT 100`,
+			)
+			.toArray();
+		const invalidTimestamps = this.sql
+			.exec<SqlRow>(
+				"SELECT id, status, created_at, processed_at FROM inbox_entries ORDER BY id LIMIT 1000",
+			)
+			.toArray()
+			.filter(
+				(row) =>
+					!Number.isFinite(Date.parse(textValue(row.created_at))) ||
+					(row.processed_at !== null &&
+						!Number.isFinite(Date.parse(textValue(row.processed_at)))),
+			);
+		return {
+			ok: invalidState.length === 0 && invalidTimestamps.length === 0,
+			available: true,
+			malformed_entries: [...invalidState, ...invalidTimestamps]
+				.slice(0, 100)
+				.map((row) => ({ id: textValue(row.id), status: textValue(row.status) })),
 		};
 	}
 
@@ -3349,6 +3425,214 @@ export class SccRepository {
 			input.course_name ?? "",
 			input.title ?? "",
 			isoTimestamp(input.updated_at, "updated_at"),
+		);
+	}
+
+	private inboxEntryResult(row: SqlRow): JsonRecord {
+		return {
+			id: textValue(row.id),
+			created_at: textValue(row.created_at),
+			raw_text: textValue(row.raw_text),
+			source: textValue(row.source),
+			status: textValue(row.status),
+			processed_at: row.processed_at === null ? null : textValue(row.processed_at),
+			processing_note: row.processing_note === null ? null : textValue(row.processing_note),
+		};
+	}
+
+	getInboxEntries(limit = 50): { entries: JsonRecord[] } {
+		if (!Number.isInteger(limit) || limit < 1 || limit > 100)
+			throw new Error("inbox limit must be between 1 and 100");
+		return {
+			entries: this.sql
+				.exec<SqlRow>(
+					`SELECT id, created_at, raw_text, source, status, processed_at, processing_note
+					 FROM inbox_entries WHERE status = 'NEW'
+					 ORDER BY created_at, id LIMIT ?`,
+					limit,
+				)
+				.toArray()
+				.map((row) => this.inboxEntryResult(row)),
+		};
+	}
+
+	private cleanupExpiredInbox(committedAt: string): { writes: number; purged: number } {
+		const lastCleanup = this.systemStateValue("inbox:last_cleanup_at");
+		if (
+			lastCleanup &&
+			Number.isFinite(Date.parse(lastCleanup)) &&
+			Date.parse(committedAt) - Date.parse(lastCleanup) < 86_400_000
+		)
+			return { writes: 0, purged: 0 };
+		const cutoff = new Date(Date.parse(committedAt) - 7 * 86_400_000).toISOString();
+		const expiredIds = this.sql
+			.exec<{ id: string }>(
+				`SELECT id FROM inbox_entries
+				 WHERE status IN ('APPLIED', 'DISMISSED') AND processed_at < ?
+				 ORDER BY processed_at, id LIMIT 25`,
+				cutoff,
+			)
+			.toArray()
+			.map((row) => row.id);
+		for (const id of expiredIds)
+			this.sql.exec(
+				"DELETE FROM inbox_entries WHERE id = ? AND status IN ('APPLIED', 'DISMISSED') AND processed_at < ?",
+				id,
+				cutoff,
+			);
+		this.putSystemState("inbox:last_cleanup_at", committedAt, committedAt);
+		return { writes: expiredIds.length + 1, purged: expiredIds.length };
+	}
+
+	mutateInboxCapture(
+		request: InboxCaptureMutationRequest,
+		now = () => new Date().toISOString(),
+	): Record<string, unknown> {
+		if (this.writeBudget && !this.writeBudget.inMutationScope)
+			return this.budgeted(
+				"inbox_capture_mutation",
+				"ESSENTIAL",
+				96,
+				() => this.mutateInboxCapture(request, now),
+				request.source,
+			);
+		const mutationId = boundedText(request.mutation_id, "mutation_id", 160, true);
+		if (!/^[A-Za-z0-9_-]{8,160}$/.test(mutationId)) throw new Error("mutation_id is invalid");
+		if (typeof request.raw_text !== "string" || !request.raw_text.trim())
+			throw new Error("raw_text is required");
+		if (request.raw_text.length > 5000) throw new Error("raw_text is too long");
+		const source = boundedText(request.source, "source", 80, true);
+		const committedAt = now();
+		const requestHash = stableJson({ raw_text: request.raw_text, source });
+		return this.commitCanonicalMutation(
+			mutationId,
+			"capture_inbox_entry",
+			requestHash,
+			committedAt,
+			() => {
+				const id = `inbox:${crypto.randomUUID()}`;
+				this.sql.exec(
+					`INSERT INTO inbox_entries
+					 (id, created_at, raw_text, source, status, processed_at, processing_note)
+					 VALUES (?, ?, ?, ?, 'NEW', NULL, NULL)`,
+					id,
+					committedAt,
+					request.raw_text,
+					source,
+				);
+				const cleanup = this.cleanupExpiredInbox(committedAt);
+				const entry = one(
+					this.sql.exec<SqlRow>("SELECT * FROM inbox_entries WHERE id = ?", id),
+				);
+				if (!entry) throw new Error("inbox capture failed");
+				return {
+					changed: true,
+					applicationRows: 1 + cleanup.writes,
+					entityKey: id,
+					domain: "inbox_entry",
+					recordKey: id,
+					priorEntityVersion: 0,
+					result: { entry: this.inboxEntryResult(entry), purged_entries: cleanup.purged },
+					outboxInput: {},
+				};
+			},
+			{},
+			{ enqueueGoogleOutbox: false, generationStateKey: "inbox:authority_generation" },
+		);
+	}
+
+	mutateInboxResolution(
+		request: InboxResolveMutationRequest,
+		now = () => new Date().toISOString(),
+	): Record<string, unknown> {
+		if (this.writeBudget && !this.writeBudget.inMutationScope)
+			return this.budgeted(
+				"inbox_resolution_mutation",
+				"ESSENTIAL",
+				384,
+				() => this.mutateInboxResolution(request, now),
+				request.status,
+			);
+		const mutationId = boundedText(request.mutation_id, "mutation_id", 160, true);
+		if (!/^[A-Za-z0-9_-]{8,160}$/.test(mutationId)) throw new Error("mutation_id is invalid");
+		if (request.status !== "APPLIED" && request.status !== "DISMISSED")
+			throw new Error("inbox resolution status is invalid");
+		if (!Array.isArray(request.entry_ids)) throw new Error("entry_ids is required");
+		const entryIds = [
+			...new Set(request.entry_ids.map((id) => boundedText(id, "entry_id", 200, true))),
+		];
+		if (entryIds.length < 1 || entryIds.length > 100)
+			throw new Error("entry_ids must contain between 1 and 100 unique IDs");
+		const processingNote =
+			boundedText(request.processing_note, "processing_note", 1000) || null;
+		const updatedBy = boundedText(request.updated_by || "chatgpt", "updated_by", 120, true);
+		const committedAt = now();
+		const requestHash = stableJson({
+			entry_ids: entryIds,
+			status: request.status,
+			processing_note: processingNote,
+			updated_by: updatedBy,
+		});
+		return this.commitCanonicalMutation(
+			mutationId,
+			"resolve_inbox_entries",
+			requestHash,
+			committedAt,
+			() => {
+				const placeholders = entryIds.map(() => "?").join(", ");
+				const existing = this.sql
+					.exec<SqlRow>(
+						`SELECT * FROM inbox_entries WHERE id IN (${placeholders}) ORDER BY created_at, id`,
+						...entryIds,
+					)
+					.toArray();
+				const found = new Set(existing.map((row) => textValue(row.id)));
+				const missing = entryIds.filter((id) => !found.has(id));
+				if (missing.length)
+					throw new Error(`Unknown inbox entry IDs: ${missing.join(", ")}`);
+				const newIds = existing
+					.filter((row) => textValue(row.status) === "NEW")
+					.map((row) => textValue(row.id));
+				let resolvedWriteRows = 0;
+				if (newIds.length) {
+					const newPlaceholders = newIds.map(() => "?").join(", ");
+					resolvedWriteRows = Number(
+						this.sql.exec(
+							`UPDATE inbox_entries SET status = ?, processed_at = ?, processing_note = ?
+							 WHERE status = 'NEW' AND id IN (${newPlaceholders})`,
+							request.status,
+							committedAt,
+							processingNote,
+							...newIds,
+						).rowsWritten || 0,
+					);
+				}
+				const cleanup = this.cleanupExpiredInbox(committedAt);
+				const entries = this.sql
+					.exec<SqlRow>(
+						`SELECT * FROM inbox_entries WHERE id IN (${placeholders}) ORDER BY created_at, id`,
+						...entryIds,
+					)
+					.toArray()
+					.map((row) => this.inboxEntryResult(row));
+				return {
+					changed: newIds.length > 0,
+					applicationRows: resolvedWriteRows + cleanup.writes,
+					entityKey: `inbox-resolution:${mutationId}`,
+					domain: "inbox_resolution",
+					recordKey: mutationId,
+					priorEntityVersion: 0,
+					result: {
+						entries,
+						resolved_count: newIds.length,
+						already_resolved_count: entryIds.length - newIds.length,
+						purged_entries: cleanup.purged,
+					},
+					outboxInput: {},
+				};
+			},
+			{},
+			{ enqueueGoogleOutbox: false, generationStateKey: "inbox:authority_generation" },
 		);
 	}
 
@@ -4584,6 +4868,7 @@ export class SccRepository {
 			"health_id",
 			"item_key",
 			"task_id",
+			"id",
 		]);
 		if (!allowedIdColumns.has(idColumn)) throw new Error("Unsupported ID column");
 		return one(this.sql.exec<T>(`SELECT * FROM ${table} WHERE ${idColumn} = ?`, id));
@@ -4599,6 +4884,7 @@ export class SccRepository {
 			| "source_health"
 			| "legacy_manual_done"
 			| "manual_tasks"
+			| "inbox_entries"
 			| "mutation_receipts"
 			| "manual_entity_versions"
 			| "google_mirror_outbox",
@@ -4794,6 +5080,24 @@ export class SccDurableObject {
 			if (path === "/manual-tasks/mutate" && request.method === "POST") {
 				const body = await request.json<ManualTaskMutationRequest>();
 				return Response.json({ ok: true, result: this.repository.mutateManualTask(body) });
+			}
+			if (path === "/inbox/entries" && request.method === "GET") {
+				const limit = Number(new URL(request.url).searchParams.get("limit") || 50);
+				return Response.json({ ok: true, ...this.repository.getInboxEntries(limit) });
+			}
+			if (path === "/inbox/capture" && request.method === "POST") {
+				const body = await request.json<InboxCaptureMutationRequest>();
+				return Response.json({
+					ok: true,
+					result: this.repository.mutateInboxCapture(body),
+				});
+			}
+			if (path === "/inbox/resolve" && request.method === "POST") {
+				const body = await request.json<InboxResolveMutationRequest>();
+				return Response.json({
+					ok: true,
+					result: this.repository.mutateInboxResolution(body),
+				});
 			}
 			if (path === "/phase6/outbox/next" && request.method === "GET") {
 				const limit = Number(new URL(request.url).searchParams.get("limit") || 4);
