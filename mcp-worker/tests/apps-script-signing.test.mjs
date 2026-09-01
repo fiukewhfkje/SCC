@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import test from "node:test";
 
-import { runAppsScriptMutation } from "../src/index.ts";
+import { signedAppsScriptRequest } from "../src/apps-script-client.ts";
 
 const workerEnv = {
 	SCC_APPS_SCRIPT_URL: "https://script.google.com/macros/s/test/exec",
@@ -50,7 +50,7 @@ function verifies(url, body, secret) {
 	return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
-test("large sync_ics bodies use a UTF-8 digest in the Apps Script HMAC and reject tampering", async () => {
+test("large downstream bodies use a UTF-8 digest in the Apps Script HMAC and reject tampering", async () => {
 	const requests = [];
 	const originalFetch = globalThis.fetch;
 	globalThis.fetch = async (input, init) => {
@@ -64,8 +64,11 @@ test("large sync_ics bodies use a UTF-8 digest in the Apps Script HMAC and rejec
 		);
 	};
 	try {
-		const result = await runAppsScriptMutation(workerEnv, "sync_ics", bodyFixture());
-		assert.equal(result.operation, "sync_ics");
+		const result = await signedAppsScriptRequest(workerEnv, "sqlite_manual_apply", {
+			method: "POST",
+			body: bodyFixture(),
+		});
+		assert.equal(result.result.operation, "sync_ics");
 		assert.equal(requests.length, 1);
 		const body = String(requests[0].init.body);
 		assert.ok(

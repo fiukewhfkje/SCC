@@ -42,7 +42,6 @@
 	"upload_source_maps": true,
 	"vars": {
 		"SCHOOL_BRIDGE_URL": "https://script.google.com/macros/s/SCHOOL_BRIDGE_DEPLOYMENT_ID_PLACEHOLDER/exec",
-		"SCC_COLD_RECOVERY_ENABLED": "false",
 		"WRITE_BUDGET_PROFILE": "PAID_MIGRATION",
 	},
 	"triggers": {

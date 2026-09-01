@@ -70,12 +70,7 @@ const home = loadHooks(path.join(root, 'SCC_Lite_Main.gs'), 'SCC_LITE_TEST_HOOKS
   },
 });
 const bridge = loadHooks(path.join(root, 'SCC_Lite_Bridge.gs'), 'SCC_LITE_BRIDGE_TEST_HOOKS');
-const bridgeMirrorFailure = loadHooks(path.join(root, 'SCC_Lite_Bridge.gs'), 'SCC_LITE_BRIDGE_TEST_HOOKS', {
-  console: {error() {}},
-  PropertiesService: {getScriptProperties: () => ({getProperty: () => 'test-secret'})},
-  UrlFetchApp: {fetch: () => { throw new Error('injected mirror outage'); }},
-});
-assert.doesNotThrow(() => bridgeMirrorFailure.notifySqliteMirror(), 'SCHOOL Google success must survive a mirror outage');
+assert.strictEqual(bridge.notifySqliteMirror, undefined, 'retired SCHOOL refresh must not notify a Google snapshot mirror');
 let schoolProbeCalls = 0;
 const restrictedHome = loadHooks(path.join(root, 'SCC_Lite_Main.gs'), 'SCC_LITE_TEST_HOOKS', {
   DocumentApp: { openById: () => { schoolProbeCalls += 1; throw new Error('Action not allowed'); } },

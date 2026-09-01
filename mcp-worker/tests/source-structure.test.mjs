@@ -109,3 +109,32 @@ test("structure serialization is stable across incidental object key order", () 
 	assert.equal(parseSourceStructureJson("not-json").valid, false);
 	assert.equal(parseSourceStructureJson('{"kind":"TABLE_ROW","cells":[]}').valid, true);
 });
+
+test("fixed-seed sparse structures round-trip with stable ordering and fingerprints", () => {
+	let state = 0x5cc11e;
+	const next = () => {
+		state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+		return state;
+	};
+	for (let caseIndex = 0; caseIndex < 64; caseIndex += 1) {
+		const cellCount = 1 + (next() % 8);
+		const cells = Array.from({ length: cellCount }, (_, index) => {
+			const text = next() % 3 === 0 ? "" : ` value ${next() % 17} `;
+			return next() % 2 === 0
+				? { index, text, header: `Column ${next() % 5}` }
+				: { text, index };
+		});
+		const structure = { kind: "TABLE_ROW", cells };
+		const serialized = serializeSourceStructure(structure);
+		const parsed = parseSourceStructureJson(serialized);
+		assert.equal(parsed.valid, true);
+		assert.equal(serializeSourceStructure(parsed.structure), serialized);
+		assert.equal(
+			serializeSourceStructure({
+				cells: cells.map((cell) => ({ ...cell })),
+				kind: "TABLE_ROW",
+			}),
+			serialized,
+		);
+	}
+});

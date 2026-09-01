@@ -24,11 +24,7 @@ import {
 	type EncryptedGoogleGrant,
 	type GoogleGrantStore,
 } from "./collectors/index.ts";
-import type {
-	ManualTaskMutationOperation,
-	SccManualMutationOperation,
-	SccMirrorCategory,
-} from "./scc-sqlite.ts";
+import type { ManualTaskMutationOperation, SccManualMutationOperation } from "./scc-sqlite.ts";
 import {
 	buildSystemDiagnostic,
 	type RuntimeDiagnosticConfig,
@@ -49,7 +45,6 @@ type SccEnv = Env & {
 	SCC_OAUTH_SIGNING_SECRET: string;
 	SCC_MCP_LOGIN_SECRET: string;
 	SCC_MCP_RESOURCE_URL?: string;
-	SCC_COLD_RECOVERY_ENABLED?: string;
 	SCC_SQLITE_MIGRATION_SECRET?: string;
 	SCC_WRITE_BUDGET_RECOVERY_SECRET?: string;
 	WRITE_BUDGET_PROFILE?: string;
@@ -134,29 +129,9 @@ type AppsScriptContext = {
 	timing_ms?: Record<string, unknown>;
 };
 
-type AppsScriptContextResult = {
-	context: AppsScriptContext;
-	validationError: string | null;
-};
-
-type ConfiguredCoursesResult = {
-	courses: SccCourse[];
-	timing: Record<string, unknown> | null;
-};
-
 export type SccReadAuthorityMode = "SQLITE_PRIMARY";
 
 export type SccWriteAuthorityMode = "SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX";
-
-type StorageContextBranch = {
-	context: AppsScriptContext | null;
-	error: string | null;
-	roundTripMs: number;
-	authority: "GOOGLE" | "SQLITE" | "GOOGLE_FALLBACK";
-	fallbackReason: string | null;
-	sqliteGeneration: string | null;
-	sqliteRoundTripMs: number | null;
-};
 
 const READ_SCOPE = "scc:read";
 const WRITE_SCOPE = "scc:write";
@@ -172,38 +147,6 @@ const SCHOOLOGY_TIMEOUT_MS = 15_000;
 const SCC_WORKER_VERSION = "2.0.0";
 const SCC_ROUTINE_CRON = "*/10 * * * *";
 const SCC_WORKER_PLACEMENT = "gcp:us-east4";
-
-function mirrorCategoryForOperation(operation: string): SccMirrorCategory {
-	if (operation === "mark_done" || operation === "unmark_done") return "legacy_manual_done";
-	if (operation === "set_manual_note") return "manual_note";
-	if (operation === "set_work_status") return "manual_state";
-	if (operation === "import_course_plan") return "course_plan_import";
-	if (operation === "resolve_blackboard_due_conflict") return "reconciliation";
-	if (operation === "sync_ics" || operation === "record_ics_health") return "blackboard_ics";
-	throw new Error("Unsupported SQLite mirror category");
-}
-
-/** Phase 8A retirement tombstone for the pre-collector SCHOOL cache refresh. */
-export async function invokeSchoolBridge(): Promise<Response> {
-	return new Response("Legacy SCHOOL synchronization is retired", { status: 410 });
-}
-
-/** Phase 8A retirement tombstone for the obsolete scheduler self-relay. */
-export async function invokeSchoolBridgeRelay(): Promise<Response> {
-	return new Response("Legacy SCHOOL scheduler relay is retired", { status: 410 });
-}
-
-export async function handleSchoolBridgeRelay(request: Request): Promise<Response> {
-	if (request.method !== "POST") return new Response("Not found", { status: 404 });
-	return Response.json(
-		{
-			ok: false,
-			code: "LEGACY_SCHOOL_RELAY_DISABLED",
-			canonical_scheduler_owner: "worker scheduled handler",
-		},
-		{ status: 410 },
-	);
-}
 
 export const GET_CONTEXT_TOOL_DESCRIPTION =
 	"Primary SCC Lite read tool for ordinary schoolwork questions such as what do I have to do tonight, what else do I still need to do, what homework do I have, what do I need to work on, am I done for tonight, what's due tomorrow, what should I work on next, or what's coming up. Returns first-class active user-authored work in manual_tasks, live formal Schoology assignment facts, the additive college LMS work_items/evidence model when configured, Schoology section events as agenda evidence (not automatically homework), dated raw teacher-source rows in source_context, undated outside-table Google Doc paragraphs in source_document_context, machine-readable source health/warnings, and the legacy ManualDone overlay. source_document_context rows have context_scope SOURCE and no date: interpret their text without treating it as due today or assigning semantic categories. Dated teacher rows each carry a stable source_ref and raw manual_note when present. Teacher rows identify source_authority as CURRENT or HISTORICAL; historical retention can satisfy past date ranges but never controls current planning when a current row exists for that course/date. DONE and DELETED manual_tasks are not actionable; undated ACTIVE and recently overdue manual tasks remain discoverable. Return manual and imported work faithfully even when they look alike: ChatGPT owns semantic duplicate reasoning and must ask before deleting a manual copy. College work uses one stable work_id, separate evidence, manual overrides, and source precedence manual override > live Blackboard ICS > course-plan PDF > optional REST. When a college course has no work in the requested ordinary window, college.work_items includes up to three nearest unfinished upcoming items marked selection_mode NEAREST_UPCOMING, so the course must not be treated as empty or omitted. Ordinary non-conflicting college items carry only the selected authoritative evidence; conflicting items retain their full evidence set. Do not infer that an absent source item was deleted; inspect reconciliation, reconciliation_summary, integrity, and source health. Pass source_ref directly to set_manual_note when the user supplies timing or other context for that legacy source row; no spreadsheet lookup is needed. Schoology is not the sole source of work: teacher-source rows are first-class evidence, source-level document context is first-class evidence, and manual_note is first-class evidence alongside Schoology. The manual_note is opaque, unstructured natural-language context from the spreadsheet; ChatGPT interprets it itself. For every broad current-schoolwork answer, inspect the relevant teacher-source rows and source-level document context for every course, including courses with no Schoology assignment, and account for every distinct plausibly actionable item. Split rows containing multiple actions and semantically deduplicate repeated mentions. A source item does not need a due date, an HW/homework label, or a matching Schoology assignment. Surface ambiguous plausible work with a clear qualification instead of silently discarding it; explicitly classify genuinely non-actionable items. Distinguish facts from interpretation and tonight/tomorrow/upcoming timing. Reconcile ManualDone and confirmed Schoology submissions so completed items are not presented as unfinished, without letting one completed item hide other source work. Treat stale, failed, pending-rollover, unavailable, or missing teacher sources as incomplete evidence rather than proof that no work exists. The source row date is only an anchor date, not necessarily a due date; teacher text and manual_note must be interpreted by ChatGPT. For broad current-work questions, make one get_context call spanning 7 days before today through 7 days after today. Do not split that window across multiple calls unless the user specifically asks about a date outside it.";
@@ -900,28 +843,6 @@ function base64UrlToBytes(value: string): Uint8Array {
 	return bytes;
 }
 
-async function getSqliteBackfillSnapshot(env: SccEnv): Promise<Record<string, unknown>> {
-	const response = await signedAppsScriptRequest(env, "sqlite_backfill_snapshot");
-	if (
-		!response.snapshot ||
-		typeof response.snapshot !== "object" ||
-		Array.isArray(response.snapshot)
-	)
-		throw new Error("Apps Script SQLite snapshot response was malformed");
-	return response.snapshot as Record<string, unknown>;
-}
-
-async function getSqliteMirrorSnapshot(env: SccEnv): Promise<Record<string, unknown>> {
-	const response = await signedAppsScriptRequest(env, "sqlite_mirror_snapshot");
-	if (
-		!response.snapshot ||
-		typeof response.snapshot !== "object" ||
-		Array.isArray(response.snapshot)
-	)
-		throw new Error("Apps Script SQLite mirror snapshot response was malformed");
-	return response.snapshot as Record<string, unknown>;
-}
-
 function sqliteStub(env: Pick<SccEnv, "SCC_SQLITE">): DurableObjectStub {
 	return env.SCC_SQLITE.getByName("authoritative-google-backfill-v1");
 }
@@ -989,295 +910,6 @@ async function runCoursePlanImport(
 	};
 }
 
-async function recordMirrorDegradation(
-	env: Pick<SccEnv, "SCC_SQLITE">,
-	category: SccMirrorCategory,
-	error: unknown,
-): Promise<void> {
-	const safeError = safeErrorMessage(error)
-		.replace(/https?:\/\/\S+/gi, "[redacted-url]")
-		.slice(0, 500);
-	try {
-		await sqliteStub(env).fetch("https://scc-sqlite.internal/phase3/degraded", {
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify({ category, error: safeError }),
-		});
-	} catch {
-		console.error("SQLite mirror degradation could not be recorded", { category });
-	}
-}
-
-async function mirrorSnapshot(
-	env: Pick<SccEnv, "SCC_SQLITE">,
-	category: SccMirrorCategory,
-	snapshot: unknown,
-): Promise<Record<string, unknown>> {
-	if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) {
-		throw new Error("Authoritative Google mirror snapshot was malformed");
-	}
-	const startedAt = performance.now();
-	const response = await sqliteStub(env).fetch("https://scc-sqlite.internal/phase3/mirror", {
-		method: "POST",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ category, snapshot }),
-	});
-	const result = await response.json<Record<string, unknown>>();
-	const status = String(result.status || "");
-	if (
-		!response.ok ||
-		result.ok !== true ||
-		result.accepted !== true ||
-		!new Set(["COMPLETED", "DUPLICATE_NOOP"]).has(status)
-	) {
-		throw new Error(String(result.error || "SQLite mirror rejected the snapshot"));
-	}
-	const mirrorResult = {
-		status,
-		in_sync: true,
-		category,
-		mirror_ms: Math.round((performance.now() - startedAt) * 1000) / 1000,
-		source_hash: result.source_hash,
-		changes: result.changes,
-		estimated_rows_written: result.estimated_rows_written,
-	};
-	const applicationChanges = result.changes as
-		| { inserted?: number; updated?: number; deleted?: number; unchanged?: number }
-		| undefined;
-	const changedRows =
-		Number(applicationChanges?.inserted || 0) +
-		Number(applicationChanges?.updated || 0) +
-		Number(applicationChanges?.deleted || 0);
-	console.log("SQLite mirror completed", {
-		category,
-		status: mirrorResult.status,
-		mirror_ms: mirrorResult.mirror_ms,
-		changes: applicationChanges ?? null,
-		estimated_rows_written: result.estimated_rows_written ?? null,
-	});
-	if (category !== "repair" && changedRows > 500) {
-		console.warn("SQLite routine differential mirror changed an unexpectedly large row set", {
-			category,
-			changed_rows: changedRows,
-			source_hash: result.source_hash,
-		});
-	}
-	return mirrorResult;
-}
-
-async function mirrorFromGoogle(
-	env: SccEnv,
-	category: SccMirrorCategory,
-	lockedSnapshot = false,
-): Promise<Record<string, unknown>> {
-	try {
-		const snapshot = lockedSnapshot
-			? await getSqliteBackfillSnapshot(env)
-			: await getSqliteMirrorSnapshot(env);
-		return await mirrorSnapshot(env, category, snapshot);
-	} catch (error) {
-		await recordMirrorDegradation(env, category, error);
-		throw error;
-	}
-}
-
-export async function handleSqliteMirrorNotification(
-	request: Request,
-	_env: SccEnv,
-): Promise<Response> {
-	if (request.method !== "POST") return new Response("Not found", { status: 404 });
-	return Response.json(
-		{
-			ok: false,
-			code: "LEGACY_ROUTINE_MIRROR_DISABLED",
-			canonical_ingestion_owner: "collector/read bridge -> canonical collector ingestion",
-		},
-		{ status: 410 },
-	);
-}
-
-function snapshotGoogleCounts(snapshot: Record<string, any>) {
-	const data = snapshot.data ?? {};
-	const rows = (key: string) => (Array.isArray(data[key]) ? data[key] : []);
-	return {
-		courses: rows("courses").length + rows("lms_courses").length,
-		source_targets: rows("source_targets").length,
-		course_sources: rows("course_sources").length,
-		source_context: rows("source_context").length,
-		work_items: rows("work_items").length,
-		active_work_items: rows("work_items").filter(
-			(row: any) => String(row.canonical_status || "").toUpperCase() !== "ARCHIVED",
-		).length,
-		work_evidence: rows("work_evidence").length,
-		active_work_evidence: rows("work_evidence").filter((row: any) =>
-			[true, 1, "true", "TRUE", "1"].includes(row.active),
-		).length,
-		manual_state: rows("manual_state").length,
-		manual_notes: rows("source_context").filter(
-			(row: any) => String(row.manual_note || "") !== "",
-		).length,
-		legacy_manual_done: rows("manual_done").length,
-		reconciliation: rows("reconciliation").length,
-		open_reconciliation: rows("reconciliation").filter(
-			(row: any) => String(row.status || "").toUpperCase() === "OPEN",
-		).length,
-		resolved_reconciliation: rows("reconciliation").filter(
-			(row: any) => String(row.status || "").toUpperCase() === "RESOLVED",
-		).length,
-		source_health:
-			rows("source_health").length +
-			(rows("course_sources").some(
-				(row: any) => String(row.source_type || "").toUpperCase() === "BLACKBOARD_ICS",
-			)
-				? 1
-				: 0),
-	};
-}
-
-export function sqliteSnapshotsMatch(
-	left: Record<string, unknown>,
-	right: Record<string, unknown>,
-): boolean {
-	return (
-		typeof left.source_hash === "string" &&
-		left.source_hash.length === 64 &&
-		left.source_hash === right.source_hash
-	);
-}
-
-function timingDistribution(values: number[]) {
-	const sorted = [...values].sort((left, right) => left - right);
-	const percentile = (fraction: number) => sorted[Math.ceil(fraction * sorted.length) - 1] ?? 0;
-	const middle = Math.floor(sorted.length / 2);
-	const median =
-		sorted.length % 2
-			? sorted[middle]
-			: ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
-	const round = (value: number) => Math.round(value * 1000) / 1000;
-	return {
-		median: round(median),
-		p75: round(percentile(0.75)),
-		p95: round(percentile(0.95)),
-		min: round(sorted[0] ?? 0),
-		max: round(sorted[sorted.length - 1] ?? 0),
-	};
-}
-
-async function benchmarkSqlitePhase2(stub: DurableObjectStub, samples: number) {
-	if (!Number.isInteger(samples) || samples < 5 || samples > 100)
-		throw new Error("Benchmark samples must be 5 through 100");
-	const roundTrips: number[] = [];
-	let storageResult: Record<string, unknown> | null = null;
-	for (let index = 0; index < samples; index++) {
-		const startedAt = performance.now();
-		const response = await stub.fetch("https://scc-sqlite.internal/phase2/benchmark", {
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: '{"samples":1}',
-		});
-		storageResult = await response.json<Record<string, unknown>>();
-		if (!response.ok) throw new Error("Durable Object benchmark failed");
-		roundTrips.push(performance.now() - startedAt);
-	}
-	return {
-		n: samples,
-		worker_to_durable_object_round_trip_ms: timingDistribution(roundTrips),
-		storage_sample: storageResult,
-		measurement:
-			"remote Worker-to-Durable-Object operation; excludes client network, MCP, Schoology, and Apps Script",
-	};
-}
-
-export async function handleSqlitePhase2(request: Request, env: SccEnv): Promise<Response> {
-	if (String(env.SCC_COLD_RECOVERY_ENABLED || "") !== "true")
-		return new Response("Cold recovery is disabled", { status: 404 });
-	if (!env.SCC_SQLITE_MIGRATION_SECRET) return new Response("Not found", { status: 404 });
-	const authorization = request.headers.get("authorization") || "";
-	if (
-		!authorization.startsWith("Bearer ") ||
-		!(await constantTimeStringEqual(
-			authorization.slice(7).trim(),
-			env.SCC_SQLITE_MIGRATION_SECRET,
-		))
-	)
-		return new Response("Unauthorized", { status: 401 });
-	if (request.method !== "POST" && request.method !== "GET")
-		return new Response("Not found", { status: 404 });
-	const url = new URL(request.url);
-	const action = url.searchParams.get("action") || "status";
-	if (
-		new Set(["repair", "backfill"]).has(action) &&
-		request.headers.get("x-scc-cold-recovery-authorization") !== "PHASE8A_OPERATOR_CONFIRMED"
-	)
-		return Response.json(
-			{ ok: false, code: "COLD_RECOVERY_CONFIRMATION_REQUIRED" },
-			{ status: 403 },
-		);
-	const stub = env.SCC_SQLITE.getByName("authoritative-google-backfill-v1");
-	try {
-		if (action === "status") return stub.fetch("https://scc-sqlite.internal/phase2/status");
-		if (action === "mirror-status")
-			return stub.fetch("https://scc-sqlite.internal/phase3/status");
-		if (action === "repair") return Response.json(await mirrorFromGoogle(env, "repair", true));
-		if (action === "benchmark") {
-			const samples = Number(url.searchParams.get("samples") || 25);
-			return Response.json(await benchmarkSqlitePhase2(stub, samples));
-		}
-		if (action === "backfill") {
-			for (let attempt = 1; attempt <= 3; attempt++) {
-				const snapshot = await getSqliteBackfillSnapshot(env);
-				const backfillResponse = await stub.fetch(
-					"https://scc-sqlite.internal/phase2/backfill",
-					{
-						method: "POST",
-						headers: { "content-type": "application/json" },
-						body: JSON.stringify(snapshot),
-					},
-				);
-				const backfill = await backfillResponse.json<Record<string, any>>();
-				if (!backfillResponse.ok || backfill.ok !== true) {
-					return Response.json(
-						{
-							ok: false,
-							error: String(backfill.error || "SQLite backfill parity failed"),
-							mismatches: backfill.mismatches ?? [],
-						},
-						{ status: 500 },
-					);
-				}
-				const confirmation = await getSqliteBackfillSnapshot(env);
-				if (!sqliteSnapshotsMatch(snapshot, confirmation)) {
-					if (attempt < 3) continue;
-					throw new Error(
-						"Google source changed after backfill; no current parity claim can be made",
-					);
-				}
-				const validateResponse = await stub.fetch(
-					"https://scc-sqlite.internal/phase2/validate",
-					{
-						method: "POST",
-						headers: { "content-type": "application/json" },
-						body: JSON.stringify(confirmation),
-					},
-				);
-				const validation = await validateResponse.json<Record<string, any>>();
-				if (!validateResponse.ok || validation.ok !== true)
-					throw new Error(String(validation.error || "SQLite validation failed"));
-				return Response.json({
-					ok: true,
-					attempt,
-					consistency: "DOUBLE_READ_MATCH_AND_POST_BACKFILL_HASH_MATCH",
-					google_counts: snapshotGoogleCounts(snapshot),
-					sqlite: validation,
-				});
-			}
-		}
-		return new Response("Not found", { status: 404 });
-	} catch (error) {
-		return Response.json({ ok: false, error: safeErrorMessage(error) }, { status: 500 });
-	}
-}
-
 export async function handleImportFidelityRepairOperator(
 	request: Request,
 	env: SccEnv,
@@ -1314,95 +946,6 @@ export async function handleImportFidelityRepairOperator(
 			body,
 		},
 	);
-}
-
-export async function runAppsScriptMutation(
-	env: SccEnv,
-	operation:
-		| "mark_done"
-		| "unmark_done"
-		| "set_manual_note"
-		| "import_course_plan"
-		| "set_work_status"
-		| "resolve_blackboard_due_conflict"
-		| "sync_ics"
-		| "record_ics_health",
-	body: unknown,
-	workerStartedAtMs = Date.now(),
-	scheduleMirror?: (promise: Promise<void>) => void,
-): Promise<Record<string, unknown>> {
-	// COLD RECOVERY ONLY. Normal MCP mutations call runAuthoritativeManualMutation.
-	const deferMirror = Boolean(scheduleMirror);
-	const appsScriptStartedAtMs = Date.now();
-	const response = await signedAppsScriptRequest(env, operation, {
-		method: "POST",
-		body,
-		to: deferMirror ? "deferred_sqlite_mirror" : "",
-	});
-	const appsScriptRoundTrip = Date.now() - appsScriptStartedAtMs;
-	if (!response.result || typeof response.result !== "object" || Array.isArray(response.result)) {
-		throw new Error("Apps Script mutation response was malformed");
-	}
-	const { timing_ms: appsScriptBackend, ...saved } = response.result as Record<string, unknown>;
-	const category = mirrorCategoryForOperation(operation);
-	let mirror: Record<string, unknown>;
-	if (deferMirror && scheduleMirror) {
-		const mirrorJob = mirrorFromGoogle(env, category)
-			.then((result) => {
-				console.log("Deferred Google-authoritative mutation mirror completed", {
-					category,
-					status: result.status,
-					mirror_ms: result.mirror_ms,
-				});
-			})
-			.catch(() => {
-				console.error("Deferred Google-authoritative mutation SQLite mirror failed", {
-					category,
-				});
-			});
-		scheduleMirror(mirrorJob);
-		mirror = {
-			status: "QUEUED",
-			in_sync: null,
-			category,
-		};
-	} else {
-		try {
-			mirror = await mirrorSnapshot(env, category, response.mirror_snapshot);
-		} catch (error) {
-			await recordMirrorDegradation(env, category, error);
-			mirror = {
-				status: "DEGRADED",
-				in_sync: false,
-				category,
-				error: safeErrorMessage(error),
-			};
-			console.error("Google-authoritative mutation SQLite mirror failed", { category });
-		}
-	}
-	const workerTotal = Date.now() - workerStartedAtMs;
-	console.log("Google-authoritative mutation completed", {
-		category,
-		apps_script_round_trip_ms: appsScriptRoundTrip,
-		sqlite_mirror_ms: mirror.mirror_ms ?? null,
-		worker_total_ms: workerTotal,
-		mirror_status: mirror.status,
-	});
-	return {
-		...saved,
-		mirror,
-		timing_ms: {
-			worker_total: workerTotal,
-			apps_script_round_trip: appsScriptRoundTrip,
-			sqlite_mirror: mirror.mirror_ms ?? null,
-			apps_script_backend:
-				appsScriptBackend &&
-				typeof appsScriptBackend === "object" &&
-				!Array.isArray(appsScriptBackend)
-					? appsScriptBackend
-					: null,
-		},
-	};
 }
 
 export function writeAuthorityMode(_value: unknown): SccWriteAuthorityMode {
@@ -1599,74 +1142,6 @@ export async function refreshBlackboardIcs(
 	};
 }
 
-async function getAppsScriptContext(
-	env: SccEnv,
-	from: string,
-	to: string,
-): Promise<AppsScriptContextResult> {
-	const response = await signedAppsScriptRequest(env, "context", { from, to });
-	if (
-		!response.context ||
-		typeof response.context !== "object" ||
-		Array.isArray(response.context)
-	) {
-		throw new Error("Apps Script context response was malformed");
-	}
-	const malformed = [];
-	if (!Array.isArray(response.context.source_context)) malformed.push("source_context");
-	if (
-		response.context.source_health !== undefined &&
-		!Array.isArray(response.context.source_health)
-	) {
-		malformed.push("source_health");
-	}
-	if (!Array.isArray(response.context.manual_done)) malformed.push("manual_done");
-	if (
-		response.context.configured_courses !== undefined &&
-		!Array.isArray(response.context.configured_courses)
-	)
-		malformed.push("configured_courses");
-	if (
-		response.context.college !== undefined &&
-		(!response.context.college ||
-			typeof response.context.college !== "object" ||
-			Array.isArray(response.context.college))
-	)
-		malformed.push("college");
-	return {
-		context: {
-			...response.context,
-			source_context: Array.isArray(response.context.source_context)
-				? response.context.source_context
-				: [],
-			source_health: Array.isArray(response.context.source_health)
-				? response.context.source_health
-				: [],
-			source_system:
-				response.context.source_system &&
-				typeof response.context.source_system === "object" &&
-				!Array.isArray(response.context.source_system)
-					? response.context.source_system
-					: {},
-			manual_done: Array.isArray(response.context.manual_done)
-				? response.context.manual_done
-				: [],
-			configured_courses: Array.isArray(response.context.configured_courses)
-				? response.context.configured_courses
-				: undefined,
-			college:
-				response.context.college &&
-				typeof response.context.college === "object" &&
-				!Array.isArray(response.context.college)
-					? response.context.college
-					: { courses: [], sources: [], work_items: [], reconciliation: [] },
-		} as AppsScriptContext,
-		validationError: malformed.length
-			? `Apps Script context ${malformed.join(" and ")} array was malformed`
-			: null,
-	};
-}
-
 function normalizeConfiguredCourses(value: unknown): SccCourse[] {
 	const seen = new Set<string>();
 	return normalizeArray(value)
@@ -1689,22 +1164,6 @@ function normalizeConfiguredCourses(value: unknown): SccCourse[] {
 			seen.add(course.sectionId);
 			return true;
 		});
-}
-
-/** COLD / OPERATOR-ONLY compatibility reader; no normal request path calls this. */
-export async function getConfiguredCourses(env: SccEnv): Promise<ConfiguredCoursesResult> {
-	const response = await signedAppsScriptRequest(env, "courses");
-	const courses = normalizeConfiguredCourses(response.courses);
-	if (!courses.length) throw new Error("Apps Script returned no configured courses");
-	return {
-		courses,
-		timing:
-			response.timing_ms &&
-			typeof response.timing_ms === "object" &&
-			!Array.isArray(response.timing_ms)
-				? response.timing_ms
-				: null,
-	};
 }
 
 export function readAuthorityMode(_value: unknown): SccReadAuthorityMode {
@@ -1834,40 +1293,6 @@ export async function querySqliteDatabaseReadonly(
 		.catch(() => ({}));
 	if (!response.ok) throw new Error(String(result.error || "SQLite read-only query failed"));
 	return result;
-}
-
-/** COLD / OPERATOR-ONLY legacy authority reader; intentionally not routed. */
-export async function getGoogleStorageContext(
-	env: SccEnv,
-	from: string,
-	to: string,
-	authority: "GOOGLE" | "GOOGLE_FALLBACK",
-	fallbackReason: string | null,
-	sqliteRoundTripMs: number | null,
-): Promise<StorageContextBranch> {
-	const started = Date.now();
-	try {
-		const result = await getAppsScriptContext(env, from, to);
-		return {
-			context: result.context,
-			error: result.validationError,
-			roundTripMs: Date.now() - started,
-			authority,
-			fallbackReason,
-			sqliteGeneration: null,
-			sqliteRoundTripMs,
-		};
-	} catch (error) {
-		return {
-			context: null,
-			error: safeErrorMessage(error),
-			roundTripMs: Date.now() - started,
-			authority,
-			fallbackReason,
-			sqliteGeneration: null,
-			sqliteRoundTripMs,
-		};
-	}
 }
 
 export async function getProductionContext(
@@ -2369,7 +1794,7 @@ export async function getSystemDiagnostic(env: SccEnv, now = new Date()) {
 		cron: SCC_ROUTINE_CRON,
 		placement: SCC_WORKER_PLACEMENT,
 		write_budget_profile: String(env.WRITE_BUDGET_PROFILE || "UNKNOWN"),
-		cold_recovery_enabled: String(env.SCC_COLD_RECOVERY_ENABLED || "false") === "true",
+		cold_recovery_enabled: false,
 		recovery_endpoint_configured: Boolean(env.SCC_WRITE_BUDGET_RECOVERY_SECRET),
 		school_bridge_configured: Boolean(env.SCHOOL_BRIDGE_URL),
 		school_bridge_authenticated_relay_configured: Boolean(
@@ -3945,11 +3370,8 @@ export default {
 				await runConfiguredCollectors(env, requested, body.force === true),
 			);
 		}
-		if (path === "/internal/school-refresh") return handleSchoolBridgeRelay(request);
 		if (path === "/internal/school-bridge-auth-probe")
 			return handleSchoolBridgeAuthProbe(request, env);
-		if (path === "/internal/sqlite-mirror") return handleSqliteMirrorNotification(request, env);
-		if (path === "/internal/sqlite-phase2") return handleSqlitePhase2(request, env);
 		if (
 			path === "/.well-known/oauth-protected-resource" ||
 			path === "/mcp/.well-known/oauth-protected-resource"

@@ -11,7 +11,6 @@
 var SCC_LITE_BRIDGE = Object.freeze({
   SPREADSHEET_ID: '1tVBfoxVF-E8_EyyHeJdhFIbkjHeZ7AE8W0DA4seLS9Q',
   TIMEZONE: 'America/New_York',
-  SQLITE_MIRROR_URL: 'https://scc-mcp.example.workers.dev/internal/sqlite-mirror?category=school_refresh',
   LOCK_WAIT_MS: 5000,
   MAX_RUNTIME_MS: 315000,
   COMMIT_RESERVE_MS: 30000,
@@ -170,18 +169,6 @@ function syncSccLiteBridge() {
 }
 
 
-/** Explicit one-shot COLD / OPERATOR-ONLY / NON-ROUTINE SCHOOL recovery. */
-function runSccLiteBridgeColdRecovery() {
-  var properties = PropertiesService.getScriptProperties();
-  var confirmation = properties.getProperty('SCC_COLD_RECOVERY_CONFIRMATION');
-  if (confirmation !== 'PHASE8A_OPERATOR_CONFIRMED') {
-    throw new Error('Cold recovery requires explicit operator confirmation.');
-  }
-  properties.deleteProperty('SCC_COLD_RECOVERY_CONFIRMATION');
-  return bridgeRunLegacySchoolRecovery_();
-}
-
-
 /** Legacy SCHOOL cache recovery retained outside normal trigger and HTTP paths. */
 function bridgeRunLegacySchoolRecovery_() {
   var startedAtMs = Date.now();
@@ -306,26 +293,6 @@ function bridgeRunLegacySchoolRecovery_() {
     try { bridgePersistHealthState_(failedSpreadsheet, failed); } catch (ignored) {}
   } finally {
     lock.releaseLock();
-    bridgeNotifySqliteMirror_();
-  }
-}
-
-
-/** Requests a narrow authoritative resync after the SCHOOL Google write is complete. */
-function bridgeNotifySqliteMirror_() {
-  try {
-    var secret = PropertiesService.getScriptProperties().getProperty('BRIDGE_SECRET');
-    if (!secret) throw new Error('SQLite mirror authentication is not configured.');
-    var response = UrlFetchApp.fetch(SCC_LITE_BRIDGE.SQLITE_MIRROR_URL, {
-      method: 'post',
-      headers: {Authorization: 'Bearer ' + secret},
-      muteHttpExceptions: true
-    });
-    if (response.getResponseCode() < 200 || response.getResponseCode() >= 300) {
-      throw new Error('Worker mirror returned HTTP ' + response.getResponseCode() + '.');
-    }
-  } catch (error) {
-    console.error('SQLite SCHOOL mirror notification failed: ' + bridgeSanitizeError_(error));
   }
 }
 
@@ -1049,6 +1016,5 @@ var SCC_LITE_BRIDGE_TEST_HOOKS = {
   normalizeGoogleUrl: bridgeNormalizeGoogleUrl_,
   sheetInputValue: bridgeSheetInputValue_,
   cacheKey: bridgeCacheKey_,
-  notifySqliteMirror: bridgeNotifySqliteMirror_,
   capContent: bridgeCapContent_
 };

@@ -657,29 +657,6 @@ describe("Phase 4 SQLite get_context assembly", () => {
 			expect(context.college.upcoming_fallbacks).toEqual([]);
 		});
 	});
-
-	it("reports separate local retrieval, assembly, evidence, comparator, and total distributions", async () => {
-		await inObject("phase4-benchmark", (object) => {
-			object.repository.backfill(richSnapshot(), () => NOW);
-			const result = object.repository.benchmarkPhase4(20);
-			expect(result.n).toBe(20);
-			for (const key of [
-				"sqlite_data_retrieval_ms",
-				"normalization_assembly_ms",
-				"evidence_selection_ms",
-				"comparator_ms",
-				"total_local_sqlite_shadow_ms",
-			] as const) {
-				expect(result[key]).toEqual({
-					median: expect.any(Number),
-					p75: expect.any(Number),
-					p95: expect.any(Number),
-					min: expect.any(Number),
-					max: expect.any(Number),
-				});
-			}
-		});
-	});
 });
 
 describe("Phase 4 semantic comparator", () => {

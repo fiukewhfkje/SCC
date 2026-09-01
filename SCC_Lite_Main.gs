@@ -14,7 +14,6 @@ var SCC_LITE = Object.freeze({
   SPREADSHEET_ID: '1tVBfoxVF-E8_EyyHeJdhFIbkjHeZ7AE8W0DA4seLS9Q',
   TIMEZONE: 'America/New_York',
   API_BASE: 'https://api.schoology.com/v1',
-  SQLITE_MIRROR_URL: 'https://scc-mcp.example.workers.dev/internal/sqlite-mirror',
   PAGE_SIZE: 100,
   LOCK_WAIT_MS: 5000,
   MAX_RUNTIME_MS: 315000,
@@ -122,21 +121,6 @@ function setupSccLite() {
  */
 function refreshSccLite() {
   throw new Error('Legacy HOME synchronization is retired. Use the Worker collector scheduler.');
-}
-
-
-/**
- * Explicit one-shot operator recovery. Set the confirmation property immediately
- * before a manual run; it is consumed before any provider or spreadsheet write.
- */
-function runSccLiteHomeColdRecovery() {
-  var properties = PropertiesService.getScriptProperties();
-  var confirmation = properties.getProperty('SCC_COLD_RECOVERY_CONFIRMATION');
-  if (confirmation !== 'PHASE8A_OPERATOR_CONFIRMED') {
-    throw new Error('Cold recovery requires explicit operator confirmation.');
-  }
-  properties.deleteProperty('SCC_COLD_RECOVERY_CONFIRMATION');
-  return sccRunLegacyHomeRecovery_();
 }
 
 
@@ -297,10 +281,9 @@ function sccHandlePrivateApi_(method, event, body) {
       return sccJsonResponse_({ok: false, error: 'Unauthorized.'});
     }
 
-    // Phase 8A keeps only the downstream outbox adapter and cold snapshot readers.
-    // Context, course, provider-refresh, and Google-authoritative mutation operations
-    // remain below as historical recovery code but cannot be entered through the API.
-    if (['sqlite_backfill_snapshot', 'sqlite_mirror_snapshot', 'sqlite_manual_apply'].indexOf(operation) === -1) {
+    // Phase 8B retains only the downstream compatibility adapter. Canonical recovery
+    // uses Durable Object SQLite PITR plus independently verified logical exports.
+    if (operation !== 'sqlite_manual_apply') {
       return sccJsonResponse_({
         ok: false,
         code: 'LEGACY_OPERATION_RETIRED',
@@ -343,14 +326,6 @@ function sccHandlePrivateApi_(method, event, body) {
     }
     if (operation === 'integrity') {
       return sccJsonResponse_({ok: true, result: sccCheckIntegrity_(spreadsheet, String(parameters.course_id || parameters.from || ''))});
-    }
-    if (operation === 'sqlite_backfill_snapshot') {
-      if (method !== 'GET') return sccJsonResponse_({ok: false, error: 'GET required.'});
-      return sccJsonResponse_({ok: true, snapshot: sccBuildSqliteBackfillSnapshot_(spreadsheet)});
-    }
-    if (operation === 'sqlite_mirror_snapshot') {
-      if (method !== 'GET') return sccJsonResponse_({ok: false, error: 'GET required.'});
-      return sccJsonResponse_({ok: true, snapshot: sccBuildSqliteMirrorSnapshotUnlocked_(spreadsheet)});
     }
     if (operation === 'courses') {
       var coursesReadStartedAtMs = Date.now();

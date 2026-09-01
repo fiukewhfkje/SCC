@@ -9,8 +9,8 @@ import type {
 import { WriteBudgetGuard, WRITE_BUDGET_PROFILES } from "../src/write-budget.ts";
 import type { SccDurableObject } from "../src/scc-sqlite.ts";
 
-const NOW = new Date("2026-08-29T12:00:00.000Z");
-const PERIOD = "2026-08";
+const NOW = new Date();
+const PERIOD = NOW.toISOString().slice(0, 7);
 
 class RecordingTransport implements WriteBudgetAlertTransport {
 	readonly events: WriteBudgetAlertEvent[] = [];
@@ -171,11 +171,11 @@ describe("out-of-band write-budget alerts", () => {
 				usedRows: warning - 2,
 				reason: "Verified recovery for a new alerting episode",
 				actor: "write-budget-alert-test",
-				now: new Date("2026-08-29T12:01:00.000Z"),
+				now: new Date(NOW.getTime() + 60_000),
 			});
 			guard.unsafeSetUsageForTest(PERIOD, warning);
-			guard.status(new Date("2026-08-29T12:02:00.000Z"));
-			guard.status(new Date("2026-08-29T12:02:00.000Z"));
+			guard.status(new Date(NOW.getTime() + 120_000));
+			guard.status(new Date(NOW.getTime() + 120_000));
 
 			expect(transport.events.map((event) => event.code)).toEqual([
 				"WRITE_BUDGET_WARNING",

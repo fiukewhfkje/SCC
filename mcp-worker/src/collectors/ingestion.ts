@@ -276,7 +276,6 @@ export class CollectorIngestor {
 				source: `${result.source.provider}:${result.source.source_id}`,
 			},
 			() => this.storage.transactionSync(() => this.ingestTransaction(result)),
-			new Date(result.observed_at),
 		);
 		console.log("SCC_SQLITE_MUTATION", {
 			operation_category: "collector_canonical_ingestion",

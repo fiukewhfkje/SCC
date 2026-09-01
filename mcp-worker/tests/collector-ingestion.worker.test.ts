@@ -123,6 +123,22 @@ async function schoolContextResult(
 }
 
 describe("collector to canonical SQLite ingestion", () => {
+	it("accounts a delayed prior-period observation in the current processing period", async () => {
+		await inObject("delayed-prior-period", async (object, repository) => {
+			seed(repository);
+			const staleObservation = await result([event()], "2026-08-01T12:00:00.000Z");
+			const applied = object.collectorIngestor.ingest(staleObservation);
+			expect(applied).toMatchObject({
+				status: "APPLIED",
+				write_budget: {
+					period: new Date().toISOString().slice(0, 7),
+					operation_category: "collector_canonical_ingestion",
+				},
+			});
+			expect(repository.count("work_items")).toBe(1);
+		});
+	});
+
 	it("creates stable WorkItem/evidence state and makes an identical pass application-write-free", async () => {
 		await inObject("differential", async (object, repository) => {
 			seed(repository);

@@ -1,8 +1,4 @@
-import {
-	buildSqliteGoogleContext,
-	compareShadowContexts,
-	explicitlySyntheticEvidence,
-} from "./phase4-shadow.ts";
+import { buildSqliteGoogleContext, explicitlySyntheticEvidence } from "./phase4-shadow.ts";
 import { signedAppsScriptRequest, type AppsScriptClientEnv } from "./apps-script-client.ts";
 import { CoursePlanImporter, type CoursePlanProposal } from "./course-plan-import.ts";
 import { CollectorIngestor } from "./collectors/ingestion.ts";
@@ -1829,51 +1825,6 @@ export class SccRepository {
 
 	phase4Context(from: string, to: string, today: string, now = new Date()) {
 		return buildSqliteGoogleContext(this.sql, from, to, today, now);
-	}
-
-	benchmarkPhase4(samples = 50) {
-		if (!Number.isInteger(samples) || samples < 1 || samples > 200)
-			throw new Error("Benchmark samples must be 1 through 200");
-		const retrieval: number[] = [];
-		const assembly: number[] = [];
-		const evidence: number[] = [];
-		const comparator: number[] = [];
-		const totals: number[] = [];
-		const reference = this.phase4Context(
-			"2026-08-20",
-			"2026-09-03",
-			"2026-08-27",
-			new Date("2026-08-27T16:00:00.000Z"),
-		);
-		for (let index = 0; index < samples; index += 1) {
-			const result = this.phase4Context(
-				"2026-08-20",
-				"2026-09-03",
-				"2026-08-27",
-				new Date("2026-08-27T16:00:00.000Z"),
-			);
-			const compared = compareShadowContexts(reference.context, result.context, {
-				google_snapshot: reference.snapshot,
-				sqlite_snapshot: result.snapshot,
-			});
-			retrieval.push(result.timing_ms.sqlite_retrieval);
-			assembly.push(result.timing_ms.normalization_assembly);
-			evidence.push(result.timing_ms.evidence_selection);
-			comparator.push(compared.diagnostic.comparator_duration_ms);
-			totals.push(
-				result.timing_ms.total_sqlite_shadow + compared.diagnostic.comparator_duration_ms,
-			);
-		}
-		return {
-			n: samples,
-			sqlite_data_retrieval_ms: statistics(retrieval),
-			normalization_assembly_ms: statistics(assembly),
-			evidence_selection_ms: statistics(evidence),
-			comparator_ms: statistics(comparator),
-			total_local_sqlite_shadow_ms: statistics(totals),
-			measurement:
-				"local Durable Object SQLite context and comparator; excludes Google, Schoology, MCP, and network",
-		};
 	}
 
 	private insertDataset(dataset: SccBackfillDataset): void {
@@ -4873,10 +4824,6 @@ export class SccDurableObject {
 			}
 			if (path === "/phase6/status" && request.method === "GET")
 				return Response.json(this.repository.phase6Status());
-			if (path === "/phase4/benchmark" && request.method === "POST") {
-				const body = await request.json<{ samples?: number }>();
-				return Response.json(this.repository.benchmarkPhase4(body.samples ?? 50));
-			}
 			if (path === "/phase4/context" && request.method === "POST") {
 				const body = await request.json<{ from?: string; to?: string; today?: string }>();
 				const from = String(body.from || "");
@@ -4898,47 +4845,6 @@ export class SccDurableObject {
 				const body = await request.json<{ expected_plan?: ImportFidelityRepairPlan }>();
 				if (!body.expected_plan) throw new Error("IMPORT_FIDELITY_REPAIR_PLAN_REQUIRED");
 				return Response.json(this.repository.applyImportFidelityRepair(body.expected_plan));
-			}
-			if (path === "/phase3/mirror" && request.method === "POST") {
-				const body = await request.json<{
-					category: SccMirrorCategory;
-					snapshot: SccGoogleSnapshot;
-				}>();
-				return Response.json(this.repository.mirror(body.snapshot, body.category));
-			}
-			if (path === "/phase3/degraded" && request.method === "POST") {
-				const body = await request.json<{ category?: string; error?: string }>();
-				return Response.json(
-					this.repository.recordMirrorFailure(
-						String(body.category || "unknown"),
-						String(body.error || "SQLite mirror failed"),
-					),
-				);
-			}
-			if (path === "/phase3/status" && request.method === "GET") {
-				return Response.json(this.repository.mirrorStatus());
-			}
-			if (path === "/phase2/backfill" && request.method === "POST") {
-				const snapshot = await request.json<SccGoogleSnapshot>();
-				return Response.json(this.repository.backfill(snapshot));
-			}
-			if (path === "/phase2/validate" && request.method === "POST") {
-				const snapshot = await request.json<SccGoogleSnapshot>();
-				return Response.json(this.repository.validateBackfill(snapshot));
-			}
-			if (path === "/phase2/benchmark" && request.method === "POST") {
-				const body = await request.json<{ samples?: number }>();
-				return Response.json(this.repository.benchmark(body.samples ?? 25));
-			}
-			if (path === "/phase2/status" && request.method === "GET") {
-				return Response.json({
-					schema: this.repository.schemaInfo(),
-					counts: this.repository.liveCounts(),
-					conflicts: this.repository.verifyHistoricalConflicts(),
-					unresolved_reconciliation: this.repository.unresolvedReconciliation(),
-					integrity: this.repository.currentIntegrity(),
-					integrity_diagnostics: this.repository.integrityDiagnostics(),
-				});
 			}
 			return new Response("Not found", { status: 404 });
 		} catch (error) {

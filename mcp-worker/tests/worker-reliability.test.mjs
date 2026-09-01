@@ -9,11 +9,7 @@ import {
 	getSqliteIntegrity,
 	getSchoologyContext,
 	getSubmissionState,
-	handleSchoolBridgeRelay,
-	invokeSchoolBridge,
-	invokeSchoolBridgeRelay,
 	readAuthorityMode,
-	runAppsScriptMutation,
 	schoologyGet,
 	schoologyJson,
 	scheduled,
@@ -121,52 +117,6 @@ test("the integrity audit reads canonical SQLite without an Apps Script request"
 		requests.map((url) => new URL(url).pathname),
 		["/phase4/integrity"],
 	);
-});
-
-test("one native mutation call returns authoritative state and nested timing without a reread", async () => {
-	const requests = [];
-	await withFetch(
-		async (url, init) => {
-			requests.push({ url: new URL(String(url)), init });
-			return json({
-				ok: true,
-				result: {
-					source_ref: "SCCSRC1|HOME|physics|2026-08-28",
-					manual_note: "Due tomorrow in class.",
-					changed: true,
-					timing_ms: {
-						spreadsheet_open: 200,
-						lookup_read: 40,
-						write: 30,
-						confirmation: 20,
-						backend_total: 310,
-					},
-				},
-			});
-		},
-		async () => {
-			const result = await runAppsScriptMutation(workerEnv, "set_manual_note", {
-				source_ref: "SCCSRC1|HOME|physics|2026-08-28",
-				note: "Due tomorrow in class.",
-			});
-			assert.equal(result.manual_note, "Due tomorrow in class.");
-			assert.equal(result.changed, true);
-			assert.equal(result.timing_ms.apps_script_backend.write, 30);
-			assert.ok(Number.isFinite(result.timing_ms.worker_total));
-			assert.ok(Number.isFinite(result.timing_ms.apps_script_round_trip));
-		},
-	);
-	assert.equal(
-		requests.length,
-		1,
-		"confirmation is part of the authoritative Apps Script mutation",
-	);
-	assert.equal(requests[0].url.searchParams.get("op"), "set_manual_note");
-	assert.equal(requests[0].init.method, "POST");
-	assert.deepEqual(JSON.parse(requests[0].init.body), {
-		source_ref: "SCCSRC1|HOME|physics|2026-08-28",
-		note: "Due tomorrow in class.",
-	});
 });
 
 test("Schoology redirects never send credentials outside the API origin", async () => {
@@ -1096,31 +1046,6 @@ test("canonical SQLite failure is explicit and never invokes Google or Schoology
 			),
 	);
 	assert.equal(providerCalls, 0);
-});
-
-test("legacy SCHOOL entrypoints are retirement tombstones", async () => {
-	let requests = 0;
-	await withFetch(
-		async () => {
-			requests += 1;
-			throw new Error("legacy bridge must not run");
-		},
-		async () => {
-			assert.equal((await invokeSchoolBridge()).status, 410);
-			assert.equal((await invokeSchoolBridgeRelay()).status, 410);
-			assert.equal(
-				(
-					await handleSchoolBridgeRelay(
-						new Request("https://worker.example/internal/school-refresh", {
-							method: "POST",
-						}),
-					)
-				).status,
-				410,
-			);
-		},
-	);
-	assert.equal(requests, 0);
 });
 
 test("the Worker scheduled handler is the sole routine collector owner", async () => {

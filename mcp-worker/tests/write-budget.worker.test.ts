@@ -11,8 +11,16 @@ import {
 	WRITE_BUDGET_PROFILES,
 } from "../src/write-budget.ts";
 
-const PAID_NOW = new Date("2026-08-29T12:00:00.000Z");
-const FREE_NOW = new Date("2026-08-29T23:59:59.000Z");
+const PAID_NOW = new Date();
+const PAID_PERIOD = PAID_NOW.toISOString().slice(0, 7);
+const FREE_NOW = new Date(PAID_NOW);
+const FREE_PERIOD = FREE_NOW.toISOString().slice(0, 10);
+
+function nextUtcPeriod(date: Date, profile: "PAID_MIGRATION" | "FREE"): Date {
+	return profile === "PAID_MIGRATION"
+		? new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1))
+		: new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 1));
+}
 
 async function inObject<T>(
 	name: string,
@@ -65,7 +73,7 @@ describe("fail-closed SCC write budget", () => {
 	it("enforces PAID_MIGRATION warning, degradation, hard stop, and UTC-month rollover", async () => {
 		await inObject("paid-thresholds", (object) => {
 			const guard = object.writeBudget;
-			const period = "2026-08";
+			const period = PAID_PERIOD;
 			for (const [usage, mode] of [
 				[4_999_999, "NORMAL"],
 				[5_000_000, "WARNING"],
@@ -83,9 +91,10 @@ describe("fail-closed SCC write budget", () => {
 					hard_limit: WRITE_BUDGET_PROFILES.PAID_MIGRATION.hardStop,
 				});
 			}
-			guard.unsafeSetUsageForTest("2026-08", 19_000_000);
-			expect(guard.status(new Date("2026-09-01T00:00:00.000Z"))).toMatchObject({
-				period: "2026-09",
+			guard.unsafeSetUsageForTest(PAID_PERIOD, 19_000_000);
+			const nextMonth = nextUtcPeriod(PAID_NOW, "PAID_MIGRATION");
+			expect(guard.status(nextMonth)).toMatchObject({
+				period: nextMonth.toISOString().slice(0, 7),
 				used_rows: 1,
 				mode: "NORMAL",
 			});
@@ -97,7 +106,7 @@ describe("fail-closed SCC write budget", () => {
 			const guard = new WriteBudgetGuard(state.storage, "FREE");
 			expect(guard.status(FREE_NOW)).toMatchObject({
 				profile: "FREE",
-				period: "2026-08-29",
+				period: FREE_PERIOD,
 			});
 			for (const [usage, mode] of [
 				[49_999, "NORMAL"],
@@ -105,7 +114,7 @@ describe("fail-closed SCC write budget", () => {
 				[65_000, "DEGRADED"],
 				[80_000, "HARD_STOP"],
 			] as const) {
-				guard.unsafeSetUsageForTest("2026-08-29", usage);
+				guard.unsafeSetUsageForTest(FREE_PERIOD, usage);
 				expect(guard.status(FREE_NOW)).toMatchObject({
 					profile: "FREE",
 					used_rows: usage,
@@ -115,9 +124,10 @@ describe("fail-closed SCC write budget", () => {
 					hard_limit: WRITE_BUDGET_PROFILES.FREE.hardStop,
 				});
 			}
-			guard.unsafeSetUsageForTest("2026-08-29", 79_000);
-			expect(guard.status(new Date("2026-08-30T00:00:00.000Z"))).toMatchObject({
-				period: "2026-08-30",
+			guard.unsafeSetUsageForTest(FREE_PERIOD, 79_000);
+			const nextDay = nextUtcPeriod(FREE_NOW, "FREE");
+			expect(guard.status(nextDay)).toMatchObject({
+				period: nextDay.toISOString().slice(0, 10),
 				used_rows: 1,
 				mode: "NORMAL",
 			});
@@ -144,7 +154,7 @@ describe("fail-closed SCC write budget", () => {
 
 	it("collectors, retries, alarms, and routine mirrors cannot bypass hard stop", async () => {
 		await inObject("bypass", async (object) => {
-			object.writeBudget.unsafeSetUsageForTest("2026-08", 20_000_000);
+			object.writeBudget.unsafeSetUsageForTest(PAID_PERIOD, 20_000_000);
 			const result = await collectorResult();
 			expect(() => object.collectorIngestor.ingest(result)).toThrow("WRITE_BUDGET_EXHAUSTED");
 			expect(() => object.repository.failGoogleOutbox(1, "retry")).toThrow(
@@ -190,7 +200,7 @@ describe("fail-closed SCC write budget", () => {
 			expect(() => new WriteBudgetGuard(state.storage, "FREE").status(PAID_NOW)).toThrow(
 				"WRITE_BUDGET_STATE_INVALID",
 			);
-			object.writeBudget.unsafeSetUsageForTest("2026-08", 0);
+			object.writeBudget.unsafeSetUsageForTest(PAID_PERIOD, 0);
 			state.storage.sql.exec("DELETE FROM write_budget_state");
 			expect(() =>
 				object.repository.insertCourse({
@@ -203,7 +213,7 @@ describe("fail-closed SCC write budget", () => {
 				}),
 			).toThrow("WRITE_BUDGET_STATE_INVALID");
 			const repaired = object.writeBudget.repairState({
-				period: "2026-08",
+				period: PAID_PERIOD,
 				usedRows: 123,
 				reason: "Root cause fixed after bounded operator review",
 				actor: "write-budget-test",
