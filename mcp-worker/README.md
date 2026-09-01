@@ -10,6 +10,15 @@ This Worker exposes the existing school tools plus additive college LMS tools:
 - `set_work_status` — set `DONE`/`NOT_DONE` and optional manual overrides on one stable college `work_id` in `ManualState`.
 - `check_integrity` — read-only audit of duplicates, orphaned state, conflicts, unresolved reconciliation, and stale sources.
 - `refresh_blackboard_ics` — fetch the private ICS only from the Worker secret, parse structured events, and synchronize evidence.
+- `get_inbox_entries` — read a bounded chronological list of raw `NEW` staging entries without cleanup or interpretation.
+- `resolve_inbox_entries` — mark explicit staging IDs `APPLIED` or `DISMISSED` only after their canonical SCC writes succeed.
+
+`POST /inbox/capture` is a separate server-to-server JSON capture route for future
+school-safe frontends. It accepts `raw_text`, an optional `source`, and an optional
+`mutation_id` (or `X-Idempotency-Key`), authenticates with the isolated
+`SCC_INBOX_CAPTURE_SECRET`, and stores the submitted text without semantic parsing. Resolved
+history is retained for seven days; a bounded cleanup of up to 25 expired rows runs at most
+once per 24 hours inside a later inbox mutation. Reads never run cleanup.
 
 Schoology stays GET-only. Scheduled Worker collectors own routine source discovery and
 canonical ingestion; the question-time `get_context` path never crawls Schoology folders
@@ -98,7 +107,12 @@ npx wrangler secret put SCC_OAUTH_SIGNING_SECRET
 npx wrangler secret put SCC_MCP_LOGIN_SECRET
 npx wrangler secret put COLLEGE_BLACKBOARD_ICS_URL
 npx wrangler secret put SCC_WRITE_BUDGET_RECOVERY_SECRET
+npx wrangler secret put SCC_INBOX_CAPTURE_SECRET
 ```
+
+`SCC_INBOX_CAPTURE_SECRET` protects only `POST /inbox/capture`; it does not grant MCP access
+and must be stored server-side by the eventual frontend. If it is unset, the route returns
+`404`.
 
 `SCC_WRITE_BUDGET_RECOVERY_SECRET` protects the narrow `/internal/write-budget` operator status and
 counter-repair route. It is not used by collectors or ordinary application requests. The active

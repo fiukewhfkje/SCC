@@ -80,10 +80,10 @@ describe("SCC Durable Object SQLite foundation", () => {
 			expect(repository.schemaInfo().version).toBe(SCC_SQLITE_SCHEMA_VERSION);
 			expect(
 				repository.schemaInfo().migrations.map((migration) => migration.version),
-			).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+			).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
 			expect(repository.count("work_items")).toBe(0);
 			expect(applySccMigrations(state.storage)).toBe(SCC_SQLITE_SCHEMA_VERSION);
-			expect(repository.schemaInfo().migrations).toHaveLength(10);
+			expect(repository.schemaInfo().migrations).toHaveLength(11);
 			const tables = state.storage.sql
 				.exec<{ name: string }>(
 					"SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE '_cf_%' ORDER BY name",
@@ -95,6 +95,7 @@ describe("SCC Durable Object SQLite foundation", () => {
 				"collector_state",
 				"courses",
 				"google_mirror_outbox",
+				"inbox_entries",
 				"legacy_manual_done",
 				"manual_entity_versions",
 				"manual_notes",
@@ -159,6 +160,8 @@ describe("SCC Durable Object SQLite foundation", () => {
 
 	it("upgrades certified Phase 6 schema version three with nullable assessment fields", async () => {
 		await withRepository("version-four-upgrade", (_repository, state) => {
+			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 11");
+			state.storage.sql.exec("DROP TABLE inbox_entries");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 10");
 			state.storage.sql.exec("DROP TABLE source_document_context_history");
 			state.storage.sql.exec("DROP TABLE source_document_context");
@@ -260,6 +263,8 @@ describe("SCC Durable Object SQLite foundation", () => {
 			});
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 9");
 			state.storage.sql.exec("ALTER TABLE source_context DROP COLUMN structure_json");
+			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 11");
+			state.storage.sql.exec("DROP TABLE inbox_entries");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 10");
 			state.storage.sql.exec("DROP TABLE source_document_context_history");
 			state.storage.sql.exec("DROP TABLE source_document_context");
