@@ -88,3 +88,37 @@ The bounded adjacent audit rechecked explicit incomplete handling, independent d
 - The deployed Worker reports its application version but has no configured build-commit variable; deployment-to-commit linkage is recorded in this baseline and Git history.
 
 These are observability limitations only. No active source, integrity, auth, outbox, breaker, or fidelity blocker remains at this baseline.
+
+## Historical SCHOOL bridge binding incident
+
+> Historical certification artifact from August 30, 2026. This is not a current recovery
+> procedure. Final SCC deployments use the version-specific, zero-traffic SCHOOL authentication
+> gate documented in `phase-8b-final-retirement.md`.
+
+From `2026-08-30T20:20:48Z` until the successful natural recovery cycle at
+`2026-08-30T21:00:29Z`, the active Calculus collector returned
+`bridge_authentication_failed`. Read-only investigation established that the intended local value
+still matched the Apps Script `BRIDGE_SECRET` property, an authenticated direct Version 5
+`collect_source` request succeeded, and the deployed bridge URL and request contract were
+unchanged. Failed scheduled calls did not enter Apps Script `doPost`; the 401/403 occurred at the
+deployment/binding boundary rather than inside the bridge.
+
+A Cloudflare remote scheduled preview inherited the current secret binding and passed the exact
+collector function, discovery, selected Week 3 target, and Version 5 request. Active Worker version
+`183d3e69-6cb9-4135-ba76-7dcbf5fb1ed8` failed at 20:20, 20:30, and 20:40. Republishing the same
+secret created `21ea08cc-6d37-49f1-9bae-11415c1e1f40`, whose 20:50 natural cycle still failed. The
+differential isolated a stale or inconsistent active-deployment binding snapshot, not a stored
+credential, request-signing, discovery, parser, or Apps Script source defect.
+
+The bounded repair redeployed already-tested Worker source while explicitly supplying the existing
+intended SCHOOL secret. No secret was rotated, no coursework was mutated, and Apps Script was not
+changed. Recovery version `34d7f53d-38aa-4270-b077-ed9b0e97a152` authenticated during the 21:00
+natural cycle, selected `BC Week 3`, returned `UNCHANGED`, made zero semantic application writes,
+kept the write breaker `NORMAL`, and completed without retry amplification. Subsequent diagnostics,
+integrity, source structure, outbox, and frozen import certification were green.
+
+The repository could not deterministically reproduce Cloudflare's stale binding snapshot, so a
+simulation would not have tested the failed lifecycle. The durable prevention added later is the
+per-version pre-traffic gate: compare binding names/types/configuration, attach the exact candidate
+at 0%, invoke an OAuth-protected version override, require a safe SCHOOL `probe_auth`, and only then
+permit promotion.
