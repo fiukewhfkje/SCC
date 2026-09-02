@@ -19,8 +19,12 @@ at `https://script.google.com/macros/s/QUICK_CAPTURE_DEPLOYMENT_ID_PLACEHOLDER/e
 server source is `SCC_Quick_Capture.gs`; the HOME and SCHOOL collector scripts remain unchanged.
 Before sending, the page shows the exact text in a confirmation dialog.
 It disables repeat submission while a request is pending and keeps the draft plus mutation ID in
-tab-scoped `sessionStorage`, so retrying an uncertain request uses the same idempotency key. It
-clears the draft only after the server returns the accepted entry ID.
+tab-scoped `sessionStorage`, so retrying an uncertain request uses the same idempotency key. After
+the first successful capture, the access key is saved in browser `localStorage` and prefilled on
+later visits; the page falls back to tab storage when persistent storage is unavailable. The
+"Forget saved key" button clears both stores, and an access-key rejection clears the saved value
+so the page asks for a fresh key. The draft is cleared only after the server returns the accepted
+entry ID.
 
 `submitQuickCapture` validates nonblank text up to 5,000 characters and proxies it with
 `UrlFetchApp`; the Worker secret never reaches browser JavaScript. The Worker preserves the exact
@@ -53,6 +57,12 @@ captured after selection are not part of the ID update and remain pending. A tra
 rolls back both selection-side updates and its receipt. Resolved raw rows remain available for the
 existing seven-day audit window; bounded cleanup runs only during a later inbox mutation, never a
 read.
+
+Import responses include bounded server timings: `timing_ms.sqlite_apply` covers the inbox
+selection/update/count work, `timing_ms.sqlite_transaction` covers the full Durable Object
+transaction, and `timing_ms.worker_total`/`mcp_handler` cover the Worker-side request path. These
+measure SCC Lite execution only; connector, model, and ChatGPT UI wait time is outside those
+numbers.
 
 ## Configuration and deployment
 

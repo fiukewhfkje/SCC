@@ -28,6 +28,9 @@ The import mutation selects a chronological batch and updates only those stable 
 same Durable Object transaction. New concurrent entries remain pending. The mutation receipt
 stores the exact returned raw batch so retrying the same required `mutation_id` cannot lose or
 substitute captures after an uncertain response.
+Successful import responses also expose `timing_ms.sqlite_apply`, `timing_ms.sqlite_transaction`,
+`timing_ms.sqlite_round_trip`, `timing_ms.worker_total`, and `timing_ms.mcp_handler`. These are
+SCC Lite server-side timings and do not include ChatGPT connector or model wait time.
 
 Schoology stays GET-only. Scheduled Worker collectors own routine source discovery and
 canonical ingestion; the question-time `get_context` path never crawls Schoology folders
@@ -128,7 +131,10 @@ The standalone Apps Script Quick Capture page also requires these Script Propert
 - `SCC_QUICK_CAPTURE_URL` — the exact HTTPS Worker URL ending in `/inbox/capture`.
 - `SCC_QUICK_CAPTURE_SECRET` — the same isolated value as the Worker secret above.
 - `SCC_QUICK_CAPTURE_ACCESS_KEY` — a separate, capture-only passphrase entered by the user; it is
-  never embedded in the served HTML. The page keeps it only in tab-scoped `sessionStorage`.
+  never embedded in the served HTML. After a successful capture, the page remembers it in browser
+  `localStorage` and prefills it on later visits; it falls back to tab-scoped `sessionStorage` when
+  persistent storage is unavailable. The page's "Forget saved key" action clears both stores, and
+  an access-key rejection clears the saved value.
 
 `SCC_WRITE_BUDGET_RECOVERY_SECRET` protects the narrow `/internal/write-budget` operator status and
 counter-repair route. It is not used by collectors or ordinary application requests. The active
