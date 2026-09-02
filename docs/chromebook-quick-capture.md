@@ -14,7 +14,8 @@ Chromebook HTML page
 
 ## Capture behavior
 
-The existing `SCC School Access Test` Apps Script web app serves `QuickCapture.html`. Its canonical
+The existing test deployment, renamed `SCC Chromebook Quick Capture`, serves `QuickCapture.html`
+at `https://script.google.com/macros/s/QUICK_CAPTURE_DEPLOYMENT_ID_PLACEHOLDER/exec`. Its canonical
 server source is `SCC_Quick_Capture.gs`; the HOME and SCHOOL collector scripts remain unchanged.
 Before sending, the page shows the exact text in a confirmation dialog.
 It disables repeat submission while a request is pending and keeps the draft plus mutation ID in
@@ -61,7 +62,7 @@ No secret values belong in Git. Configure:
 - HOME Apps Script properties `SCC_QUICK_CAPTURE_URL`, `SCC_QUICK_CAPTURE_SECRET`, and
   `SCC_QUICK_CAPTURE_ACCESS_KEY`.
 
-Deploy `SCC School Access Test` in place, executing as its owner, and retain the existing access
+Deploy `SCC Chromebook Quick Capture` in place, executing as its owner, and retain the existing access
 policy that was verified from the school Chromebook. Replace its `Code.gs` with
 `SCC_Quick_Capture.gs` and add `QuickCapture.html`; do not create a replacement deployment URL.
 Authorize the external-request
@@ -85,6 +86,8 @@ node tests/quick_capture_tests.js
 cd mcp-worker
 node --experimental-strip-types --test tests/inbox-contract.test.mjs
 npx vitest run tests/inbox.worker.test.ts
+../benchmark --operation get_inbox_entries
+printf '{"mutation_id":"manual_import_123","limit":50}' | ../benchmark --operation import_captured_items --input -
 ```
 
 For a live sanity check, submit a disposable note through the page, preview without consuming it,
