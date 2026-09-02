@@ -25,6 +25,7 @@ import {
 	type GoogleGrantStore,
 } from "./collectors/index.ts";
 import type {
+	InboxImportMutationRequest,
 	InboxResolveMutationRequest,
 	ManualTaskMutationOperation,
 	SccManualMutationOperation,
@@ -195,6 +196,9 @@ export const GET_INBOX_ENTRIES_TOOL_DESCRIPTION =
 export const RESOLVE_INBOX_ENTRIES_TOOL_DESCRIPTION =
 	"After all intended canonical SCC writes have succeeded, mark one or more explicit NEW SCC Inbox IDs APPLIED or DISMISSED. Raw text remains available for the 7-day audit window. Reuse mutation_id for an idempotent retry. This tool changes only inbox_entries and performs no semantic interpretation or canonical schoolwork mutation.";
 
+export const IMPORT_CAPTURED_ITEMS_TOOL_DESCRIPTION =
+	"Only when the user explicitly asks to import, process, or clean the capture inbox, atomically return and consume a bounded chronological batch of raw captures. This tool does not parse or write canonical SCC data. It marks only the exact returned IDs APPLIED; preview reads, startup, schedules, polling, collectors, and unrelated MCP calls never invoke it. mutation_id is required so a retry can replay the exact returned batch after an uncertain network result.";
+
 export const SCC_TOOL_NAMES = Object.freeze({
 	GET_CONTEXT: "get_context",
 	MARK_DONE: "mark_done",
@@ -213,6 +217,7 @@ export const SCC_TOOL_NAMES = Object.freeze({
 	REFRESH_BLACKBOARD_ICS: "refresh_blackboard_ics",
 	GET_INBOX_ENTRIES: "get_inbox_entries",
 	RESOLVE_INBOX_ENTRIES: "resolve_inbox_entries",
+	IMPORT_CAPTURED_ITEMS: "import_captured_items",
 });
 
 export const CONTEXT_SEMANTICS = Object.freeze({
@@ -1166,6 +1171,21 @@ export async function resolveInboxEntries(
 	const result = response.result;
 	if (!result || typeof result !== "object" || Array.isArray(result))
 		throw new Error("SCC Inbox resolution response was malformed");
+	return result as Record<string, unknown>;
+}
+
+export async function importCapturedItems(
+	env: Pick<SccEnv, "SCC_SQLITE">,
+	input: Omit<InboxImportMutationRequest, "updated_by">,
+	updatedBy: string,
+): Promise<Record<string, unknown>> {
+	const response = await postSqlitePhase6(env, "/inbox/import", {
+		...input,
+		updated_by: updatedBy || "chatgpt",
+	});
+	const result = response.result;
+	if (!result || typeof result !== "object" || Array.isArray(result))
+		throw new Error("SCC Inbox import response was malformed");
 	return result as Record<string, unknown>;
 }
 
@@ -2193,6 +2213,49 @@ export function createServer(
 						{
 							type: "text",
 							text: `SCC Lite resolve_inbox_entries failed: ${safeErrorMessage(error)}`,
+						},
+					],
+					isError: true,
+				};
+			}
+		},
+	);
+
+	server.registerTool(
+		SCC_TOOL_NAMES.IMPORT_CAPTURED_ITEMS,
+		{
+			description: IMPORT_CAPTURED_ITEMS_TOOL_DESCRIPTION,
+			inputSchema: z.object({
+				mutation_id: z.string().regex(/^[A-Za-z0-9_-]{8,160}$/),
+				limit: z.number().int().min(1).max(100).default(50),
+			}),
+			annotations: {
+				title: "Import Captured Items",
+				readOnlyHint: false,
+				destructiveHint: true,
+				idempotentHint: true,
+				openWorldHint: false,
+			},
+			...toolAuthWrite,
+		},
+		async (input) => {
+			if (!hasScope(principal, WRITE_SCOPE))
+				return {
+					content: [{ type: "text", text: "SCC Lite write permission is missing." }],
+					isError: true,
+				};
+			try {
+				const result = await importCapturedItems(env, input, principal.sub);
+				return {
+					content: [{ type: "text", text: JSON.stringify(result) }],
+					structuredContent: result,
+				};
+			} catch (error) {
+				return {
+					content: [
+						{
+							type: "text",
+							text: `SCC Lite import_captured_items failed: ${safeErrorMessage(error)}`,
 						},
 					],
 					isError: true,

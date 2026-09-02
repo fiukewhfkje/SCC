@@ -72,6 +72,12 @@ export type InboxResolveMutationRequest = {
 	updated_by: string;
 };
 
+export type InboxImportMutationRequest = {
+	mutation_id: string;
+	limit: number;
+	updated_by: string;
+};
+
 export type SccCoursePlanMutationRequest = {
 	mutation_id: string;
 	proposal: CoursePlanProposal;
@@ -3636,6 +3642,82 @@ export class SccRepository {
 		);
 	}
 
+	mutateInboxImport(
+		request: InboxImportMutationRequest,
+		now = () => new Date().toISOString(),
+	): Record<string, unknown> {
+		if (this.writeBudget && !this.writeBudget.inMutationScope)
+			return this.budgeted(
+				"inbox_import_mutation",
+				"ESSENTIAL",
+				384,
+				() => this.mutateInboxImport(request, now),
+				"explicit-chatgpt-import",
+			);
+		const mutationId = boundedText(request.mutation_id, "mutation_id", 160, true);
+		if (!/^[A-Za-z0-9_-]{8,160}$/.test(mutationId)) throw new Error("mutation_id is invalid");
+		if (!Number.isInteger(request.limit) || request.limit < 1 || request.limit > 100)
+			throw new Error("inbox limit must be between 1 and 100");
+		const updatedBy = boundedText(request.updated_by || "chatgpt", "updated_by", 120, true);
+		const committedAt = now();
+		const requestHash = stableJson({ limit: request.limit, updated_by: updatedBy });
+		return this.commitCanonicalMutation(
+			mutationId,
+			"import_captured_items",
+			requestHash,
+			committedAt,
+			() => {
+				const pending = this.sql
+					.exec<SqlRow>(
+						`SELECT * FROM inbox_entries WHERE status = 'NEW'
+						 ORDER BY created_at, id LIMIT ?`,
+						request.limit,
+					)
+					.toArray();
+				const ids = pending.map((row) => textValue(row.id));
+				let importedRows = 0;
+				if (ids.length) {
+					const placeholders = ids.map(() => "?").join(", ");
+					importedRows = Number(
+						this.sql.exec(
+							`UPDATE inbox_entries SET status = 'APPLIED', processed_at = ?,
+							 processing_note = 'Explicit on-demand ChatGPT import; raw text returned without interpretation.'
+							 WHERE status = 'NEW' AND id IN (${placeholders})`,
+							committedAt,
+							...ids,
+						).rowsWritten || 0,
+					);
+				}
+				const remaining = this.sql
+					.exec<{ count: number }>(
+						"SELECT COUNT(*) AS count FROM inbox_entries WHERE status = 'NEW'",
+					)
+					.one().count;
+				return {
+					changed: importedRows > 0,
+					applicationRows: importedRows,
+					entityKey: `inbox-import:${mutationId}`,
+					domain: "inbox_import",
+					recordKey: mutationId,
+					priorEntityVersion: 0,
+					result: {
+						entries: pending.map((row) => ({
+							id: textValue(row.id),
+							created_at: textValue(row.created_at),
+							raw_text: textValue(row.raw_text),
+							source: textValue(row.source),
+						})),
+						imported_count: ids.length,
+						remaining_count: Number(remaining),
+					},
+					outboxInput: {},
+				};
+			},
+			{},
+			{ enqueueGoogleOutbox: false, generationStateKey: "inbox:authority_generation" },
+		);
+	}
+
 	mutateManual(
 		request: SccManualMutationRequest,
 		now = () => new Date().toISOString(),
@@ -5097,6 +5179,13 @@ export class SccDurableObject {
 				return Response.json({
 					ok: true,
 					result: this.repository.mutateInboxResolution(body),
+				});
+			}
+			if (path === "/inbox/import" && request.method === "POST") {
+				const body = await request.json<InboxImportMutationRequest>();
+				return Response.json({
+					ok: true,
+					result: this.repository.mutateInboxImport(body),
 				});
 			}
 			if (path === "/phase6/outbox/next" && request.method === "GET") {

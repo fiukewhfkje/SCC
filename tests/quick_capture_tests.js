@@ -1,0 +1,159 @@
+const assert = require('assert');
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
+
+const root = path.resolve(__dirname, '..');
+const quickCaptureSource = fs.readFileSync(path.join(root, 'SCC_Quick_Capture.gs'), 'utf8');
+const html = fs.readFileSync(path.join(root, 'QuickCapture.html'), 'utf8');
+
+function loadQuickCapture(overrides) {
+  const context = Object.assign({
+    console,
+    Utilities: {
+      Charset: {UTF_8: 'UTF_8'},
+      DigestAlgorithm: {SHA_256: 'SHA_256'},
+      computeDigest: (_algorithm, value) => Array.from(crypto.createHash('sha256').update(String(value)).digest()),
+    },
+  }, overrides);
+  vm.createContext(context);
+  vm.runInContext(quickCaptureSource, context, {filename: 'SCC_Quick_Capture.gs'});
+  return context;
+}
+
+const properties = {
+  SCC_QUICK_CAPTURE_URL: 'https://scc.example/inbox/capture',
+  SCC_QUICK_CAPTURE_SECRET: 'worker-secret',
+  SCC_QUICK_CAPTURE_ACCESS_KEY: 'page-key',
+};
+let fetchRequest;
+const server = loadQuickCapture({
+  PropertiesService: {getScriptProperties: () => ({getProperty: (key) => properties[key] || ''})},
+  UrlFetchApp: {
+    fetch: (url, options) => {
+      fetchRequest = {url, options};
+      return {
+        getResponseCode: () => 201,
+        getContentText: () => JSON.stringify({
+          ok: true,
+          entry: {id: 'inbox:stable-id', created_at: '2026-09-02T12:00:00.000Z'},
+          replay: false,
+        }),
+      };
+    },
+  },
+  HtmlService: {
+    createHtmlOutputFromFile: (name) => ({
+      name,
+      setTitle(title) { this.title = title; return this; },
+      addMetaTag(key, value) { this.meta = [key, value]; return this; },
+    }),
+  },
+});
+
+const page = server.doGet({parameter: {}});
+assert.deepStrictEqual(JSON.parse(JSON.stringify(page)), {
+  name: 'QuickCapture',
+  title: 'SCC Quick Capture',
+  meta: ['viewport', 'width=device-width, initial-scale=1'],
+});
+const raw = '  physics worksheet page 14 due tomorrow\n';
+assert.deepStrictEqual(
+  JSON.parse(JSON.stringify(server.submitQuickCapture(raw, 'capture_request_123', 'page-key'))),
+  {ok: true, id: 'inbox:stable-id', created_at: '2026-09-02T12:00:00.000Z', replay: false},
+);
+assert.strictEqual(fetchRequest.url, properties.SCC_QUICK_CAPTURE_URL);
+assert.strictEqual(fetchRequest.options.headers.Authorization, 'Bearer worker-secret');
+assert.deepStrictEqual(JSON.parse(fetchRequest.options.payload), {
+  raw_text: raw,
+  source: 'chromebook-apps-script',
+  mutation_id: 'capture_request_123',
+});
+assert.throws(() => server.submitQuickCapture('   ', 'capture_request_124', 'page-key'), /Enter something/);
+assert.throws(() => server.submitQuickCapture('valid', 'capture_request_125', 'wrong'), /access key is incorrect/);
+assert.throws(() => server.submitQuickCapture('x'.repeat(5001), 'capture_request_126', 'page-key'), /5,000/);
+
+function element(initialValue = '') {
+  return {
+    value: initialValue,
+    textContent: '',
+    className: '',
+    disabled: false,
+    listeners: {},
+    open: false,
+    focused: false,
+    addEventListener(type, callback) { this.listeners[type] = callback; },
+    showModal() { this.open = true; },
+    close() { this.open = false; },
+    focus() { this.focused = true; },
+  };
+}
+
+const ids = [
+  'captureForm', 'captureText', 'accessKey', 'status', 'reviewDialog', 'reviewText',
+  'submitButton', 'cancelButton', 'charCount', 'reviewButton', 'reviewTitle',
+];
+const elements = Object.fromEntries(ids.map((id) => [id, element()]));
+const sessionValues = new Map();
+const calls = [];
+let successHandler;
+let failureHandler;
+const runner = {
+  withSuccessHandler(callback) { successHandler = callback; return this; },
+  withFailureHandler(callback) { failureHandler = callback; return this; },
+  submitQuickCapture(...args) { calls.push(args); },
+};
+const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
+assert.ok(scriptMatch, 'frontend script must exist');
+const browser = {
+  console,
+  Error,
+  Math,
+  Date,
+  document: {getElementById: (id) => elements[id]},
+  sessionStorage: {
+    getItem: (key) => sessionValues.get(key) || null,
+    setItem: (key, value) => sessionValues.set(key, String(value)),
+    removeItem: (key) => sessionValues.delete(key),
+  },
+  google: {script: {run: runner}},
+};
+browser.window = {crypto: {randomUUID: () => '11111111-2222-4333-8444-555555555555'}};
+vm.createContext(browser);
+vm.runInContext(scriptMatch[1], browser, {filename: 'QuickCapture.html'});
+
+assert.match(html, /<textarea[^>]+maxlength="5000"/);
+assert.match(html, /Submit this exact text\?/);
+let prevented = false;
+elements.captureForm.listeners.submit({preventDefault: () => { prevented = true; }});
+assert.ok(prevented);
+assert.strictEqual(elements.status.textContent, 'Enter something to capture.');
+assert.strictEqual(calls.length, 0);
+
+elements.accessKey.value = 'page-key';
+elements.captureText.value = raw;
+elements.captureText.listeners.input();
+elements.captureForm.listeners.submit({preventDefault() {}});
+assert.strictEqual(elements.reviewText.textContent, raw);
+assert.ok(elements.reviewDialog.open);
+assert.strictEqual(calls.length, 0, 'review must not submit');
+elements.submitButton.listeners.click();
+elements.submitButton.listeners.click();
+assert.strictEqual(calls.length, 1, 'repeated clicks while pending must not duplicate submission');
+assert.deepStrictEqual(calls[0], [raw, 'capture_11111111_2222_4333_8444_555555555555', 'page-key']);
+successHandler({ok: true, id: 'inbox:stable-id'});
+assert.strictEqual(elements.captureText.value, '');
+assert.strictEqual(elements.status.textContent, 'Saved. Ready for another capture.');
+assert.ok(elements.captureText.focused);
+
+elements.captureText.value = 'bio vocab due thurs';
+elements.captureText.listeners.input();
+elements.captureForm.listeners.submit({preventDefault() {}});
+elements.submitButton.listeners.click();
+failureHandler(new Error('Network unavailable'));
+assert.strictEqual(elements.captureText.value, 'bio vocab due thurs');
+assert.strictEqual(elements.status.textContent, 'Network unavailable');
+assert.strictEqual(elements.status.className, 'error');
+
+console.log('Quick Capture Apps Script/frontend tests passed.');

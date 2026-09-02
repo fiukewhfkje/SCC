@@ -51,6 +51,13 @@ function resolve(
 	);
 }
 
+function importPending(repository: SccRepository, mutationId: string, limit = 50, now = T1) {
+	return repository.mutateInboxImport(
+		{ mutation_id: mutationId, limit, updated_by: "chatgpt-test" },
+		() => now,
+	);
+}
+
 describe("SCC Inbox canonical staging queue", () => {
 	it("captures one NEW entry and preserves raw text exactly while rejecting blank input", async () => {
 		await withRepository("capture", (repository) => {
@@ -88,6 +95,72 @@ describe("SCC Inbox canonical staging queue", () => {
 				.one().total_changes;
 			expect(after).toBe(before);
 			expect(repository.count("inbox_entries")).toBe(2);
+		});
+	});
+
+	it("atomically imports one or multiple pending captures only on explicit invocation", async () => {
+		await withRepository("explicit-import", (repository) => {
+			const first = capture(repository, "explicit_import_capture_1", "physics hw", T0);
+			const second = capture(repository, "explicit_import_capture_2", "bio vocab", T1);
+			expect(repository.getInboxEntries().entries).toHaveLength(2);
+			const result = importPending(repository, "explicit_import_batch_1", 100, T5);
+			expect(result).toMatchObject({
+				changed: true,
+				imported_count: 2,
+				remaining_count: 0,
+				entries: [
+					{ id: entryId(first), raw_text: "physics hw", created_at: T0 },
+					{ id: entryId(second), raw_text: "bio vocab", created_at: T1 },
+				],
+			});
+			expect(repository.getInboxEntries().entries).toEqual([]);
+		});
+	});
+
+	it("returns a clean empty explicit import and safely replays the exact consumed batch", async () => {
+		await withRepository("import-replay", (repository) => {
+			const empty = importPending(repository, "explicit_empty_import", 50);
+			expect(empty).toMatchObject({ changed: false, entries: [], imported_count: 0 });
+			const created = capture(repository, "explicit_replay_capture", "ask teacher", T1);
+			const first = importPending(repository, "explicit_replay_import", 50, T5);
+			const replay = importPending(repository, "explicit_replay_import", 50, T8);
+			expect(replay).toMatchObject({
+				replay: true,
+				entries: first.entries,
+				imported_count: 1,
+			});
+			expect((replay.entries as Array<{ id: string }>)[0].id).toBe(entryId(created));
+			expect(repository.getInboxEntries().entries).toEqual([]);
+		});
+	});
+
+	it("never consumes a capture created after the selected import batch", async () => {
+		await withRepository("import-race", (repository) => {
+			const first = capture(repository, "race_capture_first", "item A", T0);
+			const imported = importPending(repository, "race_import_first", 1, T1);
+			const second = capture(repository, "race_capture_second", "item B", T5);
+			expect(imported).toMatchObject({
+				entries: [{ id: entryId(first) }],
+				imported_count: 1,
+			});
+			expect(repository.getInboxEntries().entries).toMatchObject([
+				{ id: entryId(second), raw_text: "item B", status: "NEW" },
+			]);
+		});
+	});
+
+	it("rolls back the explicit import when its transaction fails", async () => {
+		await withRepository("import-failure", (repository, state) => {
+			const created = capture(repository, "failure_capture", "preserve me", T0);
+			expect(() =>
+				state.storage.transactionSync(() => {
+					importPending(repository, "failure_import", 50, T1);
+					throw new Error("simulated response construction failure");
+				}),
+			).toThrow(/simulated/);
+			expect(repository.getInboxEntries().entries).toMatchObject([
+				{ id: entryId(created), raw_text: "preserve me", status: "NEW" },
+			]);
 		});
 	});
 
