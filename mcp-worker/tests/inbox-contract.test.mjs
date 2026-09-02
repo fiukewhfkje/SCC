@@ -4,20 +4,26 @@ import test from "node:test";
 
 import {
 	GET_INBOX_ENTRIES_TOOL_DESCRIPTION,
+	IMPORT_CAPTURED_ITEMS_TOOL_DESCRIPTION,
 	RESOLVE_INBOX_ENTRIES_TOOL_DESCRIPTION,
 	SCC_TOOL_NAMES,
 	getInboxEntries,
+	importCapturedItems,
 	resolveInboxEntries,
 } from "../src/index.ts";
 
-test("the two additive SCC Inbox MCP tools expose the intended contract", () => {
+test("the SCC Inbox MCP tools expose preview, explicit import, and resolution contracts", () => {
 	assert.equal(SCC_TOOL_NAMES.GET_INBOX_ENTRIES, "get_inbox_entries");
 	assert.equal(SCC_TOOL_NAMES.RESOLVE_INBOX_ENTRIES, "resolve_inbox_entries");
+	assert.equal(SCC_TOOL_NAMES.IMPORT_CAPTURED_ITEMS, "import_captured_items");
 	assert.match(GET_INBOX_ENTRIES_TOOL_DESCRIPTION, /NEW/);
 	assert.match(GET_INBOX_ENTRIES_TOOL_DESCRIPTION, /does not parse|without.*interpret/i);
 	assert.match(RESOLVE_INBOX_ENTRIES_TOOL_DESCRIPTION, /APPLIED.*DISMISSED/);
 	assert.match(RESOLVE_INBOX_ENTRIES_TOOL_DESCRIPTION, /mutation_id/i);
 	assert.match(RESOLVE_INBOX_ENTRIES_TOOL_DESCRIPTION, /only inbox_entries/i);
+	assert.match(IMPORT_CAPTURED_ITEMS_TOOL_DESCRIPTION, /only when the user explicitly asks/i);
+	assert.match(IMPORT_CAPTURED_ITEMS_TOOL_DESCRIPTION, /startup.*schedules.*polling/i);
+	assert.match(IMPORT_CAPTURED_ITEMS_TOOL_DESCRIPTION, /mutation_id is required/i);
 });
 
 test("Inbox MCP registration preserves bounded read and explicit resolution schemas", () => {
@@ -32,6 +38,11 @@ test("Inbox MCP registration preserves bounded read and explicit resolution sche
 	);
 	assert.match(source, /title: "Get SCC Inbox Entries"[\s\S]*?readOnlyHint: true/);
 	assert.match(source, /title: "Resolve SCC Inbox Entries"[\s\S]*?readOnlyHint: false/);
+	assert.match(
+		source,
+		/IMPORT_CAPTURED_ITEMS[\s\S]*?mutation_id: z\.string\(\)\.regex[\s\S]*?limit: z\.number\(\)\.int\(\)\.min\(1\)\.max\(100\)/,
+	);
+	assert.match(source, /title: "Import Captured Items"[\s\S]*?destructiveHint: true/);
 });
 
 test("Inbox Worker helpers use one local Durable Object call and no provider", async () => {
@@ -70,6 +81,41 @@ test("Inbox Worker helpers use one local Durable Object call and no provider", a
 	});
 });
 
+test("explicit Inbox import uses one atomic Durable Object mutation and a required idempotency key", async () => {
+	const calls = [];
+	const fakeEnv = {
+		SCC_SQLITE: {
+			getByName() {
+				return {
+					async fetch(url, init) {
+						calls.push({ url: String(url), init });
+						return Response.json({
+							ok: true,
+							result: {
+								entries: [{ id: "inbox:test", raw_text: "raw" }],
+								imported_count: 1,
+							},
+						});
+					},
+				};
+			},
+		},
+	};
+	const result = await importCapturedItems(
+		fakeEnv,
+		{ mutation_id: "explicit_import_123", limit: 25 },
+		"test-user",
+	);
+	assert.equal(result.imported_count, 1);
+	assert.equal(calls.length, 1);
+	assert.match(calls[0].url, /\/inbox\/import$/);
+	assert.deepEqual(JSON.parse(calls[0].init.body), {
+		mutation_id: "explicit_import_123",
+		limit: 25,
+		updated_by: "test-user",
+	});
+});
+
 test("Inbox code has no provider, semantic, scheduler, or canonical-task mutation coupling", () => {
 	const sqlite = readFileSync(new URL("../src/scc-sqlite.ts", import.meta.url), "utf8");
 	const start = sqlite.indexOf("\tprivate inboxEntryResult(");
@@ -90,4 +136,16 @@ test("Inbox code has no provider, semantic, scheduler, or canonical-task mutatio
 	]) {
 		assert.doesNotMatch(implementation, new RegExp(forbidden, "i"), forbidden);
 	}
+});
+
+test("no scheduler, startup, collector, or unrelated MCP path invokes explicit capture import", () => {
+	const source = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+	const scheduledStart = source.indexOf("export async function scheduled(");
+	const scheduledEnd = source.indexOf("\nexport default", scheduledStart);
+	assert.ok(scheduledStart > 0 && scheduledEnd > scheduledStart);
+	assert.doesNotMatch(
+		source.slice(scheduledStart, scheduledEnd),
+		/importCapturedItems|\/inbox\/import/,
+	);
+	assert.equal((source.match(/importCapturedItems\(env,/g) || []).length, 1);
 });

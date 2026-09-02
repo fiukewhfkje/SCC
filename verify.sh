@@ -7,6 +7,7 @@ cd "$project_dir"
 ./benchmark --self-test
 node tests/scc_lite_pure_tests.js
 node tests/scc_lms_tests.js
+node tests/quick_capture_tests.js
 node --check < SCC_Lite_Main.gs
 node --check < SCC_Lite_Bridge.gs
 

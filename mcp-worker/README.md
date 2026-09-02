@@ -10,7 +10,8 @@ This Worker exposes the existing school tools plus additive college LMS tools:
 - `set_work_status` — set `DONE`/`NOT_DONE` and optional manual overrides on one stable college `work_id` in `ManualState`.
 - `check_integrity` — read-only audit of duplicates, orphaned state, conflicts, unresolved reconciliation, and stale sources.
 - `refresh_blackboard_ics` — fetch the private ICS only from the Worker secret, parse structured events, and synchronize evidence.
-- `get_inbox_entries` — read a bounded chronological list of raw `NEW` staging entries without cleanup or interpretation.
+- `get_inbox_entries` — preview a bounded chronological list of raw `NEW` staging entries without consuming, cleanup, or interpretation.
+- `import_captured_items` — only on an explicit user request to import/process/clean the capture inbox, atomically return and consume a bounded batch. A required caller-generated `mutation_id` makes uncertain retries replay the exact batch.
 - `resolve_inbox_entries` — mark explicit staging IDs `APPLIED` or `DISMISSED` only after their canonical SCC writes succeed.
 
 `POST /inbox/capture` is a separate server-to-server JSON capture route for future
@@ -19,6 +20,14 @@ school-safe frontends. It accepts `raw_text`, an optional `source`, and an optio
 `SCC_INBOX_CAPTURE_SECRET`, and stores the submitted text without semantic parsing. Resolved
 history is retained for seven days; a bounded cleanup of up to 25 expired rows runs at most
 once per 24 hours inside a later inbox mutation. Reads never run cleanup.
+
+No schedule, startup path, polling loop, collector, `get_context`, or unrelated MCP call imports
+or consumes captured entries. They remain `NEW` until `import_captured_items` is explicitly called
+or their IDs are explicitly passed to `resolve_inbox_entries` after successful downstream work.
+The import mutation selects a chronological batch and updates only those stable IDs inside the
+same Durable Object transaction. New concurrent entries remain pending. The mutation receipt
+stores the exact returned raw batch so retrying the same required `mutation_id` cannot lose or
+substitute captures after an uncertain response.
 
 Schoology stays GET-only. Scheduled Worker collectors own routine source discovery and
 canonical ingestion; the question-time `get_context` path never crawls Schoology folders
@@ -111,8 +120,15 @@ npx wrangler secret put SCC_INBOX_CAPTURE_SECRET
 ```
 
 `SCC_INBOX_CAPTURE_SECRET` protects only `POST /inbox/capture`; it does not grant MCP access
-and must be stored server-side by the eventual frontend. If it is unset, the route returns
+and is stored only in HOME Apps Script's `SCC_QUICK_CAPTURE_SECRET` Script Property. If it is unset, the route returns
 `404`.
+
+The HOME Apps Script Quick Capture page also requires these Script Properties:
+
+- `SCC_QUICK_CAPTURE_URL` — the exact HTTPS Worker URL ending in `/inbox/capture`.
+- `SCC_QUICK_CAPTURE_SECRET` — the same isolated value as the Worker secret above.
+- `SCC_QUICK_CAPTURE_ACCESS_KEY` — a separate, capture-only passphrase entered by the user; it is
+  never embedded in the served HTML. The page keeps it only in tab-scoped `sessionStorage`.
 
 `SCC_WRITE_BUDGET_RECOVERY_SECRET` protects the narrow `/internal/write-budget` operator status and
 counter-repair route. It is not used by collectors or ordinary application requests. The active

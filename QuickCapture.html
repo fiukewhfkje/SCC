@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <base target="_top">
+    <meta charset="utf-8">
+    <style>
+      :root { color-scheme: light; font: 16px/1.5 system-ui, sans-serif; }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: #f5f7fb; color: #172033; }
+      main { width: min(720px, 100%); margin: 0 auto; padding: 32px 18px; }
+      h1 { margin: 0 0 4px; font-size: clamp(1.7rem, 5vw, 2.2rem); }
+      .hint { margin: 0 0 24px; color: #526078; }
+      label { display: block; margin-bottom: 8px; font-weight: 650; }
+      textarea, input { width: 100%; border: 1px solid #b9c2d0; border-radius: 10px; background: white; color: inherit; font: inherit; }
+      textarea { min-height: 220px; padding: 14px; resize: vertical; }
+      input { padding: 10px 12px; margin-bottom: 18px; }
+      textarea:focus, input:focus { outline: 3px solid #b9d4ff; border-color: #2367c9; }
+      .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 8px; }
+      .count { color: #657189; font-size: .9rem; }
+      button { border: 0; border-radius: 10px; padding: 11px 18px; font: inherit; font-weight: 700; cursor: pointer; }
+      .primary { background: #175fc1; color: white; }
+      .secondary { background: #e7ebf2; color: #172033; }
+      button:disabled { cursor: wait; opacity: .6; }
+      #status { min-height: 26px; margin: 18px 0 0; font-weight: 650; }
+      .success { color: #16713b; } .error { color: #a31f2a; }
+      dialog { width: min(620px, calc(100% - 28px)); border: 0; border-radius: 14px; padding: 22px; box-shadow: 0 20px 60px #24344c55; }
+      dialog::backdrop { background: #17203399; }
+      #reviewText { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 45vh; overflow: auto; padding: 14px; border-radius: 8px; background: #f3f5f8; }
+      .actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+      @media (max-width: 520px) { main { padding-top: 20px; } .row { align-items: flex-end; } }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Quick Capture</h1>
+      <p class="hint">Save a raw note now. ChatGPT will interpret it only when you explicitly ask to import the inbox.</p>
+      <form id="captureForm">
+        <label for="accessKey">Access key</label>
+        <input id="accessKey" type="password" autocomplete="current-password" required>
+        <label for="captureText">What do you want to remember?</label>
+        <textarea id="captureText" maxlength="5000" autofocus required placeholder="physics worksheet page 14 due tomorrow"></textarea>
+        <div class="row">
+          <span class="count"><span id="charCount">0</span>/5000</span>
+          <button class="primary" id="reviewButton" type="submit">Review &amp; submit</button>
+        </div>
+      </form>
+      <p id="status" role="status" aria-live="polite"></p>
+    </main>
+    <dialog id="reviewDialog" aria-labelledby="reviewTitle">
+      <h2 id="reviewTitle">Submit this exact text?</h2>
+      <div id="reviewText"></div>
+      <div class="actions">
+        <button class="secondary" id="cancelButton" type="button">Go back</button>
+        <button class="primary" id="submitButton" type="button">Save capture</button>
+      </div>
+    </dialog>
+    <script>
+      (function () {
+        'use strict';
+        var form = document.getElementById('captureForm');
+        var text = document.getElementById('captureText');
+        var accessKey = document.getElementById('accessKey');
+        var status = document.getElementById('status');
+        var dialog = document.getElementById('reviewDialog');
+        var reviewText = document.getElementById('reviewText');
+        var submitButton = document.getElementById('submitButton');
+        var cancelButton = document.getElementById('cancelButton');
+        var charCount = document.getElementById('charCount');
+        var pending = false;
+        var mutationId = sessionStorage.getItem('sccCaptureMutationId') || '';
+        text.value = sessionStorage.getItem('sccCaptureDraft') || '';
+        accessKey.value = sessionStorage.getItem('sccCaptureAccessKey') || '';
+
+        function newMutationId() {
+          if (window.crypto && window.crypto.randomUUID) return 'capture_' + window.crypto.randomUUID().replace(/-/g, '_');
+          return 'capture_' + Date.now() + '_' + Math.random().toString(36).slice(2);
+        }
+        function setStatus(message, kind) {
+          status.textContent = message;
+          status.className = kind || '';
+        }
+        function updateCount() {
+          charCount.textContent = String(text.value.length);
+          sessionStorage.setItem('sccCaptureDraft', text.value);
+        }
+        function finishFailure(error) {
+          pending = false;
+          submitButton.disabled = false;
+          cancelButton.disabled = false;
+          setStatus((error && error.message) || 'The capture failed. Please retry.', 'error');
+          dialog.close();
+        }
+        function finishSuccess(result) {
+          if (!result || result.ok !== true || !result.id) return finishFailure(new Error('The server did not confirm the capture.'));
+          pending = false;
+          text.value = '';
+          mutationId = '';
+          sessionStorage.removeItem('sccCaptureDraft');
+          sessionStorage.removeItem('sccCaptureMutationId');
+          submitButton.disabled = false;
+          cancelButton.disabled = false;
+          updateCount();
+          dialog.close();
+          setStatus('Saved. Ready for another capture.', 'success');
+          text.focus();
+        }
+        form.addEventListener('submit', function (event) {
+          event.preventDefault();
+          if (pending) return;
+          if (!text.value.trim()) return setStatus('Enter something to capture.', 'error');
+          if (!accessKey.value) return setStatus('Enter the capture access key.', 'error');
+          mutationId = mutationId || newMutationId();
+          sessionStorage.setItem('sccCaptureMutationId', mutationId);
+          sessionStorage.setItem('sccCaptureAccessKey', accessKey.value);
+          reviewText.textContent = text.value;
+          setStatus('', '');
+          dialog.showModal();
+        });
+        submitButton.addEventListener('click', function () {
+          if (pending) return;
+          pending = true;
+          submitButton.disabled = true;
+          cancelButton.disabled = true;
+          setStatus('Saving…', '');
+          google.script.run.withSuccessHandler(finishSuccess).withFailureHandler(finishFailure)
+            .submitQuickCapture(text.value, mutationId, accessKey.value);
+        });
+        cancelButton.addEventListener('click', function () { if (!pending) dialog.close(); });
+        text.addEventListener('input', function () { mutationId = ''; sessionStorage.removeItem('sccCaptureMutationId'); updateCount(); });
+        updateCount();
+      }());
+    </script>
+  </body>
+</html>
