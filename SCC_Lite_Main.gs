@@ -8,9 +8,6 @@
  *   SCHOOLOGY_CONSUMER_KEY
  *   SCHOOLOGY_CONSUMER_SECRET
  *   SCC_MCP_SHARED_SECRET
- *   SCC_QUICK_CAPTURE_URL
- *   SCC_QUICK_CAPTURE_SECRET
- *   SCC_QUICK_CAPTURE_ACCESS_KEY
  */
 
 var SCC_LITE = Object.freeze({
@@ -265,12 +262,6 @@ function sccRunLegacyHomeRecovery_() {
 
 /** Authenticated read/write API used by the production MCP Worker. */
 function doGet(e) {
-  var parameters = e && e.parameter ? e.parameter : {};
-  if (!String(parameters.op || '').trim()) {
-    return HtmlService.createHtmlOutputFromFile('QuickCapture')
-      .setTitle('SCC Quick Capture')
-      .addMetaTag('viewport', 'width=device-width, initial-scale=1');
-  }
   return sccHandlePrivateApi_('GET', e, '');
 }
 
@@ -278,58 +269,6 @@ function doGet(e) {
 function doPost(e) {
   var body = e && e.postData && e.postData.contents ? e.postData.contents : '';
   return sccHandlePrivateApi_('POST', e, body);
-}
-
-
-/** Browser-callable, narrowly scoped proxy for the Chromebook capture page. */
-function submitQuickCapture(rawText, mutationId, accessKey) {
-  if (typeof rawText !== 'string' || !rawText.trim()) {
-    throw new Error('Enter something to capture.');
-  }
-  if (rawText.length > 5000) throw new Error('Capture text must be 5,000 characters or fewer.');
-  mutationId = String(mutationId || '');
-  if (!/^[A-Za-z0-9_-]{8,160}$/.test(mutationId)) {
-    throw new Error('The capture request ID is invalid. Refresh the page and try again.');
-  }
-
-  var properties = PropertiesService.getScriptProperties();
-  var expectedAccessKey = properties.getProperty('SCC_QUICK_CAPTURE_ACCESS_KEY') || '';
-  if (!expectedAccessKey || !sccConstantTimeEqual_(String(accessKey || ''), expectedAccessKey)) {
-    throw new Error('The capture access key is incorrect.');
-  }
-  var url = String(properties.getProperty('SCC_QUICK_CAPTURE_URL') || '').trim();
-  var secret = String(properties.getProperty('SCC_QUICK_CAPTURE_SECRET') || '');
-  if (!/^https:\/\//.test(url) || !/\/inbox\/capture\/?$/.test(url) || !secret) {
-    throw new Error('Quick Capture is not configured.');
-  }
-
-  var response = UrlFetchApp.fetch(url, {
-    method: 'post',
-    contentType: 'application/json; charset=utf-8',
-    headers: {Authorization: 'Bearer ' + secret},
-    payload: JSON.stringify({
-      raw_text: rawText,
-      source: 'chromebook-apps-script',
-      mutation_id: mutationId
-    }),
-    muteHttpExceptions: true
-  });
-  var code = response.getResponseCode();
-  var parsed;
-  try {
-    parsed = JSON.parse(response.getContentText());
-  } catch (ignored) {
-    throw new Error('The capture service returned an invalid response. Please retry.');
-  }
-  if (code < 200 || code >= 300 || !parsed || parsed.ok !== true || !parsed.entry) {
-    throw new Error('The capture was not accepted. Please retry.');
-  }
-  return {
-    ok: true,
-    id: String(parsed.entry.id || ''),
-    created_at: String(parsed.entry.created_at || ''),
-    replay: parsed.replay === true
-  };
 }
 
 
@@ -2976,7 +2915,6 @@ var SCC_LITE_TEST_HOOKS = {
   canonicalApiRequest: sccCanonicalApiRequest_,
   hmacBase64: sccHmacBase64_,
   constantTimeEqual: sccConstantTimeEqual_,
-  submitQuickCapture: submitQuickCapture,
   mutationResponse: sccMutationResponse_,
   sqliteManualPropertyKey: sccSqliteManualPropertyKey_,
   applySqliteManualState: sccApplySqliteManualState_,

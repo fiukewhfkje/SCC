@@ -14,8 +14,9 @@ Chromebook HTML page
 
 ## Capture behavior
 
-The production HOME Apps Script web-app URL serves `QuickCapture.html` when no private `op`
-parameter is present. Before sending, the page shows the exact text in a confirmation dialog.
+The existing `SCC School Access Test` Apps Script web app serves `QuickCapture.html`. Its canonical
+server source is `SCC_Quick_Capture.gs`; the HOME and SCHOOL collector scripts remain unchanged.
+Before sending, the page shows the exact text in a confirmation dialog.
 It disables repeat submission while a request is pending and keeps the draft plus mutation ID in
 tab-scoped `sessionStorage`, so retrying an uncertain request uses the same idempotency key. It
 clears the draft only after the server returns the accepted entry ID.
@@ -60,9 +61,10 @@ No secret values belong in Git. Configure:
 - HOME Apps Script properties `SCC_QUICK_CAPTURE_URL`, `SCC_QUICK_CAPTURE_SECRET`, and
   `SCC_QUICK_CAPTURE_ACCESS_KEY`.
 
-Deploy the HOME Apps Script in place, executing as its owner, and retain the existing access policy
-that was verified from the school Chromebook. Add `QuickCapture.html` to that project and update
-`SCC_Lite_Main.gs`; do not create a replacement deployment URL. Authorize the external-request
+Deploy `SCC School Access Test` in place, executing as its owner, and retain the existing access
+policy that was verified from the school Chromebook. Replace its `Code.gs` with
+`SCC_Quick_Capture.gs` and add `QuickCapture.html`; do not create a replacement deployment URL.
+Authorize the external-request
 scope if Apps Script prompts for it. Then deploy the Worker through the repository's version upload,
 zero-traffic SCHOOL bridge gate, and exact-version promotion process documented in
 `mcp-worker/README.md`. Confirm that production MCP discovery advertises

@@ -120,10 +120,10 @@ npx wrangler secret put SCC_INBOX_CAPTURE_SECRET
 ```
 
 `SCC_INBOX_CAPTURE_SECRET` protects only `POST /inbox/capture`; it does not grant MCP access
-and is stored only in HOME Apps Script's `SCC_QUICK_CAPTURE_SECRET` Script Property. If it is unset, the route returns
+and is stored only in the Quick Capture Apps Script's `SCC_QUICK_CAPTURE_SECRET` Script Property. If it is unset, the route returns
 `404`.
 
-The HOME Apps Script Quick Capture page also requires these Script Properties:
+The standalone Apps Script Quick Capture page also requires these Script Properties:
 
 - `SCC_QUICK_CAPTURE_URL` — the exact HTTPS Worker URL ending in `/inbox/capture`.
 - `SCC_QUICK_CAPTURE_SECRET` — the same isolated value as the Worker secret above.

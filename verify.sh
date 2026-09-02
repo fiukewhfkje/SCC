@@ -10,6 +10,7 @@ node tests/scc_lms_tests.js
 node tests/quick_capture_tests.js
 node --check < SCC_Lite_Main.gs
 node --check < SCC_Lite_Bridge.gs
+node --check < SCC_Quick_Capture.gs
 
 cd mcp-worker
 npm test

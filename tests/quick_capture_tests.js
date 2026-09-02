@@ -5,10 +5,10 @@ const path = require('path');
 const vm = require('vm');
 
 const root = path.resolve(__dirname, '..');
-const mainSource = fs.readFileSync(path.join(root, 'SCC_Lite_Main.gs'), 'utf8');
+const quickCaptureSource = fs.readFileSync(path.join(root, 'SCC_Quick_Capture.gs'), 'utf8');
 const html = fs.readFileSync(path.join(root, 'QuickCapture.html'), 'utf8');
 
-function loadMain(overrides) {
+function loadQuickCapture(overrides) {
   const context = Object.assign({
     console,
     Utilities: {
@@ -18,7 +18,7 @@ function loadMain(overrides) {
     },
   }, overrides);
   vm.createContext(context);
-  vm.runInContext(mainSource, context, {filename: 'SCC_Lite_Main.gs'});
+  vm.runInContext(quickCaptureSource, context, {filename: 'SCC_Quick_Capture.gs'});
   return context;
 }
 
@@ -28,7 +28,7 @@ const properties = {
   SCC_QUICK_CAPTURE_ACCESS_KEY: 'page-key',
 };
 let fetchRequest;
-const server = loadMain({
+const server = loadQuickCapture({
   PropertiesService: {getScriptProperties: () => ({getProperty: (key) => properties[key] || ''})},
   UrlFetchApp: {
     fetch: (url, options) => {
