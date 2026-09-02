@@ -92,9 +92,17 @@ function element(initialValue = '') {
 
 const ids = [
   'captureForm', 'captureText', 'accessKey', 'status', 'reviewDialog', 'reviewText',
-  'submitButton', 'cancelButton', 'charCount', 'reviewButton', 'reviewTitle',
+  'submitButton', 'cancelButton', 'forgetKeyButton', 'charCount', 'reviewButton', 'reviewTitle',
 ];
 const elements = Object.fromEntries(ids.map((id) => [id, element()]));
+function storage(values) {
+  return {
+    getItem: (key) => values.get(key) || null,
+    setItem: (key, value) => values.set(key, String(value)),
+    removeItem: (key) => values.delete(key),
+  };
+}
+const localValues = new Map([['sccCaptureAccessKey', 'page-key']]);
 const sessionValues = new Map();
 const calls = [];
 let successHandler;
@@ -112,19 +120,21 @@ const browser = {
   Math,
   Date,
   document: {getElementById: (id) => elements[id]},
-  sessionStorage: {
-    getItem: (key) => sessionValues.get(key) || null,
-    setItem: (key, value) => sessionValues.set(key, String(value)),
-    removeItem: (key) => sessionValues.delete(key),
-  },
+  sessionStorage: storage(sessionValues),
+  localStorage: storage(localValues),
   google: {script: {run: runner}},
 };
-browser.window = {crypto: {randomUUID: () => '11111111-2222-4333-8444-555555555555'}};
+browser.window = {
+  crypto: {randomUUID: () => '11111111-2222-4333-8444-555555555555'},
+  sessionStorage: storage(sessionValues),
+  localStorage: storage(localValues),
+};
 vm.createContext(browser);
 vm.runInContext(scriptMatch[1], browser, {filename: 'QuickCapture.html'});
 
 assert.match(html, /<textarea[^>]+maxlength="5000"/);
 assert.match(html, /Submit this exact text\?/);
+assert.strictEqual(elements.accessKey.value, 'page-key', 'saved key should prefill from localStorage');
 let prevented = false;
 elements.captureForm.listeners.submit({preventDefault: () => { prevented = true; }});
 assert.ok(prevented);
@@ -146,6 +156,12 @@ successHandler({ok: true, id: 'inbox:stable-id'});
 assert.strictEqual(elements.captureText.value, '');
 assert.strictEqual(elements.status.textContent, 'Saved. Ready for another capture.');
 assert.ok(elements.captureText.focused);
+assert.strictEqual(localValues.get('sccCaptureAccessKey'), 'page-key', 'successful capture should persist the key');
+
+elements.forgetKeyButton.listeners.click();
+assert.strictEqual(localValues.has('sccCaptureAccessKey'), false, 'forget should clear localStorage');
+assert.strictEqual(elements.accessKey.value, '');
+elements.accessKey.value = 'page-key';
 
 elements.captureText.value = 'bio vocab due thurs';
 elements.captureText.listeners.input();
@@ -155,5 +171,14 @@ failureHandler(new Error('Network unavailable'));
 assert.strictEqual(elements.captureText.value, 'bio vocab due thurs');
 assert.strictEqual(elements.status.textContent, 'Network unavailable');
 assert.strictEqual(elements.status.className, 'error');
+
+elements.accessKey.value = 'stale-key';
+elements.captureText.listeners.input();
+elements.captureForm.listeners.submit({preventDefault() {}});
+elements.submitButton.listeners.click();
+failureHandler(new Error('The capture access key is incorrect.'));
+assert.strictEqual(localValues.has('sccCaptureAccessKey'), false, 'invalid saved key should be forgotten');
+assert.strictEqual(elements.accessKey.value, '');
+assert.match(elements.status.textContent, /saved key no longer works/i);
 
 console.log('Quick Capture Apps Script/frontend tests passed.');

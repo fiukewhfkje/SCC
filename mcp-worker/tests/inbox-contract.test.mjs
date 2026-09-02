@@ -28,6 +28,7 @@ test("the SCC Inbox MCP tools expose preview, explicit import, and resolution co
 
 test("Inbox MCP registration preserves bounded read and explicit resolution schemas", () => {
 	const source = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+	const sqlite = readFileSync(new URL("../src/scc-sqlite.ts", import.meta.url), "utf8");
 	assert.match(
 		source,
 		/GET_INBOX_ENTRIES[\s\S]*?limit: z\.number\(\)\.int\(\)\.min\(1\)\.max\(100\)\.optional\(\)/,
@@ -43,6 +44,10 @@ test("Inbox MCP registration preserves bounded read and explicit resolution sche
 		/IMPORT_CAPTURED_ITEMS[\s\S]*?mutation_id: z\.string\(\)\.regex[\s\S]*?limit: z\.number\(\)\.int\(\)\.min\(1\)\.max\(100\)/,
 	);
 	assert.match(source, /title: "Import Captured Items"[\s\S]*?destructiveHint: true/);
+	assert.match(
+		sqlite,
+		/SELECT id, created_at, raw_text, source FROM inbox_entries WHERE status = 'NEW'/,
+	);
 });
 
 test("Inbox Worker helpers use one local Durable Object call and no provider", async () => {
@@ -107,6 +112,8 @@ test("explicit Inbox import uses one atomic Durable Object mutation and a requir
 		"test-user",
 	);
 	assert.equal(result.imported_count, 1);
+	assert.equal(typeof result.timing_ms.worker_total, "number");
+	assert.equal(typeof result.timing_ms.sqlite_round_trip, "number");
 	assert.equal(calls.length, 1);
 	assert.match(calls[0].url, /\/inbox\/import$/);
 	assert.deepEqual(JSON.parse(calls[0].init.body), {

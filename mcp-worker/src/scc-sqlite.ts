@@ -3661,15 +3661,18 @@ export class SccRepository {
 		const updatedBy = boundedText(request.updated_by || "chatgpt", "updated_by", 120, true);
 		const committedAt = now();
 		const requestHash = stableJson({ limit: request.limit, updated_by: updatedBy });
-		return this.commitCanonicalMutation(
+		const transactionStartedAt = Date.now();
+		let applyMs: number | null = null;
+		const result = this.commitCanonicalMutation(
 			mutationId,
 			"import_captured_items",
 			requestHash,
 			committedAt,
 			() => {
+				const applyStartedAt = Date.now();
 				const pending = this.sql
 					.exec<SqlRow>(
-						`SELECT * FROM inbox_entries WHERE status = 'NEW'
+						`SELECT id, created_at, raw_text, source FROM inbox_entries WHERE status = 'NEW'
 						 ORDER BY created_at, id LIMIT ?`,
 						request.limit,
 					)
@@ -3693,7 +3696,7 @@ export class SccRepository {
 						"SELECT COUNT(*) AS count FROM inbox_entries WHERE status = 'NEW'",
 					)
 					.one().count;
-				return {
+				const applied = {
 					changed: importedRows > 0,
 					applicationRows: importedRows,
 					entityKey: `inbox-import:${mutationId}`,
@@ -3712,10 +3715,19 @@ export class SccRepository {
 					},
 					outboxInput: {},
 				};
+				applyMs = Date.now() - applyStartedAt;
+				return applied;
 			},
 			{},
 			{ enqueueGoogleOutbox: false, generationStateKey: "inbox:authority_generation" },
 		);
+		return {
+			...result,
+			timing_ms: {
+				sqlite_transaction: Date.now() - transactionStartedAt,
+				sqlite_apply: applyMs,
+			},
+		};
 	}
 
 	mutateManual(

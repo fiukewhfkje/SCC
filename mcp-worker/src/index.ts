@@ -1179,6 +1179,7 @@ export async function importCapturedItems(
 	input: Omit<InboxImportMutationRequest, "updated_by">,
 	updatedBy: string,
 ): Promise<Record<string, unknown>> {
+	const workerStartedAt = Date.now();
 	const response = await postSqlitePhase6(env, "/inbox/import", {
 		...input,
 		updated_by: updatedBy || "chatgpt",
@@ -1186,7 +1187,20 @@ export async function importCapturedItems(
 	const result = response.result;
 	if (!result || typeof result !== "object" || Array.isArray(result))
 		throw new Error("SCC Inbox import response was malformed");
-	return result as Record<string, unknown>;
+	const saved = result as Record<string, unknown>;
+	const timing =
+		saved.timing_ms && typeof saved.timing_ms === "object" && !Array.isArray(saved.timing_ms)
+			? (saved.timing_ms as Record<string, unknown>)
+			: {};
+	const workerTotal = Date.now() - workerStartedAt;
+	return {
+		...saved,
+		timing_ms: {
+			...timing,
+			sqlite_round_trip: workerTotal,
+			worker_total: workerTotal,
+		},
+	};
 }
 
 export async function handleInboxCapture(request: Request, env: SccEnv): Promise<Response> {
@@ -2245,10 +2259,21 @@ export function createServer(
 					isError: true,
 				};
 			try {
+				const handlerStartedAt = Date.now();
 				const result = await importCapturedItems(env, input, principal.sub);
+				const timing =
+					result.timing_ms &&
+					typeof result.timing_ms === "object" &&
+					!Array.isArray(result.timing_ms)
+						? (result.timing_ms as Record<string, unknown>)
+						: {};
+				const instrumented = {
+					...result,
+					timing_ms: { ...timing, mcp_handler: Date.now() - handlerStartedAt },
+				};
 				return {
-					content: [{ type: "text", text: JSON.stringify(result) }],
-					structuredContent: result,
+					content: [{ type: "text", text: JSON.stringify(instrumented) }],
+					structuredContent: instrumented,
 				};
 			} catch (error) {
 				return {
