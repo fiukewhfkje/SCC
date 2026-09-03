@@ -17,6 +17,12 @@ node --test tests/certification/source-rotation.certification.test.mjs
 npx vitest run --config vitest.certification.config.ts
 ```
 
+Run both frozen suites, retain their individual output, and receive one combined result:
+
+```sh
+npm run certify
+```
+
 The first command protects generic current/next source selection. The second uses mocked
 provider responses with the real HOME Google, SCHOOL bridge, Schoology, course-plan,
 collector-ingestion, Durable Object SQLite, integrity, and `phase4Context` code paths.

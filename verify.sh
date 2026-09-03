@@ -14,6 +14,7 @@ node --check < SCC_Quick_Capture.gs
 
 cd mcp-worker
 npm test
+npm run certify
 npm run type-check
 npx --no-install oxlint .
 npx --no-install wrangler deploy --dry-run

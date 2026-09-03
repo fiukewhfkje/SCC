@@ -4,6 +4,7 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
+		"certify": "bash scripts/run-certification.sh",
 		"deploy": "wrangler deploy",
 		"deploy:pretraffic-school-guard": "node scripts/pretraffic-school-bridge-gate.mjs",
 		"dev": "wrangler dev",
