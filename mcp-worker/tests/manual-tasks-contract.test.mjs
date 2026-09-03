@@ -5,6 +5,7 @@ import test from "node:test";
 import {
 	CONTEXT_SEMANTICS,
 	CREATE_MANUAL_TASK_TOOL_DESCRIPTION,
+	CREATE_TODO_TOOL_DESCRIPTION,
 	DELETE_MANUAL_TASK_TOOL_DESCRIPTION,
 	dateInNewYork,
 	getProductionContext,
@@ -15,16 +16,18 @@ import {
 	runManualTaskMutation,
 } from "../src/index.ts";
 
-test("the four first-class ManualTask MCP tools expose the intended contract", () => {
+test("the first-class ManualTask MCP tools expose the intended contract", () => {
 	assert.deepEqual(
 		[
 			SCC_TOOL_NAMES.CREATE_MANUAL_TASK,
+			SCC_TOOL_NAMES.CREATE_TODO,
 			SCC_TOOL_NAMES.UPDATE_MANUAL_TASK,
 			SCC_TOOL_NAMES.SET_MANUAL_TASK_STATUS,
 			SCC_TOOL_NAMES.DELETE_MANUAL_TASK,
 		],
 		[
 			"create_manual_task",
+			"create_todo",
 			"update_manual_task",
 			"set_manual_task_status",
 			"delete_manual_task",
@@ -32,6 +35,7 @@ test("the four first-class ManualTask MCP tools expose the intended contract", (
 	);
 	for (const description of [
 		CREATE_MANUAL_TASK_TOOL_DESCRIPTION,
+		CREATE_TODO_TOOL_DESCRIPTION,
 		UPDATE_MANUAL_TASK_TOOL_DESCRIPTION,
 		SET_MANUAL_TASK_STATUS_TOOL_DESCRIPTION,
 		DELETE_MANUAL_TASK_TOOL_DESCRIPTION,
@@ -43,14 +47,20 @@ test("the four first-class ManualTask MCP tools expose the intended contract", (
 	assert.match(CREATE_MANUAL_TASK_TOOL_DESCRIPTION, /11:59 PM America\/New_York/i);
 	assert.match(CREATE_MANUAL_TASK_TOOL_DESCRIPTION, /ChatGPT|caller/i);
 	assert.match(CREATE_MANUAL_TASK_TOOL_DESCRIPTION, /does not parse natural-language/i);
+	assert.match(CREATE_TODO_TOOL_DESCRIPTION, /GENERAL personal todo/i);
+	assert.match(CREATE_TODO_TOOL_DESCRIPTION, /not reminders/i);
 	assert.match(UPDATE_MANUAL_TASK_TOOL_DESCRIPTION, /null/i);
 	assert.match(UPDATE_MANUAL_TASK_TOOL_DESCRIPTION, /only supplied fields/i);
 	assert.match(SET_MANUAL_TASK_STATUS_TOOL_DESCRIPTION, /ACTIVE.*DONE/i);
 	assert.match(DELETE_MANUAL_TASK_TOOL_DESCRIPTION, /soft-delete/i);
 	assert.match(GET_CONTEXT_TOOL_DESCRIPTION, /manual_tasks/i);
+	assert.match(GET_CONTEXT_TOOL_DESCRIPTION, /todos separately/i);
 	assert.match(GET_CONTEXT_TOOL_DESCRIPTION, /semantic duplicate/i);
 	assert.equal(CONTEXT_SEMANTICS.manual_tasks_are_first_class_work, true);
 	assert.equal(CONTEXT_SEMANTICS.manual_tasks_are_user_authority, true);
+	assert.equal(CONTEXT_SEMANTICS.general_todos_are_first_class_manual_tasks, true);
+	assert.equal(CONTEXT_SEMANTICS.general_todos_are_separate_from_manual_school_tasks, true);
+	assert.equal(CONTEXT_SEMANTICS.general_todos_are_not_reminders, true);
 	assert.equal(CONTEXT_SEMANTICS.manual_task_semantic_deduplication_is_model_owned, true);
 });
 
@@ -58,6 +68,7 @@ test("ManualTask registration uses write annotations and explicit nullable patch
 	const source = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
 	for (const name of [
 		"CREATE_MANUAL_TASK",
+		"CREATE_TODO",
 		"UPDATE_MANUAL_TASK",
 		"SET_MANUAL_TASK_STATUS",
 		"DELETE_MANUAL_TASK",
@@ -184,6 +195,7 @@ test("normal get_context preserves the dedicated manual_tasks branch", async () 
 									source_system: {},
 									manual_done: [],
 									manual_tasks: [task],
+									todos: [],
 									configured_courses: [
 										{
 											course_name: "AP Statistics",

@@ -17,7 +17,7 @@ import {
 	serializeSourceStructure,
 } from "./source-structure.ts";
 
-export const SCC_SQLITE_SCHEMA_VERSION = 11;
+export const SCC_SQLITE_SCHEMA_VERSION = 12;
 export const SCC_SQLITE_BACKFILL_VERSION = 1;
 
 export type SccMirrorCategory =
@@ -47,9 +47,12 @@ export type SccManualMutationRequest = {
 
 export type ManualTaskMutationOperation =
 	| "create_manual_task"
+	| "create_todo"
 	| "update_manual_task"
 	| "set_manual_task_status"
 	| "delete_manual_task";
+
+export type ManualTaskScope = "SCHOOL" | "GENERAL";
 
 export type ManualTaskMutationRequest = {
 	mutation_id: string;
@@ -568,6 +571,38 @@ const MIGRATIONS: readonly Migration[] = [
 			)`,
 			"CREATE INDEX inbox_entries_status_created ON inbox_entries (status, created_at, id)",
 			"CREATE INDEX inbox_entries_resolved_cleanup ON inbox_entries (processed_at) WHERE status IN ('APPLIED', 'DISMISSED')",
+		],
+	},
+	{
+		version: 12,
+		name: "add_manual_task_scopes",
+		statements: [
+			`CREATE TABLE manual_tasks_scoped (
+				task_id TEXT PRIMARY KEY,
+				task_scope TEXT NOT NULL CHECK (task_scope IN ('SCHOOL', 'GENERAL')),
+				section_id TEXT CHECK (section_id IS NULL OR length(trim(section_id)) BETWEEN 1 AND 80),
+				course_name TEXT CHECK (course_name IS NULL OR length(trim(course_name)) BETWEEN 1 AND 240),
+				title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 1 AND 500),
+				due_at TEXT,
+				status TEXT NOT NULL CHECK (status IN ('ACTIVE', 'DONE', 'DELETED')),
+				note TEXT CHECK (note IS NULL OR length(note) <= 2000),
+				origin TEXT NOT NULL CHECK (origin = 'USER'),
+				created_at TEXT NOT NULL,
+				updated_at TEXT NOT NULL,
+				CHECK (
+					(task_scope = 'SCHOOL' AND section_id IS NOT NULL AND course_name IS NOT NULL) OR
+					(task_scope = 'GENERAL' AND section_id IS NULL AND course_name IS NULL)
+				)
+			)`,
+			`INSERT INTO manual_tasks_scoped
+				(task_id, task_scope, section_id, course_name, title, due_at, status, note, origin, created_at, updated_at)
+			 SELECT task_id, 'SCHOOL', section_id, course_name, title, due_at, status, note, origin,
+				created_at, updated_at
+			 FROM manual_tasks`,
+			"DROP TABLE manual_tasks",
+			"ALTER TABLE manual_tasks_scoped RENAME TO manual_tasks",
+			"CREATE INDEX manual_tasks_status_due ON manual_tasks (status, due_at)",
+			"CREATE INDEX manual_tasks_section_status_due ON manual_tasks (section_id, status, due_at)",
 		],
 	},
 ];
@@ -2562,10 +2597,20 @@ export class SccRepository {
 		const malformedTasks: Array<{ task_id: string; fields: string[] }> = [];
 		for (const task of tasks) {
 			const status = textValue(task.status);
+			const taskScope = textValue(task.task_scope);
 			const sectionId = textValue(task.section_id);
-			if (status !== "DELETED" && !validSections.has(sectionId))
-				orphanCounts.set(sectionId, (orphanCounts.get(sectionId) ?? 0) + 1);
 			const fields: string[] = [];
+			if (taskScope !== "SCHOOL" && taskScope !== "GENERAL") fields.push("task_scope");
+			if (taskScope === "SCHOOL") {
+				if (task.section_id === null || !sectionId) fields.push("section_id");
+				else if (status !== "DELETED" && !validSections.has(sectionId))
+					orphanCounts.set(sectionId, (orphanCounts.get(sectionId) ?? 0) + 1);
+				if (task.course_name === null || !textValue(task.course_name).trim())
+					fields.push("course_name");
+			} else if (taskScope === "GENERAL") {
+				if (task.section_id !== null) fields.push("section_id");
+				if (task.course_name !== null) fields.push("course_name");
+			}
 			const dueAt = task.due_at === null ? "" : textValue(task.due_at);
 			if (dueAt && !Number.isFinite(Date.parse(dueAt))) fields.push("due_at");
 			if (!Number.isFinite(Date.parse(textValue(task.created_at)))) fields.push("created_at");
@@ -3797,8 +3842,9 @@ export class SccRepository {
 	private manualTaskResult(row: SqlRow): JsonRecord {
 		return {
 			task_id: textValue(row.task_id),
-			section_id: textValue(row.section_id),
-			course_name: textValue(row.course_name),
+			task_scope: textValue(row.task_scope),
+			section_id: row.section_id === null ? null : textValue(row.section_id),
+			course_name: row.course_name === null ? null : textValue(row.course_name),
 			title: textValue(row.title),
 			due_at: row.due_at === null ? null : textValue(row.due_at),
 			status: textValue(row.status),
@@ -3828,6 +3874,7 @@ export class SccRepository {
 		if (
 			!new Set<ManualTaskMutationOperation>([
 				"create_manual_task",
+				"create_todo",
 				"update_manual_task",
 				"set_manual_task_status",
 				"delete_manual_task",
@@ -4454,9 +4501,18 @@ export class SccRepository {
 		result: JsonRecord;
 	} {
 		const supplied = (field: string) => Object.prototype.hasOwnProperty.call(input, field);
-		if (operation === "create_manual_task") {
-			const sectionId = boundedText(input.section_id, "section_id", 80, true);
-			const course = this.resolveHighSchoolSection(sectionId);
+		if (operation === "create_manual_task" || operation === "create_todo") {
+			const schoolTask = operation === "create_manual_task";
+			if (supplied("task_scope")) throw new Error("task_scope is fixed by the creation tool");
+			if (schoolTask && supplied("course_name"))
+				throw new Error("course_name is derived from section_id");
+			if (!schoolTask && (supplied("section_id") || supplied("course_name")))
+				throw new Error("GENERAL todos cannot be associated with a school course");
+			const course = schoolTask
+				? this.resolveHighSchoolSection(
+						boundedText(input.section_id, "section_id", 80, true),
+					)
+				: null;
 			const title = normalizeLine(input.title, "title", 500);
 			const dueAt =
 				input.due_at === undefined || input.due_at === null
@@ -4471,11 +4527,12 @@ export class SccRepository {
 			const priorEntityVersion = this.entityVersion(entityKey, null);
 			this.sql.exec(
 				`INSERT INTO manual_tasks
-				 (task_id, section_id, course_name, title, due_at, status, note, origin, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, ?, 'ACTIVE', ?, 'USER', ?, ?)`,
+				 (task_id, task_scope, section_id, course_name, title, due_at, status, note, origin, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', ?, 'USER', ?, ?)`,
 				taskId,
-				course.section_id,
-				course.course_name,
+				schoolTask ? "SCHOOL" : "GENERAL",
+				course?.section_id ?? null,
+				course?.course_name ?? null,
 				title,
 				dueAt,
 				note,
@@ -4506,16 +4563,31 @@ export class SccRepository {
 			this.sql.exec<SqlRow>("SELECT * FROM manual_tasks WHERE task_id = ?", taskId),
 		);
 		if (!prior) throw new Error("Unknown manual task_id.");
+		const taskScope = textValue(prior.task_scope);
+		if (taskScope !== "SCHOOL" && taskScope !== "GENERAL")
+			throw new Error("Malformed manual task task_scope.");
+		if (
+			(taskScope === "GENERAL" &&
+				(prior.section_id !== null || prior.course_name !== null)) ||
+			(taskScope === "SCHOOL" && (prior.section_id === null || prior.course_name === null))
+		)
+			throw new Error("Malformed manual task scope/association.");
 		const entityKey = `manual_task:${taskId}`;
 		const priorEntityVersion = this.entityVersion(entityKey, null);
-		let sectionId = textValue(prior.section_id);
-		let courseName = textValue(prior.course_name);
+		let sectionId: string | null =
+			prior.section_id === null ? null : textValue(prior.section_id);
+		let courseName: string | null =
+			prior.course_name === null ? null : textValue(prior.course_name);
 		let title = textValue(prior.title);
 		let dueAt = prior.due_at === null ? null : textValue(prior.due_at);
 		let note = prior.note === null ? null : textValue(prior.note);
 		let status = textValue(prior.status);
 
 		if (operation === "update_manual_task") {
+			if (supplied("task_scope")) throw new Error("task_scope cannot be changed");
+			if (supplied("course_name")) throw new Error("course_name cannot be changed directly");
+			if (taskScope === "GENERAL" && supplied("section_id"))
+				throw new Error("GENERAL todos cannot acquire a school course");
 			if (!["title", "due_at", "note", "section_id"].some(supplied))
 				throw new Error("update_manual_task requires at least one supplied patch field");
 			if (supplied("section_id")) {
@@ -4537,8 +4609,8 @@ export class SccRepository {
 		}
 
 		const changed =
-			sectionId !== textValue(prior.section_id) ||
-			courseName !== textValue(prior.course_name) ||
+			sectionId !== (prior.section_id === null ? null : textValue(prior.section_id)) ||
+			courseName !== (prior.course_name === null ? null : textValue(prior.course_name)) ||
 			title !== textValue(prior.title) ||
 			dueAt !== (prior.due_at === null ? null : textValue(prior.due_at)) ||
 			note !== (prior.note === null ? null : textValue(prior.note)) ||

@@ -71,6 +71,21 @@ function create(
 	);
 }
 
+function createTodo(
+	repository: SccRepository,
+	mutationId: string,
+	input: Record<string, unknown> = {},
+	now = T0,
+) {
+	return repository.mutateManualTask(
+		mutation(mutationId, "create_todo", {
+			title: "Personal todo",
+			...input,
+		}),
+		() => now,
+	);
+}
+
 describe("ManualTask schema and canonical mutations", () => {
 	it("applies the forward-only migration idempotently without changing imported tables", async () => {
 		await withRepository("migration", (repository, state) => {
@@ -85,6 +100,7 @@ describe("ManualTask schema and canonical mutations", () => {
 			state.storage.sql.exec("DROP INDEX manual_tasks_section_status_due");
 			state.storage.sql.exec("DROP INDEX manual_tasks_status_due");
 			state.storage.sql.exec("DROP TABLE manual_tasks");
+			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 12");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 11");
 			state.storage.sql.exec("DROP TABLE inbox_entries");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 10");
@@ -102,6 +118,14 @@ describe("ManualTask schema and canonical mutations", () => {
 
 			expect(applySccMigrations(state.storage, 7, () => T1)).toBe(7);
 			expect(applySccMigrations(state.storage, 7, () => T1)).toBe(7);
+			state.storage.sql.exec(
+				`INSERT INTO manual_tasks
+				 (task_id, section_id, course_name, title, due_at, status, note, origin, created_at, updated_at)
+				 VALUES ('manual-task:legacy-school', 'section:stats', 'AP Statistics', 'Legacy task',
+				 '2026-09-02T03:59:00.000Z', 'ACTIVE', 'Keep this note', 'USER', ?, ?)`,
+				T0,
+				T0,
+			);
 			expect(repository.schemaInfo().version).toBe(7);
 			expect(applySccMigrations(state.storage, SCC_SQLITE_SCHEMA_VERSION, () => T1)).toBe(
 				SCC_SQLITE_SCHEMA_VERSION,
@@ -110,6 +134,18 @@ describe("ManualTask schema and canonical mutations", () => {
 			expect(repository.getById("work_items", "work_id", "legacy-work")?.title).toBe(
 				"Imported work",
 			);
+			expect(
+				repository.getById("manual_tasks", "task_id", "manual-task:legacy-school"),
+			).toMatchObject({
+				task_scope: "SCHOOL",
+				section_id: "section:stats",
+				course_name: "AP Statistics",
+				title: "Legacy task",
+				due_at: "2026-09-02T03:59:00.000Z",
+				note: "Keep this note",
+				created_at: T0,
+				updated_at: T0,
+			});
 			const indexes = state.storage.sql
 				.exec<{ name: string }>(
 					"SELECT name FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'manual_tasks' ORDER BY name",
@@ -124,8 +160,8 @@ describe("ManualTask schema and canonical mutations", () => {
 			expect(() =>
 				state.storage.sql.exec(
 					`INSERT INTO manual_tasks
-					 (task_id, section_id, course_name, title, status, origin, created_at, updated_at)
-					 VALUES ('bad-status', 'section:stats', 'AP Statistics', 'Task', 'INVALID', 'USER', ?, ?)`,
+					 (task_id, task_scope, section_id, course_name, title, status, origin, created_at, updated_at)
+					 VALUES ('bad-status', 'SCHOOL', 'section:stats', 'AP Statistics', 'Task', 'INVALID', 'USER', ?, ?)`,
 					T0,
 					T0,
 				),
@@ -133,8 +169,8 @@ describe("ManualTask schema and canonical mutations", () => {
 			expect(() =>
 				state.storage.sql.exec(
 					`INSERT INTO manual_tasks
-					 (task_id, section_id, course_name, title, status, origin, created_at, updated_at)
-					 VALUES ('bad-origin', 'section:stats', 'AP Statistics', 'Task', 'ACTIVE', 'IMPORT', ?, ?)`,
+					 (task_id, task_scope, section_id, course_name, title, status, origin, created_at, updated_at)
+					 VALUES ('bad-origin', 'SCHOOL', 'section:stats', 'AP Statistics', 'Task', 'ACTIVE', 'IMPORT', ?, ?)`,
 					T0,
 					T0,
 				),
@@ -154,6 +190,7 @@ describe("ManualTask schema and canonical mutations", () => {
 				generation: 1,
 				entity_version: 1,
 				task: {
+					task_scope: "SCHOOL",
 					section_id: "section:stats",
 					course_name: "AP Statistics",
 					title: "Outlines 1.0–1.4",
@@ -196,6 +233,59 @@ describe("ManualTask schema and canonical mutations", () => {
 				note: null,
 			});
 			expect(undated.task).toMatchObject({ due_at: null, note: null });
+		});
+	});
+
+	it("creates unscoped general todos without a school course and preserves their fields", async () => {
+		await withRepository("todo-create", (repository) => {
+			const undated = createTodo(repository, "todo_create_undated", { title: "Buy stamps" });
+			expect(undated.task).toMatchObject({
+				task_scope: "GENERAL",
+				section_id: null,
+				course_name: null,
+				title: "Buy stamps",
+				due_at: null,
+				note: null,
+				status: "ACTIVE",
+				origin: "USER",
+			});
+
+			const dated = createTodo(repository, "todo_create_dated", {
+				title: "Call the dentist",
+				due_at: "2026-09-02T20:00:00-04:00",
+				note: "Ask about the October appointment",
+			});
+			expect(dated.task).toMatchObject({
+				task_scope: "GENERAL",
+				section_id: null,
+				course_name: null,
+				due_at: "2026-09-03T00:00:00.000Z",
+				note: "Ask about the October appointment",
+			});
+			expect(repository.count("manual_tasks")).toBe(2);
+			expect(repository.count("google_mirror_outbox")).toBe(0);
+
+			const first = createTodo(repository, "todo_create_replay", { title: "Renew passport" });
+			const replay = createTodo(
+				repository,
+				"todo_create_replay",
+				{ title: "Renew passport" },
+				T1,
+			);
+			expect(replay).toMatchObject({
+				replay: true,
+				task: { task_id: (first.task as Record<string, unknown>).task_id },
+				writes: { application_rows: 0, metadata_rows: 0, estimated_rows: 0 },
+			});
+
+			expect(() =>
+				repository.mutateManualTask(
+					mutation("todo_create_bad_section", "create_todo", {
+						title: "Should reject",
+						section_id: "section:stats",
+					}),
+				),
+			).toThrow(/GENERAL todos cannot be associated/);
 		});
 	});
 
@@ -284,6 +374,27 @@ describe("ManualTask schema and canonical mutations", () => {
 			expect(replay).toMatchObject({ replay: true, task: patched.task });
 			expect(() =>
 				repository.mutateManualTask(
+					mutation("manual_update_school_unscoped", "update_manual_task", {
+						task_id: taskId,
+						section_id: null,
+					}),
+				),
+			).toThrow(/section_id is required/);
+			expect(() =>
+				repository.mutateManualTask(
+					mutation("manual_update_school_scope", "update_manual_task", {
+						task_id: taskId,
+						task_scope: "GENERAL",
+						title: "Cannot change scope",
+					}),
+				),
+			).toThrow(/task_scope cannot be changed/);
+			expect(repository.getById("manual_tasks", "task_id", taskId)).toMatchObject({
+				task_scope: "SCHOOL",
+				section_id: "section:physics",
+			});
+			expect(() =>
+				repository.mutateManualTask(
 					mutation("manual_update_missing", "update_manual_task", {
 						task_id: "manual-task:missing",
 						title: "Nope",
@@ -340,6 +451,50 @@ describe("ManualTask schema and canonical mutations", () => {
 		});
 	});
 
+	it("reuses the manual task lifecycle for GENERAL todos", async () => {
+		await withRepository("todo-lifecycle", (repository) => {
+			const created = createTodo(repository, "todo_lifecycle_create", {
+				title: "Return library book",
+			});
+			const taskId = String((created.task as Record<string, unknown>).task_id);
+			const done = repository.mutateManualTask(
+				mutation("todo_lifecycle_done", "set_manual_task_status", {
+					task_id: taskId,
+					status: "DONE",
+				}),
+				() => T1,
+			);
+			expect(done.task).toMatchObject({ task_scope: "GENERAL", status: "DONE" });
+			const active = repository.mutateManualTask(
+				mutation("todo_lifecycle_undo", "set_manual_task_status", {
+					task_id: taskId,
+					status: "ACTIVE",
+				}),
+				() => T1,
+			);
+			expect(active.task).toMatchObject({ task_scope: "GENERAL", status: "ACTIVE" });
+			expect(() =>
+				repository.mutateManualTask(
+					mutation("todo_lifecycle_bad_section", "update_manual_task", {
+						task_id: taskId,
+						section_id: "section:stats",
+					}),
+				),
+			).toThrow(/GENERAL todos cannot acquire/);
+			const deleted = repository.mutateManualTask(
+				mutation("todo_lifecycle_delete", "delete_manual_task", { task_id: taskId }),
+				() => T1,
+			);
+			expect(deleted.task).toMatchObject({ task_scope: "GENERAL", status: "DELETED" });
+			expect(repository.getById("manual_tasks", "task_id", taskId)).toMatchObject({
+				task_scope: "GENERAL",
+				section_id: null,
+				course_name: null,
+				status: "DELETED",
+			});
+		});
+	});
+
 	it("uses the dedicated Durable Object fast path without creating an outbox or alarm", async () => {
 		const stub = env.SCC_SQLITE.getByName("manual-task-fast-path-endpoint");
 		await stub.fetch("https://scc-sqlite.test/not-exposed");
@@ -373,6 +528,11 @@ describe("ManualTask context and integrity", () => {
 			const active = create(repository, "manual_context_active", {
 				title: "Outline 1.0-1.4",
 				due_at: "2026-08-30T23:59:00-04:00",
+			});
+			createTodo(repository, "todo_context_active", {
+				title: "Pick up groceries",
+				due_at: null,
+				note: "After school",
 			});
 			create(repository, "manual_context_undated", {
 				section_id: "section:physics",
@@ -502,6 +662,7 @@ describe("ManualTask context and integrity", () => {
 			]);
 			expect(context.manual_tasks[1]).toMatchObject({
 				task_id: (active.task as Record<string, unknown>).task_id,
+				task_scope: "SCHOOL",
 				section_id: "section:stats",
 				course_name: "AP Statistics",
 				status: "ACTIVE",
@@ -520,6 +681,19 @@ describe("ManualTask context and integrity", () => {
 			expect(context.college.work_items).toHaveLength(1);
 			expect(context.college.work_items[0].title).toBe("Outline 1.0-1.4");
 			expect(context.manual_tasks).toHaveLength(3);
+			expect(context.todos).toHaveLength(1);
+			expect(context.todos[0]).toMatchObject({
+				task_scope: "GENERAL",
+				section_id: null,
+				course_name: null,
+				title: "Pick up groceries",
+				due_at: null,
+				note: "After school",
+				status: "ACTIVE",
+			});
+			expect(
+				context.manual_tasks.some((task: any) => task.title === "Pick up groceries"),
+			).toBe(false);
 		});
 	});
 
@@ -540,8 +714,8 @@ describe("ManualTask context and integrity", () => {
 
 			state.storage.sql.exec(
 				`INSERT INTO manual_tasks
-				 (task_id, section_id, course_name, title, due_at, status, note, origin, created_at, updated_at)
-				 VALUES ('manual-task:orphan', 'section:missing', 'Missing', 'Orphan', 'not-a-date',
+				 (task_id, task_scope, section_id, course_name, title, due_at, status, note, origin, created_at, updated_at)
+				 VALUES ('manual-task:orphan', 'SCHOOL', 'section:missing', 'Missing', 'Orphan', 'not-a-date',
 				 'ACTIVE', NULL, 'USER', ?, ?)`,
 				T0,
 				T0,
