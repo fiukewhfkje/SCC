@@ -195,7 +195,7 @@ function base64Url(bytes) {
 	return Buffer.from(bytes).toString("base64url");
 }
 
-async function accessToken(endpoint) {
+export async function accessToken(endpoint) {
 	const origin = new URL(endpoint).origin;
 	const clientId = "https://chatgpt.com";
 	const redirectUri = "https://chatgpt.com/connector_platform_oauth_redirect";
@@ -251,7 +251,7 @@ async function accessToken(endpoint) {
 	return payload.access_token;
 }
 
-async function probeCandidate(endpoint, workerName, candidateVersion) {
+export async function probeCandidate(endpoint, workerName, candidateVersion) {
 	const token = await accessToken(endpoint);
 	const probeUrl = `${new URL(endpoint).origin}/internal/school-bridge-auth-probe`;
 	for (let attempt = 0; attempt < 3; attempt += 1) {

@@ -282,6 +282,12 @@ export async function collectSchoolGoogleBridge(
 ): Promise<CollectorResult> {
 	validateTarget(input.target);
 	const observedAt = input.observed_at ?? new Date().toISOString();
+	let responseDiagnostic: {
+		status: number | null;
+		redirected: boolean | null;
+		content_type: string | null;
+		final_host: string | null;
+	} = { status: null, redirected: null, content_type: null, final_host: null };
 	const source = {
 		provider: "SCHOOL_GOOGLE_BRIDGE" as const,
 		source_id: input.target.source_id,
@@ -297,6 +303,18 @@ export async function collectSchoolGoogleBridge(
 			headers: { Accept: "application/json", "Content-Type": "application/json" },
 			body: JSON.stringify(buildSchoolBridgeRequest(input.bridge_secret, input.target)),
 		});
+		responseDiagnostic = {
+			status: response.status,
+			redirected: response.redirected,
+			content_type: response.headers.get("content-type"),
+			final_host: (() => {
+				try {
+					return new URL(response.url).host;
+				} catch {
+					return null;
+				}
+			})(),
+		};
 		const body = await response.text();
 		if (body.length > MAX_BRIDGE_RESPONSE_CHARS) throw new Error("bridge_response_too_large");
 		if (!response.ok) {
@@ -330,6 +348,17 @@ export async function collectSchoolGoogleBridge(
 				: /malformed|too_large/.test(code)
 					? ("MALFORMED_RESPONSE" as const)
 					: ("PROVIDER_UNAVAILABLE" as const);
+		console.warn("SCHOOL_BRIDGE_REQUEST_FAILED", {
+			source_id: input.target.source_id,
+			code,
+			failure_origin:
+				status === 401 || status === 403
+					? "UPSTREAM_HTTP_AUTHORIZATION"
+					: code === "bridge_authentication_failed"
+						? "BRIDGE_SHARED_SECRET"
+						: "UPSTREAM_OR_RESPONSE",
+			...responseDiagnostic,
+		});
 		return createCollectorResult({
 			source,
 			observed_at: observedAt,

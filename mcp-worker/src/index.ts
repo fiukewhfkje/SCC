@@ -125,6 +125,7 @@ type AppsScriptContext = {
 	source_context: unknown[];
 	source_document_context?: unknown[];
 	source_health: unknown[];
+	source_health_summary?: unknown;
 	source_system?: Record<string, unknown>;
 	manual_done: unknown[];
 	manual_tasks?: unknown[];
@@ -1518,6 +1519,20 @@ export async function getProductionContext(
 		target: {
 			today,
 			requested_range: { from: requestedFrom, to: requestedTo },
+		},
+		source_health_summary: context.source_health_summary ?? {
+			status: "DEGRADED",
+			warnings: [
+				{
+					course_name: "SCC Lite",
+					section_id: "",
+					status: "UNAVAILABLE",
+					warning_code: "source_health_summary_unavailable",
+					using_last_known_good: false,
+					last_success_at: null,
+					message: "Source-health summary is unavailable; inspect source_health.",
+				},
+			],
 		},
 		semantics: CONTEXT_SEMANTICS,
 		schoology,

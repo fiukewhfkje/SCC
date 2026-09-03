@@ -84,6 +84,19 @@ export type SqliteContextResult = {
 	};
 };
 
+export type SourceHealthSummary = {
+	status: "HEALTHY" | "DEGRADED";
+	warnings: Array<{
+		course_name: string;
+		section_id: string;
+		status: string;
+		warning_code: string;
+		using_last_known_good: boolean;
+		last_success_at: string | null;
+		message: string;
+	}>;
+};
+
 const MAX_CONTEXT_ROWS = 2500;
 const MAX_SOURCE_DOCUMENT_CONTEXT_ROWS = 250;
 const MAX_MANUAL_ROWS = 500;
@@ -116,6 +129,76 @@ function json(value: unknown): Json {
 	} catch {
 		return {};
 	}
+}
+
+function healthEvidenceTime(row: Json): number {
+	for (const value of [row.last_attempt_at, row.updated_at, row.last_success_at]) {
+		const parsed = Date.parse(text(value));
+		if (Number.isFinite(parsed)) return parsed;
+	}
+	return 0;
+}
+
+function healthySourceStatus(status: string): boolean {
+	return ["FRESH", "HEALTHY", "OK", "UNCHANGED"].includes(status.toUpperCase());
+}
+
+export function summarizeSourceHealth(
+	sourceHealth: Json[],
+	configuredCourses: Array<{ course_name: string; section_id: string }>,
+	now = new Date(),
+): SourceHealthSummary {
+	const warnings: SourceHealthSummary["warnings"] = [];
+	for (const course of configuredCourses) {
+		const candidates = sourceHealth
+			.filter((row) => text(row.section_id) === course.section_id)
+			.sort((left, right) => {
+				const collectorRank = (row: Json) =>
+					text(row.health_role) === "CURRENT_COLLECTOR" ? 2 : row.provider ? 1 : 0;
+				return (
+					collectorRank(right) - collectorRank(left) ||
+					healthEvidenceTime(right) - healthEvidenceTime(left)
+				);
+			});
+		const selected = candidates[0];
+		const lastSuccessAt = text(selected?.last_success_at) || null;
+		const selectedStatus = text(selected?.status) || "NOT_CONFIGURED";
+		const ttlSeconds = Number(selected?.ttl_seconds ?? 0);
+		const lastSuccessMs = Date.parse(text(lastSuccessAt));
+		const stale = Boolean(
+			selected &&
+				healthySourceStatus(selectedStatus) &&
+				ttlSeconds > 0 &&
+				(!Number.isFinite(lastSuccessMs) || now.getTime() - lastSuccessMs > ttlSeconds * 1_000),
+		);
+		if (selected && healthySourceStatus(selectedStatus) && !stale) continue;
+		const status = stale && healthySourceStatus(selectedStatus) ? "STALE" : selectedStatus;
+		const warningCode =
+			text(selected?.warning_code) ||
+			(stale
+				? "source_refresh_stale"
+				: selectedStatus.toUpperCase() === "NO_SOURCE"
+					? "source_not_configured"
+					: "source_health_unavailable");
+		const usingLastKnownGood = Boolean(
+			selected && (truthy(selected.has_last_known_good) || Number.isFinite(lastSuccessMs)),
+		);
+		const courseName = text(selected?.course_name) || course.course_name;
+		warnings.push({
+			course_name: courseName,
+			section_id: course.section_id,
+			status,
+			warning_code: warningCode,
+			using_last_known_good: usingLastKnownGood,
+			last_success_at: lastSuccessAt,
+			message: `${courseName} source refresh is currently ${status.toLowerCase()} (${warningCode}); ${
+				usingLastKnownGood
+					? `returned source data is last-known-good from ${text(lastSuccessAt)}`
+					: "no last-known-good source data is available"
+			}.`,
+		});
+	}
+	return { status: warnings.length ? "DEGRADED" : "HEALTHY", warnings };
 }
 
 function apiValue(value: unknown): string {
@@ -538,6 +621,15 @@ export function buildSqliteGoogleContext(
 		};
 	});
 	const enabledSections = new Set(configuredCourses.map((course) => course.section_id));
+	const activeGoogleSourceIds = new Set(
+		sources
+			.filter(
+				(row) =>
+					truthy(row.active) &&
+					["HOME", "SCHOOL"].includes(text(row.owner).toUpperCase()),
+			)
+			.map((row) => text(row.source_id)),
+	);
 	const sourceContext = contextRows
 		.filter((row) => enabledSections.has(text(row.section_id)))
 		.map((row) => ({
@@ -571,7 +663,7 @@ export function buildSqliteGoogleContext(
 			last_success_at: apiValue(row.last_success_at),
 			source_authority: "CURRENT",
 		}));
-	const sourceHealth = healthRows
+	const sourceHealthWithAuthority = healthRows
 		.filter(
 			(row) =>
 				["HOME", "SCHOOL", "SYSTEM"].includes(text(row.owner)) &&
@@ -579,18 +671,46 @@ export function buildSqliteGoogleContext(
 		)
 		.map((row) => {
 			const metadata = json(row.metadata_json);
+			const provider = text(metadata.provider);
 			return {
+				source_id: text(row.source_id),
 				section_id: text(row.section_id),
-				course_name: text(metadata.course_name),
+				course_name:
+					text(metadata.course_name) ||
+					configuredCourses.find((course) => course.section_id === text(row.section_id))
+						?.course_name ||
+					"",
 				status: text(row.status),
 				warning_code: text(row.warning_code),
 				warning_detail: text(row.last_error),
+				provider,
+				health_role:
+					provider && activeGoogleSourceIds.has(text(row.source_id))
+						? "CURRENT_COLLECTOR"
+						: "HISTORICAL_OR_DISCOVERY",
 				current_target: metadata.current_target ?? {},
 				cached_source: metadata.cached_source ?? {},
 				last_attempt_at: apiValue(row.last_attempt_at),
 				last_success_at: apiValue(row.last_success_at),
+				has_last_known_good: truthy(row.has_last_known_good),
+				ttl_seconds: Number(row.ttl_seconds) || null,
 			};
 		});
+	const sourceHealthSummary = summarizeSourceHealth(
+		sourceHealthWithAuthority,
+		configuredCourses,
+		now,
+	);
+	const sourceHealth = sourceHealthWithAuthority.map(
+		({
+			source_id: _sourceId,
+			provider: _provider,
+			health_role: _healthRole,
+			has_last_known_good: _hasLastKnownGood,
+			ttl_seconds: _ttlSeconds,
+			...row
+		}) => row,
+	);
 	const manualDone = manualDoneRows.map((row) => ({
 		item_key: text(row.item_key),
 		done: truthy(row.done),
@@ -892,6 +1012,7 @@ export function buildSqliteGoogleContext(
 		)[0];
 	const context: Json = {
 		target: { today, requested_range: { from, to } },
+		source_health_summary: sourceHealthSummary,
 		schoology: {
 			window: { today, from, to },
 			event_window: { from, to },

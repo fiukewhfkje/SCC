@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { getProductionContext, readAuthorityMode } from "../src/index.ts";
+import { summarizeSourceHealth } from "../src/phase4-shadow.ts";
 
 function todayInNewYork() {
 	const parts = Object.fromEntries(
@@ -70,6 +71,91 @@ test("Phase 8A healthy reads use only canonical SQLite", async () => {
 	} finally {
 		globalThis.fetch = originalFetch;
 	}
+});
+
+test("source health summary prioritizes the current collector over historical failures", () => {
+	const summary = summarizeSourceHealth(
+		[
+			{
+				section_id: "calculus",
+				course_name: "AP Calculus BC",
+				status: "REFRESH_FAILED",
+				warning_code: "legacy_refresh_failed",
+				last_attempt_at: "2026-09-03T05:01:00.000Z",
+			},
+			{
+				section_id: "calculus",
+				course_name: "AP Calculus BC",
+				status: "HEALTHY",
+				warning_code: "",
+				health_role: "CURRENT_COLLECTOR",
+				provider: "SCHOOL_GOOGLE_BRIDGE",
+				last_attempt_at: "2026-09-03T05:00:00.000Z",
+				last_success_at: "2026-09-03T05:00:00.000Z",
+				has_last_known_good: true,
+				ttl_seconds: 600,
+			},
+		],
+		[{ course_name: "AP Calculus BC", section_id: "calculus" }],
+		new Date("2026-09-03T05:05:00.000Z"),
+	);
+	assert.deepEqual(summary, { status: "HEALTHY", warnings: [] });
+});
+
+test("source health summary makes failed refresh with last-known-good data explicit", () => {
+	const summary = summarizeSourceHealth(
+		[
+			{
+				section_id: "calculus",
+				course_name: "AP Calculus BC",
+				status: "INCOMPLETE",
+				warning_code: "bridge_authentication_failed",
+				health_role: "CURRENT_COLLECTOR",
+				provider: "SCHOOL_GOOGLE_BRIDGE",
+				last_attempt_at: "2026-09-03T05:00:00.000Z",
+				last_success_at: "2026-09-02T16:50:49.938Z",
+				has_last_known_good: true,
+				ttl_seconds: 600,
+			},
+		],
+		[{ course_name: "AP Calculus BC", section_id: "calculus" }],
+		new Date("2026-09-03T05:05:00.000Z"),
+	);
+	assert.equal(summary.status, "DEGRADED");
+	assert.deepEqual(summary.warnings[0], {
+		course_name: "AP Calculus BC",
+		section_id: "calculus",
+		status: "INCOMPLETE",
+		warning_code: "bridge_authentication_failed",
+		using_last_known_good: true,
+		last_success_at: "2026-09-02T16:50:49.938Z",
+		message:
+			"AP Calculus BC source refresh is currently incomplete (bridge_authentication_failed); returned source data is last-known-good from 2026-09-02T16:50:49.938Z.",
+	});
+});
+
+test("source health summary does not mislabel a missing source as stale", () => {
+	const summary = summarizeSourceHealth(
+		[
+			{
+				section_id: "statistics",
+				course_name: "AP Statistics",
+				status: "NO_SOURCE",
+				health_role: "CURRENT_COLLECTOR",
+				provider: "SCHOOL_GOOGLE_BRIDGE",
+				last_attempt_at: "2026-09-03T05:00:00.000Z",
+				last_success_at: "",
+				has_last_known_good: false,
+				ttl_seconds: 600,
+			},
+		],
+		[{ course_name: "AP Statistics", section_id: "statistics" }],
+		new Date("2026-09-03T05:05:00.000Z"),
+	);
+	assert.equal(summary.status, "DEGRADED");
+	assert.equal(summary.warnings[0].status, "NO_SOURCE");
+	assert.equal(summary.warnings[0].warning_code, "source_not_configured");
+	assert.equal(summary.warnings[0].using_last_known_good, false);
 });
 
 test("Phase 8A authority configuration cannot restore Phase 4/5 modes", () => {
