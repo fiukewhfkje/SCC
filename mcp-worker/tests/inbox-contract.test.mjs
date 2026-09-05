@@ -18,6 +18,8 @@ test("the SCC Inbox MCP tools expose preview, explicit import, and resolution co
 	assert.equal(SCC_TOOL_NAMES.IMPORT_CAPTURED_ITEMS, "import_captured_items");
 	assert.match(GET_INBOX_ENTRIES_TOOL_DESCRIPTION, /NEW/);
 	assert.match(GET_INBOX_ENTRIES_TOOL_DESCRIPTION, /does not parse|without.*interpret/i);
+	assert.match(GET_INBOX_ENTRIES_TOOL_DESCRIPTION, /schedule_hint/);
+	assert.match(GET_INBOX_ENTRIES_TOOL_DESCRIPTION, /contextual only.*never authoritative/i);
 	assert.match(RESOLVE_INBOX_ENTRIES_TOOL_DESCRIPTION, /APPLIED.*DISMISSED/);
 	assert.match(RESOLVE_INBOX_ENTRIES_TOOL_DESCRIPTION, /mutation_id/i);
 	assert.match(RESOLVE_INBOX_ENTRIES_TOOL_DESCRIPTION, /only inbox_entries/i);
@@ -46,7 +48,16 @@ test("Inbox MCP registration preserves bounded read and explicit resolution sche
 	assert.match(source, /title: "Import Captured Items"[\s\S]*?destructiveHint: true/);
 	assert.match(
 		sqlite,
-		/SELECT id, created_at, raw_text, source FROM inbox_entries WHERE status = 'NEW'/,
+		/SELECT id, created_at, captured_at, raw_text, source FROM inbox_entries WHERE status = 'NEW'/,
+	);
+	assert.match(sqlite, /ALTER TABLE inbox_entries ADD COLUMN captured_at TEXT/);
+	assert.match(source, /captured_at\?: unknown/);
+	assert.doesNotMatch(
+		source.slice(
+			source.indexOf("export async function handleInboxCapture"),
+			source.indexOf("export async function refreshBlackboardIcs"),
+		),
+		/schedule_hint|resolveScheduleHint|decorateInboxEntry/,
 	);
 });
 
@@ -121,6 +132,66 @@ test("explicit Inbox import uses one atomic Durable Object mutation and a requir
 		limit: 25,
 		updated_by: "test-user",
 	});
+});
+
+test("Inbox read and import responses decorate rows with contextual schedule hints", async () => {
+	const calls = [];
+	const fakeEnv = {
+		SCC_SQLITE: {
+			getByName() {
+				return {
+					async fetch(url) {
+						calls.push(String(url));
+						if (String(url).includes("/inbox/entries"))
+							return Response.json({
+								ok: true,
+								entries: [
+									{
+										id: "inbox:preview",
+										created_at: "2026-09-01T12:40:00.000Z",
+										received_at: "2026-09-01T12:40:00.000Z",
+										captured_at: null,
+										raw_text: "physics worksheet",
+										source: "apple-watch",
+										status: "NEW",
+									},
+								],
+							});
+						return Response.json({
+							ok: true,
+							result: {
+								entries: [
+									{
+										id: "inbox:imported",
+										created_at: "2026-09-01T12:40:00.000Z",
+										received_at: "2026-09-01T12:40:00.000Z",
+										captured_at: null,
+										raw_text: "physics worksheet",
+										source: "apple-watch",
+									},
+								],
+								imported_count: 1,
+							},
+						});
+					},
+				};
+			},
+		},
+	};
+
+	const preview = await getInboxEntries(fakeEnv, 10);
+	assert.equal(preview.entries[0].schedule_hint.activity, "AP Physics 1");
+	assert.equal(preview.entries[0].schedule_hint.basis, "received_timestamp");
+	assert.equal(preview.entries[0].schedule_hint.authoritative, false);
+
+	const imported = await importCapturedItems(
+		fakeEnv,
+		{ mutation_id: "explicit_import_schedule", limit: 1 },
+		"test-user",
+	);
+	assert.equal(imported.entries[0].schedule_hint.activity, "AP Physics 1");
+	assert.equal(imported.entries[0].schedule_hint.authoritative, false);
+	assert.equal(calls.length, 2);
 });
 
 test("Inbox code has no provider, semantic, scheduler, or canonical-task mutation coupling", () => {

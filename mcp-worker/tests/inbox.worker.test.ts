@@ -21,9 +21,20 @@ async function withRepository<T>(
 	);
 }
 
-function capture(repository: SccRepository, mutationId: string, text: string, now = T0) {
+function capture(
+	repository: SccRepository,
+	mutationId: string,
+	text: string,
+	now = T0,
+	capturedAt?: string | null,
+) {
 	return repository.mutateInboxCapture(
-		{ mutation_id: mutationId, raw_text: text, source: "school-web" },
+		{
+			mutation_id: mutationId,
+			raw_text: text,
+			source: "school-web",
+			...(capturedAt === undefined ? {} : { captured_at: capturedAt }),
+		},
 		() => now,
 	);
 }
@@ -67,13 +78,55 @@ describe("SCC Inbox canonical staging queue", () => {
 				authority: "SQLITE",
 				changed: true,
 				replay: false,
-				entry: { raw_text: raw, source: "school-web", status: "NEW", created_at: T0 },
+				entry: {
+					raw_text: raw,
+					source: "school-web",
+					status: "NEW",
+					created_at: T0,
+					received_at: T0,
+					captured_at: null,
+				},
 			});
 			expect(repository.count("inbox_entries")).toBe(1);
 			expect(() => capture(repository, "inbox_capture_0002", " \n ")).toThrow(
 				/raw_text is required/,
 			);
 			expect(repository.count("inbox_entries")).toBe(1);
+		});
+	});
+
+	it("stores only sane capture timestamps and safely falls back for invalid metadata", async () => {
+		await withRepository("capture-timestamps", (repository) => {
+			const timestamped = capture(
+				repository,
+				"inbox_capture_timestamped",
+				"physics worksheet",
+				T0,
+				"2026-08-01T12:00:00.000Z",
+			);
+			expect(timestamped.entry).toMatchObject({
+				created_at: T0,
+				received_at: T0,
+				captured_at: "2026-08-01T12:00:00.000Z",
+			});
+
+			const malformed = capture(
+				repository,
+				"inbox_capture_malformed_timestamp",
+				"keep raw text",
+				T1,
+				"not-a-timestamp",
+			);
+			expect(malformed.entry).toMatchObject({ created_at: T1, captured_at: null });
+
+			const stale = capture(
+				repository,
+				"inbox_capture_stale_timestamp",
+				"also keep raw text",
+				T1,
+				"2020-01-01T00:00:00.000Z",
+			);
+			expect(stale.entry).toMatchObject({ created_at: T1, captured_at: null });
 		});
 	});
 
@@ -330,6 +383,18 @@ describe("SCC Inbox canonical staging queue", () => {
 			captureEnv,
 		);
 		expect(empty.status).toBe(400);
+		const invalidTimestamp = await handleInboxCapture(
+			new Request("https://worker.test/inbox/capture", {
+				method: "POST",
+				headers: {
+					authorization: "Bearer capture-secret",
+					"content-type": "application/json",
+				},
+				body: JSON.stringify({ raw_text: "valid", captured_at: 42 }),
+			}),
+			captureEnv,
+		);
+		expect(invalidTimestamp.status).toBe(400);
 
 		const mutationId = `inbox_http_${crypto.randomUUID()}`;
 		const request = () =>
@@ -355,5 +420,32 @@ describe("SCC Inbox canonical staging queue", () => {
 		const replay = await handleInboxCapture(request(), captureEnv);
 		expect(replay.status).toBe(200);
 		expect(await replay.json()).toMatchObject({ ok: true, replay: true });
+
+		const capturedAt = new Date(Date.now() - 60_000).toISOString();
+		const timestamped = await handleInboxCapture(
+			new Request("https://worker.test/inbox/capture", {
+				method: "POST",
+				headers: {
+					authorization: "Bearer capture-secret",
+					"content-type": "application/json",
+				},
+				body: JSON.stringify({
+					raw_text: "physics worksheet",
+					source: "apple-watch",
+					mutation_id: `inbox_http_timestamp_${crypto.randomUUID()}`,
+					captured_at: capturedAt,
+				}),
+			}),
+			captureEnv,
+		);
+		expect(timestamped.status).toBe(201);
+		expect(await timestamped.json()).toMatchObject({
+			ok: true,
+			entry: {
+				raw_text: "physics worksheet",
+				source: "apple-watch",
+				captured_at: capturedAt,
+			},
+		});
 	});
 });

@@ -36,6 +36,7 @@ import {
 	type SafeAuthDiagnostic,
 	type SqliteDiagnosticSnapshot,
 } from "./diagnostics.ts";
+import { decorateInboxEntry } from "./schedule-context.ts";
 
 export { SccDurableObject } from "./scc-sqlite.ts";
 
@@ -196,13 +197,13 @@ export const SET_MANUAL_NOTE_TOOL_DESCRIPTION =
 	"Append a short user-provided fact to the ManualNote on one dated teacher-source row. Pass the exact stable source_ref returned by get_context. Existing notes are preserved, exact retries do not duplicate text, and the confirmed stored note is returned so no follow-up context read is needed. ChatGPT interprets user language before calling this tool; SCC Lite stores the note without parsing teacher English or changing source evidence.";
 
 export const GET_INBOX_ENTRIES_TOOL_DESCRIPTION =
-	"Read a bounded chronological list of NEW SCC Inbox entries exactly as captured. This is a fast SQLite-only staging read: it does not parse, normalize, deduplicate, mutate, resolve, or clean up entries.";
+	"Read a bounded chronological list of NEW SCC Inbox entries exactly as captured. This is a fast SQLite-only staging read: it does not parse, normalize, deduplicate, mutate, resolve, or clean up entries. Each row may include a schedule_hint derived from its capture timestamp (or server received timestamp when capture metadata is unavailable); the hint is contextual only, never authoritative, and never chooses a class, scope, type, or due date.";
 
 export const RESOLVE_INBOX_ENTRIES_TOOL_DESCRIPTION =
 	"After all intended canonical SCC writes have succeeded, mark one or more explicit NEW SCC Inbox IDs APPLIED or DISMISSED. Raw text remains available for the 7-day audit window. Reuse mutation_id for an idempotent retry. This tool changes only inbox_entries and performs no semantic interpretation or canonical schoolwork mutation.";
 
 export const IMPORT_CAPTURED_ITEMS_TOOL_DESCRIPTION =
-	"Only when the user explicitly asks to import, process, or clean the capture inbox, atomically return and consume a bounded chronological batch of raw captures. This tool does not parse or write canonical SCC data. It marks only the exact returned IDs APPLIED; preview reads, startup, schedules, polling, collectors, and unrelated MCP calls never invoke it. mutation_id is required so a retry can replay the exact returned batch after an uncertain network result.";
+	"Only when the user explicitly asks to import, process, or clean the capture inbox, atomically return and consume a bounded chronological batch of raw captures. This tool does not parse or write canonical SCC data. It marks only the exact returned IDs APPLIED; preview reads, startup, schedules, polling, collectors, and unrelated MCP calls never invoke it. mutation_id is required so a retry can replay the exact returned batch after an uncertain network result. Returned rows include any non-authoritative schedule_hint available from capture time.";
 
 export const SCC_TOOL_NAMES = Object.freeze({
 	GET_CONTEXT: "get_context",
@@ -1163,7 +1164,15 @@ export async function getInboxEntries(
 	const result = await response.json<Record<string, unknown>>();
 	if (!response.ok || result.ok !== true)
 		throw new Error(String(result.error || "SCC Inbox read failed"));
-	return { entries: Array.isArray(result.entries) ? result.entries : [] };
+	return {
+		entries: Array.isArray(result.entries)
+			? result.entries.map((entry) =>
+					entry && typeof entry === "object" && !Array.isArray(entry)
+						? decorateInboxEntry(entry as Record<string, unknown>)
+						: entry,
+				)
+			: [],
+	};
 }
 
 export async function resolveInboxEntries(
@@ -1198,6 +1207,12 @@ export async function importCapturedItems(
 	if (!result || typeof result !== "object" || Array.isArray(result))
 		throw new Error("SCC Inbox import response was malformed");
 	const saved = result as Record<string, unknown>;
+	if (Array.isArray(saved.entries))
+		saved.entries = saved.entries.map((entry) =>
+			entry && typeof entry === "object" && !Array.isArray(entry)
+				? decorateInboxEntry(entry as Record<string, unknown>)
+				: entry,
+		);
 	const timing =
 		saved.timing_ms && typeof saved.timing_ms === "object" && !Array.isArray(saved.timing_ms)
 			? (saved.timing_ms as Record<string, unknown>)
@@ -1228,7 +1243,12 @@ export async function handleInboxCapture(request: Request, env: SccEnv): Promise
 	const contentLength = Number(request.headers.get("content-length") || 0);
 	if (contentLength > 8_192)
 		return Response.json({ ok: false, error: "Request body is too large" }, { status: 413 });
-	let body: { raw_text?: unknown; source?: unknown; mutation_id?: unknown };
+	let body: {
+		raw_text?: unknown;
+		source?: unknown;
+		mutation_id?: unknown;
+		captured_at?: unknown;
+	};
 	try {
 		const bodyText = await request.text();
 		if (bodyText.length > 8_192)
@@ -1249,6 +1269,14 @@ export async function handleInboxCapture(request: Request, env: SccEnv): Promise
 		return Response.json({ ok: false, error: "raw_text is required" }, { status: 400 });
 	if (body.raw_text.length > 5000)
 		return Response.json({ ok: false, error: "raw_text is too long" }, { status: 400 });
+	if (
+		body.captured_at !== undefined &&
+		body.captured_at !== null &&
+		typeof body.captured_at !== "string"
+	)
+		return Response.json({ ok: false, error: "captured_at is invalid" }, { status: 400 });
+	if (typeof body.captured_at === "string" && body.captured_at.length > 80)
+		return Response.json({ ok: false, error: "captured_at is invalid" }, { status: 400 });
 	const source = typeof body.source === "string" ? body.source.trim() : "school-capture";
 	if (!source || source.length > 80)
 		return Response.json({ ok: false, error: "source is invalid" }, { status: 400 });
@@ -1263,6 +1291,7 @@ export async function handleInboxCapture(request: Request, env: SccEnv): Promise
 			mutation_id: mutationId,
 			raw_text: body.raw_text,
 			source,
+			captured_at: body.captured_at,
 		});
 		const result = response.result as Record<string, unknown> | undefined;
 		if (!result || typeof result !== "object" || Array.isArray(result))
@@ -3126,6 +3155,7 @@ export async function runConfiguredCollectors(
 		"BLACKBOARD_ICS",
 	]),
 	force = false,
+	now = new Date(),
 ): Promise<{ ok: boolean; results: Array<Record<string, unknown>> }> {
 	const configuration = await collectorConfiguration(env);
 	const results: Array<Record<string, unknown>> = [];
@@ -3150,7 +3180,6 @@ export async function runConfiguredCollectors(
 			],
 		};
 	}
-	const now = new Date();
 	const shouldRun = (provider: CollectorProvider, sourceId: string, interval: number) =>
 		providers.has(provider) &&
 		(force ||

@@ -5,6 +5,8 @@ node_modules/
 dist/
 coverage/
 .wrangler/
+watch-app/build/
+watch-app/DerivedData/
 *.log
 
 # Local editor state

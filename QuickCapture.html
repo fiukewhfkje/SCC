@@ -105,6 +105,7 @@
           storageRemove(sessionStore, accessKeyStorageKey);
         }
         var mutationId = storageGet(sessionStore, 'sccCaptureMutationId');
+        var captureTimestamp = storageGet(sessionStore, 'sccCaptureCapturedAt');
         text.value = storageGet(sessionStore, 'sccCaptureDraft');
         accessKey.value = savedAccessKey();
 
@@ -142,8 +143,10 @@
           saveAccessKey(accessKey.value);
           text.value = '';
           mutationId = '';
+          captureTimestamp = '';
           storageRemove(sessionStore, 'sccCaptureDraft');
           storageRemove(sessionStore, 'sccCaptureMutationId');
+          storageRemove(sessionStore, 'sccCaptureCapturedAt');
           submitButton.disabled = false;
           cancelButton.disabled = false;
           forgetKeyButton.disabled = false;
@@ -170,8 +173,10 @@
           cancelButton.disabled = true;
           forgetKeyButton.disabled = true;
           setStatus('Saving…', '');
+          captureTimestamp = captureTimestamp || new Date().toISOString();
+          storageSet(sessionStore, 'sccCaptureCapturedAt', captureTimestamp);
           google.script.run.withSuccessHandler(finishSuccess).withFailureHandler(finishFailure)
-            .submitQuickCapture(text.value, mutationId, accessKey.value);
+            .submitQuickCapture(text.value, mutationId, accessKey.value, captureTimestamp);
         });
         cancelButton.addEventListener('click', function () { if (!pending) dialog.close(); });
         forgetKeyButton.addEventListener('click', function () {
@@ -181,7 +186,13 @@
           accessKey.focus();
           setStatus('Saved key forgotten. Enter it again.', '');
         });
-        text.addEventListener('input', function () { mutationId = ''; storageRemove(sessionStore, 'sccCaptureMutationId'); updateCount(); });
+        text.addEventListener('input', function () {
+          mutationId = '';
+          captureTimestamp = '';
+          storageRemove(sessionStore, 'sccCaptureMutationId');
+          storageRemove(sessionStore, 'sccCaptureCapturedAt');
+          updateCount();
+        });
         updateCount();
       }());
     </script>

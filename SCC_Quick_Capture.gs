@@ -15,7 +15,7 @@ function doGet() {
 
 
 /** Browser-callable, narrowly scoped proxy for the Chromebook capture page. */
-function submitQuickCapture(rawText, mutationId, accessKey) {
+function submitQuickCapture(rawText, mutationId, accessKey, capturedAt) {
   if (typeof rawText !== 'string' || !rawText.trim()) {
     throw new Error('Enter something to capture.');
   }
@@ -36,15 +36,21 @@ function submitQuickCapture(rawText, mutationId, accessKey) {
     throw new Error('Quick Capture is not configured.');
   }
 
+  var payload = {
+    raw_text: rawText,
+    source: 'chromebook-apps-script',
+    mutation_id: mutationId
+  };
+  if (capturedAt !== undefined && capturedAt !== null && String(capturedAt).trim()) {
+    capturedAt = String(capturedAt).trim();
+    if (capturedAt.length > 80) throw new Error('The capture timestamp is invalid. Please retry.');
+    payload.captured_at = capturedAt;
+  }
   var response = UrlFetchApp.fetch(url, {
     method: 'post',
     contentType: 'application/json; charset=utf-8',
     headers: {Authorization: 'Bearer ' + secret},
-    payload: JSON.stringify({
-      raw_text: rawText,
-      source: 'chromebook-apps-script',
-      mutation_id: mutationId
-    }),
+    payload: JSON.stringify(payload),
     muteHttpExceptions: true
   });
   var code = response.getResponseCode();
@@ -57,12 +63,19 @@ function submitQuickCapture(rawText, mutationId, accessKey) {
   if (code < 200 || code >= 300 || !parsed || parsed.ok !== true || !parsed.entry) {
     throw new Error('The capture was not accepted. Please retry.');
   }
-  return {
+  var result = {
     ok: true,
     id: String(parsed.entry.id || ''),
     created_at: String(parsed.entry.created_at || ''),
     replay: parsed.replay === true
   };
+  if (parsed.entry.captured_at !== undefined && parsed.entry.captured_at !== null) {
+    result.captured_at = String(parsed.entry.captured_at);
+  }
+  if (parsed.entry.received_at !== undefined && parsed.entry.received_at !== null) {
+    result.received_at = String(parsed.entry.received_at);
+  }
+  return result;
 }
 
 
