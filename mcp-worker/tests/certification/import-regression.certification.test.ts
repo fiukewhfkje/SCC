@@ -601,6 +601,7 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 					collectorEnv as any,
 					new Set(["SCHOOL_GOOGLE_BRIDGE"]),
 					true,
+					new Date(NOW),
 				);
 				const discoveryRequests = providerRequests.filter((request) =>
 					request.url.includes("schoology"),
@@ -646,6 +647,7 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 					collectorEnv as any,
 					new Set(["SCHOOL_GOOGLE_BRIDGE"]),
 					true,
+					new Date(NOW),
 				);
 				expect.soft(replay.results[0]).toMatchObject({
 					status: "UNCHANGED",
@@ -660,6 +662,7 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 					collectorEnv as any,
 					new Set(["SCHOOL_GOOGLE_BRIDGE"]),
 					true,
+					new Date(NOW),
 				);
 				expect.soft(failedDiscovery.results[0]).toMatchObject({
 					status: "HEALTH_ONLY",

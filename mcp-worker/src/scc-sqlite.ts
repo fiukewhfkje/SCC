@@ -16,8 +16,9 @@ import {
 	parseSourceStructureJson,
 	serializeSourceStructure,
 } from "./source-structure.ts";
+import { normalizeClientCaptureTimestamp } from "./capture-contract.ts";
 
-export const SCC_SQLITE_SCHEMA_VERSION = 12;
+export const SCC_SQLITE_SCHEMA_VERSION = 13;
 export const SCC_SQLITE_BACKFILL_VERSION = 1;
 
 export type SccMirrorCategory =
@@ -65,6 +66,7 @@ export type InboxCaptureMutationRequest = {
 	mutation_id: string;
 	raw_text: string;
 	source: string;
+	captured_at?: string | null;
 };
 
 export type InboxResolveMutationRequest = {
@@ -604,6 +606,11 @@ const MIGRATIONS: readonly Migration[] = [
 			"CREATE INDEX manual_tasks_status_due ON manual_tasks (status, due_at)",
 			"CREATE INDEX manual_tasks_section_status_due ON manual_tasks (section_id, status, due_at)",
 		],
+	},
+	{
+		version: 13,
+		name: "add_inbox_capture_timestamp",
+		statements: ["ALTER TABLE inbox_entries ADD COLUMN captured_at TEXT"],
 	},
 ];
 
@@ -2455,12 +2462,14 @@ export class SccRepository {
 			.toArray();
 		const invalidTimestamps = this.sql
 			.exec<SqlRow>(
-				"SELECT id, status, created_at, processed_at FROM inbox_entries ORDER BY id LIMIT 1000",
+				"SELECT id, status, created_at, captured_at, processed_at FROM inbox_entries ORDER BY id LIMIT 1000",
 			)
 			.toArray()
 			.filter(
 				(row) =>
 					!Number.isFinite(Date.parse(textValue(row.created_at))) ||
+					(row.captured_at !== null &&
+						!Number.isFinite(Date.parse(textValue(row.captured_at)))) ||
 					(row.processed_at !== null &&
 						!Number.isFinite(Date.parse(textValue(row.processed_at)))),
 			);
@@ -3483,6 +3492,8 @@ export class SccRepository {
 		return {
 			id: textValue(row.id),
 			created_at: textValue(row.created_at),
+			received_at: textValue(row.created_at),
+			captured_at: row.captured_at === null ? null : textValue(row.captured_at),
 			raw_text: textValue(row.raw_text),
 			source: textValue(row.source),
 			status: textValue(row.status),
@@ -3497,7 +3508,7 @@ export class SccRepository {
 		return {
 			entries: this.sql
 				.exec<SqlRow>(
-					`SELECT id, created_at, raw_text, source, status, processed_at, processing_note
+					`SELECT id, created_at, captured_at, raw_text, source, status, processed_at, processing_note
 					 FROM inbox_entries WHERE status = 'NEW'
 					 ORDER BY created_at, id LIMIT ?`,
 					limit,
@@ -3554,7 +3565,12 @@ export class SccRepository {
 		if (request.raw_text.length > 5000) throw new Error("raw_text is too long");
 		const source = boundedText(request.source, "source", 80, true);
 		const committedAt = now();
-		const requestHash = stableJson({ raw_text: request.raw_text, source });
+		const capturedAt = normalizeClientCaptureTimestamp(request.captured_at, committedAt);
+		const requestHash = stableJson({
+			raw_text: request.raw_text,
+			source,
+			captured_at: capturedAt,
+		});
 		return this.commitCanonicalMutation(
 			mutationId,
 			"capture_inbox_entry",
@@ -3564,10 +3580,11 @@ export class SccRepository {
 				const id = `inbox:${crypto.randomUUID()}`;
 				this.sql.exec(
 					`INSERT INTO inbox_entries
-					 (id, created_at, raw_text, source, status, processed_at, processing_note)
-					 VALUES (?, ?, ?, ?, 'NEW', NULL, NULL)`,
+					 (id, created_at, captured_at, raw_text, source, status, processed_at, processing_note)
+					 VALUES (?, ?, ?, ?, ?, 'NEW', NULL, NULL)`,
 					id,
 					committedAt,
+					capturedAt,
 					request.raw_text,
 					source,
 				);
@@ -3717,7 +3734,7 @@ export class SccRepository {
 				const applyStartedAt = Date.now();
 				const pending = this.sql
 					.exec<SqlRow>(
-						`SELECT id, created_at, raw_text, source FROM inbox_entries WHERE status = 'NEW'
+						`SELECT id, created_at, captured_at, raw_text, source FROM inbox_entries WHERE status = 'NEW'
 						 ORDER BY created_at, id LIMIT ?`,
 						request.limit,
 					)
@@ -3752,6 +3769,9 @@ export class SccRepository {
 						entries: pending.map((row) => ({
 							id: textValue(row.id),
 							created_at: textValue(row.created_at),
+							received_at: textValue(row.created_at),
+							captured_at:
+								row.captured_at === null ? null : textValue(row.captured_at),
 							raw_text: textValue(row.raw_text),
 							source: textValue(row.source),
 						})),

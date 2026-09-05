@@ -7,7 +7,7 @@ assignments, dates, priorities, or completion state.
 Chromebook HTML page
   -> google.script.run
   -> HOME Apps Script server function
-  -> authenticated Worker POST /inbox/capture
+  -> authenticated Worker POST /inbox/capture (with optional browser captured_at)
   -> inbox_entries in the SCC_SQLITE Durable Object
   -> explicit ChatGPT import_captured_items MCP call
 ```
@@ -18,8 +18,9 @@ The existing test deployment, renamed `SCC Chromebook Quick Capture`, serves `Qu
 at `https://script.google.com/macros/s/QUICK_CAPTURE_DEPLOYMENT_ID_PLACEHOLDER/exec`. Its canonical
 server source is `SCC_Quick_Capture.gs`; the HOME and SCHOOL collector scripts remain unchanged.
 Before sending, the page shows the exact text in a confirmation dialog.
-It disables repeat submission while a request is pending and keeps the draft plus mutation ID in
-tab-scoped `sessionStorage`, so retrying an uncertain request uses the same idempotency key. After
+It disables repeat submission while a request is pending and keeps the draft, mutation ID, and
+browser capture timestamp in tab-scoped `sessionStorage`, so retrying an uncertain request uses
+the same idempotency key and original capture time. After
 the first successful capture, the access key is saved in browser `localStorage` and prefilled on
 later visits; the page falls back to tab storage when persistent storage is unavailable. The
 "Forget saved key" button clears both stores, and an access-key rejection clears the saved value
@@ -27,10 +28,23 @@ so the page asks for a fresh key. The draft is cleared only after the server ret
 entry ID.
 
 `submitQuickCapture` validates nonblank text up to 5,000 characters and proxies it with
-`UrlFetchApp`; the Worker secret never reaches browser JavaScript. The Worker preserves the exact
-raw string and generates the stable entry UUID and creation timestamp server-side. Captures live
-only in the `inbox_entries` table inside the `SCC_SQLITE` Durable Object; Apps Script does not write
-them to Sheets or canonical SCC tables.
+`UrlFetchApp`; the Worker secret never reaches browser JavaScript. The browser sends an ISO
+`captured_at` timestamp when the user confirms Save. The Worker preserves the exact raw string,
+generates the stable entry UUID and server `created_at`/`received_at`, and stores the client time
+only when it passes bounded timestamp validation. Captures live only in the `inbox_entries` table
+inside the `SCC_SQLITE` Durable Object; Apps Script does not write them to Sheets or canonical SCC
+tables.
+
+## Schedule hints
+
+The shared schedule context is the human-readable
+[`context/school-schedule-2026-2027.md`](../context/school-schedule-2026-2027.md), with a checked-in
+runtime projection in [`context/school-schedule-2026-2027.json`](../context/school-schedule-2026-2027.json).
+On inbox preview/import, SCC Lite may attach a `schedule_hint` based on the capture timestamp or
+server receive time in `America/New_York`. This is a weak, contextual signal only: explicit text
+wins, lunch/study hall are not treated as strong course evidence, Semester 2's CCP placeholder
+is not treated as a real study hall, and no hint is produced where the source has no clock-time
+mapping. The hint never creates or chooses a task, course, due date, scope, or work type.
 
 The browser access key is a second, narrowly scoped gate. It is entered by the user and compared
 to `SCC_QUICK_CAPTURE_ACCESS_KEY` on the Apps Script server. It is not the Worker secret and grants

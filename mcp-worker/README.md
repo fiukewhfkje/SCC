@@ -10,16 +10,18 @@ This Worker exposes the existing school tools plus additive college LMS tools:
 - `set_work_status` — set `DONE`/`NOT_DONE` and optional manual overrides on one stable college `work_id` in `ManualState`.
 - `check_integrity` — read-only audit of duplicates, orphaned state, conflicts, unresolved reconciliation, and stale sources.
 - `refresh_blackboard_ics` — fetch the private ICS only from the Worker secret, parse structured events, and synchronize evidence.
-- `get_inbox_entries` — preview a bounded chronological list of raw `NEW` staging entries without consuming, cleanup, or interpretation.
-- `import_captured_items` — only on an explicit user request to import/process/clean the capture inbox, atomically return and consume a bounded batch. A required caller-generated `mutation_id` makes uncertain retries replay the exact batch.
+- `get_inbox_entries` — preview a bounded chronological list of raw `NEW` staging entries without consuming or cleanup. Rows may include a non-authoritative `schedule_hint` derived from capture/received time.
+- `import_captured_items` — only on an explicit user request to import/process/clean the capture inbox, atomically return and consume a bounded batch. A required caller-generated `mutation_id` makes uncertain retries replay the exact batch; returned rows may include the same contextual schedule hint.
 - `resolve_inbox_entries` — mark explicit staging IDs `APPLIED` or `DISMISSED` only after their canonical SCC writes succeed.
 
-`POST /inbox/capture` is a separate server-to-server JSON capture route for future
-school-safe frontends. It accepts `raw_text`, an optional `source`, and an optional
-`mutation_id` (or `X-Idempotency-Key`), authenticates with the isolated
-`SCC_INBOX_CAPTURE_SECRET`, and stores the submitted text without semantic parsing. Resolved
-history is retained for seven days; a bounded cleanup of up to 25 expired rows runs at most
-once per 24 hours inside a later inbox mutation. Reads never run cleanup.
+`POST /inbox/capture` is a separate server-to-server JSON capture route for school-safe
+frontends. It accepts `raw_text`, an optional `source`, an optional `mutation_id` (or
+`X-Idempotency-Key`), and an optional client `captured_at` ISO timestamp. It authenticates with
+the isolated `SCC_INBOX_CAPTURE_SECRET`, stores the submitted text without semantic parsing,
+and records server `created_at`/`received_at` plus the client timestamp only when it is sane
+(within 90 days in the past and 15 minutes in the future). Resolved history is retained for
+seven days; a bounded cleanup of up to 25 expired rows runs at most once per 24 hours inside a
+later inbox mutation. Reads never run cleanup.
 
 No schedule, startup path, polling loop, collector, `get_context`, or unrelated MCP call imports
 or consumes captured entries. They remain `NEW` until `import_captured_items` is explicitly called
@@ -31,6 +33,26 @@ substitute captures after an uncertain response.
 Successful import responses also expose `timing_ms.sqlite_apply`, `timing_ms.sqlite_transaction`,
 `timing_ms.sqlite_round_trip`, `timing_ms.worker_total`, and `timing_ms.mcp_handler`. These are
 SCC Lite server-side timings and do not include ChatGPT connector or model wait time.
+
+### Schedule context for short captures
+
+The attached school schedule is committed as the human-readable source at
+[`../context/school-schedule-2026-2027.md`](../context/school-schedule-2026-2027.md). Its
+machine-readable projection at
+[`../context/school-schedule-2026-2027.json`](../context/school-schedule-2026-2027.json) is
+used by `src/schedule-context.ts` for deterministic runtime resolution. The projection keeps
+Semester 2 as mod-order-only because the source does not provide verified clock times; it does
+not invent them. Semester 1's runtime date window is deliberately conservative (`2026-08-01`
+through `2026-12-31`) because the source labels Fall 2026 but does not state exact semester
+boundary dates.
+
+Schedule hints are added only when `get_inbox_entries` or `import_captured_items` returns rows.
+The resolver uses a sane client `captured_at` first and falls back to server `received_at`,
+converts through `America/New_York`, treats period ends as exclusive, and returns no hint for
+gaps, weekends, out-of-window dates, or Semester 2 clockless mod entries. Each hint is marked
+`confidence: "contextual_only"` and `authoritative: false`; it never selects a class, scope,
+type, or due date and must never override explicit capture text. Capture acknowledgement and
+all write paths remain schedule-free.
 
 Schoology stays GET-only. Scheduled Worker collectors own routine source discovery and
 canonical ingestion; the question-time `get_context` path never crawls Schoology folders

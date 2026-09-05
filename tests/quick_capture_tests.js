@@ -70,6 +70,13 @@ assert.deepStrictEqual(JSON.parse(fetchRequest.options.payload), {
   source: 'chromebook-apps-script',
   mutation_id: 'capture_request_123',
 });
+server.submitQuickCapture(raw, 'capture_request_timestamp', 'page-key', '2026-09-02T12:01:00.000Z');
+assert.deepStrictEqual(JSON.parse(fetchRequest.options.payload), {
+  raw_text: raw,
+  source: 'chromebook-apps-script',
+  mutation_id: 'capture_request_timestamp',
+  captured_at: '2026-09-02T12:01:00.000Z',
+});
 assert.throws(() => server.submitQuickCapture('   ', 'capture_request_124', 'page-key'), /Enter something/);
 assert.throws(() => server.submitQuickCapture('valid', 'capture_request_125', 'wrong'), /access key is incorrect/);
 assert.throws(() => server.submitQuickCapture('x'.repeat(5001), 'capture_request_126', 'page-key'), /5,000/);
@@ -151,12 +158,15 @@ assert.strictEqual(calls.length, 0, 'review must not submit');
 elements.submitButton.listeners.click();
 elements.submitButton.listeners.click();
 assert.strictEqual(calls.length, 1, 'repeated clicks while pending must not duplicate submission');
-assert.deepStrictEqual(calls[0], [raw, 'capture_11111111_2222_4333_8444_555555555555', 'page-key']);
+assert.deepStrictEqual(calls[0].slice(0, 3), [raw, 'capture_11111111_2222_4333_8444_555555555555', 'page-key']);
+assert.match(calls[0][3], /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+assert.strictEqual(sessionValues.get('sccCaptureCapturedAt'), calls[0][3]);
 successHandler({ok: true, id: 'inbox:stable-id'});
 assert.strictEqual(elements.captureText.value, '');
 assert.strictEqual(elements.status.textContent, 'Saved. Ready for another capture.');
 assert.ok(elements.captureText.focused);
 assert.strictEqual(localValues.get('sccCaptureAccessKey'), 'page-key', 'successful capture should persist the key');
+assert.strictEqual(sessionValues.has('sccCaptureCapturedAt'), false, 'successful capture should clear the timestamp');
 
 elements.forgetKeyButton.listeners.click();
 assert.strictEqual(localValues.has('sccCaptureAccessKey'), false, 'forget should clear localStorage');
@@ -171,6 +181,7 @@ failureHandler(new Error('Network unavailable'));
 assert.strictEqual(elements.captureText.value, 'bio vocab due thurs');
 assert.strictEqual(elements.status.textContent, 'Network unavailable');
 assert.strictEqual(elements.status.className, 'error');
+assert.strictEqual(sessionValues.has('sccCaptureCapturedAt'), true, 'failed capture should keep the timestamp');
 
 elements.accessKey.value = 'stale-key';
 elements.captureText.listeners.input();
