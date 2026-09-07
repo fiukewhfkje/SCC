@@ -227,44 +227,6 @@ assert.strictEqual(bridgeHttpResult.items.length, 1);
 assert.strictEqual(bridgeHttpGoogleReads, 1, 'collect_source must read the requested Google source exactly once');
 assert.strictEqual(bridgeHttpMutationCalls, 0, 'collect_source must not touch SCC storage, health, locks, or the legacy mirror');
 
-const outboundRequests = [];
-let outboundLockHeld = false;
-const outboundBridge = loadHooks(path.join(root, 'SCC_Lite_Bridge.gs'), 'SCC_LITE_BRIDGE_TEST_HOOKS', {
-  PropertiesService: {getScriptProperties: () => ({getProperty: () => 'bridge-secret'})},
-  LockService: {getScriptLock: () => ({
-    tryLock: () => { outboundLockHeld = true; return true; },
-    releaseLock: () => { outboundLockHeld = false; },
-  })},
-  UrlFetchApp: {fetch: (url, options) => {
-    outboundRequests.push({url, options});
-    const request = JSON.parse(options.payload);
-    const body = request.action === 'targets'
-      ? {ok: true, contract_version: 1, targets: [{source_id: 'school-source', section_id: 'calc', file_id: 'current-calc-doc', source_type: 'DOC'}]}
-      : {ok: true, contract_version: 1, status: 'APPLIED', source_id: 'school-source'};
-    return {getResponseCode: () => 200, getContentText: () => JSON.stringify(body)};
-  }},
-  DocumentApp: {
-    ElementType: {TABLE: 'TABLE', PARAGRAPH: 'PARAGRAPH', LIST_ITEM: 'LIST_ITEM'},
-    openById: (fileId) => ({
-      getName: () => `Current Calc ${fileId}`,
-      getTabs: () => [],
-      getBody: () => ({
-        getNumChildren: () => 1,
-        getChild: () => ({getType: () => 'PARAGRAPH', asText: () => ({getText: () => '2026-09-07 Limits practice'})}),
-      }),
-    }),
-  },
-});
-assert.deepStrictEqual(JSON.parse(JSON.stringify(outboundBridge.collectOutbound())), {
-  ok: true, status: 'COMPLETED', results: [{source_id: 'school-source', status: 'APPLIED'}],
-});
-assert.strictEqual(outboundLockHeld, false);
-assert.strictEqual(outboundRequests.length, 2);
-assert.ok(outboundRequests.every((entry) => entry.url.includes('/internal/school-source-collector')));
-assert.ok(outboundRequests.every((entry) => entry.options.headers.Authorization === 'Bearer bridge-secret'));
-assert.strictEqual(JSON.parse(outboundRequests[1].options.payload).payload.provider_metadata.file_id, 'current-calc-doc');
-assert.ok(!outboundRequests.some((entry) => entry.url.includes('script.google.com')));
-
 // SQLite-authoritative Google delivery rejects an older/equal entity generation before Sheet access.
 let sqliteMirrorSheetReads = 0;
 const sqliteMirrorProperties = new Map();

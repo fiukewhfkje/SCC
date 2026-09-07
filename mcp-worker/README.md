@@ -54,9 +54,10 @@ gaps, weekends, out-of-window dates, or Semester 2 clockless mod entries. Each h
 type, or due date and must never override explicit capture text. Capture acknowledgement and
 all write paths remain schedule-free.
 
-Schoology stays GET-only. The Worker owns routine source discovery and canonical ingestion,
-while a ten-minute SCHOOL Apps Script trigger opens Google sources with the school account and
-pushes their raw payloads to the Worker. The question-time `get_context` path never crawls
+Schoology stays GET-only. The Worker owns routine source discovery, scheduling, and canonical
+ingestion. Its scheduled handler uses a secret-authenticated self-relay into the Worker fetch
+runtime, which calls the Apps Script web app to open school-account Google sources. The
+question-time `get_context` path never crawls
 Schoology folders or opens Google source files. Apps Script remains the narrow read/permission
 boundary for Google sources the Worker account cannot open directly.
 
@@ -234,12 +235,11 @@ Worker-to-Apps-Script HMAC canonicalization includes the HTTP method, operation,
 
 ## SCHOOL source scheduler
 
-`setupSccLiteBridge()` installs one ten-minute Apps Script trigger for
-`collectSccLiteSchoolSources`. Each execution authenticates to the Worker with the existing
-`SCHOOL_BRIDGE_SECRET`, asks for due targets, opens Docs/Sheets with native Apps Script services,
-and pushes raw versioned payloads to `/internal/school-source-collector`. The Worker validates
-the configured source identity, applies the shared classifier, and performs canonical ingestion.
-Its own Cron continues to run direct providers but does not call the SCHOOL web-app URL.
+The ten-minute Worker Cron authenticates to `/internal/school-collector-relay` with the existing
+`SCHOOL_BRIDGE_SECRET`. That fetch-runtime handler selects due SCHOOL targets, calls the Apps
+Script `collect_source` action, validates and classifies the response, and performs canonical
+ingestion. `setupSccLiteBridge()` removes legacy Apps Script scheduling triggers and installs
+none. Apps Script remains only the native school-account Docs/Sheets reader.
 
 Set the secret interactively before deployment:
 
@@ -247,7 +247,8 @@ Set the secret interactively before deployment:
 npx wrangler secret put SCHOOL_BRIDGE_SECRET
 ```
 
-The old Apps Script `doPost` probe and collection actions remain diagnostic compatibility
-surfaces but are not used by routine scheduling. Missing/mismatched shared secrets, invalid
-configured targets, and ingestion failures use fixed error codes; arbitrary source or upstream
+The Apps Script `doPost` probe and collection actions are narrow production reader surfaces.
+Routine scheduling uses `collect_source`; `probe_auth` is deployment diagnostics only.
+Missing/mismatched shared secrets, invalid configured targets, and ingestion failures use fixed
+error codes; arbitrary source or upstream
 response bodies are never copied into client responses.
