@@ -104,9 +104,9 @@ source structure. `diagnose_system` returned `HEALTHY`; the SCHOOL collector was
 `UNCHANGED`, and had no last error. Last-known-good and fail-closed ingestion semantics were not
 altered.
 
-After the final commits were pushed to `main`, the identical Worker source was uploaded as
-version `9c1bbd00-8894-48e9-b036-7817276f4dfb`, passed the same exact-version auth/source gate at
-0%, and replaced the proof candidate at 100% traffic.
+The final runtime/test commit was uploaded from pushed `main`, passed the same exact-version
+auth/source gate at 0%, and replaced the proof candidate at 100% traffic. Cloudflare deployment
+status is the authority for the current version UUID; version UUIDs are not pinned in this report.
 
 ## Validation
 
