@@ -9,6 +9,7 @@ import {
 	collectBlackboardIcs,
 	collectHomeGoogle,
 	collectSchoolGoogleBridge,
+	parseSchoolBridgePayload,
 	probeSchoolBridgeAuthentication,
 	probeSchoolBridgeSourceAccess,
 	collectSchoology,
@@ -160,6 +161,51 @@ export async function handleSchoolBridgeSourceProbe(
 		},
 		200,
 	);
+}
+
+export async function handleSchoolPushReadinessProbe(
+	request: Request,
+	env: SccEnv,
+): Promise<Response> {
+	if (request.method !== "POST") return new Response("Not found", { status: 404 });
+	const principal = await authenticateRequest(request, env);
+	if (!principal) return authChallenge(request);
+	if (!hasScope(principal, READ_SCOPE))
+		return jsonResponse({ ok: false, code: "INSUFFICIENT_SCOPE" }, 403);
+	const versionId = String(env.CF_VERSION_METADATA?.id || "");
+	if (!versionId) return jsonResponse({ ok: false, code: "CANDIDATE_VERSION_UNAVAILABLE" }, 503);
+	if (!env.SCHOOL_BRIDGE_SECRET)
+		return jsonResponse(
+			{ ok: false, code: "SCHOOL_PUSH_SECRET_MISSING", candidate_version_id: versionId },
+			503,
+		);
+	try {
+		const configured = configuredSchoolBridgeTargets(await collectorConfiguration(env));
+		if (configured.invalid || !configured.targets.length)
+			return jsonResponse(
+				{
+					ok: false,
+					code: "SCHOOL_PUSH_CONFIGURATION_INVALID",
+					candidate_version_id: versionId,
+				},
+				503,
+			);
+		return jsonResponse({
+			ok: true,
+			code: "SCHOOL_PUSH_READY",
+			candidate_version_id: versionId,
+			configured_source_ids: configured.targets.map((target) => target.source_id),
+		});
+	} catch {
+		return jsonResponse(
+			{
+				ok: false,
+				code: "SCHOOL_PUSH_CONFIGURATION_UNAVAILABLE",
+				candidate_version_id: versionId,
+			},
+			503,
+		);
+	}
 }
 
 export async function handleWriteBudgetOperator(request: Request, env: SccEnv): Promise<Response> {
@@ -3231,6 +3277,174 @@ function configuredSchoolBridgeTargets(configuration: CollectorConfiguration): {
 	return { targets, invalid };
 }
 
+function schoolCollectorAuthorized(request: Request, env: Pick<SccEnv, "SCHOOL_BRIDGE_SECRET">) {
+	const secret = String(env.SCHOOL_BRIDGE_SECRET || "");
+	const authorization = request.headers.get("authorization") || "";
+	return secret && authorization.startsWith("Bearer ")
+		? constantTimeStringEqual(authorization.slice(7), secret)
+		: Promise.resolve(false);
+}
+
+async function selectedSchoolCollectorTargets(
+	configuration: CollectorConfiguration,
+	env: Pick<SccEnv, "SCHOOLOGY_CONSUMER_KEY" | "SCHOOLOGY_CONSUMER_SECRET">,
+	now: Date,
+	fetchImpl: typeof fetch,
+): Promise<SchoolBridgeTarget[]> {
+	const configured = configuredSchoolBridgeTargets(configuration);
+	if (configured.invalid) throw new Error("school_collector_configuration_invalid");
+	const targets: SchoolBridgeTarget[] = [];
+	for (const target of configured.targets) {
+		if (
+			!collectorDue(
+				{
+					provider: "SCHOOL_GOOGLE_BRIDGE",
+					source_id: target.source_id,
+					minimum_interval_seconds: ENABLED_COLLECTOR_SLOT_SECONDS,
+					freshness_target_seconds: ENABLED_COLLECTOR_SLOT_SECONDS,
+					enabled: true,
+				},
+				collectorRunState(configuration, target.source_id),
+				now,
+			).due
+		)
+			continue;
+		const source = configuration.sources.find(
+			(candidate) => String(candidate.source_id || "") === target.source_id,
+		);
+		let selected = target;
+		if (
+			sourceDateRange(String(source?.source_title || ""), now) &&
+			env.SCHOOLOGY_CONSUMER_KEY &&
+			env.SCHOOLOGY_CONSUMER_SECRET
+		) {
+			const candidates = await discoverSchoologyGoogleSources({
+				sectionId: target.section_id,
+				credentials: {
+					consumer_key: env.SCHOOLOGY_CONSUMER_KEY,
+					consumer_secret: env.SCHOOLOGY_CONSUMER_SECRET,
+				},
+				fetch_impl: fetchImpl,
+			});
+			const rotated = selectRotatingGoogleSource(candidates, target.file_id, now);
+			if (rotated)
+				selected = {
+					...target,
+					file_id: rotated.fileId,
+					source_type: rotated.sourceType,
+					...(rotated.sourceType === "SHEET"
+						? { sheet_range: target.sheet_range || "A:ZZ" }
+						: { sheet_range: undefined }),
+				};
+		}
+		targets.push(selected);
+	}
+	return targets;
+}
+
+export async function handleSchoolSourceCollector(
+	request: Request,
+	env: SccEnv,
+	fetchImpl: typeof fetch = fetch,
+	now = new Date(),
+): Promise<Response> {
+	if (request.method !== "POST") return new Response("Not found", { status: 404 });
+	if (!(await schoolCollectorAuthorized(request, env)))
+		return new Response("Unauthorized", { status: 401 });
+	const raw = await request.text();
+	if (raw.length > 2_000_000)
+		return jsonResponse({ ok: false, code: "SCHOOL_COLLECTOR_REQUEST_TOO_LARGE" }, 413);
+	let body: Record<string, unknown>;
+	try {
+		const parsed = JSON.parse(raw);
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
+		body = parsed as Record<string, unknown>;
+	} catch {
+		return jsonResponse({ ok: false, code: "SCHOOL_COLLECTOR_REQUEST_INVALID" }, 400);
+	}
+	if (Number(body.contract_version) !== 1)
+		return jsonResponse({ ok: false, code: "SCHOOL_COLLECTOR_VERSION_UNSUPPORTED" }, 400);
+	let configuration: CollectorConfiguration;
+	try {
+		configuration = await collectorConfiguration(env);
+	} catch {
+		return jsonResponse({ ok: false, code: "SCHOOL_COLLECTOR_CONFIGURATION_UNAVAILABLE" }, 503);
+	}
+	if (body.action === "targets") {
+		if (
+			!configuration.write_budget ||
+			!new Set(["NORMAL", "WARNING"]).has(String(configuration.write_budget.mode))
+		)
+			return jsonResponse({ ok: false, code: "SCHOOL_COLLECTOR_WRITE_BUDGET_BLOCKED" }, 503);
+		try {
+			const targets = await selectedSchoolCollectorTargets(
+				configuration,
+				env,
+				now,
+				fetchImpl,
+			);
+			return jsonResponse({ ok: true, contract_version: 1, targets });
+		} catch (error) {
+			console.warn("SCHOOL_PUSH_TARGET_SELECTION_FAILED", { code: safeErrorMessage(error) });
+			return jsonResponse(
+				{ ok: false, code: "SCHOOL_COLLECTOR_TARGET_SELECTION_FAILED" },
+				503,
+			);
+		}
+	}
+	if (body.action !== "ingest")
+		return jsonResponse({ ok: false, code: "SCHOOL_COLLECTOR_ACTION_UNSUPPORTED" }, 400);
+	const target = body.target as SchoolBridgeTarget;
+	const configured = configuredSchoolBridgeTargets(configuration);
+	const configuredTarget = configured.targets.find(
+		(candidate) =>
+			candidate.source_id === target?.source_id &&
+			candidate.section_id === target?.section_id,
+	);
+	if (
+		!configuredTarget ||
+		!target ||
+		!googleFileId(target.file_id) ||
+		googleFileId(target.file_id) !== target.file_id ||
+		!googleSourceType(target.source_type)
+	)
+		return jsonResponse({ ok: false, code: "SCHOOL_COLLECTOR_TARGET_INVALID" }, 400);
+	const payload = body.payload as Record<string, unknown>;
+	const payloadMetadata = payload?.provider_metadata;
+	if (
+		!payload ||
+		payload.ok !== true ||
+		Number(payload.contract_version) !== 1 ||
+		!payloadMetadata ||
+		typeof payloadMetadata !== "object" ||
+		Array.isArray(payloadMetadata) ||
+		(payloadMetadata as Record<string, unknown>).file_id !== target.file_id
+	)
+		return jsonResponse({ ok: false, code: "SCHOOL_COLLECTOR_PAYLOAD_INVALID" }, 400);
+	try {
+		const prior = previousCollectorState(configuration, target.source_id);
+		const collected = await parseSchoolBridgePayload(payload, {
+			target: { ...target, source_type: googleSourceType(target.source_type)! },
+			observed_at: now.toISOString(),
+			previous_fingerprint: prior.fingerprint,
+			previous_item_count: prior.itemCount,
+			freshness_target_seconds: ENABLED_COLLECTOR_SLOT_SECONDS,
+		});
+		return jsonResponse({
+			ok: true,
+			contract_version: 1,
+			source_id: target.source_id,
+			...(await ingestCollectorResult(env, collected)),
+		});
+	} catch (error) {
+		console.warn("SCHOOL_PUSH_INGEST_FAILED", {
+			source_id: String(target.source_id || ""),
+			code: safeErrorMessage(error),
+		});
+		return jsonResponse({ ok: false, code: "SCHOOL_COLLECTOR_INGEST_FAILED" }, 503);
+	}
+}
+
 function collectorRunState(
 	configuration: CollectorConfiguration,
 	sourceId: string,
@@ -3780,14 +3994,7 @@ export async function scheduled(
 	env: SccEnv,
 	_ctx: ExecutionContext,
 ) {
-	// The Worker cron is the sole routine owner. Preserve SCHOOL-first ordering.
-	try {
-		await runConfiguredCollectors(env, new Set<CollectorProvider>(["SCHOOL_GOOGLE_BRIDGE"]));
-	} catch (error) {
-		console.error("SCHOOL collector run failed", {
-			error: safeErrorMessage(error),
-		});
-	}
+	// SCHOOL Google collection is push-owned by the school-account Apps Script trigger.
 	try {
 		await runConfiguredCollectors(
 			env,
@@ -3810,6 +4017,8 @@ export async function scheduled(
 export default {
 	async fetch(request: Request, env: SccEnv, ctx: ExecutionContext) {
 		const path = new URL(request.url).pathname;
+		if (path === "/internal/school-source-collector")
+			return handleSchoolSourceCollector(request, env);
 		if (path === "/inbox/capture") return handleInboxCapture(request, env);
 		if (path === "/collector/google/start")
 			return handleHomeGoogleAuthorizationStart(request, env);
@@ -3835,7 +4044,6 @@ export default {
 			const allowed = new Set<CollectorProvider>([
 				"HOME_GOOGLE",
 				"SCHOOLOGY",
-				"SCHOOL_GOOGLE_BRIDGE",
 				"BLACKBOARD_ICS",
 			]);
 			const requested = Array.isArray(body.providers)
@@ -3849,6 +4057,8 @@ export default {
 			return handleSchoolBridgeAuthProbe(request, env);
 		if (path === "/internal/school-bridge-source-probe")
 			return handleSchoolBridgeSourceProbe(request, env);
+		if (path === "/internal/school-push-readiness-probe")
+			return handleSchoolPushReadinessProbe(request, env);
 		if (
 			path === "/.well-known/oauth-protected-resource" ||
 			path === "/mcp/.well-known/oauth-protected-resource"

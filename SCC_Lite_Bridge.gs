@@ -10,6 +10,7 @@
 
 var SCC_LITE_BRIDGE = Object.freeze({
   SPREADSHEET_ID: '1tVBfoxVF-E8_EyyHeJdhFIbkjHeZ7AE8W0DA4seLS9Q',
+  COLLECTOR_URL: 'https://scc-mcp.example.workers.dev/internal/school-source-collector',
   TIMEZONE: 'America/New_York',
   LOCK_WAIT_MS: 5000,
   MAX_RUNTIME_MS: 315000,
@@ -30,7 +31,7 @@ var SCC_LITE_BRIDGE = Object.freeze({
 });
 
 
-/** Creates the compatibility cache and retires legacy routine SCHOOL triggers. */
+/** Creates the compatibility cache and installs the outbound SCHOOL collector. */
 function setupSccLiteBridge() {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(SCC_LITE_BRIDGE.LOCK_WAIT_MS)) {
@@ -41,13 +42,68 @@ function setupSccLiteBridge() {
     bridgeEnsureWorkbook_(spreadsheet);
     ScriptApp.getProjectTriggers().forEach(function(trigger) {
       var handler = trigger.getHandlerFunction();
-      if (handler === 'syncSccLiteBridge' || handler === 'syncRestrictedSources') {
+      if (handler === 'syncSccLiteBridge' || handler === 'syncRestrictedSources' ||
+          handler === 'collectSccLiteSchoolSources') {
         ScriptApp.deleteTrigger(trigger);
       }
     });
+    ScriptApp.newTrigger('collectSccLiteSchoolSources')
+      .timeBased()
+      .everyMinutes(10)
+      .create();
   } finally {
     lock.releaseLock();
   }
+}
+
+
+/** Time-triggered SCHOOL reader; all network traffic flows Apps Script to Worker. */
+function collectSccLiteSchoolSources() {
+  var secret = PropertiesService.getScriptProperties().getProperty('BRIDGE_SECRET');
+  if (!secret) throw new Error('SCHOOL collector authentication is not configured.');
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(SCC_LITE_BRIDGE.LOCK_WAIT_MS)) return {ok: true, status: 'SKIPPED_LOCK'};
+  try {
+    var targetResult = bridgeWorkerRequest_({action: 'targets', contract_version: 1}, secret);
+    var targets = Array.isArray(targetResult.targets) ? targetResult.targets : [];
+    var results = [];
+    var errors = [];
+    targets.forEach(function(target) {
+      try {
+        var payload = bridgeCollectSource_(target);
+        var result = bridgeWorkerRequest_({
+          action: 'ingest', contract_version: 1, target: target, payload: payload
+        }, secret);
+        results.push({source_id: String(target.source_id || ''), status: String(result.status || '')});
+      } catch (error) {
+        errors.push(String(target.source_id || 'unknown') + ': ' + bridgeSanitizeError_(error));
+      }
+    });
+    if (errors.length) throw new Error(errors.slice(0, 8).join(' | '));
+    return {ok: true, status: targets.length ? 'COMPLETED' : 'NOT_DUE', results: results};
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
+function bridgeWorkerRequest_(body, secret) {
+  var response = UrlFetchApp.fetch(SCC_LITE_BRIDGE.COLLECTOR_URL, {
+    method: 'post',
+    contentType: 'application/json',
+    payload: JSON.stringify(body),
+    headers: {Authorization: 'Bearer ' + secret},
+    muteHttpExceptions: true
+  });
+  var code = response.getResponseCode();
+  var text = response.getContentText();
+  var payload = null;
+  try { payload = JSON.parse(text); } catch (ignored) {}
+  if (code < 200 || code >= 300 || !payload || payload.ok !== true) {
+    throw new Error('SCHOOL collector Worker returned HTTP ' + code +
+      (payload && payload.code ? ' (' + String(payload.code).slice(0, 80) + ')' : '.'));
+  }
+  return payload;
 }
 
 
@@ -1003,6 +1059,8 @@ function bridgeSanitizeError_(error) {
 var SCC_LITE_BRIDGE_TEST_HOOKS = {
   doPost: doPost,
   collectSource: bridgeCollectSource_,
+  collectOutbound: collectSccLiteSchoolSources,
+  workerRequest: bridgeWorkerRequest_,
   extractDatedUnits: bridgeExtractDatedUnits_,
   extractStructuralUnits: bridgeExtractStructuralUnits_,
   extractCalendarGridUnits: bridgeExtractCalendarGridUnits_,

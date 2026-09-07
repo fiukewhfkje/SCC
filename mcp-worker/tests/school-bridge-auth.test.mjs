@@ -9,12 +9,14 @@ import {
 import {
 	handleSchoolBridgeAuthProbe,
 	handleSchoolBridgeSourceProbe,
+	handleSchoolPushReadinessProbe,
 	signOAuthPayload,
 } from "../src/index.ts";
 import {
 	candidateConfigurationProblems,
 	pretrafficDeploymentPlan,
 	validateProbeResponse,
+	validatePushReadinessResponse,
 	validateSourceProbeResponse,
 	zeroTrafficVersionSpecs,
 } from "../scripts/pretraffic-school-bridge-gate.mjs";
@@ -398,6 +400,60 @@ test("OAuth-protected source probe fails closed for malformed active SCHOOL Goog
 	assert.equal(bridgeCalls, 0);
 });
 
+test("OAuth-protected push readiness proves the candidate without calling Apps Script", async () => {
+	const signingSecret = "fixture-oauth-signing-secret";
+	const accessToken = await token(signingSecret);
+	const response = await handleSchoolPushReadinessProbe(
+		new Request("https://worker.example/internal/school-push-readiness-probe", {
+			method: "POST",
+			headers: { authorization: `Bearer ${accessToken}` },
+		}),
+		{
+			SCC_MCP_RESOURCE_URL: "https://worker.example/mcp",
+			SCC_OAUTH_SIGNING_SECRET: signingSecret,
+			SCHOOL_BRIDGE_SECRET: SECRET,
+			CF_VERSION_METADATA: { id: VERSION },
+			SCC_SQLITE: {
+				getByName() {
+					return {
+						fetch: async () =>
+							Response.json({
+								sources: [
+									{
+										source_id: TARGET.source_id,
+										owner: "SCHOOL",
+										source_type: "DOC",
+										active: 1,
+										metadata_json: JSON.stringify({
+											file_id: TARGET.file_id,
+											collector_scope_id: TARGET.section_id,
+										}),
+									},
+								],
+								courses: [],
+								state: [],
+								health: [],
+								write_budget: {
+									profile: "PAID_MIGRATION",
+									period: "2026-09",
+									used_rows: 0,
+									mode: "NORMAL",
+								},
+							}),
+					};
+				},
+			},
+		},
+	);
+	assert.equal(response.status, 200);
+	assert.deepEqual(await response.json(), {
+		ok: true,
+		code: "SCHOOL_PUSH_READY",
+		candidate_version_id: VERSION,
+		configured_source_ids: [TARGET.source_id],
+	});
+});
+
 function version(bindings) {
 	return {
 		resources: {
@@ -554,6 +610,32 @@ test("a valid retired-binding candidate still requires exact-version authenticat
 					code: "SCHOOL_BRIDGE_SOURCE_ACCESSIBLE",
 					candidate_version_id: "candidate",
 					checked_source_ids: [],
+				},
+				"candidate",
+			),
+		/traffic remains closed/,
+	);
+	assert.doesNotThrow(() =>
+		validatePushReadinessResponse(
+			200,
+			{
+				ok: true,
+				code: "SCHOOL_PUSH_READY",
+				candidate_version_id: "candidate",
+				configured_source_ids: ["source:school:fixture"],
+			},
+			"candidate",
+		),
+	);
+	assert.throws(
+		() =>
+			validatePushReadinessResponse(
+				200,
+				{
+					ok: true,
+					code: "SCHOOL_PUSH_READY",
+					candidate_version_id: "candidate",
+					configured_source_ids: [],
 				},
 				"candidate",
 			),
