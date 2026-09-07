@@ -122,6 +122,20 @@ export function validateSourceProbeResponse(status, payload, candidateVersion) {
 		);
 }
 
+export function validatePushReadinessResponse(status, payload, candidateVersion) {
+	if (
+		status !== 200 ||
+		payload?.ok !== true ||
+		payload?.code !== "SCHOOL_PUSH_READY" ||
+		payload?.candidate_version_id !== candidateVersion ||
+		!Array.isArray(payload?.configured_source_ids) ||
+		payload.configured_source_ids.length === 0
+	)
+		throw new Error(
+			"Candidate SCHOOL outbound collector was not ready; traffic remains closed",
+		);
+}
+
 function argument(name) {
 	const index = process.argv.indexOf(name);
 	return index === -1 ? "" : String(process.argv[index + 1] || "");
@@ -295,14 +309,9 @@ export async function probeCandidate(endpoint, workerName, candidateVersion) {
 		}
 	}
 	await probe(
-		"/internal/school-bridge-auth-probe",
-		validateProbeResponse,
-		"Candidate SCHOOL bridge authentication was not proven; traffic remains closed",
-	);
-	await probe(
-		"/internal/school-bridge-source-probe",
-		validateSourceProbeResponse,
-		"Candidate SCHOOL bridge source access was not proven; traffic remains closed",
+		"/internal/school-push-readiness-probe",
+		validatePushReadinessResponse,
+		"Candidate SCHOOL outbound collector was not ready; traffic remains closed",
 	);
 }
 

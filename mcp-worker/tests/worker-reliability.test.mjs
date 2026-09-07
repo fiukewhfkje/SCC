@@ -1048,7 +1048,7 @@ test("canonical SQLite failure is explicit and never invokes Google or Schoology
 	assert.equal(providerCalls, 0);
 });
 
-test("the Worker scheduled handler is the sole routine collector owner", async () => {
+test("the Worker scheduler leaves SCHOOL Google collection to the outbound Apps Script trigger", async () => {
 	let configurationReads = 0;
 	let outboxReads = 0;
 	const env = {
@@ -1084,7 +1084,7 @@ test("the Worker scheduled handler is the sole routine collector owner", async (
 		}),
 	};
 	await scheduled({}, env, {});
-	assert.equal(configurationReads, 2, "SCHOOL-first and remaining providers each run once");
+	assert.equal(configurationReads, 1, "only direct Worker-owned providers run on cron");
 	assert.equal(outboxReads, 1);
 	const source = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
 	const scheduledBody = source.slice(
@@ -1092,6 +1092,7 @@ test("the Worker scheduled handler is the sole routine collector owner", async (
 		source.indexOf("\nexport default {"),
 	);
 	assert.doesNotMatch(scheduledBody, /invokeSchoolBridge|mirrorFromGoogle/);
-	for (const provider of ["SCHOOL_GOOGLE_BRIDGE", "HOME_GOOGLE", "SCHOOLOGY", "BLACKBOARD_ICS"])
+	assert.doesNotMatch(scheduledBody, /"SCHOOL_GOOGLE_BRIDGE"/);
+	for (const provider of ["HOME_GOOGLE", "SCHOOLOGY", "BLACKBOARD_ICS"])
 		assert.equal(scheduledBody.match(new RegExp(`"${provider}"`, "g"))?.length, 1);
 });

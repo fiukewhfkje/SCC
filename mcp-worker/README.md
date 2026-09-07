@@ -54,10 +54,11 @@ gaps, weekends, out-of-window dates, or Semester 2 clockless mod entries. Each h
 type, or due date and must never override explicit capture text. Capture acknowledgement and
 all write paths remain schedule-free.
 
-Schoology stays GET-only. Scheduled Worker collectors own routine source discovery and
-canonical ingestion; the question-time `get_context` path never crawls Schoology folders
-or opens Google source files. The SCHOOL Apps Script bridge remains a narrow authenticated
-read boundary for Google sources the Worker account cannot open directly.
+Schoology stays GET-only. The Worker owns routine source discovery and canonical ingestion,
+while a ten-minute SCHOOL Apps Script trigger opens Google sources with the school account and
+pushes their raw payloads to the Worker. The question-time `get_context` path never crawls
+Schoology folders or opens Google source files. Apps Script remains the narrow read/permission
+boundary for Google sources the Worker account cannot open directly.
 
 Teacher text remains raw for semantic interpretation. It does not need a Schoology match, explicit due date, or homework label to be relevant. The response contract tells the assistant to split multi-action rows, semantically deduplicate repeated mentions, distinguish tonight/tomorrow/upcoming work, respect Schoology submissions and `ManualDone`, and disclose incomplete source health.
 
@@ -86,7 +87,7 @@ application writes or history churn. A real undated paragraph change or removal 
 the prior deterministic fingerprint and performs only the bounded current-record update.
 
 The HOME path is Google Docs API extraction → shared classifier → collector ingestion;
-the SCHOOL path is raw Apps Script bridge extraction → the same Worker classifier →
+the SCHOOL path is raw Apps Script push extraction → the same Worker classifier →
 collector ingestion. Both land in canonical SQLite before `get_context`. The normal read
 is SQLite-only, bounds source-level document context to 250 active sources, does not
 reconstruct structure from raw collector state, and adds no Google or Apps Script call.
@@ -191,15 +192,13 @@ The gate compares the candidate's binding metadata, runtime, placement, and hand
 against the current version; requires all critical bindings including the
 `SCHOOL_BRIDGE_SECRET` secret binding; preserves the current version at 100%; and sends an
 OAuth-protected request pinned to the 0% candidate with Cloudflare's version-override
-header. The candidate must return its own `CF_VERSION_METADATA` ID, complete the narrow
-Apps Script `probe_auth` exchange, and pass a read-only source-access probe for every
-active SCHOOL Google source in canonical SQLite configuration. The source probe invokes
-the real `collect_source` path, discards the returned source items, and returns only fixed
-status codes, source IDs, and the executing Worker version ID. This catches an Apps Script
-execution/source authorization failure that a secret-only probe cannot see. Any inspection,
-OAuth, routing, version-identity, bridge-auth, source-access, or configuration failure
-exits nonzero and leaves production at 100% current / 0% candidate. Only after `SCHOOL
-bridge pre-traffic gate: PASS` may an operator promote the exact candidate version.
+header. The candidate must return its own `CF_VERSION_METADATA` ID and prove that the existing
+shared secret plus every active SCHOOL Google source are configured for the outbound push
+contract. This pre-traffic request never calls `script.google.com`; source access is proved
+separately by the Apps Script collection execution before rollout is declared healthy. Any
+inspection, OAuth, routing, version-identity, push-readiness, or configuration failure exits
+nonzero and leaves production at 100% current / 0% candidate. Only after `SCHOOL outbound
+collector pre-traffic gate: PASS` may an operator promote the exact candidate version.
 
 Upload tooling must supply the candidate's existing secret bindings through the normal
 secure deployment channel. The gate verifies secret presence/type and behavior; it never
@@ -233,9 +232,14 @@ The source project is kept at `~/Documents/SCC-Lite/mcp-worker` because it conta
 
 Worker-to-Apps-Script HMAC canonicalization includes the HTTP method, operation, range fields, timestamp, nonce, and the lowercase hexadecimal SHA-256 digest of the exact request body encoded as UTF-8. The full JSON body is still sent unchanged and is verified against that digest before any operation runs.
 
-## SCHOOL bridge scheduler
+## SCHOOL source scheduler
 
-The SCHOOL Apps Script web app is refreshed by this Worker’s Cron Trigger, not by the unreliable Apps Script time-driven trigger. The Cron sends one authenticated JSON `POST` to the configured `SCHOOL_BRIDGE_URL`; the matching `SCHOOL_BRIDGE_SECRET` is a Wrangler secret and is never stored in this repository. During the active SQLite migration/debugging period, the configured schedule is temporarily `*/10 * * * *`. Before final collector architecture is complete, choose a steady-state per-provider cadence from observed provider rate limits, latency, freshness needs, Cloudflare quotas, Apps Script quotas, and differential-write telemetry; do not treat ten minutes as the permanent default.
+`setupSccLiteBridge()` installs one ten-minute Apps Script trigger for
+`collectSccLiteSchoolSources`. Each execution authenticates to the Worker with the existing
+`SCHOOL_BRIDGE_SECRET`, asks for due targets, opens Docs/Sheets with native Apps Script services,
+and pushes raw versioned payloads to `/internal/school-source-collector`. The Worker validates
+the configured source identity, applies the shared classifier, and performs canonical ingestion.
+Its own Cron continues to run direct providers but does not call the SCHOOL web-app URL.
 
 Set the secret interactively before deployment:
 
@@ -243,10 +247,7 @@ Set the secret interactively before deployment:
 npx wrangler secret put SCHOOL_BRIDGE_SECRET
 ```
 
-The Apps Script `probe_auth` action authenticates only and performs no Drive, Docs,
-Sheets, canonical-data, health, or lock operation. The Worker's authentication probe is
-OAuth read-scope protected and returns only a fixed result code plus the executing Worker
-version ID. Its separate source probe is also read-only and never returns source content.
-Missing and mismatched secrets, upstream HTTP authorization, and source execution failures
-use distinct fixed error codes; arbitrary upstream response bodies are never copied into
-client responses.
+The old Apps Script `doPost` probe and collection actions remain diagnostic compatibility
+surfaces but are not used by routine scheduling. Missing/mismatched shared secrets, invalid
+configured targets, and ingestion failures use fixed error codes; arbitrary source or upstream
+response bodies are never copied into client responses.

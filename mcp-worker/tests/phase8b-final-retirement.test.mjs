@@ -26,7 +26,7 @@ test("Phase 8B removes migration authority and cold Google recovery routes", () 
 	assert.doesNotMatch(school, /runSccLiteBridgeColdRecovery|SCC_COLD_RECOVERY_CONFIRMATION/);
 });
 
-test("Apps Script exposes only the SCHOOL read boundary and downstream compatibility apply", () => {
+test("Apps Script exposes the outbound SCHOOL reader and downstream compatibility apply", () => {
 	assert.match(school, /body\.action === 'probe_auth'/);
 	assert.match(school, /body\.action !== 'collect_source'/);
 	assert.match(home, /operation !== 'sqlite_manual_apply'/);
@@ -36,7 +36,11 @@ test("Apps Script exposes only the SCHOOL read boundary and downstream compatibi
 		home + school,
 		/SQLITE_MIRROR_URL|internal\/sqlite-mirror|notifySqliteMirror/,
 	);
-	assert.doesNotMatch(home + school, /ScriptApp\.newTrigger/);
+	assert.match(school, /collectSccLiteSchoolSources/);
+	assert.match(school, /ScriptApp\.newTrigger\('collectSccLiteSchoolSources'\)/);
+	assert.match(school, /internal\/school-source-collector/);
+	assert.match(school, /DocumentApp\.openById/);
+	assert.match(school, /UrlFetchApp\.fetch/);
 });
 
 test("production Durable Object dispatch no longer exposes migration writes or comparators", () => {
