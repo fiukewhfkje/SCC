@@ -77,7 +77,7 @@ the recovery and is retired after Cloudflare scheduling was proven.
 
 ## Fix and production proof
 
-Worker commit `1cd489a56a3cf6ec9b239004825e10dcdaa0382f` restores the relay narrowly around the current
+Worker commit `5d4c3c8` restores the relay narrowly around the current
 canonical collector:
 
 - Cron first POSTs to `/internal/school-collector-relay` with the existing bridge secret.
@@ -103,6 +103,10 @@ zero orphaned evidence/manual state, zero unresolved reconciliation, and valid c
 source structure. `diagnose_system` returned `HEALTHY`; the SCHOOL collector was fresh,
 `UNCHANGED`, and had no last error. Last-known-good and fail-closed ingestion semantics were not
 altered.
+
+After the final commits were pushed to `main`, the identical Worker source was uploaded as
+version `9c1bbd00-8894-48e9-b036-7817276f4dfb`, passed the same exact-version auth/source gate at
+0%, and replaced the proof candidate at 100% traffic.
 
 ## Validation
 

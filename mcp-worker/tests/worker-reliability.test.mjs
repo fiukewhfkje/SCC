@@ -1048,7 +1048,7 @@ test("canonical SQLite failure is explicit and never invokes Google or Schoology
 	assert.equal(providerCalls, 0);
 });
 
-test("the Worker scheduler relays SCHOOL collection before running its other providers", async () => {
+test("scheduled SCHOOL collection must use the authenticated self-relay, never Apps Script directly", async () => {
 	let configurationReads = 0;
 	let outboxReads = 0;
 	const events = [];
@@ -1105,6 +1105,10 @@ test("the Worker scheduler relays SCHOOL collection before running its other pro
 		source.indexOf("\nexport default {"),
 	);
 	assert.match(scheduledBody, /invokeSchoolCollectorRelay/);
+	assert.doesNotMatch(
+		scheduledBody,
+		/SCHOOL_BRIDGE_URL|collectSchoolGoogleBridge|probeSchoolBridge|script\.google\.com/,
+	);
 	assert.doesNotMatch(scheduledBody, /"SCHOOL_GOOGLE_BRIDGE"/);
 	for (const provider of ["HOME_GOOGLE", "SCHOOLOGY", "BLACKBOARD_ICS"])
 		assert.equal(scheduledBody.match(new RegExp(`"${provider}"`, "g"))?.length, 1);

@@ -4030,8 +4030,9 @@ export async function scheduled(
 	_ctx: ExecutionContext,
 	fetchImpl: typeof fetch = fetch,
 ) {
-	// Google blocks direct Apps Script requests from scheduled-event egress. Relay through
-	// this Worker's authenticated fetch handler, whose egress is proven to reach the bridge.
+	// Direct Cloudflare scheduled-event egress to Apps Script reproducibly receives Google's
+	// HTML 403 before doPost(), while normal Worker fetch-context egress succeeds. Keep this
+	// authenticated self-relay unless that distinction is revalidated in production.
 	try {
 		await invokeSchoolCollectorRelay(env, fetchImpl);
 	} catch (error) {
