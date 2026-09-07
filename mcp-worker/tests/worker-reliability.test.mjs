@@ -1048,11 +1048,15 @@ test("canonical SQLite failure is explicit and never invokes Google or Schoology
 	assert.equal(providerCalls, 0);
 });
 
-test("the Worker scheduler leaves SCHOOL Google collection to the outbound Apps Script trigger", async () => {
+test("the Worker scheduler relays SCHOOL collection before running its other providers", async () => {
 	let configurationReads = 0;
 	let outboxReads = 0;
+	const events = [];
 	const env = {
 		...workerEnv,
+		SCHOOL_BRIDGE_RELAY_URL:
+			"https://scc-mcp.example.workers.dev/internal/school-collector-relay",
+		SCHOOL_BRIDGE_SECRET: "school-secret",
 		SCC_SQLITE: sqliteNamespace(async (url) => {
 			const path = new URL(String(url)).pathname;
 			if (path === "/collectors/config") {
@@ -1083,15 +1087,24 @@ test("the Worker scheduler leaves SCHOOL Google collection to the outbound Apps 
 			throw new Error(`Unexpected SQLite request: ${path}`);
 		}),
 	};
-	await scheduled({}, env, {});
+	await scheduled({}, env, {}, async (input, init) => {
+		events.push({ input: String(input), authorization: init.headers.authorization });
+		return new Response(null, { status: 200 });
+	});
 	assert.equal(configurationReads, 1, "only direct Worker-owned providers run on cron");
 	assert.equal(outboxReads, 1);
+	assert.deepEqual(events, [
+		{
+			input: env.SCHOOL_BRIDGE_RELAY_URL,
+			authorization: `Bearer ${env.SCHOOL_BRIDGE_SECRET}`,
+		},
+	]);
 	const source = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
 	const scheduledBody = source.slice(
 		source.indexOf("export async function scheduled("),
 		source.indexOf("\nexport default {"),
 	);
-	assert.doesNotMatch(scheduledBody, /invokeSchoolBridge|mirrorFromGoogle/);
+	assert.match(scheduledBody, /invokeSchoolCollectorRelay/);
 	assert.doesNotMatch(scheduledBody, /"SCHOOL_GOOGLE_BRIDGE"/);
 	for (const provider of ["HOME_GOOGLE", "SCHOOLOGY", "BLACKBOARD_ICS"])
 		assert.equal(scheduledBody.match(new RegExp(`"${provider}"`, "g"))?.length, 1);

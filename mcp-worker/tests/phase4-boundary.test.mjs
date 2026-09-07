@@ -172,6 +172,9 @@ test("Phase 8A authority configuration cannot restore Phase 4/5 modes", () => {
 	const wrangler = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
 	assert.doesNotMatch(wrangler, /SCC_PHASE4_SHADOW|SCC_READ_AUTHORITY_MODE/);
 	assert.doesNotMatch(wrangler, /SCC_COLD_RECOVERY_ENABLED/);
-	assert.doesNotMatch(wrangler, /SCHOOL_BRIDGE_RELAY_URL/);
+	assert.match(
+		wrangler,
+		/"SCHOOL_BRIDGE_RELAY_URL": "https:\/\/scc-mcp\.example\.workers\.dev\/internal\/school-collector-relay"/,
+	);
 	assert.match(worker, /return "SQLITE_PRIMARY"/);
 });

@@ -9,11 +9,14 @@ import { fileURLToPath } from "node:url";
 const DEFAULT_ENDPOINT = "https://scc-mcp.example.workers.dev/mcp";
 const WORKER_NAME = "scc-lite-mcp";
 const REQUEST_TIMEOUT_MS = 30_000;
+const SCHOOL_BRIDGE_RELAY_URL =
+	"https://scc-mcp.example.workers.dev/internal/school-collector-relay";
 const REQUIRED_BINDINGS = new Map([
 	["SCC_AUTH_STATE", "durable_object_namespace"],
 	["SCC_SQLITE", "durable_object_namespace"],
 	["SCHOOL_BRIDGE_URL", "plain_text"],
 	["SCHOOL_BRIDGE_SECRET", "secret_text"],
+	["SCHOOL_BRIDGE_RELAY_URL", "plain_text"],
 	["SCC_MCP_LOGIN_SECRET", "secret_text"],
 	["SCC_OAUTH_SIGNING_SECRET", "secret_text"],
 ]);
@@ -45,6 +48,8 @@ export function candidateConfigurationProblems(current, candidate) {
 	for (const [name, type] of REQUIRED_BINDINGS) {
 		if (candidateBindings.get(name)?.type !== type) problems.push(`required binding ${name}`);
 	}
+	if (candidateBindings.get("SCHOOL_BRIDGE_RELAY_URL")?.text !== SCHOOL_BRIDGE_RELAY_URL)
+		problems.push("SCHOOL bridge relay URL");
 	for (const [name, binding] of currentBindings) {
 		if (PHASE8B_RETIRED_BINDINGS.has(name)) {
 			if (candidateBindings.has(name)) problems.push(`retired binding still present ${name}`);
@@ -62,7 +67,11 @@ export function candidateConfigurationProblems(current, candidate) {
 		}
 	}
 	for (const name of candidateBindings.keys()) {
-		if (!currentBindings.has(name) && name !== "CF_VERSION_METADATA")
+		if (
+			!currentBindings.has(name) &&
+			name !== "CF_VERSION_METADATA" &&
+			name !== "SCHOOL_BRIDGE_RELAY_URL"
+		)
 			problems.push(`unexpected binding ${name}`);
 		if (PHASE8B_RETIRED_BINDINGS.has(name) && !currentBindings.has(name))
 			problems.push(`retired binding still present ${name}`);
@@ -309,9 +318,14 @@ export async function probeCandidate(endpoint, workerName, candidateVersion) {
 		}
 	}
 	await probe(
-		"/internal/school-push-readiness-probe",
-		validatePushReadinessResponse,
-		"Candidate SCHOOL outbound collector was not ready; traffic remains closed",
+		"/internal/school-bridge-auth-probe",
+		validateProbeResponse,
+		"Candidate SCHOOL bridge authentication was not proven; traffic remains closed",
+	);
+	await probe(
+		"/internal/school-bridge-source-probe",
+		validateSourceProbeResponse,
+		"Candidate SCHOOL bridge source access was not proven; traffic remains closed",
 	);
 }
 

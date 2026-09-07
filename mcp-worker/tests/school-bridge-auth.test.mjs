@@ -8,8 +8,10 @@ import {
 } from "../src/collectors/school-google-bridge.ts";
 import {
 	handleSchoolBridgeAuthProbe,
+	handleSchoolCollectorRelay,
 	handleSchoolBridgeSourceProbe,
 	handleSchoolPushReadinessProbe,
+	invokeSchoolCollectorRelay,
 	signOAuthPayload,
 } from "../src/index.ts";
 import {
@@ -23,6 +25,7 @@ import {
 
 const SECRET = "fixture-school-bridge-secret";
 const VERSION = "11111111-2222-4333-8444-555555555555";
+const RELAY_URL = "https://scc-mcp.example.workers.dev/internal/school-collector-relay";
 const TARGET = {
 	source_id: "source:school:fixture",
 	section_id: "section:fixture",
@@ -108,6 +111,71 @@ test("correct SCHOOL binding follows the authenticated no-data probe path", asyn
 	});
 	assert.deepEqual(result, { ok: true, code: "SCHOOL_BRIDGE_AUTHENTICATED" });
 	assert.doesNotMatch(JSON.stringify(result), new RegExp(SECRET));
+});
+
+test("scheduled SCHOOL relay authenticates the same Worker fetch path", async () => {
+	let received;
+	const response = await invokeSchoolCollectorRelay(
+		{ SCHOOL_BRIDGE_RELAY_URL: RELAY_URL, SCHOOL_BRIDGE_SECRET: SECRET },
+		async (input, init) => {
+			received = {
+				input: String(input),
+				method: init.method,
+				authorization: init.headers.authorization,
+			};
+			return new Response(null, { status: 200 });
+		},
+	);
+	assert.equal(response.status, 200);
+	assert.deepEqual(received, {
+		input: RELAY_URL,
+		method: "POST",
+		authorization: `Bearer ${SECRET}`,
+	});
+
+	await assert.rejects(
+		() =>
+			invokeSchoolCollectorRelay(
+				{ SCHOOL_BRIDGE_RELAY_URL: RELAY_URL, SCHOOL_BRIDGE_SECRET: SECRET },
+				async () => new Response(null, { status: 503 }),
+			),
+		/SCHOOL collector relay returned HTTP 503/,
+	);
+});
+
+test("fetch-side SCHOOL relay rejects bad auth and runs only the SCHOOL collector", async () => {
+	let calls = 0;
+	const env = { SCHOOL_BRIDGE_SECRET: SECRET };
+	const unauthorized = await handleSchoolCollectorRelay(
+		new Request(RELAY_URL, { method: "POST", headers: { authorization: "Bearer wrong" } }),
+		env,
+		async () => {
+			calls += 1;
+			return { ok: true, results: [] };
+		},
+	);
+	assert.equal(unauthorized.status, 401);
+	assert.equal(calls, 0);
+
+	const authorized = await handleSchoolCollectorRelay(
+		new Request(RELAY_URL, {
+			method: "POST",
+			headers: { authorization: `Bearer ${SECRET}` },
+		}),
+		env,
+		async (_env, providers, force) => {
+			calls += 1;
+			assert.deepEqual([...providers], ["SCHOOL_GOOGLE_BRIDGE"]);
+			assert.equal(force, false);
+			return { ok: true, results: [{ provider: "SCHOOL_GOOGLE_BRIDGE", ok: true }] };
+		},
+	);
+	assert.equal(authorized.status, 200);
+	assert.equal(calls, 1);
+	assert.deepEqual(await authorized.json(), {
+		ok: true,
+		results: [{ provider: "SCHOOL_GOOGLE_BRIDGE", ok: true }],
+	});
 });
 
 test("collector auth failures are explicit, incomplete, and secret-safe", async () => {
@@ -475,6 +543,11 @@ const preservedBindings = [
 	{ name: "SCC_MCP_LOGIN_SECRET", type: "secret_text" },
 	{ name: "SCC_OAUTH_SIGNING_SECRET", type: "secret_text" },
 ];
+const relayBinding = {
+	name: "SCHOOL_BRIDGE_RELAY_URL",
+	type: "plain_text",
+	text: RELAY_URL,
+};
 const retiredColdBinding = {
 	name: "SCC_COLD_RECOVERY_ENABLED",
 	type: "plain_text",
@@ -484,7 +557,7 @@ const versionMetadata = { name: "CF_VERSION_METADATA", type: "version_metadata" 
 
 test("deployment gate permits only the exact Phase 8B cold-binding retirement", () => {
 	const current = version([...preservedBindings, retiredColdBinding]);
-	const candidate = version([...preservedBindings, versionMetadata]);
+	const candidate = version([...preservedBindings, relayBinding, versionMetadata]);
 	assert.deepEqual(candidateConfigurationProblems(current, candidate), []);
 	assert.deepEqual(pretrafficDeploymentPlan(current, candidate, "current", "candidate"), {
 		problems: [],
@@ -498,7 +571,7 @@ test("deployment gate permits only the exact Phase 8B cold-binding retirement", 
 
 test("deployment gate rejects retention, unrelated loss, type changes, and arbitrary additions", () => {
 	const current = version([...preservedBindings, retiredColdBinding]);
-	const candidateBindings = [...preservedBindings, versionMetadata];
+	const candidateBindings = [...preservedBindings, relayBinding, versionMetadata];
 	const retained = version([...candidateBindings, retiredColdBinding]);
 	assert.deepEqual(candidateConfigurationProblems(current, retained), [
 		"retired binding still present SCC_COLD_RECOVERY_ENABLED",
@@ -544,6 +617,7 @@ test("multiple missing bindings cannot hide behind the retirement allowlist and 
 		...preservedBindings.filter(
 			(binding) => !["SCC_AUTH_STATE", "SCHOOL_BRIDGE_URL"].includes(binding.name),
 		),
+		relayBinding,
 		versionMetadata,
 	]);
 	const plan = pretrafficDeploymentPlan(current, candidate, "current", "candidate");
@@ -556,6 +630,7 @@ test("SCHOOL authentication remains mandatory after the Phase 8B retirement", ()
 	const current = version([...preservedBindings, retiredColdBinding]);
 	const missingSecret = version([
 		...preservedBindings.filter((binding) => binding.name !== "SCHOOL_BRIDGE_SECRET"),
+		relayBinding,
 		versionMetadata,
 	]);
 	const problems = candidateConfigurationProblems(current, missingSecret);

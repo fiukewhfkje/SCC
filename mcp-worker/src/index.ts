@@ -50,6 +50,7 @@ type SccEnv = Env & {
 	SCC_APPS_SCRIPT_SHARED_SECRET: string;
 	SCHOOL_BRIDGE_URL: string;
 	SCHOOL_BRIDGE_SECRET: string;
+	SCHOOL_BRIDGE_RELAY_URL: string;
 	COLLEGE_BLACKBOARD_ICS_URL?: string;
 	SCC_OAUTH_SIGNING_SECRET: string;
 	SCC_MCP_LOGIN_SECRET: string;
@@ -3285,6 +3286,40 @@ function schoolCollectorAuthorized(request: Request, env: Pick<SccEnv, "SCHOOL_B
 		: Promise.resolve(false);
 }
 
+export async function invokeSchoolCollectorRelay(
+	env: Pick<SccEnv, "SCHOOL_BRIDGE_RELAY_URL" | "SCHOOL_BRIDGE_SECRET">,
+	fetchImpl: typeof fetch = fetch,
+): Promise<Response> {
+	const response = await fetchImpl(env.SCHOOL_BRIDGE_RELAY_URL, {
+		method: "POST",
+		headers: { authorization: `Bearer ${env.SCHOOL_BRIDGE_SECRET}` },
+		signal: AbortSignal.timeout(60_000),
+	});
+	if (!response.ok) throw new Error(`SCHOOL collector relay returned HTTP ${response.status}`);
+	return response;
+}
+
+export async function handleSchoolCollectorRelay(
+	request: Request,
+	env: SccEnv,
+	collectorRunner: typeof runConfiguredCollectors = runConfiguredCollectors,
+): Promise<Response> {
+	if (request.method !== "POST") return new Response("Not found", { status: 404 });
+	if (!(await schoolCollectorAuthorized(request, env)))
+		return new Response("Unauthorized", { status: 401 });
+	try {
+		const result = await collectorRunner(
+			env,
+			new Set<CollectorProvider>(["SCHOOL_GOOGLE_BRIDGE"]),
+			false,
+		);
+		return Response.json(result, { status: result.ok ? 200 : 503 });
+	} catch (error) {
+		console.error("SCHOOL collector relay failed", { error: safeErrorMessage(error) });
+		return Response.json({ ok: false, code: "SCHOOL_COLLECTOR_RELAY_FAILED" }, { status: 503 });
+	}
+}
+
 async function selectedSchoolCollectorTargets(
 	configuration: CollectorConfiguration,
 	env: Pick<SccEnv, "SCHOOLOGY_CONSUMER_KEY" | "SCHOOLOGY_CONSUMER_SECRET">,
@@ -3993,8 +4028,17 @@ export async function scheduled(
 	_controller: ScheduledController,
 	env: SccEnv,
 	_ctx: ExecutionContext,
+	fetchImpl: typeof fetch = fetch,
 ) {
-	// SCHOOL Google collection is push-owned by the school-account Apps Script trigger.
+	// Google blocks direct Apps Script requests from scheduled-event egress. Relay through
+	// this Worker's authenticated fetch handler, whose egress is proven to reach the bridge.
+	try {
+		await invokeSchoolCollectorRelay(env, fetchImpl);
+	} catch (error) {
+		console.error("SCHOOL collector relay request failed", {
+			error: safeErrorMessage(error),
+		});
+	}
 	try {
 		await runConfiguredCollectors(
 			env,
@@ -4017,6 +4061,8 @@ export async function scheduled(
 export default {
 	async fetch(request: Request, env: SccEnv, ctx: ExecutionContext) {
 		const path = new URL(request.url).pathname;
+		if (path === "/internal/school-collector-relay")
+			return handleSchoolCollectorRelay(request, env);
 		if (path === "/internal/school-source-collector")
 			return handleSchoolSourceCollector(request, env);
 		if (path === "/inbox/capture") return handleInboxCapture(request, env);

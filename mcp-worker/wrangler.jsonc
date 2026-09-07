@@ -41,6 +41,7 @@
 	},
 	"upload_source_maps": true,
 	"vars": {
+		"SCHOOL_BRIDGE_RELAY_URL": "https://scc-mcp.example.workers.dev/internal/school-collector-relay",
 		"SCHOOL_BRIDGE_URL": "https://script.google.com/macros/s/SCHOOL_BRIDGE_DEPLOYMENT_ID_PLACEHOLDER/exec",
 		"WRITE_BUDGET_PROFILE": "PAID_MIGRATION",
 	},
