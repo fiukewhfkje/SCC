@@ -4,12 +4,18 @@ import test from "node:test";
 import {
 	collectSchoolGoogleBridge,
 	probeSchoolBridgeAuthentication,
+	probeSchoolBridgeSourceAccess,
 } from "../src/collectors/school-google-bridge.ts";
-import { handleSchoolBridgeAuthProbe, signOAuthPayload } from "../src/index.ts";
+import {
+	handleSchoolBridgeAuthProbe,
+	handleSchoolBridgeSourceProbe,
+	signOAuthPayload,
+} from "../src/index.ts";
 import {
 	candidateConfigurationProblems,
 	pretrafficDeploymentPlan,
 	validateProbeResponse,
+	validateSourceProbeResponse,
 	zeroTrafficVersionSpecs,
 } from "../scripts/pretraffic-school-bridge-gate.mjs";
 
@@ -63,6 +69,20 @@ test("SCHOOL auth probe fails clearly for missing and mismatched bindings withou
 	});
 	assert.deepEqual(unavailable, { ok: false, code: "SCHOOL_BRIDGE_UNAVAILABLE" });
 	assert.doesNotMatch(JSON.stringify(unavailable), new RegExp(SECRET));
+
+	const upstreamAuthorization = await probeSchoolBridgeAuthentication({
+		bridge_url: "https://bridge.example/exec",
+		bridge_secret: SECRET,
+		fetch_impl: async () =>
+			new Response("<html><head><title>403 Forbidden</title></head></html>", {
+				status: 403,
+				headers: { "content-type": "text/html" },
+			}),
+	});
+	assert.deepEqual(upstreamAuthorization, {
+		ok: false,
+		code: "SCHOOL_BRIDGE_AUTHORIZATION_BLOCKED",
+	});
 });
 
 test("correct SCHOOL binding follows the authenticated no-data probe path", async () => {
@@ -115,6 +135,86 @@ test("collector auth failures are explicit, incomplete, and secret-safe", async 
 	assert.doesNotMatch(JSON.stringify(injected), new RegExp(SECRET));
 });
 
+test("an upstream HTML 403 is authorization-blocked, not a shared-secret mismatch", async () => {
+	const result = await collectSchoolGoogleBridge({
+		bridge_url: "https://bridge.example/exec",
+		bridge_secret: SECRET,
+		target: TARGET,
+		previous_item_count: 3,
+		fetch_impl: async () =>
+			new Response("<!doctype html><html><head><title>403 Forbidden</title></head></html>", {
+				status: 403,
+				headers: { "content-type": "text/html; charset=utf-8" },
+			}),
+	});
+	assert.equal(result.complete, false);
+	assert.equal(result.disappeared, false);
+	assert.equal(result.health.status, "AUTHORIZATION_BLOCKED");
+	assert.equal(result.health.errors[0].code, "bridge_http_403");
+	assert.match(result.health.errors[0].detail, /response=HTML/);
+	assert.equal(result.provider_metadata.structural_diagnostic.response_code, null);
+	assert.equal(result.provider_metadata.structural_diagnostic.response_kind, "HTML");
+	assert.doesNotMatch(JSON.stringify(result), new RegExp(SECRET));
+});
+
+test("a bridge-side source error remains distinct from transport authorization", async () => {
+	const result = await collectSchoolGoogleBridge({
+		bridge_url: "https://bridge.example/exec",
+		bridge_secret: SECRET,
+		target: TARGET,
+		fetch_impl: async () =>
+			json({
+				ok: false,
+				contract_version: 1,
+				code: "COLLECT_SOURCE_FAILED",
+				error: "You do not have permission to access https://docs.google.com/document/d/private",
+			}),
+	});
+	assert.equal(result.health.status, "PROVIDER_UNAVAILABLE");
+	assert.equal(result.health.errors[0].code, "bridge_source_collection_failed");
+	assert.equal(result.health.errors[0].status, 200);
+	assert.match(result.health.errors[0].detail, /bridge_code=COLLECT_SOURCE_FAILED/);
+	assert.doesNotMatch(result.health.errors[0].detail, /docs\.google\.com/);
+	assert.doesNotMatch(JSON.stringify(result), new RegExp(SECRET));
+});
+
+test("the source probe exercises the real collect_source path without returning source items", async () => {
+	const accessible = await probeSchoolBridgeSourceAccess({
+		bridge_url: "https://bridge.example/exec",
+		bridge_secret: SECRET,
+		target: TARGET,
+		fetch_impl: async () =>
+			json({
+				ok: true,
+				contract_version: 1,
+				items: [
+					{
+						item_id: "private-item",
+						kind: "GOOGLE_DOC_BLOCK",
+						content: { text: "private source text" },
+					},
+				],
+				provider_metadata: { file_id: TARGET.file_id },
+			}),
+	});
+	assert.deepEqual(accessible, { ok: true, code: "SCHOOL_BRIDGE_SOURCE_ACCESSIBLE" });
+
+	const blocked = await probeSchoolBridgeSourceAccess({
+		bridge_url: "https://bridge.example/exec",
+		bridge_secret: SECRET,
+		target: TARGET,
+		fetch_impl: async () =>
+			new Response("<html><head><title>403 Forbidden</title></head></html>", {
+				status: 403,
+				headers: { "content-type": "text/html" },
+			}),
+	});
+	assert.deepEqual(blocked, {
+		ok: false,
+		code: "SCHOOL_BRIDGE_SOURCE_AUTHORIZATION_BLOCKED",
+	});
+});
+
 async function token(signingSecret, scope = "scc:read") {
 	return signOAuthPayload(
 		{
@@ -163,6 +263,139 @@ test("OAuth-protected candidate endpoint proves the invoked version and never re
 		candidate_version_id: VERSION,
 	});
 	assert.doesNotMatch(JSON.stringify(payload), new RegExp(SECRET));
+});
+
+test("OAuth-protected source probe reads configured SCHOOL targets and returns no source content", async () => {
+	const signingSecret = "fixture-oauth-signing-secret";
+	const accessToken = await token(signingSecret);
+	const requests = [];
+	const response = await handleSchoolBridgeSourceProbe(
+		new Request("https://worker.example/internal/school-bridge-source-probe", {
+			method: "POST",
+			headers: { authorization: `Bearer ${accessToken}` },
+		}),
+		{
+			SCC_MCP_RESOURCE_URL: "https://worker.example/mcp",
+			SCC_OAUTH_SIGNING_SECRET: signingSecret,
+			SCHOOL_BRIDGE_URL: "https://bridge.example/exec",
+			SCHOOL_BRIDGE_SECRET: SECRET,
+			CF_VERSION_METADATA: { id: VERSION },
+			SCC_SQLITE: {
+				getByName() {
+					return {
+						fetch: async () =>
+							Response.json({
+								sources: [
+									{
+										source_id: TARGET.source_id,
+										owner: "SCHOOL",
+										source_type: "DOC",
+										active: 1,
+										metadata_json: JSON.stringify({
+											file_id: TARGET.file_id,
+											collector_scope_id: TARGET.section_id,
+										}),
+									},
+								],
+								courses: [],
+								state: [],
+								health: [],
+								write_budget: {
+									profile: "PAID_MIGRATION",
+									period: "2026-09",
+									used_rows: 0,
+									mode: "NORMAL",
+								},
+							}),
+					};
+				},
+			},
+		},
+		async (_input, init) => {
+			requests.push(JSON.parse(String(init.body)));
+			return json({
+				ok: true,
+				contract_version: 1,
+				items: [
+					{
+						item_id: "private-item",
+						kind: "GOOGLE_DOC_BLOCK",
+						content: { text: "private" },
+					},
+				],
+				provider_metadata: { file_id: TARGET.file_id },
+			});
+		},
+	);
+	assert.equal(response.status, 200);
+	const payload = await response.json();
+	assert.deepEqual(payload, {
+		ok: true,
+		code: "SCHOOL_BRIDGE_SOURCE_ACCESSIBLE",
+		candidate_version_id: VERSION,
+		checked_source_ids: [TARGET.source_id],
+	});
+	assert.deepEqual(requests[0].target, TARGET);
+	assert.equal(Object.hasOwn(payload, "items"), false);
+});
+
+test("OAuth-protected source probe fails closed for malformed active SCHOOL Google targets", async () => {
+	const signingSecret = "fixture-oauth-signing-secret";
+	const accessToken = await token(signingSecret);
+	let bridgeCalls = 0;
+	const response = await handleSchoolBridgeSourceProbe(
+		new Request("https://worker.example/internal/school-bridge-source-probe", {
+			method: "POST",
+			headers: { authorization: `Bearer ${accessToken}` },
+		}),
+		{
+			SCC_MCP_RESOURCE_URL: "https://worker.example/mcp",
+			SCC_OAUTH_SIGNING_SECRET: signingSecret,
+			SCHOOL_BRIDGE_URL: "https://bridge.example/exec",
+			SCHOOL_BRIDGE_SECRET: SECRET,
+			CF_VERSION_METADATA: { id: VERSION },
+			SCC_SQLITE: {
+				getByName() {
+					return {
+						fetch: async () =>
+							Response.json({
+								sources: [
+									{
+										source_id: TARGET.source_id,
+										owner: "SCHOOL",
+										source_type: "DOC",
+										active: 1,
+										metadata_json: JSON.stringify({
+											collector_scope_id: TARGET.section_id,
+										}),
+									},
+								],
+								courses: [],
+								state: [],
+								health: [],
+								write_budget: {
+									profile: "PAID_MIGRATION",
+									period: "2026-09",
+									used_rows: 0,
+									mode: "NORMAL",
+								},
+							}),
+					};
+				},
+			},
+		},
+		async () => {
+			bridgeCalls += 1;
+			return json({ ok: true, contract_version: 1, items: [] });
+		},
+	);
+	assert.equal(response.status, 503);
+	assert.deepEqual(await response.json(), {
+		ok: false,
+		code: "SCHOOL_BRIDGE_SOURCE_CONFIGURATION_INVALID",
+		candidate_version_id: VERSION,
+	});
+	assert.equal(bridgeCalls, 0);
 });
 
 function version(bindings) {
@@ -296,6 +529,32 @@ test("a valid retired-binding candidate still requires exact-version authenticat
 			validateProbeResponse(
 				503,
 				{ ok: false, code: "SCHOOL_BRIDGE_AUTHENTICATION_FAILED" },
+				"candidate",
+			),
+		/traffic remains closed/,
+	);
+	assert.doesNotThrow(() =>
+		validateSourceProbeResponse(
+			200,
+			{
+				ok: true,
+				code: "SCHOOL_BRIDGE_SOURCE_ACCESSIBLE",
+				candidate_version_id: "candidate",
+				checked_source_ids: ["source:school:fixture"],
+			},
+			"candidate",
+		),
+	);
+	assert.throws(
+		() =>
+			validateSourceProbeResponse(
+				200,
+				{
+					ok: true,
+					code: "SCHOOL_BRIDGE_SOURCE_ACCESSIBLE",
+					candidate_version_id: "candidate",
+					checked_source_ids: [],
+				},
 				"candidate",
 			),
 		/traffic remains closed/,

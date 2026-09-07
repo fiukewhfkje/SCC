@@ -23,8 +23,21 @@ export type SchoolBridgeAuthProbeResult =
 			code:
 				| "SCHOOL_BRIDGE_SECRET_MISSING"
 				| "SCHOOL_BRIDGE_AUTHENTICATION_FAILED"
+				| "SCHOOL_BRIDGE_AUTHORIZATION_BLOCKED"
 				| "SCHOOL_BRIDGE_CONFIGURATION_INVALID"
 				| "SCHOOL_BRIDGE_UNAVAILABLE";
+	  };
+
+export type SchoolBridgeSourceProbeResult =
+	| { ok: true; code: "SCHOOL_BRIDGE_SOURCE_ACCESSIBLE" }
+	| {
+			ok: false;
+			code:
+				| "SCHOOL_BRIDGE_SECRET_MISSING"
+				| "SCHOOL_BRIDGE_AUTHENTICATION_FAILED"
+				| "SCHOOL_BRIDGE_SOURCE_AUTHORIZATION_BLOCKED"
+				| "SCHOOL_BRIDGE_SOURCE_UNAVAILABLE"
+				| "SCHOOL_BRIDGE_CONFIGURATION_INVALID";
 	  };
 
 export type SchoolBridgeTarget = {
@@ -62,6 +75,26 @@ export type SchoolBridgeCollectorInput = {
 function isRecord(value: unknown): value is JsonRecord {
 	return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
+
+type SchoolBridgeResponseDiagnostic = {
+	status: number | null;
+	redirected: boolean | null;
+	content_type: string | null;
+	final_host: string | null;
+	response_kind: "JSON" | "HTML" | "NON_JSON" | "OVERSIZED" | null;
+	response_code: string | null;
+};
+
+function responseDetail(diagnostic: SchoolBridgeResponseDiagnostic): string | undefined {
+	const parts = [
+		diagnostic.status === null ? "" : `HTTP ${diagnostic.status}`,
+		diagnostic.final_host ? `from ${diagnostic.final_host}` : "",
+		diagnostic.response_kind ? `response=${diagnostic.response_kind}` : "",
+		diagnostic.response_code ? `bridge_code=${diagnostic.response_code}` : "",
+	].filter(Boolean);
+	return parts.length ? parts.join("; ") : undefined;
+}
+
 function validateTarget(target: SchoolBridgeTarget): void {
 	if (!target.source_id || !target.section_id) throw new Error("school_bridge_identity_required");
 	if (!/^[A-Za-z0-9_-]{5,200}$/.test(target.file_id)) throw new Error("invalid_school_file_id");
@@ -112,8 +145,16 @@ export async function probeSchoolBridgeAuthentication(input: {
 				contract_version: 1,
 			}),
 		});
-		if (!response.ok) return { ok: false, code: "SCHOOL_BRIDGE_AUTHENTICATION_FAILED" };
 		const payload: unknown = await response.json().catch(() => null);
+		if (isRecord(payload) && payload.code === "BRIDGE_AUTHENTICATION_FAILED")
+			return { ok: false, code: "SCHOOL_BRIDGE_AUTHENTICATION_FAILED" };
+		if (!response.ok) {
+			if (response.status === 401)
+				return { ok: false, code: "SCHOOL_BRIDGE_AUTHENTICATION_FAILED" };
+			if (response.status === 403)
+				return { ok: false, code: "SCHOOL_BRIDGE_AUTHORIZATION_BLOCKED" };
+			return { ok: false, code: "SCHOOL_BRIDGE_UNAVAILABLE" };
+		}
 		return isRecord(payload) &&
 			payload.ok === true &&
 			payload.contract_version === 1 &&
@@ -287,7 +328,16 @@ export async function collectSchoolGoogleBridge(
 		redirected: boolean | null;
 		content_type: string | null;
 		final_host: string | null;
-	} = { status: null, redirected: null, content_type: null, final_host: null };
+		response_kind: "JSON" | "HTML" | "NON_JSON" | "OVERSIZED" | null;
+		response_code: string | null;
+	} = {
+		status: null,
+		redirected: null,
+		content_type: null,
+		final_host: null,
+		response_kind: null,
+		response_code: null,
+	};
 	const source = {
 		provider: "SCHOOL_GOOGLE_BRIDGE" as const,
 		source_id: input.target.source_id,
@@ -304,6 +354,7 @@ export async function collectSchoolGoogleBridge(
 			body: JSON.stringify(buildSchoolBridgeRequest(input.bridge_secret, input.target)),
 		});
 		responseDiagnostic = {
+			...responseDiagnostic,
 			status: response.status,
 			redirected: response.redirected,
 			content_type: response.headers.get("content-type"),
@@ -316,47 +367,77 @@ export async function collectSchoolGoogleBridge(
 			})(),
 		};
 		const body = await response.text();
-		if (body.length > MAX_BRIDGE_RESPONSE_CHARS) throw new Error("bridge_response_too_large");
-		if (!response.ok) {
-			const code =
-				response.status === 401 || response.status === 403
-					? "bridge_authentication_failed"
-					: `bridge_http_${response.status}`;
-			throw Object.assign(new Error(code), { status: response.status });
-		}
 		let payload: unknown;
+		let parsedJson = false;
+		if (body.length > MAX_BRIDGE_RESPONSE_CHARS) {
+			responseDiagnostic.response_kind = "OVERSIZED";
+			throw new Error("bridge_response_too_large");
+		}
 		try {
 			payload = JSON.parse(body);
+			parsedJson = true;
 		} catch {
-			throw new Error("malformed_bridge_response");
+			payload = null;
 		}
-		if (isRecord(payload) && payload.code === "BRIDGE_AUTHENTICATION_FAILED")
-			throw new Error("bridge_authentication_failed");
+		const payloadCode =
+			isRecord(payload) &&
+			(payload.code === "BRIDGE_AUTHENTICATION_FAILED" ||
+				payload.code === "COLLECT_SOURCE_FAILED")
+				? payload.code
+				: null;
+		responseDiagnostic.response_kind = parsedJson
+			? "JSON"
+			: /html/i.test(response.headers.get("content-type") || "") ||
+				  /<html|<!doctype/i.test(body)
+				? "HTML"
+				: "NON_JSON";
+		responseDiagnostic.response_code = payloadCode;
+		if (payloadCode === "BRIDGE_AUTHENTICATION_FAILED")
+			throw Object.assign(new Error("bridge_authentication_failed"), {
+				status: response.status,
+				detail: "Bridge rejected the shared secret.",
+			});
+		if (payloadCode === "COLLECT_SOURCE_FAILED")
+			throw Object.assign(new Error("bridge_source_collection_failed"), {
+				status: response.status,
+			});
+		if (!response.ok)
+			throw Object.assign(new Error(`bridge_http_${response.status}`), {
+				status: response.status,
+				detail: responseDetail(responseDiagnostic),
+			});
+		if (!parsedJson) throw new Error("malformed_bridge_response");
 		return parseSchoolBridgePayload(payload, { ...input, observed_at: observedAt });
 	} catch (error) {
 		const status = isRecord(error) && typeof error.status === "number" ? error.status : null;
 		const candidateCode = error instanceof Error ? error.message : "";
 		const code =
-			/^(?:bridge_(?:authentication_failed|response_too_large|url_must_use_https|http_\d{3})|malformed_bridge_(?:response|items|item)|school_bridge_(?:identity_required|secret_required)|invalid_school_file_id|bounded_school_sheet_range_required)$/.test(
+			/^(?:bridge_(?:authentication_failed|source_collection_failed|response_too_large|url_must_use_https|http_\d{3})|malformed_bridge_(?:response|items|item)|school_bridge_(?:identity_required|secret_required)|invalid_school_file_id|bounded_school_sheet_range_required)$/.test(
 				candidateCode,
 			)
 				? candidateCode
 				: "bridge_unavailable";
 		const healthStatus =
-			status === 401 || status === 403 || code === "bridge_authentication_failed"
+			code === "bridge_authentication_failed" || status === 401
 				? ("AUTHENTICATION_UNAVAILABLE" as const)
-				: /malformed|too_large/.test(code)
-					? ("MALFORMED_RESPONSE" as const)
-					: ("PROVIDER_UNAVAILABLE" as const);
+				: status === 403
+					? ("AUTHORIZATION_BLOCKED" as const)
+					: /malformed|too_large/.test(code)
+						? ("MALFORMED_RESPONSE" as const)
+						: ("PROVIDER_UNAVAILABLE" as const);
 		console.warn("SCHOOL_BRIDGE_REQUEST_FAILED", {
 			source_id: input.target.source_id,
 			code,
 			failure_origin:
-				status === 401 || status === 403
-					? "UPSTREAM_HTTP_AUTHORIZATION"
-					: code === "bridge_authentication_failed"
-						? "BRIDGE_SHARED_SECRET"
-						: "UPSTREAM_OR_RESPONSE",
+				code === "bridge_authentication_failed"
+					? "BRIDGE_SHARED_SECRET"
+					: status === 401
+						? "UPSTREAM_HTTP_AUTHENTICATION"
+						: status === 403
+							? "UPSTREAM_HTTP_AUTHORIZATION"
+							: code === "bridge_source_collection_failed"
+								? "BRIDGE_SOURCE_EXECUTION"
+								: "UPSTREAM_OR_RESPONSE",
 			...responseDiagnostic,
 		});
 		return createCollectorResult({
@@ -365,7 +446,12 @@ export async function collectSchoolGoogleBridge(
 			complete: false,
 			disappeared: false,
 			items: [],
-			provider_metadata: { bridge_contract_version: 1 },
+			provider_metadata: {
+				bridge_contract_version: 1,
+				...(responseDiagnostic.status === null
+					? {}
+					: { structural_diagnostic: responseDiagnostic }),
+			},
 			health: {
 				status: healthStatus,
 				observed_at: observedAt,
@@ -373,8 +459,45 @@ export async function collectSchoolGoogleBridge(
 				last_modified: null,
 				etag: null,
 				retry_after_seconds: null,
-				errors: [collectorError(code, status, status === null || status >= 500)],
+				errors: [
+					collectorError(
+						code,
+						status,
+						status === null || status >= 500,
+						isRecord(error) && typeof error.detail === "string"
+							? error.detail
+							: responseDetail(responseDiagnostic),
+					),
+				],
 			},
 		});
+	}
+}
+
+export async function probeSchoolBridgeSourceAccess(input: {
+	bridge_url: string;
+	bridge_secret?: string;
+	target: SchoolBridgeTarget;
+	fetch_impl?: FetchLike;
+}): Promise<SchoolBridgeSourceProbeResult> {
+	if (!input.bridge_secret) return { ok: false, code: "SCHOOL_BRIDGE_SECRET_MISSING" };
+	try {
+		const result = await collectSchoolGoogleBridge({
+			bridge_url: input.bridge_url,
+			bridge_secret: input.bridge_secret,
+			target: input.target,
+			fetch_impl: input.fetch_impl,
+		});
+		const error = result.health.errors[0];
+		if (result.complete && !error) return { ok: true, code: "SCHOOL_BRIDGE_SOURCE_ACCESSIBLE" };
+		if (error?.code === "bridge_authentication_failed" || error?.status === 401)
+			return { ok: false, code: "SCHOOL_BRIDGE_AUTHENTICATION_FAILED" };
+		if (result.health.status === "AUTHORIZATION_BLOCKED" || error?.status === 403)
+			return { ok: false, code: "SCHOOL_BRIDGE_SOURCE_AUTHORIZATION_BLOCKED" };
+		if (error?.code === "bridge_url_must_use_https")
+			return { ok: false, code: "SCHOOL_BRIDGE_CONFIGURATION_INVALID" };
+		return { ok: false, code: "SCHOOL_BRIDGE_SOURCE_UNAVAILABLE" };
+	} catch {
+		return { ok: false, code: "SCHOOL_BRIDGE_CONFIGURATION_INVALID" };
 	}
 }

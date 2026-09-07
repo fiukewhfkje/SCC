@@ -10,6 +10,7 @@ import {
 	collectHomeGoogle,
 	collectSchoolGoogleBridge,
 	probeSchoolBridgeAuthentication,
+	probeSchoolBridgeSourceAccess,
 	collectSchoology,
 	collectorError,
 	discoverSchoologyGoogleSources,
@@ -23,6 +24,7 @@ import {
 	type CollectorResult,
 	type EncryptedGoogleGrant,
 	type GoogleGrantStore,
+	type SchoolBridgeTarget,
 } from "./collectors/index.ts";
 import type {
 	InboxImportMutationRequest,
@@ -82,6 +84,82 @@ export async function handleSchoolBridgeAuthProbe(
 		fetch_impl: fetchImpl,
 	});
 	return jsonResponse({ ...probe, candidate_version_id: versionId }, probe.ok ? 200 : 503);
+}
+
+export async function handleSchoolBridgeSourceProbe(
+	request: Request,
+	env: SccEnv,
+	fetchImpl: typeof fetch = fetch,
+): Promise<Response> {
+	if (request.method !== "POST") return new Response("Not found", { status: 404 });
+	const principal = await authenticateRequest(request, env);
+	if (!principal) return authChallenge(request);
+	if (!hasScope(principal, READ_SCOPE))
+		return jsonResponse({ ok: false, code: "INSUFFICIENT_SCOPE" }, 403);
+	const versionId = String(env.CF_VERSION_METADATA?.id || "");
+	if (!versionId) return jsonResponse({ ok: false, code: "CANDIDATE_VERSION_UNAVAILABLE" }, 503);
+	let configuration: CollectorConfiguration;
+	try {
+		configuration = await collectorConfiguration(env);
+	} catch {
+		return jsonResponse(
+			{
+				ok: false,
+				code: "SCHOOL_BRIDGE_CONFIGURATION_UNAVAILABLE",
+				candidate_version_id: versionId,
+			},
+			503,
+		);
+	}
+	const configured = configuredSchoolBridgeTargets(configuration);
+	if (configured.invalid)
+		return jsonResponse(
+			{
+				ok: false,
+				code: "SCHOOL_BRIDGE_SOURCE_CONFIGURATION_INVALID",
+				candidate_version_id: versionId,
+			},
+			503,
+		);
+	const targets = configured.targets;
+	if (!targets.length)
+		return jsonResponse(
+			{
+				ok: false,
+				code: "SCHOOL_BRIDGE_SOURCE_TARGET_MISSING",
+				candidate_version_id: versionId,
+			},
+			503,
+		);
+	const checkedSourceIds: string[] = [];
+	for (const target of targets) {
+		const probe = await probeSchoolBridgeSourceAccess({
+			bridge_url: String(env.SCHOOL_BRIDGE_URL || ""),
+			bridge_secret: String(env.SCHOOL_BRIDGE_SECRET || ""),
+			target,
+			fetch_impl: fetchImpl,
+		});
+		checkedSourceIds.push(target.source_id);
+		if (!probe.ok)
+			return jsonResponse(
+				{
+					...probe,
+					candidate_version_id: versionId,
+					source_id: target.source_id,
+					checked_source_ids: checkedSourceIds,
+				},
+				503,
+			);
+	}
+	return jsonResponse(
+		{
+			ok: true,
+			code: "SCHOOL_BRIDGE_SOURCE_ACCESSIBLE",
+			candidate_version_id: versionId,
+			checked_source_ids: checkedSourceIds,
+		},
+		200,
+	);
 }
 
 export async function handleWriteBudgetOperator(request: Request, env: SccEnv): Promise<Response> {
@@ -3118,6 +3196,41 @@ function googleSourceType(value: unknown): "DOC" | "SHEET" | null {
 	return null;
 }
 
+function configuredSchoolBridgeTargets(configuration: CollectorConfiguration): {
+	targets: SchoolBridgeTarget[];
+	invalid: boolean;
+} {
+	const seen = new Set<string>();
+	let invalid = false;
+	const targets = configuration.sources.flatMap((source) => {
+		if (source.active === false || source.active === 0 || source.active === "0") return [];
+		if (String(source.owner || "").toUpperCase() !== "SCHOOL") return [];
+		const sourceType = googleSourceType(source.source_type);
+		const metadata = configurationJson(source.metadata_json);
+		const fileId = googleFileId(metadata.file_id || metadata.source_url);
+		const sourceId = String(source.source_id || "");
+		const sectionId = sourceSectionId(configuration, source, metadata);
+		if (!sourceType) return [];
+		if (!sourceId || seen.has(sourceId) || !fileId || !sectionId) {
+			invalid = true;
+			return [];
+		}
+		seen.add(sourceId);
+		return [
+			{
+				source_id: sourceId,
+				section_id: sectionId,
+				file_id: fileId,
+				source_type: sourceType,
+				...(sourceType === "SHEET"
+					? { sheet_range: String(metadata.sheet_range || "A:ZZ") }
+					: {}),
+			},
+		];
+	});
+	return { targets, invalid };
+}
+
 function collectorRunState(
 	configuration: CollectorConfiguration,
 	sourceId: string,
@@ -3734,6 +3847,8 @@ export default {
 		}
 		if (path === "/internal/school-bridge-auth-probe")
 			return handleSchoolBridgeAuthProbe(request, env);
+		if (path === "/internal/school-bridge-source-probe")
+			return handleSchoolBridgeSourceProbe(request, env);
 		if (
 			path === "/.well-known/oauth-protected-resource" ||
 			path === "/mcp/.well-known/oauth-protected-resource"

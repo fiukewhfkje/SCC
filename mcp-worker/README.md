@@ -191,11 +191,15 @@ The gate compares the candidate's binding metadata, runtime, placement, and hand
 against the current version; requires all critical bindings including the
 `SCHOOL_BRIDGE_SECRET` secret binding; preserves the current version at 100%; and sends an
 OAuth-protected request pinned to the 0% candidate with Cloudflare's version-override
-header. The candidate must return its own `CF_VERSION_METADATA` ID and must complete the
-narrow Apps Script `probe_auth` exchange. Any inspection, OAuth, routing, version-identity,
-or bridge-auth failure exits nonzero and leaves production at 100% current / 0% candidate.
-Only after `SCHOOL bridge pre-traffic gate: PASS` may an operator promote the exact
-candidate version.
+header. The candidate must return its own `CF_VERSION_METADATA` ID, complete the narrow
+Apps Script `probe_auth` exchange, and pass a read-only source-access probe for every
+active SCHOOL Google source in canonical SQLite configuration. The source probe invokes
+the real `collect_source` path, discards the returned source items, and returns only fixed
+status codes, source IDs, and the executing Worker version ID. This catches an Apps Script
+execution/source authorization failure that a secret-only probe cannot see. Any inspection,
+OAuth, routing, version-identity, bridge-auth, source-access, or configuration failure
+exits nonzero and leaves production at 100% current / 0% candidate. Only after `SCHOOL
+bridge pre-traffic gate: PASS` may an operator promote the exact candidate version.
 
 Upload tooling must supply the candidate's existing secret bindings through the normal
 secure deployment channel. The gate verifies secret presence/type and behavior; it never
@@ -240,7 +244,9 @@ npx wrangler secret put SCHOOL_BRIDGE_SECRET
 ```
 
 The Apps Script `probe_auth` action authenticates only and performs no Drive, Docs,
-Sheets, canonical-data, health, or lock operation. The Worker's internal probe route is
+Sheets, canonical-data, health, or lock operation. The Worker's authentication probe is
 OAuth read-scope protected and returns only a fixed result code plus the executing Worker
-version ID. Missing and mismatched secrets use fixed error codes; arbitrary upstream
-errors and response bodies are never copied into diagnostics or client responses.
+version ID. Its separate source probe is also read-only and never returns source content.
+Missing and mismatched secrets, upstream HTTP authorization, and source execution failures
+use distinct fixed error codes; arbitrary upstream response bodies are never copied into
+client responses.

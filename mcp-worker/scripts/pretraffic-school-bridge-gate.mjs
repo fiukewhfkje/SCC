@@ -108,6 +108,20 @@ export function validateProbeResponse(status, payload, candidateVersion) {
 		);
 }
 
+export function validateSourceProbeResponse(status, payload, candidateVersion) {
+	if (
+		status !== 200 ||
+		payload?.ok !== true ||
+		payload?.code !== "SCHOOL_BRIDGE_SOURCE_ACCESSIBLE" ||
+		payload?.candidate_version_id !== candidateVersion ||
+		!Array.isArray(payload?.checked_source_ids) ||
+		payload.checked_source_ids.length === 0
+	)
+		throw new Error(
+			"Candidate SCHOOL bridge source access was not proven; traffic remains closed",
+		);
+}
+
 function argument(name) {
 	const index = process.argv.indexOf(name);
 	return index === -1 ? "" : String(process.argv[index + 1] || "");
@@ -253,28 +267,43 @@ export async function accessToken(endpoint) {
 
 export async function probeCandidate(endpoint, workerName, candidateVersion) {
 	const token = await accessToken(endpoint);
-	const probeUrl = `${new URL(endpoint).origin}/internal/school-bridge-auth-probe`;
-	for (let attempt = 0; attempt < 3; attempt += 1) {
-		const response = await fetch(probeUrl, {
-			method: "POST",
-			headers: {
-				authorization: `Bearer ${token}`,
-				"Cloudflare-Workers-Version-Overrides": `${workerName}="${candidateVersion}"`,
-			},
-			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-		});
-		const payload = await response.json().catch(() => null);
-		try {
-			validateProbeResponse(response.status, payload, candidateVersion);
-			return;
-		} catch {
-			if (attempt === 2)
-				throw new Error(
-					"Candidate SCHOOL bridge authentication was not proven; traffic remains closed",
-				);
+	const origin = new URL(endpoint).origin;
+	const headers = {
+		authorization: `Bearer ${token}`,
+		"Cloudflare-Workers-Version-Overrides": `${workerName}="${candidateVersion}"`,
+	};
+	async function probe(pathname, validate, failureMessage) {
+		for (let attempt = 0; attempt < 3; attempt += 1) {
+			try {
+				const response = await fetch(`${origin}${pathname}`, {
+					method: "POST",
+					headers,
+					signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+				});
+				const payload = await response.json().catch(() => null);
+				try {
+					validate(response.status, payload, candidateVersion);
+					return;
+				} catch {
+					// Retry eventual version-routing and cold-start failures before failing closed.
+				}
+			} catch {
+				// Retry transient network failures before failing closed.
+			}
+			if (attempt === 2) throw new Error(failureMessage);
 			await new Promise((resolve) => setTimeout(resolve, 2_000));
 		}
 	}
+	await probe(
+		"/internal/school-bridge-auth-probe",
+		validateProbeResponse,
+		"Candidate SCHOOL bridge authentication was not proven; traffic remains closed",
+	);
+	await probe(
+		"/internal/school-bridge-source-probe",
+		validateSourceProbeResponse,
+		"Candidate SCHOOL bridge source access was not proven; traffic remains closed",
+	);
 }
 
 export async function main() {

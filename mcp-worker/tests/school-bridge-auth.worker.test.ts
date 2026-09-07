@@ -88,6 +88,37 @@ describe("SCHOOL bridge authentication failure isolation", () => {
 				).rows,
 			).toEqual(before);
 			expect(repository.count("source_context_history")).toBe(0);
+
+			const blocked = await collectSchoolGoogleBridge({
+				bridge_url: "https://bridge.example/exec",
+				bridge_secret: "configured-secret",
+				target: {
+					source_id: SOURCE_ID,
+					section_id: SECTION_ID,
+					file_id: "fixture-document-id",
+					source_type: "DOC",
+				},
+				observed_at: "2026-08-31T12:20:00.000Z",
+				previous_fingerprint: healthy.semantic_fingerprint,
+				previous_item_count: 1,
+				fetch_impl: async () =>
+					new Response("<html><head><title>403 Forbidden</title></head></html>", {
+						status: 403,
+						headers: { "content-type": "text/html" },
+					}),
+			});
+			expect(blocked.health.status).toBe("AUTHORIZATION_BLOCKED");
+			expect(object.collectorIngestor.ingest(blocked)).toMatchObject({
+				status: "HEALTH_ONLY",
+				application_rows_written: 0,
+				upserted_context: 0,
+				inactivated_context: 0,
+			});
+			expect(
+				repository.queryDatabaseReadonly(
+					"SELECT source_ref, context_text, structure_json FROM source_context ORDER BY source_ref",
+				).rows,
+			).toEqual(before);
 		});
 	});
 });
