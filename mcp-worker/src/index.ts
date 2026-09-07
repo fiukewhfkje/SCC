@@ -283,7 +283,7 @@ const SCC_ROUTINE_CRON = "*/10 * * * *";
 const SCC_WORKER_PLACEMENT = "gcp:us-east4";
 
 export const GET_CONTEXT_TOOL_DESCRIPTION =
-	"Primary SCC Lite read tool for ordinary schoolwork questions such as what do I have to do tonight, what else do I still need to do, what homework do I have, what do I need to work on, am I done for tonight, what's due tomorrow, what should I work on next, or what's coming up. Returns first-class active user-authored SCHOOL work in manual_tasks and active GENERAL personal todos separately in todos, live formal Schoology assignment facts, the additive college LMS work_items/evidence model when configured, Schoology section events as agenda evidence (not automatically homework), dated raw teacher-source rows in source_context, undated outside-table Google Doc paragraphs in source_document_context, machine-readable source health/warnings, and the legacy ManualDone overlay. todos are normal first-class manual tasks, not reminders. source_document_context rows have context_scope SOURCE and no date: interpret their text without treating them as due today or assigning semantic categories. Dated teacher rows each carry a stable source_ref and raw manual_note when present. Teacher rows identify source_authority as CURRENT or HISTORICAL; historical retention can satisfy past date ranges but never controls current planning when a current row exists for that course/date. DONE and DELETED manual_tasks/todos are not actionable; undated ACTIVE and recently overdue manual_tasks/todos remain discoverable. Return manual and imported work faithfully even when they look alike: ChatGPT owns semantic duplicate reasoning and must ask before deleting a manual copy. College work uses one stable work_id, separate evidence, manual overrides, and source precedence manual override > live Blackboard ICS > course-plan PDF > optional REST. When a college course has no work in the requested ordinary window, college.work_items includes up to three nearest unfinished upcoming items marked selection_mode NEAREST_UPCOMING, so the course must not be treated as empty or omitted. Ordinary non-conflicting college items carry only the selected authoritative evidence; conflicting items retain their full evidence set. Do not infer that an absent source item was deleted; inspect reconciliation, reconciliation_summary, integrity, and source health. Pass source_ref directly to set_manual_note when the user supplies timing or other context for that legacy source row; no spreadsheet lookup is needed. Schoology is not the sole source of work: teacher-source rows are first-class evidence, source-level document context is first-class evidence, and manual_note is first-class evidence alongside Schoology. The manual_note is opaque, unstructured natural-language context from the spreadsheet; ChatGPT interprets it itself. For every broad current-schoolwork answer, inspect the relevant teacher-source rows and source-level document context for every course, including courses with no Schoology assignment, and account for every distinct plausibly actionable item. Split rows containing multiple actions and semantically deduplicate repeated mentions. A source item does not need a due date, an HW/homework label, or a matching Schoology assignment. Surface ambiguous plausible work with a clear qualification instead of silently discarding it; explicitly classify genuinely non-actionable items. Distinguish facts from interpretation and tonight/tomorrow/upcoming timing. Reconcile ManualDone and confirmed Schoology submissions so completed items are not presented as unfinished, without letting one completed item hide other source work. Treat stale, failed, pending-rollover, unavailable, or missing teacher sources as incomplete evidence rather than proof that no work exists. The source row date is only an anchor date, not necessarily a due date; teacher text and manual_note must be interpreted by ChatGPT. For broad current-work questions, make one get_context call spanning 7 days before today through 7 days after today. Do not split that window across multiple calls unless the user specifically asks about a date outside it.";
+	"Primary SCC Lite read tool for ordinary schoolwork questions such as what do I have to do tonight, what else do I still need to do, what homework do I have, what do I need to work on, am I done for tonight, what's due tomorrow, what should I work on next, or what's coming up. Returns first-class active user-authored SCHOOL work in manual_tasks and active GENERAL personal todos separately in todos, live formal Schoology assignment facts, the additive college LMS work_items/evidence model when configured, Schoology section events as agenda evidence (not automatically homework), dated raw teacher-source rows in source_context, undated outside-table Google Doc paragraphs in source_document_context, machine-readable source health/warnings, and the legacy ManualDone overlay. todos are normal first-class manual tasks, not reminders. source_document_context rows have context_scope SOURCE and no date: interpret their text without treating them as due today or assigning semantic categories. Dated teacher rows each carry a stable source_ref and raw manual_note when present. Teacher rows identify source_authority as CURRENT or HISTORICAL; historical retention can satisfy past date ranges but never controls current planning when a current row exists for that course/date. DONE and DELETED manual_tasks/todos are not actionable; undated ACTIVE and recently overdue manual_tasks/todos remain discoverable. Return manual and imported work faithfully even when they look alike: ChatGPT owns semantic duplicate reasoning and must ask before deleting a manual copy. College work uses one stable work_id, separate evidence, manual overrides, and source precedence manual override > live Blackboard ICS > course-plan PDF > optional REST. When a college course has no work in the requested ordinary window, college.work_items includes up to three nearest unfinished upcoming items marked selection_mode NEAREST_UPCOMING, so the course must not be treated as empty or omitted. Ordinary non-conflicting college items carry only the selected authoritative evidence; conflicting items retain their full evidence set. Do not infer that an absent source item was deleted; inspect reconciliation, reconciliation_summary, integrity, and source health. Pass source_ref directly to set_manual_note when the user supplies timing or other context for that legacy source row; no spreadsheet lookup is needed. Schoology is not the sole source of work: teacher-source rows are first-class evidence, source-level document context is first-class evidence, and manual_note is first-class evidence alongside Schoology. The manual_note is opaque, unstructured natural-language context from the spreadsheet; ChatGPT interprets it itself. For every broad current-schoolwork answer, inspect the relevant teacher-source rows and source-level document context for every course, including courses with no Schoology assignment, and account for every distinct plausibly actionable item. Split rows containing multiple actions and semantically deduplicate repeated mentions. A source item does not need a due date, an HW/homework label, or a matching Schoology assignment. Surface ambiguous plausible work with a clear qualification instead of silently discarding it; explicitly classify genuinely non-actionable items. Distinguish facts from interpretation and tonight/tomorrow/upcoming timing. Reconcile ManualDone and confirmed Schoology submissions so completed items are not presented as unfinished, without letting one completed item hide other source work. Treat stale, failed, pending-rollover, unavailable, or missing teacher sources as incomplete evidence rather than proof that no work exists. The source row date is only an anchor date, not necessarily a due date; teacher text and manual_note must be interpreted by ChatGPT. For broad current-work questions, make one get_context call spanning 7 days before today through 7 days after today. Do not split that window across multiple calls unless the user specifically asks about a date outside it. The prominent manual_tasks (SCHOOL) and todos (GENERAL) sections are resolved actionable planning inputs alongside imported work: every returned task has completion_state NOT_DONE, actionability ACTIONABLE, and resolution_basis MANUAL_TASK_STATE. Only explicit manual-task lifecycle changes complete or delete these tasks; unavailable sources, provider completion, and similar titles never suppress them. Similar titles do not establish shared identity: preserve both items and explain uncertain duplication. Both sections include undated ACTIVE tasks, tasks due in the requested inclusive America/New_York calendar-date window, and tasks overdue by at most 24 hours when the window contains today. Preserve task_id for update/status/delete calls.";
 
 export const CREATE_MANUAL_TASK_TOOL_DESCRIPTION =
 	"Create one first-class manual school task for an exact canonical high-school section_id. Send a concise title and optional exact ISO due_at with a timezone; the Worker stores structured time and does not parse natural-language dates. ChatGPT/caller must interpret day/date language before calling. When a due day is clear but no clock time is given, the caller convention is 11:59 PM America/New_York on that date; use a clearly stated time exactly when one is given. Supply the same mutation_id when retrying the same logical create so the retry is idempotent and returns the same task; different mutation IDs intentionally allow identical tasks.";
@@ -1683,6 +1683,8 @@ export async function getProductionContext(
 			today,
 			requested_range: { from: requestedFrom, to: requestedTo },
 		},
+		manual_tasks: normalizeArray(context.manual_tasks),
+		todos: normalizeArray(context.todos),
 		source_health_summary: context.source_health_summary ?? {
 			status: "DEGRADED",
 			warnings: [
@@ -1704,8 +1706,6 @@ export async function getProductionContext(
 		source_health: sourceHealth,
 		source_system: context.source_system ?? {},
 		manual_done: normalizeArray(context.manual_done),
-		manual_tasks: normalizeArray(context.manual_tasks),
-		todos: normalizeArray(context.todos),
 		college: context.college ?? {
 			courses: [],
 			sources: [],
@@ -2271,6 +2271,7 @@ export function createServer(
 							text: JSON.stringify(context),
 						},
 					],
+					structuredContent: context,
 				};
 			} catch (error) {
 				return {
@@ -2627,8 +2628,9 @@ export function createServer(
 					.string()
 					.min(1)
 					.max(200)
-					.regex(/^SCCSRC1\|(HOME|SCHOOL)\|[^|]+\|\d{4}-\d{2}-\d{2}$/)
-					.describe("The exact source_ref returned on the intended get_context row."),
+					.describe(
+						"Opaque source identity. Copy the exact source_ref returned on the intended get_context row; do not parse or rewrite its version.",
+					),
 				note: z
 					.string()
 					.trim()
@@ -3066,7 +3068,10 @@ export function createServer(
 				};
 			try {
 				const integrity = await getSqliteIntegrity(env, course_id || "");
-				return { content: [{ type: "text", text: JSON.stringify(integrity) }] };
+				return {
+					content: [{ type: "text", text: JSON.stringify(integrity) }],
+					structuredContent: integrity as Record<string, unknown>,
+				};
 			} catch (error) {
 				return {
 					content: [

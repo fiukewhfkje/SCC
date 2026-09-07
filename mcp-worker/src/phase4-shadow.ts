@@ -100,7 +100,6 @@ export type SourceHealthSummary = {
 const MAX_CONTEXT_ROWS = 2500;
 const MAX_SOURCE_DOCUMENT_CONTEXT_ROWS = 250;
 const MAX_MANUAL_ROWS = 500;
-const MAX_MANUAL_TASK_ROWS = 500;
 const SOURCE_PRECEDENCE = [
 	"MANUAL_STATE",
 	"BLACKBOARD_ICS",
@@ -575,14 +574,13 @@ export function buildSqliteGoogleContext(
 	).toISOString();
 	const activeManualTaskQuery = `SELECT * FROM manual_tasks WHERE task_scope = ? AND status = 'ACTIVE'
 		 AND (due_at IS NULL OR (due_at >= ? AND due_at < ?))
-		 ORDER BY due_at IS NULL, due_at, course_name, title, task_id LIMIT ?`;
+		 ORDER BY due_at IS NULL, due_at, course_name, title, task_id`;
 	const manualTaskRows = rows(
 		sql,
 		activeManualTaskQuery,
 		"SCHOOL",
 		manualTaskLowerBound,
 		new Date(broadRangeEnd).toISOString(),
-		MAX_MANUAL_TASK_ROWS,
 	);
 	const todoRows = rows(
 		sql,
@@ -590,7 +588,6 @@ export function buildSqliteGoogleContext(
 		"GENERAL",
 		manualTaskLowerBound,
 		new Date(broadRangeEnd).toISOString(),
-		MAX_MANUAL_TASK_ROWS,
 	);
 	const works = rows(sql, "SELECT * FROM work_items ORDER BY work_id");
 	const evidences = rows(sql, "SELECT * FROM work_evidence ORDER BY work_id, evidence_id");
@@ -746,6 +743,10 @@ export function buildSqliteGoogleContext(
 			title: text(row.title),
 			due_at: dueAt,
 			status: text(row.status),
+			completion_state: "NOT_DONE",
+			actionability: "ACTIONABLE",
+			resolution_basis: "MANUAL_TASK_STATE",
+			possible_duplicates: [] as Json[],
 			note: row.note === null ? null : text(row.note),
 			origin: text(row.origin),
 			created_at: text(row.created_at),
@@ -839,6 +840,29 @@ export function buildSqliteGoogleContext(
 				text(left.start).localeCompare(text(right.start)) ||
 				text(left.title).localeCompare(text(right.title)),
 		);
+	}
+	// Equal titles are only a review hint, never shared identity or completion authority.
+	const manualTitleKey = (sectionId: string, title: string) =>
+		JSON.stringify([
+			sectionId,
+			title.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim(),
+		]);
+	const assignmentsByTitle = new Map<string, Json[]>();
+	for (const course of schoologyBySection.values()) {
+		for (const assignment of course.assignments) {
+			const key = manualTitleKey(course.section_id, text(assignment.title));
+			const candidates = assignmentsByTitle.get(key) ?? [];
+			candidates.push({
+				entity_type: "SCHOOLOGY_ASSIGNMENT",
+				item_key: assignment.item_key,
+				identity_state: "UNCONFIRMED",
+			});
+			assignmentsByTitle.set(key, candidates);
+		}
+	}
+	for (const task of manualTasks) {
+		task.possible_duplicates =
+			assignmentsByTitle.get(manualTitleKey(task.section_id ?? "", task.title)) ?? [];
 	}
 	const collegeSources = sources
 		.filter((row) => text(row.owner) === "COLLEGE")
@@ -1027,6 +1051,8 @@ export function buildSqliteGoogleContext(
 		)[0];
 	const context: Json = {
 		target: { today, requested_range: { from, to } },
+		manual_tasks: manualTasks,
+		todos,
 		source_health_summary: sourceHealthSummary,
 		schoology: {
 			window: { today, from, to },
@@ -1051,8 +1077,6 @@ export function buildSqliteGoogleContext(
 			].map((key) => [key, system[`google:${key}`] ?? ""]),
 		),
 		manual_done: manualDone,
-		manual_tasks: manualTasks,
-		todos,
 		configured_courses: configuredCourses,
 		configured_courses_error: "",
 		college: {

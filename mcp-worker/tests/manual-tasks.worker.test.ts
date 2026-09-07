@@ -668,6 +668,16 @@ describe("ManualTask context and integrity", () => {
 				course_name: "AP Statistics",
 				status: "ACTIVE",
 				origin: "USER",
+				completion_state: "NOT_DONE",
+				actionability: "ACTIONABLE",
+				resolution_basis: "MANUAL_TASK_STATE",
+				possible_duplicates: [
+					{
+						entity_type: "SCHOOLOGY_ASSIGNMENT",
+						item_key: "schoology:assignment:section:stats:1",
+						identity_state: "UNCONFIRMED",
+					},
+				],
 			});
 			expect(context.source_context).toHaveLength(1);
 			expect(context.schoology.courses.map((course: any) => course.section_id)).toEqual([
@@ -691,10 +701,128 @@ describe("ManualTask context and integrity", () => {
 				due_at: null,
 				note: "After school",
 				status: "ACTIVE",
+				completion_state: "NOT_DONE",
+				actionability: "ACTIONABLE",
+				resolution_basis: "MANUAL_TASK_STATE",
 			});
 			expect(
 				context.manual_tasks.some((task: any) => task.title === "Pick up groceries"),
 			).toBe(false);
+		});
+	});
+
+	it("keeps unmatched SCHOOL tasks actionable when teacher evidence is unavailable", async () => {
+		await withRepository("unavailable-source-actionability", (repository) => {
+			seedHighSchoolCourse(repository);
+			const task = create(repository, "manual_unmatched_active", { due_at: null });
+			const context = repository.phase4Context(
+				"2026-08-30",
+				"2026-08-30",
+				"2026-08-30",
+				new Date(T0),
+			).context as any;
+			expect(context.source_context).toEqual([]);
+			expect(context.schoology.courses[0].assignments).toEqual([]);
+			expect(context.source_health_summary.status).not.toBe("HEALTHY");
+			expect(context.manual_tasks).toMatchObject([
+				{
+					task_id: (task.task as any).task_id,
+					task_scope: "SCHOOL",
+					actionability: "ACTIONABLE",
+					completion_state: "NOT_DONE",
+					selection_mode: "UNDATED_ACTIVE",
+				},
+			]);
+		});
+	});
+
+	it("uses returned task IDs for explicit lifecycle changes and preserves GENERAL selection", async () => {
+		await withRepository("planning-lifecycle", (repository) => {
+			seedHighSchoolCourse(repository);
+			create(repository, "manual_lifecycle_visible", { due_at: null });
+			createTodo(repository, "todo_lifecycle_undated", { title: "Undated", due_at: null });
+			createTodo(repository, "todo_lifecycle_due", {
+				title: "Due",
+				due_at: "2026-08-30T12:00:00Z",
+			});
+			createTodo(repository, "todo_lifecycle_recent", {
+				title: "Recent",
+				due_at: "2026-08-29T23:59:00-04:00",
+			});
+			createTodo(repository, "todo_lifecycle_future", {
+				title: "Future",
+				due_at: "2026-09-10T12:00:00Z",
+			});
+			const read = () =>
+				repository.phase4Context("2026-08-30", "2026-08-30", "2026-08-30", new Date(T0))
+					.context as any;
+			const first = read();
+			expect(first.todos.map((task: any) => task.title)).toEqual([
+				"Recent",
+				"Due",
+				"Undated",
+			]);
+			expect(
+				first.todos.every(
+					(task: any) =>
+						task.task_scope === "GENERAL" && task.actionability === "ACTIONABLE",
+				),
+			).toBe(true);
+			const schoolId = first.manual_tasks[0].task_id;
+			const todoId = first.todos[0].task_id;
+			repository.mutateManualTask(
+				mutation("manual_visible_update", "update_manual_task", {
+					task_id: schoolId,
+					title: "Updated",
+				}),
+			);
+			expect(read().manual_tasks[0]).toMatchObject({
+				task_id: schoolId,
+				title: "Updated",
+				actionability: "ACTIONABLE",
+			});
+			repository.mutateManualTask(
+				mutation("manual_visible_done", "set_manual_task_status", {
+					task_id: schoolId,
+					status: "DONE",
+				}),
+			);
+			repository.mutateManualTask(
+				mutation("todo_visible_delete", "delete_manual_task", { task_id: todoId }),
+			);
+			expect(read().manual_tasks).toEqual([]);
+			expect(read().todos.some((task: any) => task.task_id === todoId)).toBe(false);
+			expect(repository.getById("manual_tasks", "task_id", schoolId)?.status).toBe("DONE");
+			expect(repository.getById("manual_tasks", "task_id", todoId)?.status).toBe("DELETED");
+		});
+	});
+
+	it("does not silently truncate relevant manual tasks after 500 candidates", async () => {
+		await withRepository("all-relevant-tasks", (repository, state) => {
+			seedHighSchoolCourse(repository);
+			const created = create(repository, "manual_many_template", { due_at: null });
+			const taskId = (created.task as any).task_id;
+			for (let index = 0; index < 501; index++) {
+				state.storage.sql.exec(
+					`INSERT INTO manual_tasks
+				 (task_id, section_id, course_name, title, due_at, status, note, origin, created_at, updated_at, task_scope)
+				 SELECT ?, section_id, course_name, title, due_at, status, note, origin, created_at, updated_at, task_scope
+				 FROM manual_tasks WHERE task_id = ?`,
+					`manual-task:extra-${index}`,
+					taskId,
+				);
+			}
+			const context = repository.phase4Context(
+				"2026-08-30",
+				"2026-08-30",
+				"2026-08-30",
+				new Date(T0),
+			).context as any;
+			expect(context.manual_tasks).toHaveLength(502);
+			expect(new Set(context.manual_tasks.map((task: any) => task.task_id)).size).toBe(502);
+			expect(
+				context.manual_tasks.every((task: any) => task.actionability === "ACTIONABLE"),
+			).toBe(true);
 		});
 	});
 

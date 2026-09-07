@@ -405,86 +405,106 @@ describe("Phase 6 SQLite-first manual writes", () => {
 		});
 	});
 
-	it("preserves ManualNote and ManualState domains with bounded, idempotent writes", async () => {
-		await withRepository("phase6-manual-domains", (repository) => {
-			seedCollege(repository);
-			const sourceRef = "SCCSRC1|HOME|phase6|2026-08-29";
-			repository.insertSourceContext({
-				source_context_id: "context:phase6",
-				source_ref: sourceRef,
-				section_id: "phase6",
-				course_name: "Fixture",
-				context_date: "2026-08-29",
-				context_text: "Teacher evidence",
-				owner: "HOME",
-				origin: "FIXTURE",
-				observed_at: T0,
-				last_success_at: T0,
-				active: true,
-				created_at: T0,
-				updated_at: T0,
-			});
-			const note = repository.mutateManual(
-				{
-					mutation_id: "mutation_note_0001",
-					operation: "set_manual_note",
-					updated_by: "user",
-					input: { source_ref: sourceRef, note: "  Bring   calculator. " },
-				},
-				() => T1,
-			);
-			expect(note).toMatchObject({
-				changed: true,
-				generation: 1,
-				writes: { application_rows: 1, estimated_rows: 6 },
-			});
-			const duplicateLine = repository.mutateManual(
-				{
-					mutation_id: "mutation_note_0002",
-					operation: "set_manual_note",
-					updated_by: "user",
-					input: { source_ref: sourceRef, note: "Bring calculator." },
-				},
-				() => T2,
-			);
-			expect(duplicateLine).toMatchObject({
-				changed: false,
-				generation: 1,
-				writes: { application_rows: 0, metadata_rows: 1, estimated_rows: 1 },
-			});
-			expect(repository.getById("manual_notes", "source_ref", sourceRef)?.note).toBe(
-				"Bring calculator.",
-			);
-
-			const status = repository.mutateManual(
-				{
-					mutation_id: "mutation_status_001",
-					operation: "set_work_status",
-					updated_by: "user",
-					input: {
-						work_id: WORK,
-						status: "DONE",
-						expected_version: 0,
-						requirement_override: "OPTIONAL",
-						manual_note_append: "Student decision",
+	it.each(["SCCSRC1", "SCCSRC2"])(
+		"preserves %s ManualNote and ManualState domains with bounded, idempotent writes",
+		async (version) => {
+			await withRepository(`phase6-manual-domains-${version}`, (repository) => {
+				seedCollege(repository);
+				const sourceRef = `${version}|HOME|phase6|2026-08-29`;
+				repository.insertSourceContext({
+					source_context_id: "context:phase6",
+					source_ref: sourceRef,
+					section_id: "phase6",
+					course_name: "Fixture",
+					context_date: "2026-08-29",
+					context_text: "Teacher evidence",
+					owner: "HOME",
+					origin: "FIXTURE",
+					observed_at: T0,
+					last_success_at: T0,
+					active: true,
+					created_at: T0,
+					updated_at: T0,
+				});
+				const note = repository.mutateManual(
+					{
+						mutation_id: "mutation_note_0001",
+						operation: "set_manual_note",
+						updated_by: "user",
+						input: { source_ref: sourceRef, note: "  Bring   calculator. " },
 					},
-				},
-				() => T2,
-			);
-			expect(status).toMatchObject({
-				changed: true,
-				generation: 2,
-				entity_version: 1,
-				writes: { application_rows: 1, metadata_rows: 4, estimated_rows: 5 },
+					() => T1,
+				);
+				expect(note).toMatchObject({
+					changed: true,
+					generation: 1,
+					writes: { application_rows: 1, estimated_rows: 6 },
+				});
+				const duplicateLine = repository.mutateManual(
+					{
+						mutation_id: "mutation_note_0002",
+						operation: "set_manual_note",
+						updated_by: "user",
+						input: { source_ref: sourceRef, note: "Bring calculator." },
+					},
+					() => T2,
+				);
+				expect(duplicateLine).toMatchObject({
+					changed: false,
+					generation: 1,
+					writes: { application_rows: 0, metadata_rows: 1, estimated_rows: 1 },
+				});
+				expect(repository.getById("manual_notes", "source_ref", sourceRef)?.note).toBe(
+					"Bring calculator.",
+				);
+				expect(() =>
+					repository.mutateManual(
+						{
+							mutation_id: "mutation_unknown_note",
+							operation: "set_manual_note",
+							updated_by: "user",
+							input: {
+								source_ref: "unknown-opaque-reference",
+								note: "Must not be stored",
+							},
+						},
+						() => T2,
+					),
+				).toThrow("Unknown source_ref");
+				expect(
+					repository.getById("manual_notes", "source_ref", "unknown-opaque-reference"),
+				).toBeNull();
+
+				const status = repository.mutateManual(
+					{
+						mutation_id: "mutation_status_001",
+						operation: "set_work_status",
+						updated_by: "user",
+						input: {
+							work_id: WORK,
+							status: "DONE",
+							expected_version: 0,
+							requirement_override: "OPTIONAL",
+							manual_note_append: "Student decision",
+						},
+					},
+					() => T2,
+				);
+				expect(status).toMatchObject({
+					changed: true,
+					generation: 2,
+					entity_version: 1,
+					writes: { application_rows: 1, metadata_rows: 4, estimated_rows: 5 },
+				});
+				expect(repository.getById("manual_state", "work_id", WORK)).toMatchObject({
+					status: "DONE",
+					requirement_override: "OPTIONAL",
+					manual_note: "Student decision",
+				});
+				expect(repository.count("legacy_manual_done")).toBe(0);
 			});
-			expect(repository.getById("manual_state", "work_id", WORK)).toMatchObject({
-				status: "DONE",
-				requirement_override: "OPTIONAL",
-				manual_note: "Student decision",
-			});
-			expect(repository.count("legacy_manual_done")).toBe(0);
-		});
-	});
+		},
+	);
 
 	it("resolves an exact active due conflict while preserving evidence and manual domains", async () => {
 		await withRepository("phase6-conflict", (repository) => {
