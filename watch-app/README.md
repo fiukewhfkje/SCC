@@ -1,9 +1,18 @@
 # SCC Capture for Apple Watch
 
 This native watchOS app is a narrow raw-text capture client for the existing SCC Lite
-`POST /inbox/capture` route. It has one text field, saves the exact text locally before
-networking, and retries queued captures until the Worker confirms a non-empty inbox entry ID.
+`POST /inbox/capture` route. It shows the complete draft in a scrollable multi-line preview;
+tapping that preview opens Watch’s native text-input controller directly. Clear discards only the
+current unsaved draft, while Save is the explicit capture/sync action. The app saves exact text
+locally before networking and retries queued captures until the Worker confirms a non-empty inbox
+entry ID.
 It does not browse tasks, choose a course, classify the text, or call ChatGPT.
+
+The `SCCCaptureComplication` target is a minimal WidgetKit complication extension. It uses a
+single static entry with no network or SCC state, and its `scccapture://capture` widget URL opens
+the app’s only scene, which is the quick-capture screen. Its corner layout is an icon-only
+square-and-pencil mark; it intentionally has no curved widget label. It supports accessory
+circular, corner, and rectangular families.
 
 ## Build and test compilation
 
@@ -34,9 +43,20 @@ The endpoint is configured in `SCCCaptureWatch/Configuration.swift` and points a
 production Worker capture route. The Chromebook and Watch clients therefore share the same
 server-side inbox, idempotency, retention, and explicit-import behavior.
 
+## Signing and launch
+
+The app, complication, and test targets use automatic signing for the locally available Personal
+Team `TEAMID0000`. The shared `SCCCaptureWatch` scheme builds the app and its embedded complication
+and launches `ContentView` directly; there is no home or dashboard screen.
+
+If Xcode reports `No Account for Team TEAMID0000`, add the Apple ID that owns the local Apple
+Development identity in Xcode Settings > Accounts. No production capture credential belongs in
+Xcode signing settings or the repository.
+
 ## Physical install checklist
 
-Open `SCCCaptureWatch.xcodeproj` in Xcode, select the `SCCCaptureWatch` Watch target, choose the
-developer team/signing identity, pair and trust the Watch if prompted, enable Developer Mode,
-select the paired Watch, and Run. Confirm one capture appears through the existing
-`get_inbox_entries` preview before importing it explicitly.
+Open `SCCCaptureWatch.xcodeproj` in Xcode, select the shared `SCCCaptureWatch` scheme, choose the
+paired Watch when it is available, and Run. On first launch, enter the existing capture-only
+credential in the secure setup field and save it; it is stored only in the Watch Keychain.
+Confirm one capture appears through the existing `get_inbox_entries` preview before importing it
+explicitly.

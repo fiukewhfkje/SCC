@@ -55,9 +55,24 @@ final class CaptureViewModel: ObservableObject {
 		self.queue = queue
 		self.credentialStore = credentialStore
 		self.endpoint = endpoint
-		let storedCredential = credentialStore.read()
-		let storedCredentialAvailable = !(storedCredential?.isEmpty ?? true)
-		self.savedCredential = storedCredential
+		var effectiveCredential = credentialStore.read()
+#if DEBUG
+		// A one-time device launch can bootstrap the credential without routing it
+		// through Watch text input. The environment value is never logged or stored
+		// outside the Watch Keychain.
+		if let bootstrapCredential = ProcessInfo.processInfo.environment["SCC_CAPTURE_SECRET"]?
+			.trimmingCharacters(in: .whitespacesAndNewlines),
+			!bootstrapCredential.isEmpty {
+			do {
+				try credentialStore.save(bootstrapCredential)
+				effectiveCredential = bootstrapCredential
+			} catch {
+				// Fall back to any already-persisted credential.
+			}
+		}
+#endif
+		let storedCredentialAvailable = !(effectiveCredential?.isEmpty ?? true)
+		self.savedCredential = effectiveCredential
 		self.hasCredential = storedCredentialAvailable
 		self.status = storedCredentialAvailable ? .ready : .credentialRequired
 		self.uploaderFactory = uploaderFactory ?? { credential in
@@ -105,8 +120,14 @@ final class CaptureViewModel: ObservableObject {
 		}
 	}
 
+	func saveCredential(_ input: String) {
+		credentialInput = input
+		saveCredential()
+	}
+
 	func beginCredentialSetup() {
 		credentialInput = ""
+		savedCredential = nil
 		hasCredential = false
 		status = .credentialRequired
 	}

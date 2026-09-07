@@ -11,6 +11,7 @@ watch-app/DerivedData/
 
 # Local editor state
 .vscode/
+**/xcuserdata/
 
 # Secrets and local environment configuration
 .env

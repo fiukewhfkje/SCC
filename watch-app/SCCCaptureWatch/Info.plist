@@ -26,5 +26,18 @@
 	<string>10.0</string>
 	<key>WKApplication</key>
 	<true/>
+	<key>WKWatchOnly</key>
+	<true/>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.example.scccapture.watch.20260905</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>scccapture</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>
