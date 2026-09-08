@@ -167,6 +167,7 @@ export type SccBackfillDataset = Record<BackfillTable, JsonRecord[]> & {
 };
 
 export type SccSql = {
+	readonly databaseSize?: number;
 	exec<T extends Record<string, SqlValue> = Record<string, SqlValue>>(
 		query: string,
 		...bindings: SqlValue[]
@@ -1851,6 +1852,7 @@ export class SccRepository {
 		);
 		return {
 			schema: this.schemaInfo(),
+			database_bytes: this.sql.databaseSize ?? null,
 			counts: this.liveCounts(),
 			integrity: this.currentIntegrity(now) as JsonRecord,
 			invariants: this.verifyHistoricalConflicts(),

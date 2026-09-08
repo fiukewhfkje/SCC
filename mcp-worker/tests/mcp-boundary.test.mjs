@@ -73,7 +73,7 @@ for (const version of ["SCCSRC1", "SCCSRC2"]) {
 			async (client) => {
 				const context = await client.callTool({
 					name: "get_context",
-					arguments: { from: "2026-09-03", to: "2026-09-03" },
+					arguments: { view: "detailed", from: "2026-09-03", to: "2026-09-03" },
 				});
 				// Contract v2 presents the evidence once in structured data.
 				const parsed = context.structuredContent.data;

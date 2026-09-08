@@ -82,6 +82,12 @@ export type ShadowComparison = {
 export type SqliteContextResult = {
 	context: Json;
 	snapshot: ShadowSnapshot;
+	read_metrics: {
+		queries: number;
+		rows_read: number | null;
+		rows_written: number | null;
+		rows_returned: number;
+	};
 	timing_ms: {
 		sqlite_retrieval: number;
 		normalization_assembly: number;
@@ -272,10 +278,6 @@ function refreshSeconds(refreshMode: unknown): number {
 	const days = value.match(/^P(\d+(?:\.\d+)?)D$/);
 	if (days) return Math.max(60, Number(days[1]) * 86400);
 	return 14400;
-}
-
-function rows(sql: SccSql, query: string, ...bindings: (string | number | null)[]): SqlRow[] {
-	return sql.exec<SqlRow>(query, ...bindings).toArray();
 }
 
 function stateMap(systemRows: SqlRow[]): Record<string, string> {
@@ -532,10 +534,30 @@ export function buildSqliteGoogleContext(
 ): SqliteContextResult {
 	const totalStarted = performance.now();
 	const retrievalStarted = performance.now();
-	const courses = rows(sql, "SELECT * FROM courses ORDER BY course_id");
-	const sources = rows(sql, "SELECT * FROM sources ORDER BY source_id");
-	const contextRows = rows(
-		sql,
+	const readMetrics = {
+		queries: 0,
+		rows_read: 0 as number | null,
+		rows_written: 0 as number | null,
+		rows_returned: 0,
+	};
+	const readRows = (query: string, ...bindings: (string | number | null)[]): SqlRow[] => {
+		const cursor = sql.exec<SqlRow>(query, ...bindings);
+		const result = cursor.toArray();
+		readMetrics.queries++;
+		readMetrics.rows_returned += result.length;
+		readMetrics.rows_read =
+			typeof cursor.rowsRead === "number" && readMetrics.rows_read !== null
+				? readMetrics.rows_read + cursor.rowsRead
+				: null;
+		readMetrics.rows_written =
+			typeof cursor.rowsWritten === "number" && readMetrics.rows_written !== null
+				? readMetrics.rows_written + cursor.rowsWritten
+				: null;
+		return result;
+	};
+	const courses = readRows("SELECT * FROM courses ORDER BY course_id");
+	const sources = readRows("SELECT * FROM sources ORDER BY source_id");
+	const contextRows = readRows(
 		`SELECT source_id, source_context_id, row_observed_at, row_last_changed_at, superseded_at, source_ref, section_id, course_name, context_date, source_title, source_locator,
 			 context_text, structure_json, last_success_at, source_authority
 		 FROM (
@@ -564,17 +586,15 @@ export function buildSqliteGoogleContext(
 		today,
 		MAX_CONTEXT_ROWS,
 	);
-	const documentContextRows = rows(
-		sql,
+	const documentContextRows = readRows(
 		`SELECT source_document_context_id, source_id, section_id, course_name, source_title,
 		 source_locator, context_text, structure_json, last_success_at
 		 FROM source_document_context WHERE active = 1
 		 ORDER BY course_name, source_title, source_id LIMIT ?`,
 		MAX_SOURCE_DOCUMENT_CONTEXT_ROWS,
 	);
-	const healthRows = rows(sql, "SELECT * FROM source_health ORDER BY health_id");
-	const manualDoneRows = rows(
-		sql,
+	const healthRows = readRows("SELECT * FROM source_health ORDER BY health_id");
+	const manualDoneRows = readRows(
 		"SELECT * FROM legacy_manual_done ORDER BY marked_at, item_key",
 	).sort(
 		(left, right) =>
@@ -595,31 +615,27 @@ export function buildSqliteGoogleContext(
  WHERE task_scope = ? AND status = 'ACTIVE'
 		 AND (due_at IS NULL OR (due_at >= ? AND due_at < ?))
 		 ORDER BY due_at IS NULL, due_at, course_name, title, task_id`;
-	const manualTaskRows = rows(
-		sql,
+	const manualTaskRows = readRows(
 		activeManualTaskQuery,
 		"SCHOOL",
 		manualTaskLowerBound,
 		new Date(broadRangeEnd).toISOString(),
 	);
-	const todoRows = rows(
-		sql,
+	const todoRows = readRows(
 		activeManualTaskQuery,
 		"GENERAL",
 		manualTaskLowerBound,
 		new Date(broadRangeEnd).toISOString(),
 	);
-	const works = rows(sql, "SELECT * FROM work_items ORDER BY work_id");
-	const evidences = rows(sql, "SELECT * FROM work_evidence ORDER BY work_id, evidence_id");
-	const manuals = rows(sql, "SELECT * FROM manual_state ORDER BY work_id");
-	const issues = rows(sql, "SELECT * FROM reconciliation ORDER BY created_at, issue_id");
-	const systemRows = rows(
-		sql,
+	const works = readRows("SELECT * FROM work_items ORDER BY work_id");
+	const evidences = readRows("SELECT * FROM work_evidence ORDER BY work_id, evidence_id");
+	const manuals = readRows("SELECT * FROM manual_state ORDER BY work_id");
+	const issues = readRows("SELECT * FROM reconciliation ORDER BY created_at, issue_id");
+	const systemRows = readRows(
 		"SELECT state_key, state_value FROM system_state ORDER BY state_key",
 	);
-	const noteRows = rows(sql, "SELECT source_ref, note FROM manual_notes ORDER BY source_ref");
-	const collectorRows = rows(
-		sql,
+	const noteRows = readRows("SELECT source_ref, note FROM manual_notes ORDER BY source_ref");
+	const collectorRows = readRows(
 		"SELECT source_id, provider, result_json FROM collector_state ORDER BY source_id",
 	);
 	const retrievalMs = performance.now() - retrievalStarted;
@@ -1212,6 +1228,7 @@ export function buildSqliteGoogleContext(
 						: undefined,
 			last_attempt_status: system["mirror:last_attempt_status"] || "",
 		},
+		read_metrics: readMetrics,
 		timing_ms: {
 			sqlite_retrieval: retrievalMs,
 			normalization_assembly: Math.max(0, assemblyMs - evidenceSelectionMs),

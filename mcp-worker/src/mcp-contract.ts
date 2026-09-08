@@ -211,6 +211,84 @@ const context = z
 		timing_ms: details,
 	})
 	.passthrough();
+const fastContext = z
+	.object({
+		view: z.literal("planning"),
+		target: z.object({
+			today: z.string(),
+			requested_range: z.object({ from: z.string(), to: z.string() }),
+		}),
+		planning_evidence: z.object({
+			manual_school_tasks: z.array(
+				z
+					.object({
+						task_id: id,
+						task_scope: z.literal("SCHOOL"),
+						title: z.string(),
+						status: z.literal("ACTIVE"),
+						completion_state: z.literal("NOT_DONE"),
+						actionability: z.literal("ACTIONABLE"),
+					})
+					.passthrough(),
+			),
+			general_todos: z.array(
+				z
+					.object({
+						task_id: id,
+						task_scope: z.literal("GENERAL"),
+						title: z.string(),
+						status: z.literal("ACTIVE"),
+						completion_state: z.literal("NOT_DONE"),
+						actionability: z.literal("ACTIONABLE"),
+					})
+					.passthrough(),
+			),
+			schoology_assignments: z.array(
+				z
+					.object({
+						item_key: id,
+						title: z.string(),
+						section_id: z.string(),
+						completion_state: completionState,
+						actionability,
+					})
+					.passthrough(),
+			),
+			schoology_events: z.array(
+				z
+					.object({
+						event_id: z.string(),
+						title: z.string(),
+						section_id: z.string(),
+						start: z.string(),
+						type: z.string(),
+						interpretation: z.literal("MODEL_OWNED"),
+					})
+					.passthrough(),
+			),
+			teacher_rows: z.array(
+				z
+					.object({
+						source_ref: id,
+						section_id: z.string(),
+						text: z.string(),
+						completion_effects: records,
+					})
+					.passthrough(),
+			),
+			teacher_document_context: records,
+			college_work: records,
+			completed_college_work: records,
+		}),
+		courses: records,
+		coverage_state: z.enum(["COMPLETE", "INCOMPLETE", "UNKNOWN"]),
+		system_health: z.string(),
+		coverage_warnings: records,
+		detail_access: details,
+	})
+	.describe(
+		"Compact canonical planning surface. Teacher raw text and useful headers/links remain. completion_effects are exact stored fragment matches; unmatched prose stays model-owned and must not be inferred completed. Use section_id + the exact title for source_task mutations. Full detail/history is an intentional get_context view, never deleted from storage.",
+	);
 const mutation = z
 	.object({
 		mutation_id: id,
@@ -221,7 +299,7 @@ const mutation = z
 	})
 	.passthrough();
 const domains: Record<string, z.ZodType> = {
-	get_context: context,
+	get_context: z.union([fastContext, context]),
 	diagnose_system: z
 		.object({
 			overall: z.object({

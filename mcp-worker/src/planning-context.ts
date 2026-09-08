@@ -324,7 +324,11 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 			manual_school_tasks: manualTasks,
 			general_todos: todos,
 			schoology_assignments: assignments.map(
-				({ provider_metadata, selection_reason, ...assignment }) => assignment,
+				({
+					provider_metadata: _providerMetadata,
+					selection_reason: _selectionReason,
+					...assignment
+				}) => assignment,
 			),
 			schoology_events: events,
 			teacher_rows: result.source_context.map((row) => ({
@@ -344,7 +348,12 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 			})),
 			teacher_document_context: result.source_document_context,
 			college_work: result.college.work_items.map(
-				({ evidence, manual_overrides, notes, ...work }: Row) => ({
+				({
+					evidence: _evidence,
+					manual_overrides: _manualOverrides,
+					notes: _notes,
+					...work
+				}: Row) => ({
 					...work,
 					details_path: "college.work_items",
 				}),

@@ -7,6 +7,17 @@ receipts remain compatible. The response shape is intentionally versioned: clien
 must read `structuredContent.data`, not parse JSON from text content. `benchmark`
 accepts v2, unwrapped structured legacy responses, and historical JSON text responses.
 
+## Fast planning and intentional detail
+
+Ordinary `get_context` now defaults to `view: "planning"`: use its single
+`planning_evidence` surface and `courses` coverage registry. `view: "detailed"`
+retains the rich shape described below; `include_history: true` also selects that
+view and expands retained ledgers. `diagnose_system` defaults to `view: "summary"`;
+request `view: "detailed"` for the complete diagnostic categories. Stable mutation
+identities, raw event fields, teacher text/headers/notes and exact completion effects
+remain in ordinary planning. Unknown teacher prose is not implicitly completed.
+See [performance and storage audit](scc-fast-path-storage-audit-2026-09-08.md).
+
 ## Common envelope
 
 `schema_version: "2.0"`, `operation`, `generated_at`, `ok`, `data`, `issues`, `mutation`.

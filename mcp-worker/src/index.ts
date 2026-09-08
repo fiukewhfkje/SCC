@@ -1,3 +1,4 @@
+import { fastPlanningContext, fastDiagnostic } from "./fast-context.ts";
 import { discoverInitialSchoolSources } from "./collectors/initial-source-discovery.ts";
 import { planningContext } from "./planning-context.ts";
 import { registerSccTool, domainResult, domainFailure } from "./mcp-contract.ts";
@@ -287,7 +288,7 @@ const SCC_ROUTINE_CRON = "*/10 * * * *";
 const SCC_WORKER_PLACEMENT = "gcp:us-east4";
 
 export const GET_CONTEXT_TOOL_DESCRIPTION =
-	"Start broad planning from planning_evidence. Missing optional teacher documents do not degrade expected coverage; inspect course_coverage. Interpret generic Schoology events yourself; selection uses date overlap. Primary planning read for what to do, what is due, and what remains. For broad current work use one window spanning seven days before through seven days after today. manual_tasks are SCHOOL user authority; todos separately are GENERAL personal work, not reminders. ACTIVE tasks remain actionable regardless of provider matches. Preserve semantic duplicate candidates and ask before deleting a manual copy. Schoology is not the sole source of work: teacher-source rows are first-class evidence, manual_note is first-class evidence and opaque, unstructured natural-language context; ChatGPT interprets it itself. Inspect teacher text and source_document_context for every course and every distinct plausibly actionable item, including courses without assignments. Work does not need a due date, HW/homework label, or matching provider item. Split rows containing multiple actions and semantically deduplicate repeated mentions without suppressing distinct tasks. Surface ambiguous plausible work instead of silently discarding it. Reconcile ManualDone and confirmed Schoology submissions using backend completion_state/actionability; COMPLETED tasks must not reappear as unfinished. Backend planning_tasks use only mechanically reproducible identities; AMBIGUOUS means review raw evidence. Historical evidence never independently creates current work. Missing required sources and stale or failed configured sources mean incomplete coverage, not no work. source_context contains CURRENT rows; historical_source_context contains retained past evidence. Each row has a stable source_ref for set_manual_note; copy it exactly. College NEAREST_UPCOMING items are explicitly selected outside the window when no in-window work exists. Preserve source disappearance/conflict evidence and user/provider precedence. Read schemas for selection and timestamp meaning; include_history retrieves the full completion overlay, and query_database_readonly retrieves retained snapshots.";
+	"Default view=planning returns one compact planning_evidence surface; view=detailed retains provider caches, provenance, ledgers and history. Start broad planning from planning_evidence. Missing optional teacher documents do not degrade expected coverage; inspect courses (course_coverage in detailed view). Interpret generic Schoology events yourself; selection uses date overlap. Primary planning read for what to do, what is due, and what remains. For broad current work use one window spanning seven days before through seven days after today. manual_tasks are SCHOOL user authority; todos separately are GENERAL personal work, not reminders. ACTIVE tasks remain actionable regardless of provider matches. Preserve semantic duplicate candidates and ask before deleting a manual copy. Schoology is not the sole source of work: teacher-source rows are first-class evidence, manual_note is first-class evidence and opaque, unstructured natural-language context; ChatGPT interprets it itself. Inspect teacher text and source_document_context for every course and every distinct plausibly actionable item, including courses without assignments. Work does not need a due date, HW/homework label, or matching provider item. Split rows containing multiple actions and semantically deduplicate repeated mentions without suppressing distinct tasks. Surface ambiguous plausible work instead of silently discarding it. Reconcile ManualDone and confirmed Schoology submissions using backend completion_state/actionability; COMPLETED tasks must not reappear as unfinished. Backend planning_tasks use only mechanically reproducible identities; AMBIGUOUS means review raw evidence. Historical evidence never independently creates current work. Missing required sources and stale or failed configured sources mean incomplete coverage, not no work. In planning view teacher_rows contains CURRENT rows and exact completion_effects only; unmatched raw prose remains UNKNOWN/AMBIGUOUS, never implicitly done. Reconstruct source_task mutations with section_id and the exact raw fragment title. In detailed view source_context contains CURRENT rows; historical_source_context contains retained past evidence. Each row has a stable source_ref for set_manual_note; copy it exactly. College NEAREST_UPCOMING items are explicitly selected outside the window when no in-window work exists. Preserve source disappearance/conflict evidence and user/provider precedence. Read schemas for selection and timestamp meaning; include_history retrieves the full completion overlay, and query_database_readonly retrieves retained snapshots.";
 
 export const CREATE_MANUAL_TASK_TOOL_DESCRIPTION =
 	"Create one first-class manual school task for an exact canonical high-school section_id. Send a concise title and optional exact ISO due_at with a timezone; the Worker stores structured time and does not parse natural-language dates. ChatGPT/caller must interpret day/date language before calling. When a due day is clear but no clock time is given, the caller convention is 11:59 PM America/New_York on that date; use a clearly stated time exactly when one is given. Supply the same mutation_id when retrying the same logical create so the retry is idempotent and returns the same task; different mutation IDs intentionally allow identical tasks.";
@@ -1581,7 +1582,13 @@ async function getSqlitePrimaryContext(
 	from: string,
 	to: string,
 	today: string,
-): Promise<{ context: AppsScriptContext; generation: string; roundTripMs: number }> {
+): Promise<{
+	context: AppsScriptContext;
+	generation: string;
+	roundTripMs: number;
+	backendTiming: unknown;
+	readMetrics: unknown;
+}> {
 	const started = Date.now();
 	const response = await sqliteStub(env).fetch("https://scc-sqlite.internal/phase4/context", {
 		method: "POST",
@@ -1592,6 +1599,8 @@ async function getSqlitePrimaryContext(
 	let result: {
 		context?: unknown;
 		snapshot?: ShadowSnapshot;
+		timing_ms?: unknown;
+		read_metrics?: unknown;
 	};
 	try {
 		result = await response.json();
@@ -1607,6 +1616,8 @@ async function getSqlitePrimaryContext(
 		context: normalizeSqlitePrimaryContext(result.context, { from, to, today }),
 		generation,
 		roundTripMs: Date.now() - started,
+		backendTiming: result.timing_ms ?? null,
+		readMetrics: result.read_metrics ?? null,
 	};
 }
 
@@ -1759,7 +1770,10 @@ export async function getProductionContext(
 			course_config_source: "sqlite",
 			schoology_speculative_reused: false,
 			worker_merge_filter: 0,
-			worker_serialization: 0,
+			worker_serialization: null,
+			sqlite_backend: sqlite.backendTiming,
+			sqlite_reads: sqlite.readMetrics,
+			sqlite_round_trip: sqlite.roundTripMs,
 			total_worker: Date.now() - started,
 		},
 	};
@@ -2237,7 +2251,7 @@ export function createServer(
 		SCC_TOOL_NAMES.DIAGNOSE_SYSTEM,
 		{
 			description: DIAGNOSE_SYSTEM_TOOL_DESCRIPTION,
-			inputSchema: z.object({}),
+			inputSchema: z.object({ view: z.enum(["summary", "detailed"]).default("summary") }),
 			annotations: {
 				title: "Diagnose SCC Lite System",
 				readOnlyHint: true,
@@ -2247,12 +2261,12 @@ export function createServer(
 			},
 			...toolAuthRead,
 		},
-		async () => {
+		async ({ view }) => {
 			if (!hasScope(principal, READ_SCOPE))
 				return domainFailure("SCC Lite read permission is missing.");
 			try {
 				const report = await getSystemDiagnostic(env);
-				return domainResult(report);
+				return domainResult(view === "detailed" ? report : fastDiagnostic(report));
 			} catch (error) {
 				return domainFailure(`SCC Lite diagnose_system failed: ${safeErrorMessage(error)}`);
 			}
@@ -2265,6 +2279,12 @@ export function createServer(
 		{
 			description: GET_CONTEXT_TOOL_DESCRIPTION,
 			inputSchema: z.object({
+				view: z
+					.enum(["planning", "detailed"])
+					.default("planning")
+					.describe(
+						"Planning is one-call current evidence. Detailed includes full provider cache, structure, provenance and forensic branches; include_history expands retained overlays.",
+					),
 				include_history: z
 					.boolean()
 					.default(false)
@@ -2291,7 +2311,7 @@ export function createServer(
 			},
 			...toolAuthRead,
 		},
-		async ({ from, to, include_history }) => {
+		async ({ from, to, include_history, view }) => {
 			if (!hasScope(principal, READ_SCOPE))
 				return domainFailure("SCC Lite read permission is missing.");
 			try {
@@ -2302,7 +2322,11 @@ export function createServer(
 					scheduleMirror,
 					include_history,
 				);
-				return domainResult(context);
+				return domainResult(
+					view === "detailed" || include_history
+						? { ...context, view: "detailed" }
+						: fastPlanningContext(context),
+				);
 			} catch (error) {
 				return domainFailure(`SCC Lite context failed: ${safeErrorMessage(error)}`);
 			}

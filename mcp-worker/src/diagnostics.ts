@@ -6,6 +6,7 @@ export type DiagnosticVerdict = "HEALTHY" | "DEGRADED" | "ACTION_REQUIRED";
 type Json = Record<string, unknown>;
 
 export type SqliteDiagnosticSnapshot = {
+	database_bytes?: number | null;
 	schema: Json;
 	counts: Record<string, number>;
 	integrity: Json;
@@ -598,6 +599,7 @@ export function buildSystemDiagnostic(input: BuildDiagnosticInput): Json {
 			canonical_write_authority: "SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX",
 			sqlite_round_trip_ms: input.sqlite_round_trip_ms ?? null,
 			schema_version: sqlite.schema.version ?? null,
+			database_bytes: sqlite.database_bytes ?? null,
 			migration_count: Array.isArray(sqlite.schema.migrations)
 				? sqlite.schema.migrations.length
 				: null,

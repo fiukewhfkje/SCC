@@ -62,7 +62,14 @@ it("real SQLite MCP contracts preserve IDs, receipts, history and manual authori
 	try {
 		await server.connect(a);
 		await client.connect(b);
-		let context = await call("get_context", { from: "2026-09-03", to: "2026-09-03" });
+		let context = await call("get_context", {
+			view: "detailed",
+			from: "2026-09-03",
+			to: "2026-09-03",
+		});
+		expect(context.data.timing_ms.sqlite_reads.rows_written).toBe(0);
+		expect(context.data.timing_ms.sqlite_reads.rows_read).toBeGreaterThan(0);
+		expect(context.data.timing_ms.sqlite_reads.queries).toBeGreaterThan(0);
 		const source = context.data.source_context[0];
 		const note = await call("set_manual_note", {
 			source_ref: source.source_ref,
@@ -82,7 +89,11 @@ it("real SQLite MCP contracts preserve IDs, receipts, history and manual authori
 		).toBe(true);
 		const task = source.planning_tasks[0];
 		await call("mark_done", { source_task: task.source_task, mutation_id: "worker_mark_01" });
-		context = await call("get_context", { from: "2026-09-03", to: "2026-09-03" });
+		context = await call("get_context", {
+			view: "detailed",
+			from: "2026-09-03",
+			to: "2026-09-03",
+		});
 		expect(context.data.source_context[0].planning_tasks[0].actionability).toBe("COMPLETED");
 		expect(context.data.source_context[0].text).toBe(source.text);
 		expect(context.data.source_context[0].planning_tasks[1].actionability).not.toBe(
@@ -103,13 +114,30 @@ it("real SQLite MCP contracts preserve IDs, receipts, history and manual authori
 		});
 		const manualId = school.data.task.task_id;
 		const todoId = todo.data.task.task_id;
-		context = await call("get_context", { from: "2026-09-03", to: "2026-09-03" });
+		context = await call("get_context", {
+			view: "detailed",
+			from: "2026-09-03",
+			to: "2026-09-03",
+		});
 		expect(
 			context.data.manual_tasks.some(
 				(row: any) => row.task_id === manualId && row.actionability === "ACTIONABLE",
 			),
 		).toBe(true);
 		expect(context.data.todos.some((row: any) => row.task_id === todoId)).toBe(true);
+		const fast = await call("get_context", { from: "2026-09-03", to: "2026-09-03" });
+		expect(fast.data.view).toBe("planning");
+		expect(fast.data.source_context).toBeUndefined();
+		expect(
+			fast.data.planning_evidence.manual_school_tasks.map((row: any) => row.task_id),
+		).toContain(manualId);
+		expect(fast.data.planning_evidence.general_todos.map((row: any) => row.task_id)).toContain(
+			todoId,
+		);
+		expect(fast.data.planning_evidence.teacher_rows[0].source_ref).toBe(source.source_ref);
+		expect(fast.data.planning_evidence.teacher_rows[0].text).toBe(source.text);
+		expect(fast.data.planning_evidence.teacher_rows[0].manual_note).toBe("Calculator");
+
 		await call("update_manual_task", {
 			task_id: manualId,
 			title: "Updated",
@@ -184,7 +212,11 @@ it("real SQLite MCP contracts preserve IDs, receipts, history and manual authori
 			preview_token: preview.data.preview_token,
 			mutation_id: "worker_course_commit",
 		});
-		const collegeContext = await call("get_context", { from: "2026-09-03", to: "2026-09-03" });
+		const collegeContext = await call("get_context", {
+			view: "detailed",
+			from: "2026-09-03",
+			to: "2026-09-03",
+		});
 		const workId = collegeContext.data.college.work_items[0].work_id;
 		expect(committed.data.work_ids).toContain(workId);
 		await call("set_work_status", {
@@ -194,8 +226,8 @@ it("real SQLite MCP contracts preserve IDs, receipts, history and manual authori
 			updated_by: "untrusted-name",
 		});
 		expect(
-			(await call("get_context", { from: "2026-09-03", to: "2026-09-03" })).data.college
-				.work_items[0].actionability,
+			(await call("get_context", { view: "detailed", from: "2026-09-03", to: "2026-09-03" }))
+				.data.college.work_items[0].actionability,
 		).toBe("COMPLETED");
 		const author = await call("query_database_readonly", {
 			sql: "SELECT updated_by FROM manual_state WHERE work_id = '" + workId + "'",
