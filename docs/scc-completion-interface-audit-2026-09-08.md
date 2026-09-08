@@ -143,4 +143,55 @@ source discovery and source rotation regressions pass. SQLite reads gain one bou
 alias query after schema 14; pre-14 responses normalize aliases to empty. No speculative
 storage rewrite or provider benchmark writes were introduced.
 
-Candidate and production qualification results will be appended after the safe gate.
+## Qualified production result
+
+Implementation commit: `a722dc4e9778aecd1d2dae6d97e19661e3538989` (pushed main).
+Worker version: `7a3bf4f8-f78c-4032-a240-f06c18a1dee8`, promoted to 100% after
+private SCHOOL authentication and Calc source-read gate passed at 0% traffic.
+Unpinned production reported that exact Worker commit/version, schema version 14,
+14 migrations, HEALTHY diagnostics, COMPLETE coverage and clean integrity.
+
+Candidate and production SDK qualification checked all 19 advertised schemas,
+planning/detail equality for the same window, Stats Book HW raw description/dates,
+Calc teacher evidence and Stats source policy. Two ACTIVE GENERAL todos were present;
+no ACTIVE SCHOOL manual tasks existed in that live capture. SCHOOL visibility with
+missing sources, similar imported assignments and lifecycle transitions is verified
+using local regression fixtures, without creating production tasks.
+
+| Production response | Bytes | Round trip ms |
+|---|---:|---:|
+| Ordinary planning (three calls) | 33,628 each | 207.3 / 240.3 / 193.1 |
+| Detailed with history | 244,882 | 390.3 |
+| diagnose_system | 1,985 | 167.5 |
+| detailed diagnostics | 16,620 | 180.3 |
+| check_integrity | 1,336 | 203.4 |
+| empty get_inbox_entries | 317 | 86.7 |
+
+Live teacher-source values total 18,089 B; other grouped section values match the
+same-capture table above, including 4,469 B / 41 completed references. Source data
+changed between the original capture and rollout, so 33,628 versus 43,717 is not a
+controlled same-evidence comparison. The offline same-capture reduction remains
+24.68%; tools/list reduction is 21.56%. Detailed payload growth includes newly
+projected completion data and changed live source evidence; rich detail is intentional.
+
+Production context counters: 16 queries, 2,996 rows read, 1,178 rows returned,
+zero writes. Candidate with the old DO used 15 queries / 2,995 rows read. The extra
+query reads explicit aliases after migration 14. Recorded SQLite round trip was
+81 ms; backend sub-timings reported zero at available clock resolution and serialization
+was unavailable. No controlled latency improvement is claimed from these small samples.
+Selective collector-cache materialization from the prior pass is unchanged; this pass
+did not separately instrument JS cache bytes. Database bytes were 2,568,192 after the
+additive migration, with no cleanup or destructive rewrite.
+
+Final review added a provider-key variant conflict regression: alias creation cannot
+bypass an existing independent completion using its legacy spelling, and duplicate
+legacy/current aliases canonicalize once. The focused three-test alias suite,
+TypeScript and changed-file lint passed after this final adjustment (135 total Worker
+tests now defined; the full run immediately before it passed 134).
+
+Only implementation and audit-documentation commits were created. No branches or
+worktrees were added; main remains the working branch. All original in-progress work
+was included deliberately, no unrelated/generated files were committed, and no
+pre-existing unrelated uncommitted files required preservation. Final documentation
+commit and fetched main/origin equality are recorded in the final response.
+
