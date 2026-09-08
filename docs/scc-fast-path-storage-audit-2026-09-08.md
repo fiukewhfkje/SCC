@@ -404,3 +404,95 @@ returned by the context cache query.
 Post-promotion database_bytes was null because WriteBudgetGuard's SQL wrapper did
 not forward the read-only accessor. The wrapper now forwards databaseSize while
 continuing to reject unscoped writes; a real-DO regression checks both properties.
+
+## Final production measurements
+
+Worker commit `a11caccb4fc5cc2a5cbad2366b6d33711ddc04f2`, version
+`13a6b656-5683-47fb-b006-c61ea879ce00`, deployment
+`b9780773-cf57-41a6-a2e5-297b7c06fd9e` at 2026-09-08T04:37:30.0069Z,
+100% traffic. Both candidates passed the authenticated private-source gate and
+representative MCP qualification before promotion. Final unpinned production checks
+passed all 19 schemas, full/fast same-window equivalence, raw Calc teacher evidence,
+Statistics event/policy, COMPLETE coverage, HEALTHY diagnostics and integrity.
+The deployed metadata commit intentionally excludes this documentation-only report.
+
+Physical SQLite size: **2,543,616 bytes**. Physical before-size was unavailable;
+no physical shrink claim is made. Per-index physical attribution remains unavailable.
+The final read-only inventory covers all 23 application tables; the attempted single
+compound inventory exceeded SQLite's compound SELECT limit, so separate read-only
+queries were used without changing the SQL safety boundary.
+
+| Read tool | Final bytes | Observed round-trip ms |
+| --- | ---: | ---: |
+| get_context_0 | 43,399 | 191.212 |
+| get_context_1 | 43,399 | 170.936 |
+| get_context_2 | 43,399 | 159.374 |
+| get_context_detailed | 225,594 | 180.892 |
+| diagnose_system | 1,985 | 146.611 |
+| diagnose_system_detailed | 16,620 | 162.202 |
+| check_integrity | 1,336 | 111.783 |
+| get_inbox_entries | 317 | 101.482 |
+
+Final context backend counters: 15 queries, 2,986 rows read, **1,175 returned**,
+**0 writes**. Rows read are unchanged: six cache rows are still scanned; filtering
+prevents unused blobs from reaching JavaScript, not a claim of fewer billed row
+reads. No index was added for a six-row configuration table. Final detailed Worker
+measurement: 42 ms including SQLite round trip. The three ordinary round trips
+were 191.212, 170.936 and 159.374 ms versus baseline 290.615, 213.937 and 221.213 ms.
+These small live samples include network and runtime variance and do not prove a
+controlled backend latency gain. Runtime query timers all returned zero at their
+available resolution; serialization remains explicitly unavailable on Worker.
+Local serialization measurements are separately reported above.
+
+Tool-list schemas occupy 118,431 bytes; output-schema completeness is preserved for
+all 19 tools. Large forensic output remains deliberate: detailed/history context is
+225,594 bytes, versus 43,399 for ordinary planning. No ordinary call requires the
+model to chain multiple detail reads to see the retained planning evidence.
+
+| Table | Before rows | After rows | Before value bytes | After value bytes |
+| --- | ---: | ---: | ---: | ---: |
+| _sql_schema_migrations | 13 | 13 | 687 | 687 |
+| collector_state | 6 | 6 | 276198 | 276198 |
+| courses | 6 | 6 | 1296 | 1296 |
+| google_mirror_outbox | 0 | 0 | 0 | 0 |
+| inbox_entries | 13 | 13 | 3141 | 3141 |
+| legacy_manual_done | 48 | 49 | 9657 | 9844 |
+| manual_entity_versions | 76 | 77 | 11557 | 11731 |
+| manual_notes | 4 | 4 | 1036 | 1036 |
+| manual_state | 6 | 6 | 2026 | 2026 |
+| manual_tasks | 12 | 12 | 2469 | 2469 |
+| mutation_receipts | 110 | 111 | 96661 | 97464 |
+| reconciliation | 225 | 225 | 90073 | 90073 |
+| source_context | 434 | 434 | 202034 | 202034 |
+| source_context_history | 518 | 518 | 313921 | 313921 |
+| source_context_history_certifications | 292 | 292 | 64032 | 64032 |
+| source_document_context | 3 | 3 | 1438 | 1438 |
+| source_document_context_history | 0 | 0 | 0 | 0 |
+| source_health | 12 | 12 | 5240 | 5240 |
+| sources | 10 | 10 | 4955 | 4955 |
+| system_state | 65 | 65 | 5575 | 5575 |
+| work_evidence | 506 | 506 | 248179 | 248179 |
+| work_items | 258 | 258 | 84281 | 84281 |
+| write_budget_state | 1 | 1 | 75 | 75 |
+
+No rows or bytes were removed by this pass. Natural scheduled collection remained
+active during measurement; any value-length changes reflect live operational state,
+not a benchmark write. Integrity before and after is true, with no reported orphans.
+
+Backend follow-up validation: 16 focused Worker tests passed across write-budget,
+context and MCP suites, then the added selective-cache regression passed with the
+8-test context suite. Type checking, lint and Wrangler dry-run passed after the
+follow-up. The earlier full suite remains 243 Node / 130 Worker plus 15 certification
+checks; two added Worker regressions bring the covered Worker test inventory to 132.
+
+Remaining limits: the readable fast payload exceeds 30 KB; physical per-table/index
+size is unavailable; existing full canonical integrity scans remain intentionally
+fail-closed; durable history has no destructive expiry policy; mutation-triggered
+retention can lag during idle periods. These are explicit constraints, not claims of
+unimplemented cleanup. No production data was mutated for benchmarking, no deployed
+migration changed, and the Calc authenticated self-relay remains intact.
+
+Git: pass began at b81f210 on main; implementation commits are 145074f and a11cacc.
+The original three in-progress files were continued and committed, not discarded.
+No unrelated uncommitted files existed or were included. Final report changes are
+committed separately; main is fetched and pushed without rewriting history.
