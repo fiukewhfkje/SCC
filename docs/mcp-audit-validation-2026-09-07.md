@@ -37,3 +37,27 @@ No database migrations were introduced or edited. The production pre-change read
 audit found HEALTHY diagnostics and `check_integrity.ok: true`. Production raw evidence
 was held in private temporary files and was not committed. Deployed-version details
 and post-deployment qualification are recorded after the guarded rollout.
+
+## Production qualification and measured refinement
+
+The first candidate stayed at zero traffic and exposed old internal context responses
+without manual actionability fields. A focused rolling-version fix normalizes explicit
+ACTIVE lifecycle without altering storage. Replacement version
+`084e70fb-c9dc-4004-9248-87961ae3ac29` (code `30a7b40`) passed the authenticated
+SCHOOL/private-document zero-traffic gate and was promoted. Production checks at
+2026-09-08T02:18Z found 19 output schemas, clean integrity, HEALTHY diagnostics,
+COMPLETE coverage, Stats OPTIONAL/NOT_CONFIGURED teacher source, 32 teacher rows,
+26 selected events and one GENERAL todo. No SCHOOL task was ACTIVE at this check;
+its lifecycle is user-owned, and test fixtures cover ACTIVE SCHOOL visibility.
+
+The real v2 response measured 281,750 bytes (single read ~348 ms); the earlier live
+legacy snapshot was 95,937 bytes at a different time. These are not identical snapshots
+and no net size reduction relative to legacy is claimed. Breakdown proved excessive
+planning/detail repetition. Compact planning cards reduced the *same v2 snapshot* to
+229,835 bytes, saving 51,915 bytes (18.4%), while preserving full detailed evidence.
+Synthetic final card measurement is 3,303 context bytes (~826 approximate tokens),
+3,120 diagnostic bytes (~780), 442 integrity bytes (~111), and 113,211 tool-definition
+bytes. One SQLite request/read remains. The real full response is still substantial.
+
+Post-refinement tests: 238 Node cases and 130 Worker cases pass; type check and lint
+pass. The final release identity and post-refinement production checks follow below.

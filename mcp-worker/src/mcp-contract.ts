@@ -140,19 +140,29 @@ const planningEvidence = z
 		manual_school_tasks: z.array(contextTask),
 		general_todos: z.array(contextTask),
 		schoology_assignments: z.array(
-			assignment.extend({
+			assignment.omit({ provider_metadata: true, selection_reason: true }).extend({
 				section_id: z.string(),
 				course_name: z.string(),
 				selection_mode: z.enum(["REQUESTED_RANGE", "UNKNOWN_DATE", "COLLECTOR_CACHE"]),
 			}),
 		),
 		schoology_events: z.array(event),
-		teacher_rows: z.array(sourceRow),
+		teacher_rows: z.array(
+			z.object({
+				source_ref: id,
+				section_id: z.string(),
+				anchor_date: z.string().nullable(),
+				text: z.string(),
+				manual_note: z.string(),
+				planning_tasks: z.array(planningTask.omit({ title: true, evidence_text: true })),
+				details_path: z.literal("source_context"),
+			}),
+		),
 		teacher_document_context: records,
 		college_work: records,
 	})
 	.describe(
-		"Primary broad planning evidence. Include manual SCHOOL tasks and separate GENERAL todos. Events use inclusive America/New_York calendar-date overlap (date-only provider values retain their date), retain unknown dates for review, and never infer homework from English. Nested schoology assignments retain the collector cache for reference.",
+		"Primary broad planning evidence. Include manual SCHOOL tasks and separate GENERAL todos. Events use inclusive America/New_York calendar-date overlap (date-only provider values retain their date), retain unknown dates for review, and never infer homework from English. Detailed schoology assignments retain provider metadata and the collector cache. Teacher rows retain raw text and resolved fragment identities; source_context holds full cells/provenance. College work details_path points to full evidence and notes.",
 	);
 const context = z
 	.object({

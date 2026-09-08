@@ -54,8 +54,11 @@ schema, and real SQLite producer-to-consumer calls.
 `planning_evidence` is the first section. It includes distinct `manual_school_tasks`
 and `general_todos`, selected Schoology assignments/events, current `teacher_rows`,
 current `teacher_document_context`, and selected `college_work`. These coexist with
-the detailed domain sections for compatibility and evidence review. This deliberate
-repetition can increase large response sizes; do not conceal it as a token saving.
+the detailed domain sections for compatibility and evidence review. Planning cards omit
+duplicate cells/provenance/provider metadata and point to source_context or
+college.work_items for full detail. Teacher cards retain raw text, notes and resolved
+fragment identities. Repetition can still increase large response sizes; do not conceal
+it as a token saving.
 
 Only ACTIVE manual tasks are actionable. Their stable task_id and entity_version
 support subsequent mutation. Missing teacher sources, provider submission, similar
@@ -172,3 +175,10 @@ normal fetch handler → Apps Script → private document → ingestion. Git his
 `5d4c3c8` / `bb16da0` explains the reproducible direct-scheduled Google HTML 403.
 The comment, authentication and regression tests remain. Initial discovery does not
 add direct scheduled Apps Script egress or reactivate retired Apps Script schedulers.
+
+Rolling deployment compatibility: Worker and Durable Object versions may differ during
+Cloudflare deployment. ACTIVE manual lifecycle is normalized at the Worker presentation
+boundary, including responses from the previous internal context version. Old internal
+responses may temporarily lack course_coverage; they do not invent complete coverage.
+The candidate gate probes Worker/SCHOOL bridge behavior at zero traffic; new canonical
+coverage is verified after Durable Object promotion.

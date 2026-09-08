@@ -226,3 +226,25 @@ test("rolling deployment resolves old internal ACTIVE tasks without relying on n
 		assert.equal(task.resolution_basis, "MANUAL_TASK_STATE");
 	}
 });
+
+test("compact planning evidence preserves raw text and completion while retaining full structural detail once", async () => {
+	const source = {
+		source_ref: "row",
+		section_id: "csa",
+		text: "Read chapter 2",
+		structure: { cells: [{ text: "Read chapter 2", link: "https://example.invalid" }] },
+		manual_note: "Bring notebook",
+	};
+	const done = await completion("Read chapter 2");
+	const result = await planningContext({
+		source_context: [source],
+		manual_done: [...done.values()],
+	});
+	const card = result.planning_evidence.teacher_rows[0];
+	assert.equal(card.text, source.text);
+	assert.equal(card.manual_note, source.manual_note);
+	assert.equal(card.planning_tasks[0].actionability, "COMPLETED");
+	assert.equal(card.details_path, "source_context");
+	assert.equal(card.structure, undefined);
+	assert.deepEqual(result.source_context[0].structure, source.structure);
+});

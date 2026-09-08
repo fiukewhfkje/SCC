@@ -145,6 +145,7 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 				source_ref: text(original.source_ref),
 				section_id: text(original.section_id),
 				text: text(original.text),
+				manual_note: text(original.manual_note),
 				structure: record(original.structure),
 				source_authority:
 					original.source_authority === "HISTORICAL" ? "HISTORICAL" : "CURRENT",
@@ -320,15 +321,34 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 	);
 	return {
 		planning_evidence: {
-			manual_school_tasks: rows(input.manual_tasks).filter(
-				(task) => task.status === "ACTIVE",
-			),
+			manual_school_tasks: manualTasks,
 			general_todos: todos,
-			schoology_assignments: assignments,
+			schoology_assignments: assignments.map(
+				({ provider_metadata, selection_reason, ...assignment }) => assignment,
+			),
 			schoology_events: events,
-			teacher_rows: result.source_context,
+			teacher_rows: result.source_context.map((row) => ({
+				source_ref: row.source_ref,
+				section_id: row.section_id,
+				anchor_date: row.anchor_date,
+				text: row.text,
+				manual_note: row.manual_note ?? "",
+				planning_tasks: row.planning_tasks.map((task) => ({
+					item_key: task.item_key,
+					source_task: task.source_task,
+					completion_state: task.completion_state,
+					actionability: task.actionability,
+					resolution_basis: task.resolution_basis,
+				})),
+				details_path: "source_context",
+			})),
 			teacher_document_context: result.source_document_context,
-			college_work: result.college.work_items,
+			college_work: result.college.work_items.map(
+				({ evidence, manual_overrides, notes, ...work }: Row) => ({
+					...work,
+					details_path: "college.work_items",
+				}),
+			),
 		},
 		...result,
 		schoology: {
