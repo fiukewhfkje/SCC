@@ -80,8 +80,15 @@ test("compact planning preserves independent manual authority and exact partial 
 	};
 	const detailed = await planningContext(input, true);
 	const before = JSON.stringify(detailed);
-	const result = fastPlanningContext(detailed),
-		e = result.planning_evidence;
+	const result = fastPlanningContext(detailed);
+	const group = result.planning_evidence.courses.find((c) => c.section_id === "stats");
+	const e = {
+		manual_school_tasks: group.manual_tasks,
+		general_todos: result.planning_evidence.general_todos,
+		teacher_rows: group.teacher_sources[0].rows,
+		teacher_document_context: group.teacher_sources[0].document_context,
+		schoology_events: group.events,
+	};
 	assert.equal(e.manual_school_tasks[0].task_id, "manual");
 	assert.equal(e.manual_school_tasks[0].entity_version, 3);
 	assert.equal(e.manual_school_tasks[0].actionability, "ACTIONABLE");
@@ -102,10 +109,12 @@ test("compact planning preserves independent manual authority and exact partial 
 	assert.equal(e.teacher_document_context[0].text, "Office hours Tuesday");
 	assert.equal(e.schoology_events.length, 2);
 	for (const original of input.schoology.courses[0].events) {
-		const actual = e.schoology_events.find((x) => x.event_id === original.event_id);
+		const actual = e.schoology_events.find(
+			(x) => x.item_key === (original.item_key ?? `schoology:event:${original.event_id}`),
+		);
 		for (const field of ["title", "description", "start", "end", "type"])
-			assert.equal(actual[field], original[field]);
-		assert.equal(actual.interpretation, "MODEL_OWNED");
+			assert.equal(actual[field] ?? (field === "type" ? "event" : ""), original[field]);
+		assert.equal(actual.interpretation, undefined);
 	}
 	assert.equal(result.coverage_warnings[0].warning_code, "UNAVAILABLE");
 	assert.equal(result.source_context, undefined);
@@ -154,11 +163,14 @@ test("college completion and mutation identities survive without duplicating for
 			],
 		},
 	});
-	assert.equal(output.planning_evidence.college_work[0].work_id, "next");
-	assert.equal(output.planning_evidence.college_work[0].selection_mode, "NEAREST_UPCOMING");
-	assert.equal(output.planning_evidence.college_work[0].evidence, undefined);
-	assert.deepEqual(output.planning_evidence.completed_college_work, [
-		{ work_id: "done", title: "Done", completion_state: "DONE", actionability: "COMPLETED" },
+	assert.equal(output.planning_evidence.courses[0].college_work[0].work_id, "next");
+	assert.equal(
+		output.planning_evidence.courses[0].college_work[0].selection_mode,
+		"NEAREST_UPCOMING",
+	);
+	assert.equal(output.planning_evidence.courses[0].college_work[0].evidence, undefined);
+	assert.deepEqual(output.planning_evidence.courses[0].completed_reference, [
+		{ work_id: "done", title: "Done" },
 	]);
 });
 test("quick diagnostics retain actual authority and failed-source recovery facts", () => {
@@ -192,4 +204,51 @@ test("quick diagnostics retain actual authority and failed-source recovery facts
 		},
 	]);
 	assert.deepEqual(result.warnings, ["stale"]);
+});
+
+test("readable column compaction preserves exact flattened text, headers and ambiguous topology", async () => {
+	for (const cells of [
+		[
+			{ index: 0, header: "Classwork", text: "Read" },
+			{ index: 1, header: "Homework", text: "Write" },
+		],
+		[
+			{ index: 0, header: "Work", text: "Read" },
+			{ index: 1, header: "Work", text: "Write" },
+		],
+	]) {
+		const input = {
+			target: {
+				today: "2026-09-08",
+				requested_range: { from: "2026-09-08", to: "2026-09-08" },
+			},
+			source_context: [
+				{
+					source_ref: "ref",
+					section_id: "csa",
+					text: "Read | Write",
+					structure: { kind: "TABLE_ROW", cells },
+					manual_note: "Bring calculator",
+				},
+			],
+		};
+		const detail = await planningContext(input);
+		const before = JSON.stringify(detail);
+		const row =
+			fastPlanningContext(detail).planning_evidence.courses[0].teacher_sources[0].rows[0];
+		assert.equal(
+			row.text ?? Object.values(row.columns).filter(Boolean).join(" | "),
+			"Read | Write",
+		);
+		if (cells[0].header !== cells[1].header)
+			assert.deepEqual(row.columns, { Classwork: "Read", Homework: "Write" });
+		else
+			assert.deepEqual(
+				row.structure.cells.map((c) => c.header),
+				["Work", "Work"],
+			);
+		assert.equal(row.manual_note, "Bring calculator");
+		assert.equal(row.source_ref, "ref");
+		assert.equal(JSON.stringify(detail), before);
+	}
 });

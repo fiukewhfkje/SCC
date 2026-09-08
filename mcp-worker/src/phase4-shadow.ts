@@ -638,6 +638,10 @@ export function buildSqliteGoogleContext(
 	const collectorRows = readRows(
 		"SELECT source_id, provider, result_json FROM collector_state WHERE provider = 'SCHOOLOGY' ORDER BY source_id",
 	);
+	const completionAliases =
+		Number(systemRows.find((row) => row.state_key === "schema_version")?.state_value ?? 0) >= 14
+			? readRows("SELECT alias_key, item_key FROM completion_aliases ORDER BY alias_key")
+			: [];
 	const retrievalMs = performance.now() - retrievalStarted;
 
 	const assemblyStarted = performance.now();
@@ -1143,6 +1147,7 @@ export function buildSqliteGoogleContext(
 			].map((key) => [key, system[`google:${key}`] ?? ""]),
 		),
 		manual_done: manualDone,
+		completion_aliases: completionAliases,
 		configured_courses: configuredCourses,
 		course_coverage: courseCoverage,
 		configured_courses_error: "",

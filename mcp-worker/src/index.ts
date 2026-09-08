@@ -288,7 +288,7 @@ const SCC_ROUTINE_CRON = "*/10 * * * *";
 const SCC_WORKER_PLACEMENT = "gcp:us-east4";
 
 export const GET_CONTEXT_TOOL_DESCRIPTION =
-	"Default view=planning returns one compact planning_evidence surface; view=detailed retains provider caches, provenance, ledgers and history. Start broad planning from planning_evidence. Missing optional teacher documents do not degrade expected coverage; inspect courses (course_coverage in detailed view). Interpret generic Schoology events yourself; selection uses date overlap. Primary planning read for what to do, what is due, and what remains. For broad current work use one window spanning seven days before through seven days after today. manual_tasks are SCHOOL user authority; todos separately are GENERAL personal work, not reminders. ACTIVE tasks remain actionable regardless of provider matches. Preserve semantic duplicate candidates and ask before deleting a manual copy. Schoology is not the sole source of work: teacher-source rows are first-class evidence, manual_note is first-class evidence and opaque, unstructured natural-language context; ChatGPT interprets it itself. Inspect teacher text and source_document_context for every course and every distinct plausibly actionable item, including courses without assignments. Work does not need a due date, HW/homework label, or matching provider item. Split rows containing multiple actions and semantically deduplicate repeated mentions without suppressing distinct tasks. Surface ambiguous plausible work instead of silently discarding it. Reconcile ManualDone and confirmed Schoology submissions using backend completion_state/actionability; COMPLETED tasks must not reappear as unfinished. Backend planning_tasks use only mechanically reproducible identities; AMBIGUOUS means review raw evidence. Historical evidence never independently creates current work. Missing required sources and stale or failed configured sources mean incomplete coverage, not no work. In planning view teacher_rows contains CURRENT rows and exact completion_effects only; unmatched raw prose remains UNKNOWN/AMBIGUOUS, never implicitly done. Reconstruct source_task mutations with section_id and the exact raw fragment title. In detailed view source_context contains CURRENT rows; historical_source_context contains retained past evidence. Each row has a stable source_ref for set_manual_note; copy it exactly. College NEAREST_UPCOMING items are explicitly selected outside the window when no in-window work exists. Preserve source disappearance/conflict evidence and user/provider precedence. Read schemas for selection and timestamp meaning; include_history retrieves the full completion overlay, and query_database_readonly retrieves retained snapshots.";
+	"Primary one-call planning read. For broad current work request today ±7 days. Default planning_evidence groups SCHOOL manual tasks, assignments, generic events, teacher rows and college work by course; GENERAL todos stay separate. ACTIVE manual work is authoritative regardless of source availability or similar imported titles. For what's left/what else/am I done/next: subtract explicit DONE/COMPLETED work and clear semantic repeats in completed_reference or other completed planning items. User-confirmed completion outranks stale reminders. Never confidently resurrect completed work; genuinely uncertain equivalence is AMBIGUOUS. One completed action never hides a separate unfinished action. Backend owns exact keys and explicitly confirmed links; natural-language interpretation is model-owned. Read raw teacher text, useful cells, document context and manual_note as first-class evidence, even without formal assignments or homework labels. Events use date overlap, not homework classifiers. Missing required or stale configured sources means incomplete coverage, not no work; optional absent Stats teacher documents do not fail coverage. Current source authority outranks history. College NEAREST_UPCOMING is explicit; preserve selected source precedence and conflicts. Copy stable item_key/source_ref/task_id/work_id exactly; use source_task with the exact individual raw fragment only when no key exists. completed_reference selects exact relevant identities plus DONE facts marked within 30 days before the window through its end. view=detailed/include_history retrieves caches, ledger and provenance; query_database_readonly retrieves full stored snapshots.";
 
 export const CREATE_MANUAL_TASK_TOOL_DESCRIPTION =
 	"Create one first-class manual school task for an exact canonical high-school section_id. Send a concise title and optional exact ISO due_at with a timezone; the Worker stores structured time and does not parse natural-language dates. ChatGPT/caller must interpret day/date language before calling. When a due day is clear but no clock time is given, the caller convention is 11:59 PM America/New_York on that date; use a clearly stated time exactly when one is given. Supply the same mutation_id when retrying the same logical create so the retry is idempotent and returns the same task; different mutation IDs intentionally allow identical tasks.";
@@ -334,6 +334,19 @@ export const RESOLVE_INBOX_ENTRIES_TOOL_DESCRIPTION =
 
 export const IMPORT_CAPTURED_ITEMS_TOOL_DESCRIPTION =
 	"Only when the user explicitly asks to import, process, or clean the capture inbox, atomically return and consume a bounded chronological batch of raw captures. This tool does not parse or write canonical SCC data. It marks only the exact returned IDs APPLIED; preview reads, startup, schedules, polling, collectors, and unrelated MCP calls never invoke it. mutation_id is required so a retry can replay the exact returned batch after an uncertain network result. Returned rows include any non-authoritative schedule_hint available from capture time.";
+
+const sourceTaskInput = z
+	.object({
+		section_id: z.string().min(1).max(80),
+		title: z.string().min(1).max(500),
+		due_date: z
+			.string()
+			.regex(/^\d{4}-\d{2}-\d{2}$/)
+			.optional(),
+	})
+	.describe(
+		"Exact individual raw teacher fragment and section; do not shorten an existing identity or infer its due date from the row anchor. For a new model-defined task keep its chosen title/date identity unchanged.",
+	);
 
 export const SCC_TOOL_NAMES = Object.freeze({
 	GET_CONTEXT: "get_context",
@@ -1187,7 +1200,13 @@ export async function runAuthoritativeManualMutation(
 	const sqliteInput = { ...input };
 	delete sqliteInput.mutation_id;
 	const started = performance.now();
-	const response = await postSqlitePhase6(env, "/phase6/mutate", {
+	// A distinct route makes old Durable Objects reject completion writes before
+	// they can silently ignore explicit links during a rolling deployment.
+	const mutationPath =
+		operation === "mark_done" || operation === "unmark_done"
+			? "/phase6/completion-mutate"
+			: "/phase6/mutate";
+	const response = await postSqlitePhase6(env, mutationPath, {
 		mutation_id: mutationId,
 		operation,
 		input: sqliteInput,
@@ -1755,6 +1774,9 @@ export async function getProductionContext(
 		source_health: sourceHealth,
 		source_system: context.source_system ?? {},
 		manual_done: normalizeArray(context.manual_done),
+		completion_aliases: normalizeArray(
+			(context as unknown as Record<string, unknown>).completion_aliases,
+		),
 		college: context.college ?? {
 			courses: [],
 			sources: [],
@@ -2407,9 +2429,7 @@ export function createServer(
 					.string()
 					.regex(/^[A-Za-z0-9_-]{8,160}$/)
 					.optional()
-					.describe(
-						"Reuse exactly for an uncertain retry; a different request must use a different ID.",
-					),
+					.describe("Reuse for identical retries; new request, new ID."),
 			}),
 			annotations: {
 				title: "Resolve SCC Inbox Entries",
@@ -2482,23 +2502,21 @@ export function createServer(
 		SCC_TOOL_NAMES.MARK_DONE,
 		{
 			description:
-				"Mark one explicitly identified school item complete in the authenticated ManualDone overlay. Use only after the user says they finished it. For a Schoology assignment, pass its exact item_key from get_context. For a task found only in source_context, omit item_key and pass source_task using the row's exact section_id, a concise task-specific title interpreted from the teacher text, and the ISO due_date when the teacher gives one. Do not use an entire source row as the title because one row may contain multiple tasks. This never writes to Schoology and cannot erase a real Schoology submission.",
+				"After user confirmation, mark a school assignment, event or teacher task DONE inside SCC. Prefer the exact item_key from planning; include title/course_name for future completed_reference. linked_item_keys/linked_source_tasks record only explicitly confirmed equivalent identities. Use source_task only for a model-defined task with no returned key; keep its title/date identity unchanged on retries. Never mark an entire multi-action row for one action. No external provider writes; genuine provider submission remains separate.",
 			inputSchema: z
 				.object({
 					mutation_id: z
 						.string()
 						.regex(/^[A-Za-z0-9_-]{8,160}$/)
 						.optional()
-						.describe(
-							"Reuse exactly for an uncertain retry; a different request must use a different ID.",
-						),
+						.describe("Reuse for identical retries; new request, new ID."),
 					expected_version: z
 						.number()
 						.int()
 						.nonnegative()
 						.optional()
 						.describe(
-							"Expected canonical entity version, not collection generation. A mismatch rejects the write; exact receipt replay takes precedence.",
+							"Entity version, not generation; reject mismatch except exact receipt replay.",
 						),
 					item_key: z
 						.string()
@@ -2508,31 +2526,20 @@ export function createServer(
 						.describe(
 							"For a Schoology item, the exact item_key returned by get_context.",
 						),
-					source_task: z
-						.object({
-							section_id: z
-								.string()
-								.min(1)
-								.max(80)
-								.describe("The exact section_id on the source_context row."),
-							title: z
-								.string()
-								.min(1)
-								.max(500)
-								.describe(
-									"Only the individual task title interpreted from the teacher text, without other tasks or due-date wording.",
-								),
-							due_date: z
-								.string()
-								.regex(/^\d{4}-\d{2}-\d{2}$/)
-								.optional()
-								.describe(
-									"The task's YYYY-MM-DD due date when the teacher text gives one.",
-								),
-						})
+					linked_item_keys: z
+						.array(z.string().min(1).max(240))
+						.max(20)
 						.optional()
 						.describe(
-							"Use only when the task exists in source_context but has no Schoology item_key.",
+							"Explicitly confirmed equivalent item keys only. Never infer links from similar titles. Linked keys share completion and undo; conflicting independent state rejects the mutation.",
+						),
+					source_task: sourceTaskInput.optional(),
+					linked_source_tasks: z
+						.array(sourceTaskInput)
+						.max(20)
+						.optional()
+						.describe(
+							"Explicitly confirmed equivalent raw teacher fragments; converted to stable keys with linked_item_keys. Combined limit 20.",
 						),
 					course_name: z.string().max(240).optional(),
 					title: z.string().max(500).optional(),
@@ -2582,16 +2589,14 @@ export function createServer(
 					.string()
 					.regex(/^[A-Za-z0-9_-]{8,160}$/)
 					.optional()
-					.describe(
-						"Reuse exactly for an uncertain retry; a different request must use a different ID.",
-					),
+					.describe("Reuse for identical retries; new request, new ID."),
 				expected_version: z
 					.number()
 					.int()
 					.nonnegative()
 					.optional()
 					.describe(
-						"Expected canonical entity version, not collection generation. A mismatch rejects the write; exact receipt replay takes precedence.",
+						"Entity version, not generation; reject mismatch except exact receipt replay.",
 					),
 				restore_marked_at: z
 					.string()
@@ -2647,23 +2652,21 @@ export function createServer(
 					.string()
 					.regex(/^[A-Za-z0-9_-]{8,160}$/)
 					.optional()
-					.describe(
-						"Reuse exactly for an uncertain retry; a different request must use a different ID.",
-					),
+					.describe("Reuse for identical retries; new request, new ID."),
 				expected_version: z
 					.number()
 					.int()
 					.nonnegative()
 					.optional()
 					.describe(
-						"Expected canonical entity version, not collection generation. A mismatch rejects the write; exact receipt replay takes precedence.",
+						"Entity version, not generation; reject mismatch except exact receipt replay.",
 					),
 				source_ref: z
 					.string()
 					.min(1)
 					.max(200)
 					.describe(
-						"Opaque source identity. Copy the exact source_ref returned on the intended get_context row; do not parse or rewrite its version.",
+						"Copy source_ref exactly from the intended row; never rewrite its version.",
 					),
 				note: z
 					.string()
@@ -2714,9 +2717,7 @@ export function createServer(
 					.string()
 					.regex(/^[A-Za-z0-9_-]{8,160}$/)
 					.optional()
-					.describe(
-						"Reuse exactly for an uncertain retry; a different request must use a different ID.",
-					),
+					.describe("Reuse for identical retries; new request, new ID."),
 			}),
 			annotations: {
 				title: "Create Manual School Task",
@@ -2743,9 +2744,7 @@ export function createServer(
 					.string()
 					.regex(/^[A-Za-z0-9_-]{8,160}$/)
 					.optional()
-					.describe(
-						"Reuse exactly for an uncertain retry; a different request must use a different ID.",
-					),
+					.describe("Reuse for identical retries; new request, new ID."),
 			}),
 			annotations: {
 				title: "Create General Todo",
@@ -2773,7 +2772,7 @@ export function createServer(
 						.nonnegative()
 						.optional()
 						.describe(
-							"Expected task entity_version; reject concurrent changes. Exact mutation receipt retries still replay.",
+							"Task entity_version; reject mismatch except exact receipt replay.",
 						),
 					title: z.string().trim().min(1).max(500).optional(),
 					due_at: z.string().datetime({ offset: true }).max(40).nullable().optional(),
@@ -2783,9 +2782,7 @@ export function createServer(
 						.string()
 						.regex(/^[A-Za-z0-9_-]{8,160}$/)
 						.optional()
-						.describe(
-							"Reuse exactly for an uncertain retry; a different request must use a different ID.",
-						),
+						.describe("Reuse for identical retries; new request, new ID."),
 				})
 				.refine(
 					(input) =>
@@ -2818,17 +2815,13 @@ export function createServer(
 					.int()
 					.nonnegative()
 					.optional()
-					.describe(
-						"Expected task entity_version; reject concurrent changes. Exact mutation receipt retries still replay.",
-					),
+					.describe("Task entity_version; reject mismatch except exact receipt replay."),
 				status: z.enum(["ACTIVE", "DONE"]),
 				mutation_id: z
 					.string()
 					.regex(/^[A-Za-z0-9_-]{8,160}$/)
 					.optional()
-					.describe(
-						"Reuse exactly for an uncertain retry; a different request must use a different ID.",
-					),
+					.describe("Reuse for identical retries; new request, new ID."),
 			}),
 			annotations: {
 				title: "Set Manual School Task Status",
@@ -2854,16 +2847,12 @@ export function createServer(
 					.int()
 					.nonnegative()
 					.optional()
-					.describe(
-						"Expected task entity_version; reject concurrent changes. Exact mutation receipt retries still replay.",
-					),
+					.describe("Task entity_version; reject mismatch except exact receipt replay."),
 				mutation_id: z
 					.string()
 					.regex(/^[A-Za-z0-9_-]{8,160}$/)
 					.optional()
-					.describe(
-						"Reuse exactly for an uncertain retry; a different request must use a different ID.",
-					),
+					.describe("Reuse for identical retries; new request, new ID."),
 			}),
 			annotations: {
 				title: "Delete Manual School Task",
@@ -2889,16 +2878,14 @@ export function createServer(
 					.string()
 					.regex(/^[A-Za-z0-9_-]{8,160}$/)
 					.optional()
-					.describe(
-						"Reuse exactly for an uncertain retry; a different request must use a different ID.",
-					),
+					.describe("Reuse for identical retries; new request, new ID."),
 				expected_version: z
 					.number()
 					.int()
 					.nonnegative()
 					.optional()
 					.describe(
-						"Expected canonical entity version, not collection generation. A mismatch rejects the write; exact receipt replay takes precedence.",
+						"Entity version, not generation; reject mismatch except exact receipt replay.",
 					),
 				proposal: z.object({
 					course: z.object({
@@ -3012,16 +2999,14 @@ export function createServer(
 					.string()
 					.regex(/^[A-Za-z0-9_-]{8,160}$/)
 					.optional()
-					.describe(
-						"Reuse exactly for an uncertain retry; a different request must use a different ID.",
-					),
+					.describe("Reuse for identical retries; new request, new ID."),
 				expected_version: z
 					.number()
 					.int()
 					.nonnegative()
 					.optional()
 					.describe(
-						"Expected canonical entity version, not collection generation. A mismatch rejects the write; exact receipt replay takes precedence.",
+						"Entity version, not generation; reject mismatch except exact receipt replay.",
 					),
 				work_id: z.string().min(1).max(240),
 				status: z.enum(["DONE", "NOT_DONE"]),
@@ -3036,9 +3021,7 @@ export function createServer(
 					.string()
 					.max(120)
 					.optional()
-					.describe(
-						"Compatibility field; ignored for authority. The authenticated principal is recorded as author.",
-					),
+					.describe("Ignored; authenticated principal is the author."),
 			}),
 			annotations: {
 				title: "Set College Work Status",
@@ -3079,16 +3062,14 @@ export function createServer(
 					.string()
 					.regex(/^[A-Za-z0-9_-]{8,160}$/)
 					.optional()
-					.describe(
-						"Reuse exactly for an uncertain retry; a different request must use a different ID.",
-					),
+					.describe("Reuse for identical retries; new request, new ID."),
 				expected_version: z
 					.number()
 					.int()
 					.nonnegative()
 					.optional()
 					.describe(
-						"Expected canonical entity version, not collection generation. A mismatch rejects the write; exact receipt replay takes precedence.",
+						"Entity version, not generation; reject mismatch except exact receipt replay.",
 					),
 				course_id: z.string().min(1).max(180),
 				title: z.string().min(1).max(500),
@@ -3136,9 +3117,7 @@ export function createServer(
 					.string()
 					.max(180)
 					.optional()
-					.describe(
-						"Compatibility request context only. Integrity checks always audit the complete database; returned audit_scope is DATABASE.",
-					),
+					.describe("Request context only; audit_scope always DATABASE."),
 			}),
 			annotations: {
 				title: "Check College LMS Integrity",

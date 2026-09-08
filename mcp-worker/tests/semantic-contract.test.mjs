@@ -59,20 +59,19 @@ const coverageFlags = [
 
 test("the exact get_context contract makes teacher-source coverage mandatory", () => {
 	for (const phrase of [
-		"Schoology is not the sole source of work",
-		"teacher-source rows are first-class evidence",
-		"manual_note",
-		"opaque, unstructured natural-language context",
-		"ChatGPT interprets it itself",
-		"every course",
-		"every distinct plausibly actionable item",
-		"does not need a due date",
-		"HW/homework label",
-		"Surface ambiguous plausible work",
-		"instead of silently discarding it",
-		"Split rows containing multiple actions",
-		"semantically deduplicate repeated mentions",
-		"ManualDone and confirmed Schoology submissions",
+		"raw teacher text",
+		"manual_note as first-class evidence",
+		"GENERAL todos",
+		"ACTIVE manual work is authoritative",
+		"natural-language interpretation is model-owned",
+		"without formal assignments or homework labels",
+		"genuinely uncertain equivalence is AMBIGUOUS",
+		"One completed action never hides a separate unfinished action",
+		"User-confirmed completion outranks stale reminders",
+		"clear semantic repeats in completed_reference",
+		"Missing required or stale configured sources means incomplete coverage",
+		"Current source authority outranks history",
+		"stable item_key/source_ref/task_id/work_id",
 	]) {
 		assert.match(GET_CONTEXT_TOOL_DESCRIPTION, new RegExp(phrase, "i"));
 	}
@@ -89,7 +88,7 @@ test("native ManualNote writing is discoverable and needs no confirmation reread
 	]) {
 		assert.match(SET_MANUAL_NOTE_TOOL_DESCRIPTION, new RegExp(phrase, "i"));
 	}
-	assert.match(GET_CONTEXT_TOOL_DESCRIPTION, /stable source_ref/i);
+	assert.match(GET_CONTEXT_TOOL_DESCRIPTION, /stable item_key\/source_ref/i);
 });
 
 test("one database-wide read-only SQL debugging tool is discoverable", () => {
@@ -202,8 +201,8 @@ test("the Physics regression fixture reaches the exact response with coverage se
 				response.schoology.courses[0].assignments.map((item) => item.title),
 				["Student Survey", "Motion Man PhET"],
 			);
-			assert.ok(response.manual_done.every(row => row.item_key));
- assert.equal(response.history_access.full_snapshots_tool, "query_database_readonly");
+			assert.ok(response.manual_done.every((row) => row.item_key));
+			assert.equal(response.history_access.full_snapshots_tool, "query_database_readonly");
 		},
 	);
 	assert.deepEqual(requests, [], "healthy aggregation performs no provider request");

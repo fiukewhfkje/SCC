@@ -131,3 +131,18 @@ test("source-only requests become ordinary ManualDone upserts with useful metada
 	assert.match(request.item_key, /^source:1000000005:task:2026-08-24:/);
 	assert.equal(request.source_task, undefined);
 });
+
+test("explicit raw-source relationships use deterministic keys without rewriting canonical identity", async () => {
+	const canonical = "schoology:assignment:csa:42";
+	const source = {
+		section_id: "csa",
+		title: "Turn and Talk #2 is due at the BEGINNING of Class.",
+	};
+	const prepared = await prepareManualDoneRequest({
+		item_key: canonical,
+		linked_source_tasks: [source],
+	});
+	assert.equal(prepared.item_key, canonical);
+	assert.deepEqual(prepared.linked_item_keys, [await sourceTaskItemKey(source)]);
+	assert.equal(prepared.linked_source_tasks, undefined);
+});

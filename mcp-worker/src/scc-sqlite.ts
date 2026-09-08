@@ -1,3 +1,4 @@
+import { canonicalCompletionKey, completionKeyVariants } from "./manual-done.ts";
 import { buildSqliteGoogleContext, explicitlySyntheticEvidence } from "./phase4-shadow.ts";
 import { signedAppsScriptRequest, type AppsScriptClientEnv } from "./apps-script-client.ts";
 import { CoursePlanImporter, type CoursePlanProposal } from "./course-plan-import.ts";
@@ -18,7 +19,7 @@ import {
 } from "./source-structure.ts";
 import { normalizeClientCaptureTimestamp } from "./capture-contract.ts";
 
-export const SCC_SQLITE_SCHEMA_VERSION = 13;
+export const SCC_SQLITE_SCHEMA_VERSION = 14;
 export const SCC_SQLITE_BACKFILL_VERSION = 1;
 
 export type SccMirrorCategory =
@@ -612,6 +613,14 @@ const MIGRATIONS: readonly Migration[] = [
 		version: 13,
 		name: "add_inbox_capture_timestamp",
 		statements: ["ALTER TABLE inbox_entries ADD COLUMN captured_at TEXT"],
+	},
+	{
+		version: 14,
+		name: "add_explicit_completion_relationships",
+		statements: [
+			`CREATE TABLE completion_aliases (alias_key TEXT PRIMARY KEY, item_key TEXT NOT NULL REFERENCES legacy_manual_done(item_key), created_at TEXT NOT NULL, CHECK(alias_key <> item_key))`,
+			"CREATE INDEX completion_aliases_target ON completion_aliases(item_key)",
+		],
 	},
 ];
 
@@ -3809,7 +3818,10 @@ export class SccRepository {
 			return this.budgeted(
 				"manual_canonical_mutation",
 				"ESSENTIAL",
-				64,
+				64 +
+					(Array.isArray(request.input?.linked_item_keys)
+						? request.input.linked_item_keys.length * 3
+						: 0),
 				() => this.mutateManual(request, now, testHooks),
 				request.operation,
 			);
@@ -3837,10 +3849,16 @@ export class SccRepository {
 			operation,
 			requestHash,
 			committedAt,
-			() => ({
-				...this.applyManualMutation(operation, input, updatedBy, committedAt),
-				outboxInput: input,
-			}),
+			() => {
+				const applied = this.applyManualMutation(operation, input, updatedBy, committedAt);
+				return {
+					...applied,
+					outboxInput:
+						operation === "mark_done" || operation === "unmark_done"
+							? { ...input, item_key: applied.result.item_key }
+							: input,
+				};
+			},
 			testHooks,
 		);
 	}
@@ -4165,7 +4183,62 @@ export class SccRepository {
 		result: JsonRecord;
 	} {
 		if (operation === "mark_done" || operation === "unmark_done") {
-			const itemKey = boundedText(input.item_key, "item_key", 240, true);
+			const requestedKey = boundedText(input.item_key, "item_key", 240, true);
+			const variants = completionKeyVariants(requestedKey);
+			const placeholders = variants.map(() => "?").join(",");
+			const linked = one(
+				this.sql.exec<{ item_key: string }>(
+					`SELECT item_key FROM completion_aliases WHERE alias_key IN (${placeholders}) ORDER BY alias_key LIMIT 1`,
+					...variants,
+				),
+			);
+			const existing = one(
+				this.sql.exec<{ item_key: string }>(
+					`SELECT item_key FROM legacy_manual_done WHERE item_key IN (${placeholders}) ORDER BY marked_at DESC, item_key DESC LIMIT 1`,
+					...variants,
+				),
+			);
+			const itemKey =
+				linked?.item_key ?? existing?.item_key ?? canonicalCompletionKey(requestedKey);
+			const aliases = input.linked_item_keys === undefined ? [] : input.linked_item_keys;
+			if (
+				!Array.isArray(aliases) ||
+				aliases.length > 20 ||
+				(operation !== "mark_done" && aliases.length)
+			)
+				throw new Error(
+					"linked_item_keys requires mark_done and at most 20 explicit identities",
+				);
+			const newAliases: string[] = [];
+			for (const raw of new Set(aliases)) {
+				const alias = canonicalCompletionKey(
+					boundedText(raw, "linked_item_key", 240, true),
+				);
+				if (newAliases.includes(alias)) continue;
+				const aliasVariants = completionKeyVariants(alias);
+				const aliasPlaceholders = aliasVariants.map(() => "?").join(",");
+				if (canonicalCompletionKey(alias) === canonicalCompletionKey(itemKey)) continue;
+				const existing = one(
+					this.sql.exec<{ item_key: string }>(
+						`SELECT item_key FROM completion_aliases WHERE alias_key IN (${aliasPlaceholders}) LIMIT 1`,
+						...aliasVariants,
+					),
+				);
+				if (existing?.item_key === itemKey) continue;
+				if (
+					existing ||
+					one(
+						this.sql.exec(
+							`SELECT item_key FROM legacy_manual_done WHERE item_key IN (${aliasPlaceholders}) LIMIT 1`,
+							...aliasVariants,
+						),
+					)
+				)
+					throw new Error(
+						"COMPLETION_LINK_CONFLICT: identity already has independent state; do not merge implicitly",
+					);
+				newAliases.push(alias);
+			}
 			const entityKey = `legacy_manual_done:${itemKey}`;
 			const priorVersion = this.entityVersion(
 				entityKey,
@@ -4191,6 +4264,7 @@ export class SccRepository {
 					? textValue(prior?.title)
 					: boundedText(input.title, "title", 500);
 			const changed =
+				newAliases.length > 0 ||
 				!prior ||
 				Number(prior.done) !== bool(done) ||
 				textValue(prior.note) !== note ||
@@ -4214,15 +4288,31 @@ export class SccRepository {
 					title,
 					updated_at: now,
 				});
+			for (const alias of newAliases)
+				this.sql.exec(
+					"INSERT INTO completion_aliases(alias_key,item_key,created_at) VALUES (?,?,?)",
+					alias,
+					itemKey,
+					now,
+				);
+			const linkedKeys = this.sql
+				.exec<{ alias_key: string }>(
+					"SELECT alias_key FROM completion_aliases WHERE item_key = ? ORDER BY alias_key",
+					itemKey,
+				)
+				.toArray()
+				.map((row) => row.alias_key);
 			return {
 				changed,
-				applicationRows: changed ? 1 : 0,
+				applicationRows: (changed ? 1 : 0) + newAliases.length,
 				entityKey,
 				domain: "legacy_manual_done",
 				recordKey: itemKey,
 				priorEntityVersion: priorVersion,
 				result: {
 					item_key: itemKey,
+					requested_item_key: requestedKey,
+					linked_item_keys: linkedKeys,
 					done,
 					marked_at: nextMarkedAt,
 					note,
@@ -5253,8 +5343,20 @@ export class SccDurableObject {
 					delivery_scheduling: { alarm_rows: scheduledAlarm ? 1 : 0 },
 				});
 			}
-			if (path === "/phase6/mutate" && request.method === "POST") {
+			if (
+				(path === "/phase6/mutate" || path === "/phase6/completion-mutate") &&
+				request.method === "POST"
+			) {
 				const body = await request.json<SccManualMutationRequest>();
+				if (
+					path === "/phase6/completion-mutate" &&
+					body.operation !== "mark_done" &&
+					body.operation !== "unmark_done"
+				)
+					return Response.json(
+						{ ok: false, error: "Completion operation required" },
+						{ status: 400 },
+					);
 				const result = this.repository.mutateManual(body);
 				const scheduledAlarm = result.changed === true && result.replay !== true;
 				if (scheduledAlarm)

@@ -18,7 +18,7 @@ export function compactStructure(value: unknown, rawText: unknown): Row | undefi
 	}
 	return Object.keys(out).some((key) => key !== "kind") ? out : undefined;
 }
-export function fastPlanningContext(input: Row) {
+export function flatPlanningContext(input: Row) {
 	const evidence = record(input.planning_evidence);
 	const manual = (value: unknown) =>
 		rows(value).map((task) =>
@@ -239,5 +239,217 @@ export function fastDiagnostic(input: Row) {
 		warnings: input.warnings,
 		errors: input.errors,
 		detail_access: { tool: "diagnose_system", arguments: { view: "detailed" } },
+	};
+}
+
+// Defaults are defined once in the output contract. No semantic classification occurs here.
+export function fastPlanningContext(input: Row) {
+	const flat = flatPlanningContext(input);
+	const evidence = flat.planning_evidence;
+	const omit = (row: Row, keys: string[]) =>
+		Object.fromEntries(
+			Object.entries(row).filter(
+				([key, value]) =>
+					!keys.includes(key) && value !== null && value !== "" && value !== undefined,
+			),
+		);
+	const cleanItem = (row: Row) => {
+		const item = omit(row, [
+			"section_id",
+			"course_name",
+			"course_id",
+			"source_id",
+			"task_scope",
+			"interpretation",
+			"details_path",
+		]);
+		for (const key of ["title", "text", "type"]) if (row[key] === "") item[key] = "";
+		if (item.selection_mode === "REQUESTED_RANGE") delete item.selection_mode;
+		for (const key of ["completion_state", "manual_completion_state", "submission_state"])
+			if (item[key] === "UNKNOWN") delete item[key];
+		if (item.actionability === "AMBIGUOUS") delete item.actionability;
+		if (item.resolution_basis === "SOURCE_EVIDENCE") delete item.resolution_basis;
+		if (item.interpretation === "MODEL_OWNED") delete item.interpretation;
+		if (item.type === "event") delete item.type;
+		if (item.completion_state === "DONE" && item.actionability === "COMPLETED")
+			delete item.actionability;
+		if (item.item_key) {
+			delete item.assignment_id;
+			delete item.event_id;
+			delete item.id;
+		}
+		if (item.has_end === Boolean(item.end)) delete item.has_end;
+
+		return item;
+	};
+	const groups = new Map<string, Row>();
+	const course = (row: Row, college = false) => {
+		const key = String(row.section_id || row.course_id || row.course_name || "UNSCOPED");
+		let group = groups.get(key);
+		if (!group) {
+			// Only metadata belongs on the grouping node.
+			group = {
+				...pick(row, [
+					"course_id",
+					"section_id",
+					"course_name",
+					"source_policy",
+					"coverage_state",
+					"schoology",
+					"teacher_source",
+					"discovery",
+				]),
+				kind: college ? "COLLEGE" : "SCHOOL",
+				manual_tasks: [],
+				assignments: [],
+				events: [],
+				teacher_sources: [],
+				completed_reference: [],
+				college_work: [],
+			};
+			for (const field of ["course_id", "section_id", "course_name"])
+				if (!group[field]) delete group[field];
+			groups.set(key, group);
+		}
+		return group;
+	};
+	for (const metadata of flat.courses) course(metadata);
+	for (const metadata of rows(record(input.college).courses)) course(metadata, true);
+	const add = (name: string, value: unknown, college = false) => {
+		for (const row of rows(value)) (course(row, college)[name] as Row[]).push(cleanItem(row));
+	};
+	add("manual_tasks", evidence.manual_school_tasks);
+	add("assignments", evidence.schoology_assignments);
+	// Include explicit overlay state on events, which was absent in the old flat projection.
+	add(
+		"events",
+		rows(record(input.planning_evidence).schoology_events).map((row) => ({
+			...cleanItem(row),
+			section_id: row.section_id,
+			course_name: row.course_name,
+		})),
+	);
+	add("college_work", evidence.college_work, true);
+	const represented = new Set(
+		[
+			...rows(evidence.schoology_assignments),
+			...rows(record(input.planning_evidence).schoology_events),
+			...rows(evidence.teacher_rows).flatMap((row) => rows(row.completion_effects)),
+		]
+			.filter((item) => item.completion_state === "DONE")
+			.map((item) => item.item_key),
+	);
+	add(
+		"completed_reference",
+		rows(input.completed_reference).filter((item) => !represented.has(item.item_key)),
+	);
+	add("completed_reference", evidence.completed_college_work, true);
+	const sources = new Map<string, Row>();
+	for (const row of [
+		...rows(evidence.teacher_rows),
+		...rows(evidence.teacher_document_context),
+	]) {
+		const group = course(row);
+		const key = JSON.stringify([group.section_id || group.course_id, row.source_id]);
+		let source = sources.get(key);
+		if (!source) {
+			source = { ...omit(pick(row, ["source_id"]), []), rows: [], document_context: [] };
+			sources.set(key, source);
+			(group.teacher_sources as Row[]).push(source);
+		}
+		const item = cleanItem(row);
+		const structure = record(item.structure);
+		if (Array.isArray(structure.cells))
+			item.structure = {
+				...structure,
+				cells: rows(structure.cells).map((cell, index) =>
+					cell.index === index
+						? Object.fromEntries(
+								Object.entries(cell).filter(([key]) => key !== "index"),
+							)
+						: cell,
+				),
+			};
+		if (Array.isArray(item.completion_effects))
+			item.completion_effects = rows(item.completion_effects).map(cleanItem);
+		if (Array.isArray(item.completion_effects) && !item.completion_effects.length)
+			delete item.completion_effects;
+		const original = rows(input.source_context).find(
+			(original) => original.source_ref === row.source_ref,
+		);
+		const tasks = rows(original?.planning_tasks);
+		if (tasks.length === 1 && tasks[0].title === row.text && tasks[0].item_key)
+			item.item_key = tasks[0].item_key;
+		// Multi-action prose stays whole; known exact completion effects carry their stable keys.
+		const cells = rows(record(item.structure).cells);
+		if (
+			cells.length > 1 &&
+			cells.every(
+				(cell) =>
+					typeof cell.header === "string" &&
+					cell.header &&
+					typeof cell.text === "string" &&
+					Object.keys(cell).every((key) => ["header", "text"].includes(key)),
+			) &&
+			new Set(cells.map((cell) => cell.header)).size === cells.length &&
+			Object.keys(record(item.structure)).every((key) => ["kind", "cells"].includes(key))
+		) {
+			item.columns = Object.fromEntries(
+				cells.map((cell) => [String(cell.header), cell.text]),
+			);
+			if (
+				cells
+					.map((cell) => cell.text)
+					.filter(Boolean)
+					.join(" | ") === item.text
+			)
+				delete item.text;
+			delete item.structure;
+		}
+		const destination = row.source_ref ? "rows" : "document_context";
+		(source[destination] as Row[]).push(item);
+	}
+	for (const group of groups.values()) {
+		for (const done of rows(group.completed_reference)) {
+			delete done.completion_state;
+			delete done.actionability;
+		}
+		const policy = record(group.source_policy);
+		if (group.discovery === policy.discovery) delete group.discovery;
+		for (const [field, policyField] of [
+			["schoology", "schoology"],
+			["teacher_source", "teacher_document"],
+		]) {
+			const state = record(group[field]);
+			if (state.expectation === policy[policyField]) {
+				const { expectation: _, ...rest } = state;
+				group[field] = rest;
+			}
+		}
+
+		for (const key of [
+			"manual_tasks",
+			"assignments",
+			"events",
+			"teacher_sources",
+			"completed_reference",
+			"college_work",
+		])
+			if (!(group[key] as Row[]).length) delete group[key];
+		for (const source of rows(group.teacher_sources))
+			for (const key of ["rows", "document_context"])
+				if (!(source[key] as Row[]).length) delete source[key];
+	}
+	return {
+		view: "planning",
+		target: flat.target,
+		planning_evidence: {
+			courses: [...groups.values()],
+			general_todos: rows(evidence.general_todos).map(cleanItem),
+		},
+		coverage_state: flat.coverage_state,
+		system_health: flat.system_health,
+		coverage_warnings: flat.coverage_warnings,
+		detail_access: flat.detail_access,
 	};
 }

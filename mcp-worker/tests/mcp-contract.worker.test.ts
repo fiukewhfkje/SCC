@@ -129,14 +129,25 @@ it("real SQLite MCP contracts preserve IDs, receipts, history and manual authori
 		expect(fast.data.view).toBe("planning");
 		expect(fast.data.source_context).toBeUndefined();
 		expect(
-			fast.data.planning_evidence.manual_school_tasks.map((row: any) => row.task_id),
+			fast.data.planning_evidence.courses
+				.flatMap((course: any) => course.manual_tasks ?? [])
+				.map((row: any) => row.task_id),
 		).toContain(manualId);
 		expect(fast.data.planning_evidence.general_todos.map((row: any) => row.task_id)).toContain(
 			todoId,
 		);
-		expect(fast.data.planning_evidence.teacher_rows[0].source_ref).toBe(source.source_ref);
-		expect(fast.data.planning_evidence.teacher_rows[0].text).toBe(source.text);
-		expect(fast.data.planning_evidence.teacher_rows[0].manual_note).toBe("Calculator");
+		expect(
+			fast.data.planning_evidence.courses.find((course: any) => course.section_id === "csa")
+				.teacher_sources[0].rows[0].source_ref,
+		).toBe(source.source_ref);
+		expect(
+			fast.data.planning_evidence.courses.find((course: any) => course.section_id === "csa")
+				.teacher_sources[0].rows[0].text,
+		).toBe(source.text);
+		expect(
+			fast.data.planning_evidence.courses.find((course: any) => course.section_id === "csa")
+				.teacher_sources[0].rows[0].manual_note,
+		).toBe("Calculator");
 
 		await call("update_manual_task", {
 			task_id: manualId,

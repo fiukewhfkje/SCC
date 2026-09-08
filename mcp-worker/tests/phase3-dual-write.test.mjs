@@ -35,7 +35,7 @@ test("SQLite-first mutation returns the durable commit and never calls Google fi
 		SCC_SQLITE: fakeSqlite(async (url) => {
 			const path = new URL(url).pathname;
 			paths.push(path);
-			if (path === "/phase6/mutate")
+			if (path === "/phase6/completion-mutate")
 				return Response.json({
 					ok: true,
 					result: {
@@ -65,7 +65,7 @@ test("SQLite-first mutation returns the durable commit and never calls Google fi
 		assert.equal(googleCalls, 0);
 		await scheduled;
 		assert.equal(googleCalls, 0);
-		assert.deepEqual(paths, ["/phase6/mutate", "/phase6/outbox/next"]);
+		assert.deepEqual(paths, ["/phase6/completion-mutate", "/phase6/outbox/next"]);
 	} finally {
 		globalThis.fetch = originalFetch;
 	}
@@ -143,4 +143,33 @@ test("outbox delivery applies downstream state then acknowledges the exact entit
 	} finally {
 		globalThis.fetch = originalFetch;
 	}
+});
+
+test("an older Durable Object rejects linked completion before any legacy write", async () => {
+	const paths = [];
+	const env = {
+		...baseEnv,
+		SCC_SQLITE: fakeSqlite(async (url) => {
+			const path = new URL(url).pathname;
+			paths.push(path);
+			if (path === "/phase6/mutate") throw new Error("unsafe legacy write");
+			return Response.json({ ok: false, error: "Not found" }, { status: 404 });
+		}),
+	};
+	for (const operation of ["mark_done", "unmark_done"]) {
+		await assert.rejects(
+			runAuthoritativeManualMutation(
+				env,
+				operation,
+				{
+					mutation_id: "rolling_completion_0001",
+					item_key: "source:canonical",
+					linked_item_keys: ["schoology:event:123"],
+				},
+				"principal",
+			),
+			/Not found/,
+		);
+	}
+	assert.deepEqual(paths, ["/phase6/completion-mutate", "/phase6/completion-mutate"]);
 });

@@ -1,4 +1,4 @@
-import { sourceTaskItemKey } from "./manual-done.ts";
+import { sourceTaskItemKey, canonicalCompletionKey } from "./manual-done.ts";
 type Row = Record<string, unknown>;
 const record = (value: unknown): Row =>
 	value && typeof value === "object" && !Array.isArray(value) ? (value as Row) : {};
@@ -86,7 +86,7 @@ export async function resolveSourceTasks(row: Row, done: Map<string, Row>) {
 					resolution_basis: "SOURCE_EVIDENCE",
 				};
 			const item_key = await sourceTaskItemKey(source_task);
-			const overlay = done.get(item_key);
+			const overlay = done.get(canonicalCompletionKey(item_key));
 			const historical = row.source_authority === "HISTORICAL";
 			const completed = overlay?.done === true;
 			return {
@@ -102,7 +102,7 @@ export async function resolveSourceTasks(row: Row, done: Map<string, Row>) {
 						: overlay
 							? "ACTIONABLE"
 							: "AMBIGUOUS",
-				resolution_basis: completed
+				resolution_basis: overlay
 					? "MANUAL_DONE"
 					: historical
 						? "HISTORICAL_EVIDENCE"
@@ -127,7 +127,28 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 	const manualTasks = activeManualTasks(input.manual_tasks);
 	const todos = activeManualTasks(input.todos);
 
-	const done = new Map(rows(input.manual_done).map((row) => [text(row.item_key), row]));
+	const done = new Map<string, Row>();
+	// Latest explicit transition wins across provider key versions. Stable sorting makes
+	// equal/missing timestamps deterministic while retaining the original ledger in detail.
+	for (const row of rows(input.manual_done).sort(
+		(a, b) =>
+			text(a.marked_at).localeCompare(text(b.marked_at)) ||
+			text(a.item_key).localeCompare(text(b.item_key)),
+	)) {
+		const key = canonicalCompletionKey(text(row.item_key));
+		done.set(key, { ...row, item_key: key });
+	}
+	// Relationships are explicit persisted identities; no title matching is used.
+	const canonicalDone = new Map(done);
+	for (const link of rows(input.completion_aliases)) {
+		const completion = canonicalDone.get(canonicalCompletionKey(text(link.item_key)));
+		if (completion)
+			done.set(canonicalCompletionKey(text(link.alias_key)), {
+				...completion,
+				item_key: link.alias_key,
+				canonical_item_key: link.item_key,
+			});
+	}
 	const relevantKeys = new Set<string>();
 	const freshness = new Map(
 		rows(input.source_health)
@@ -180,11 +201,22 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 		...course,
 		section_id: text(course.section_id),
 		course_name: text(course.course_name),
-		events: rows(course.events),
+		events: rows(course.events).map((event) => {
+			const item_key =
+				text(event.item_key) || (event.event_id ? `schoology:event:${event.event_id}` : "");
+			relevantKeys.add(canonicalCompletionKey(item_key));
+			return resolvedAssignment(
+				{ ...event, item_key },
+				done.get(canonicalCompletionKey(item_key)),
+			);
+		}),
 		assignments: rows(course.assignments).map((assignment) => {
 			const item_key = text(assignment.item_key);
-			relevantKeys.add(item_key);
-			const result: Row = resolvedAssignment(assignment, done.get(item_key));
+			relevantKeys.add(canonicalCompletionKey(item_key));
+			const result: Row = resolvedAssignment(
+				assignment,
+				done.get(canonicalCompletionKey(item_key)),
+			);
 			const provider_metadata: Row = { ...record(assignment.provider_metadata) };
 			for (const key of secondary) {
 				if (key in result) {
@@ -265,7 +297,10 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 			),
 		},
 		manual_done: rows(input.manual_done).filter(
-			(row) => includeHistory || relevantKeys.has(text(row.item_key)),
+			(row) =>
+				includeHistory ||
+				relevantKeys.has(text(row.item_key)) ||
+				relevantKeys.has(canonicalCompletionKey(text(row.item_key))),
 		),
 		...(includeHistory ? { historical_operational_state: source_system } : {}),
 		history_access: {
@@ -319,7 +354,47 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 				: [];
 		}),
 	);
+	const from = planningCalendarDate(range.from),
+		to = planningCalendarDate(range.to);
+	const cutoff = from
+		? new Date(Date.parse(`${from}T12:00:00Z`) - 30 * 86400000).toISOString().slice(0, 10)
+		: null;
+	const identityMetadata = new Map<string, Row>();
+	for (const course of courses)
+		for (const item of rows([...course.assignments, ...course.events]))
+			identityMetadata.set(canonicalCompletionKey(text(item.item_key)), {
+				...item,
+				section_id: course.section_id,
+				course_name: course.course_name,
+			});
+	const completed_reference = [...canonicalDone.values()]
+		.filter((row) => {
+			if (row.done !== true) return false;
+			const day = planningCalendarDate(row.marked_at);
+			return (
+				relevantKeys.has(text(row.item_key)) ||
+				(!!day && !!cutoff && day >= cutoff && (!to || day <= to))
+			);
+		})
+		.map((row) => {
+			const meta = identityMetadata.get(text(row.item_key)) ?? {};
+			const keySection =
+				text(row.item_key).match(/^(?:source|section):([^:]+):/)?.[1] ||
+				text(row.item_key).match(/^schoology:(?:assignment|event):([^:]+):/)?.[1];
+			const section =
+				text(meta.section_id) ||
+				keySection ||
+				courses.find((course) => course.course_name === row.course_name)?.section_id;
+			return {
+				item_key: row.item_key,
+				title: row.title || meta.title || row.item_key,
+				section_id: section || null,
+				course_name: row.course_name || meta.course_name || null,
+				completion_state: "DONE",
+			};
+		});
 	return {
+		completed_reference,
 		planning_evidence: {
 			manual_school_tasks: manualTasks,
 			general_todos: todos,

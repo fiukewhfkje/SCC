@@ -10,7 +10,8 @@ accepts v2, unwrapped structured legacy responses, and historical JSON text resp
 ## Fast planning and intentional detail
 
 Ordinary `get_context` now defaults to `view: "planning"`: use its single
-`planning_evidence` surface and `courses` coverage registry. `view: "detailed"`
+`planning_evidence.courses` surface, which groups coverage and work by course.
+GENERAL todos remain separate in `planning_evidence.general_todos`. `view: "detailed"`
 retains the rich shape described below; `include_history: true` also selects that
 view and expands retained ledgers. `diagnose_system` defaults to `view: "summary"`;
 request `view: "detailed"` for the complete diagnostic categories. Stable mutation
@@ -62,14 +63,21 @@ schema, and real SQLite producer-to-consumer calls.
 
 ## Planning and authority
 
-`planning_evidence` is the first section. It includes distinct `manual_school_tasks`
-and `general_todos`, selected Schoology assignments/events, current `teacher_rows`,
-current `teacher_document_context`, and selected `college_work`. These coexist with
-the detailed domain sections for compatibility and evidence review. Planning cards omit
-duplicate cells/provenance/provider metadata and point to source_context or
-college.work_items for full detail. Teacher cards retain raw text, notes and resolved
-fragment identities. Repetition can still increase large response sizes; do not conceal
-it as a token saving.
+Ordinary `planning_evidence.courses` groups SCHOOL `manual_tasks`, assignments,
+events, teacher sources (rows and document context), college work and
+`completed_reference`. Each group carries its course identity, source policy and
+coverage once. GENERAL todos remain a separate top-level planning collection.
+Detailed mode retains the expanded domain sections and flat planning cards.
+
+Missing collections mean empty. Missing completion/submission states mean UNKNOWN;
+missing selection means REQUESTED_RANGE; generic events default to MODEL_OWNED and
+AMBIGUOUS, except explicit DONE implies COMPLETED. Missing resolution basis means
+SOURCE_EVIDENCE. `completed_reference` entries are explicitly DONE. No missing
+teacher completion effect is proof that its English describes unfinished work.
+Teacher rows retain text or readable named `columns`; only exact duplicate parent
+text is omitted when recoverable by joining nonempty column texts with ` | `.
+Duplicate/unnamed headers and extra topology retain their original structure.
+Stable source references, notes, distinct actions and meaningful cells remain.
 
 Only ACTIVE manual tasks are actionable. Their stable task_id and entity_version
 support subsequent mutation. Missing teacher sources, provider submission, similar
@@ -90,18 +98,29 @@ retains documented requested-range/nearest-upcoming behavior.
 
 Completion vocabulary is DONE / NOT_DONE / UNKNOWN; actionability is ACTIONABLE /
 COMPLETED / INFORMATIONAL / AMBIGUOUS. Provider submission remains separately visible
-and outranks a manual not-done overlay. Exact manual item-key overlays resolve
-assignments. Exact teacher fragment keys resolve individual newline/semicolon
-fragments; prefixes, English meaning, anchor dates and fuzzy similarity are not
-invented identities. Unmatched current teacher evidence is AMBIGUOUS. A fragment
-without a safe writable identity retains its full text and needs model interpretation.
-One completed fragment never completes another. Historical unmatched fragments are
-INFORMATIONAL; exact completed historical fragments remain COMPLETED.
+and outranks a manual not-done overlay. Exact manual item-key overlays resolve assignments and events. Legacy scoped
+assignment keys and current provider keys resolve the same identity. Copy a returned
+item_key rather than reconstructing it from a title. Exact teacher fragment keys
+resolve individual newline/semicolon fragments; prefixes, English meaning and row
+anchor dates are not invented task identities. Use `source_task` with the exact
+individual source fragment only when no returned item_key represents that task.
 
-The observed CSA case contains a completed Schoology quizzes assignment and broader
-teacher text mentioning assignments *and videos*. The assignment resolves COMPLETED;
-the broader prose is not silently treated as identical. Semantic interpretation and
-uncertainty remain model-owned. All raw teacher text, cells, links and notes survive.
+`mark_done` accepts explicit `linked_item_keys` and `linked_source_tasks` (20 combined)
+for user/model-confirmed representations of the same work. Links persist atomically
+with completion and share the canonical entity version and undo state. Conflicting
+independent completion identities are rejected, never silently merged. SQLite schema
+14 adds an alias table; existing migrations and historical rows remain untouched.
+A dedicated completion mutation route makes older Durable Objects reject before a
+write rather than silently ignore links during rolling deployment. Retry the same
+mutation_id after upgrade; no fallback writes occur.
+
+Course-grouped `completed_reference` supplies relevant or recent user-confirmed DONE
+identities (30-day lookback from requested start, through requested end). Exact DONE
+facts already present in selected planning cards are not duplicated. Full ledgers
+remain in detailed/history mode. Net unfinished planning subtracts explicit DONE
+and clear semantic repeats in these references or other completed planning cards.
+Uncertain equivalence stays ambiguous; English interpretation remains model-owned.
+One completed fragment never hides a distinct unfinished action in the same row.
 
 `anchor_date` is a teacher row date, not a due date. `source_locator` preserves the
 original document ID/locator; `source_url` is nullable and contains only URLs.
@@ -193,3 +212,12 @@ boundary, including responses from the previous internal context version. Old in
 responses may temporarily lack course_coverage; they do not invent complete coverage.
 The candidate gate probes Worker/SCHOOL bridge behavior at zero traffic; new canonical
 coverage is verified after Durable Object promotion.
+
+## Wire schema compaction
+
+All 19 output schemas remain validated by the original Zod schemas. The advertised
+JSON Schemas use standard local definitions/$ref only when smaller than inline
+serialization. Nullable type unions and redundant JSON Schema defaults are compacted
+without weakening constraints; SDK/Ajv equivalence tests cover both forms. Clients
+should refresh tools/list for the grouped planning layout. See
+[completion and interface audit](scc-completion-interface-audit-2026-09-08.md).

@@ -53,9 +53,9 @@ test("the first-class ManualTask MCP tools expose the intended contract", () => 
 	assert.match(UPDATE_MANUAL_TASK_TOOL_DESCRIPTION, /only supplied fields/i);
 	assert.match(SET_MANUAL_TASK_STATUS_TOOL_DESCRIPTION, /ACTIVE.*DONE/i);
 	assert.match(DELETE_MANUAL_TASK_TOOL_DESCRIPTION, /soft-delete/i);
-	assert.match(GET_CONTEXT_TOOL_DESCRIPTION, /manual_tasks/i);
-	assert.match(GET_CONTEXT_TOOL_DESCRIPTION, /todos separately/i);
-	assert.match(GET_CONTEXT_TOOL_DESCRIPTION, /semantic duplicate/i);
+	assert.match(GET_CONTEXT_TOOL_DESCRIPTION, /SCHOOL manual tasks/i);
+	assert.match(GET_CONTEXT_TOOL_DESCRIPTION, /GENERAL todos stay separate/i);
+	assert.match(GET_CONTEXT_TOOL_DESCRIPTION, /regardless of source availability or similar imported titles/i);
 	assert.equal(CONTEXT_SEMANTICS.manual_tasks_are_first_class_work, true);
 	assert.equal(CONTEXT_SEMANTICS.manual_tasks_are_user_authority, true);
 	assert.equal(CONTEXT_SEMANTICS.general_todos_are_first_class_manual_tasks, true);

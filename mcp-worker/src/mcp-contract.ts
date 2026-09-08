@@ -3,15 +3,8 @@ import type { McpServer, ToolCallback } from "@modelcontextprotocol/server";
 
 const details = z.record(z.string(), z.unknown());
 const records = z.array(details);
-const id = z
-	.string()
-	.min(1)
-	.describe("Opaque stable identifier; copy exactly to the documented consumer.");
-const time = z
-	.string()
-	.datetime({ offset: true })
-	.nullable()
-	.describe("RFC 3339 instant with timezone, or null when not observed.");
+const id = z.string().min(1);
+const time = z.string().datetime({ offset: true }).nullable();
 export const issueSchema = z.object({
 	code: z.string(),
 	severity: z.enum(["INFO", "WARNING", "ERROR"]),
@@ -60,7 +53,7 @@ const planningTask = z
 		resolution_basis: z.enum(["MANUAL_DONE", "HISTORICAL_EVIDENCE", "SOURCE_EVIDENCE"]),
 	})
 	.describe(
-		"Mechanically identified teacher fragment. Use item_key for undo, source_task for marking done. COMPLETED is not actionable; AMBIGUOUS requires evidence review. Null identity requires model-defined task identity before mutation.",
+		"Mechanically identified teacher fragment. Use returned item_key for mark/undo; source_task only when no key exists. COMPLETED is not actionable; AMBIGUOUS requires evidence review. Null identity requires model-defined task identity before mutation.",
 	);
 const assignment = z
 	.object({
@@ -211,6 +204,52 @@ const context = z
 		timing_ms: details,
 	})
 	.passthrough();
+const compactManual = z
+	.object({
+		task_id: id,
+		title: z.string(),
+		status: z.literal("ACTIVE"),
+		completion_state: z.literal("NOT_DONE"),
+		actionability: z.literal("ACTIONABLE"),
+	})
+	.passthrough();
+const compactCompletion = z
+	.object({
+		item_key: id,
+		title: z.string(),
+		completion_state: completionState.optional(),
+		actionability: actionability.optional(),
+	})
+	.passthrough();
+const compactTeacher = z
+	.object({
+		source_ref: id,
+		text: z.string().optional(),
+		columns: z.record(z.string(), z.string()).optional(),
+		anchor_date: z
+			.string()
+			.nullable()
+			.optional()
+			.describe("Teacher row date, not inherently a due date."),
+		item_key: id.optional(),
+		manual_note: z.string().optional(),
+		structure: details.optional(),
+		completion_effects: z.array(compactCompletion).optional(),
+	})
+	.passthrough();
+const compactEvent = z
+	.object({
+		item_key: id,
+		event_id: z.string().optional(),
+		title: z.string(),
+		description: z.string().optional(),
+		start: z.string().optional(),
+		end: z.string().optional(),
+		type: z.string().optional(),
+		completion_state: completionState.optional(),
+		actionability: actionability.optional(),
+	})
+	.passthrough();
 const fastContext = z
 	.object({
 		view: z.literal("planning"),
@@ -219,75 +258,50 @@ const fastContext = z
 			requested_range: z.object({ from: z.string(), to: z.string() }),
 		}),
 		planning_evidence: z.object({
-			manual_school_tasks: z.array(
+			courses: z.array(
 				z
 					.object({
-						task_id: id,
-						task_scope: z.literal("SCHOOL"),
-						title: z.string(),
-						status: z.literal("ACTIVE"),
-						completion_state: z.literal("NOT_DONE"),
-						actionability: z.literal("ACTIONABLE"),
+						kind: z.enum(["SCHOOL", "COLLEGE"]),
+						course_id: z.string().optional(),
+						section_id: z.string().optional(),
+						course_name: z.string().optional(),
+						manual_tasks: z.array(compactManual).optional(),
+						assignments: z.array(compactCompletion).optional(),
+						events: z.array(compactEvent).optional(),
+						teacher_sources: z
+							.array(
+								z.object({
+									source_id: z.string().optional(),
+									rows: z.array(compactTeacher).optional(),
+									document_context: records.optional(),
+								}),
+							)
+							.optional(),
+						completed_reference: z
+							.array(
+								z
+									.object({
+										item_key: id.optional(),
+										work_id: id.optional(),
+										title: z.string(),
+										completion_state: z.literal("DONE").optional(),
+									})
+									.passthrough(),
+							)
+							.optional(),
+						college_work: records.optional(),
 					})
 					.passthrough(),
 			),
-			general_todos: z.array(
-				z
-					.object({
-						task_id: id,
-						task_scope: z.literal("GENERAL"),
-						title: z.string(),
-						status: z.literal("ACTIVE"),
-						completion_state: z.literal("NOT_DONE"),
-						actionability: z.literal("ACTIONABLE"),
-					})
-					.passthrough(),
-			),
-			schoology_assignments: z.array(
-				z
-					.object({
-						item_key: id,
-						title: z.string(),
-						section_id: z.string(),
-						completion_state: completionState,
-						actionability,
-					})
-					.passthrough(),
-			),
-			schoology_events: z.array(
-				z
-					.object({
-						event_id: z.string(),
-						title: z.string(),
-						section_id: z.string(),
-						start: z.string(),
-						type: z.string(),
-						interpretation: z.literal("MODEL_OWNED"),
-					})
-					.passthrough(),
-			),
-			teacher_rows: z.array(
-				z
-					.object({
-						source_ref: id,
-						section_id: z.string(),
-						text: z.string(),
-						completion_effects: records,
-					})
-					.passthrough(),
-			),
-			teacher_document_context: records,
-			college_work: records,
-			completed_college_work: records,
+			general_todos: z.array(compactManual),
 		}),
-		courses: records,
 		coverage_state: z.enum(["COMPLETE", "INCOMPLETE", "UNKNOWN"]),
 		system_health: z.string(),
 		coverage_warnings: records,
 		detail_access: details,
 	})
 	.describe(
-		"Compact canonical planning surface. Teacher raw text and useful headers/links remain. completion_effects are exact stored fragment matches; unmatched prose stays model-owned and must not be inferred completed. Use section_id + the exact title for source_task mutations. Full detail/history is an intentional get_context view, never deleted from storage.",
+		"Course metadata applies to nested records. completed_reference entries are DONE. columns maps original unique table headers to raw cell text; text is omitted only when exactly the nonempty cells joined by ' | '. Missing collections are empty; missing optional strings/null fields mean absent, not unknown data loss. Absent completion_state/manual_completion_state/submission_state=UNKNOWN, actionability=COMPLETED when completion_state=DONE, otherwise AMBIGUOUS, resolution_basis=SOURCE_EVIDENCE, event type=event. Default selection_mode=REQUESTED_RANGE. Events are MODEL_OWNED, never classified as homework. Teacher text is raw; missing completion_effects means no exact known completion (UNKNOWN/AMBIGUOUS). One cell without text inherits its row text; other missing cell text is empty. Copy returned item_key for completion; otherwise use exact individual raw fragment in source_task. completed_reference contains user DONE facts: subtract clear semantic repeats for remaining-work answers, without backend fuzzy matching. General todos remain separate user authority.",
 	);
 const mutation = z
 	.object({
@@ -432,23 +446,11 @@ export const outputSchemas = Object.fromEntries(
 	Object.entries(domains).map(([name, data]) => [
 		name,
 		z.object({
-			schema_version: z
-				.literal("2.0")
-				.describe(
-					"MCP presentation contract version; independent of SQLite migration version.",
-				),
-			ok: z
-				.boolean()
-				.describe(
-					"True when the tool completed successfully; inspect domain integrity/coverage separately.",
-				),
+			schema_version: z.literal("2.0").describe("MCP contract version."),
+			ok: z.boolean().describe("Execution success; inspect domain health separately."),
 			operation: z.literal(name),
 			generated_at: z.string().datetime(),
-			data: data
-				.nullable()
-				.describe(
-					"Domain result; null on tool execution failure. Detailed evidence remains available here.",
-				),
+			data: data.nullable().describe("Null on execution failure."),
 			issues: z.array(issueSchema),
 			mutation:
 				reads.has(name) || name === "refresh_blackboard_ics"
@@ -632,6 +634,77 @@ export function formatToolResult(
 }
 
 // Preserve typed input inference while centralizing all public response semantics.
+// JSON Schema type-specific constraints already ignore null, so a simple nullable
+// branch can use a type union without repeating anyOf/object syntax. Enums/refs stay intact.
+export function compactNullableSchema(value: unknown): any {
+	if (Array.isArray(value)) return value.map(compactNullableSchema);
+	if (!value || typeof value !== "object") return value;
+	const node = Object.fromEntries(
+		Object.entries(value).map(([key, item]) => [key, compactNullableSchema(item)]),
+	);
+	if (node.propertyNames && JSON.stringify(node.propertyNames) === '{"type":"string"}')
+		delete node.propertyNames;
+	for (const key of ["additionalProperties", "items"])
+		if (
+			node[key] === true ||
+			(node[key] && typeof node[key] === "object" && Object.keys(node[key]).length === 0)
+		)
+			delete node[key];
+	if (Array.isArray(node.required) && node.required.length === 0) delete node.required;
+	const branches = node.anyOf;
+	if (Array.isArray(branches) && branches.length === 2) {
+		const nil = branches.find(
+			(branch) => branch?.type === "null" && Object.keys(branch).length === 1,
+		);
+		const other = branches.find((branch) => branch !== nil);
+		if (
+			nil &&
+			other &&
+			typeof other.type === "string" &&
+			!other.enum &&
+			other.const === undefined &&
+			!other.$ref &&
+			Object.keys(node).every((key) =>
+				[
+					"anyOf",
+					"description",
+					"title",
+					"default",
+					"examples",
+					"$schema",
+					"$comment",
+					"deprecated",
+					"readOnly",
+					"writeOnly",
+				].includes(key),
+			)
+		) {
+			const { anyOf: _, ...outer } = node;
+			return { ...other, ...outer, type: [other.type, "null"] };
+		}
+	}
+	return node;
+}
+
+// Standard Schema adapter changes only JSON Schema serialization; validation remains Zod's.
+export function compactWireSchema<S extends z.ZodType>(schema: S) {
+	const convert = (io: "input" | "output") => {
+		const inline = compactNullableSchema(z.toJSONSchema(schema, { io, target: "draft-7" }));
+		const referenced = compactNullableSchema(
+			z.toJSONSchema(schema, { io, target: "draft-7", reused: "ref" }),
+		);
+		return JSON.stringify(referenced).length < JSON.stringify(inline).length
+			? referenced
+			: inline;
+	};
+	return {
+		"~standard": {
+			...schema["~standard"],
+			jsonSchema: { input: () => convert("input"), output: () => convert("output") },
+		},
+	};
+}
+
 export function registerSccTool<S extends z.ZodType>(
 	server: McpServer,
 	name: string,
@@ -640,23 +713,29 @@ export function registerSccTool<S extends z.ZodType>(
 ) {
 	const schema = outputSchemas[name];
 	if (!schema) throw new Error(`Missing output schema for ${name}`);
-	return server.registerTool(name, { ...config, outputSchema: schema }, (async (
-		input: z.infer<S>,
-	) => {
-		// Generate once before execution; canonical receipt machinery remains responsible for replay.
-		const args = { ...(input as Record<string, unknown>) };
-		if (!reads.has(name) && name !== "refresh_blackboard_ics" && !args.mutation_id)
-			args.mutation_id = crypto.randomUUID();
-		try {
-			return formatToolResult(name, await handler(args as z.infer<S>), args);
-		} catch {
-			return formatToolResult(
-				name,
-				{
-					error: "SCC operation failed; retry with the same mutation_id if the outcome is uncertain.",
-				},
-				args,
-			);
-		}
-	}) as ToolCallback<S>);
+	return server.registerTool(
+		name,
+		{
+			...config,
+			inputSchema: compactWireSchema(config.inputSchema),
+			outputSchema: compactWireSchema(schema),
+		},
+		(async (input: z.infer<S>) => {
+			// Generate once before execution; canonical receipt machinery remains responsible for replay.
+			const args = { ...(input as Record<string, unknown>) };
+			if (!reads.has(name) && name !== "refresh_blackboard_ics" && !args.mutation_id)
+				args.mutation_id = crypto.randomUUID();
+			try {
+				return formatToolResult(name, await handler(args as z.infer<S>), args);
+			} catch {
+				return formatToolResult(
+					name,
+					{
+						error: "SCC operation failed; retry with the same mutation_id if the outcome is uncertain.",
+					},
+					args,
+				);
+			}
+		}) as ToolCallback<ReturnType<typeof compactWireSchema<S>>>,
+	);
 }

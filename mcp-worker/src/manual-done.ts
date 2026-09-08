@@ -7,6 +7,8 @@ export type SourceTaskReference = {
 export type ManualDoneRequest = {
 	item_key?: string;
 	source_task?: SourceTaskReference;
+	linked_source_tasks?: SourceTaskReference[];
+	linked_item_keys?: string[];
 	course_name?: string;
 	title?: string;
 	note?: string;
@@ -53,6 +55,17 @@ export async function sourceTaskItemKey(sourceTask: SourceTaskReference): Promis
 export async function prepareManualDoneRequest(
 	input: ManualDoneRequest,
 ): Promise<ManualDoneRequest> {
+	if (input.linked_source_tasks !== undefined) {
+		if (!Array.isArray(input.linked_source_tasks) || input.linked_source_tasks.length > 20)
+			throw new Error("at most 20 explicit linked_source_tasks are allowed");
+		const { linked_source_tasks, ...rest } = input;
+		const keys = [
+			...(input.linked_item_keys ?? []),
+			...(await Promise.all(linked_source_tasks.map(sourceTaskItemKey))),
+		];
+		if (keys.length > 20) throw new Error("at most 20 completion relationships are allowed");
+		return prepareManualDoneRequest({ ...rest, linked_item_keys: [...new Set(keys)] });
+	}
 	if (input.item_key && input.source_task) {
 		throw new Error("pass item_key or source_task, not both");
 	}
@@ -67,4 +80,16 @@ export async function prepareManualDoneRequest(
 		item_key: await sourceTaskItemKey(sourceTask),
 		title: request.title ?? sourceTask.title,
 	};
+}
+
+// Both formats encode the same Schoology section + assignment identifiers.
+// This is provider identity compatibility, never a title-based relationship.
+export function canonicalCompletionKey(key: string): string {
+	const legacy = key.match(/^section:([^:]+):assignment:([^:]+)$/);
+	return legacy ? `schoology:assignment:${legacy[1]}:${legacy[2]}` : key;
+}
+export function completionKeyVariants(key: string): string[] {
+	const canonical = canonicalCompletionKey(key);
+	const scoped = canonical.match(/^schoology:assignment:([^:]+):([^:]+)$/);
+	return scoped ? [canonical, `section:${scoped[1]}:assignment:${scoped[2]}`] : [canonical];
 }

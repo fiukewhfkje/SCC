@@ -80,10 +80,10 @@ describe("SCC Durable Object SQLite foundation", () => {
 			expect(repository.schemaInfo().version).toBe(SCC_SQLITE_SCHEMA_VERSION);
 			expect(
 				repository.schemaInfo().migrations.map((migration) => migration.version),
-			).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+			).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
 			expect(repository.count("work_items")).toBe(0);
 			expect(applySccMigrations(state.storage)).toBe(SCC_SQLITE_SCHEMA_VERSION);
-			expect(repository.schemaInfo().migrations).toHaveLength(13);
+			expect(repository.schemaInfo().migrations).toHaveLength(14);
 			const tables = state.storage.sql
 				.exec<{ name: string }>(
 					"SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE '_cf_%' ORDER BY name",
@@ -93,6 +93,7 @@ describe("SCC Durable Object SQLite foundation", () => {
 			expect(tables).toEqual([
 				"_sql_schema_migrations",
 				"collector_state",
+				"completion_aliases",
 				"courses",
 				"google_mirror_outbox",
 				"inbox_entries",
@@ -160,6 +161,8 @@ describe("SCC Durable Object SQLite foundation", () => {
 
 	it("upgrades certified Phase 6 schema version three with nullable assessment fields", async () => {
 		await withRepository("version-four-upgrade", (_repository, state) => {
+			state.storage.sql.exec("DROP TABLE completion_aliases");
+			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 14");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 13");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 12");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 11");
@@ -220,6 +223,8 @@ describe("SCC Durable Object SQLite foundation", () => {
 
 	it("migrates inactive teacher rows into certified history without changing current authority", async () => {
 		await withRepository("teacher-history-upgrade", (repository, state) => {
+			state.storage.sql.exec("DROP TABLE completion_aliases");
+			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 14");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 13");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 12");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 8");

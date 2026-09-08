@@ -104,7 +104,12 @@ it("optional Stats teacher source preserves required Schoology coverage and dete
 			planned.planning_evidence.schoology_events,
 		);
 		expect(
-			planned.planning_evidence.schoology_events.every((x) => !("actionability" in x)),
+			planned.planning_evidence.schoology_events.every(
+				(x) =>
+					x.actionability === "AMBIGUOUS" &&
+					x.completion_state === "UNKNOWN" &&
+					x.interpretation === "MODEL_OWNED",
+			),
 		).toBe(true);
 		state.storage.sql.exec("UPDATE source_health SET status='INCOMPLETE'");
 		const failed = r.phase4Context(
