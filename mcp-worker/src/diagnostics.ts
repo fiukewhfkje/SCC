@@ -1,3 +1,4 @@
+import { courseSourcePolicy, courseCoverage } from "./course-source-policy.ts";
 import type { WriteBudgetStatus } from "./write-budget.ts";
 
 export type DiagnosticVerdict = "HEALTHY" | "DEGRADED" | "ACTION_REQUIRED";
@@ -9,6 +10,7 @@ export type SqliteDiagnosticSnapshot = {
 	counts: Record<string, number>;
 	integrity: Json;
 	invariants: Json;
+	courses?: Json[];
 	sources: Json[];
 	collector_state: Json[];
 	source_health: Json[];
@@ -649,12 +651,23 @@ export function buildSystemDiagnostic(input: BuildDiagnosticInput): Json {
 			last_error: schoolSources.find((source) => source.last_error)?.last_error ?? null,
 			last_known_good_available: schoolLastKnownGood,
 			bridge_semantics: "READ_ONLY_PROVIDER_RELAY",
+			telemetry_basis: "COLLECTOR_STATE",
+			relay: { last_attempt_at: null, last_success_at: null, telemetry_state: "UNAVAILABLE" },
 			live_probe_performed: false,
 		},
 		scheduler: {
 			cron: input.runtime.cron,
 			owner: "CLOUDFLARE_WORKER",
 			last_execution_at: sqlite.system_state["scheduler:last_execution_at"] || null,
+			execution_telemetry_state: sqlite.system_state["scheduler:last_execution_at"]
+				? "AVAILABLE"
+				: "UNAVAILABLE",
+			initial_teacher_discovery: {
+				enabled: true,
+				utc_daily_slot: "12:00-12:09",
+				path: "AUTHENTICATED_SCHOOL_SELF_RELAY",
+				scope: "COURSES_WITHOUT_TEACHER_SOURCE",
+			},
 			duplicate_owner_detected: legacySchedulerConfigured,
 			collector_slot_seconds: 600,
 			provider_ttl_gating: false,
@@ -693,6 +706,41 @@ export function buildSystemDiagnostic(input: BuildDiagnosticInput): Json {
 			stuck: stuckOutbox,
 			google_downstream_only: true,
 		},
+		course_coverage: (sqlite.courses ?? []).map((course) => {
+			const metadata = parseJson(course.metadata_json);
+			const section_id = text(metadata.section_id);
+			const teacherIds = new Set(
+				sqlite.sources
+					.filter(
+						(source) =>
+							source.course_id === course.course_id &&
+							number(source.active) === 1 &&
+							["HOME", "SCHOOL"].includes(text(source.owner)),
+					)
+					.map((source) => source.source_id),
+			);
+			const teacher = sqlite.source_health
+				.filter((row) => teacherIds.has(row.source_id))
+				.sort((a, b) => healthEvidenceTime(b) - healthEvidenceTime(a))[0];
+			const schoologyIds = new Set(
+				sqlite.collector_state
+					.filter((row) => row.provider === "SCHOOLOGY")
+					.map((row) => row.source_id),
+			);
+			const schoology = sqlite.source_health
+				.filter((row) => schoologyIds.has(row.source_id))
+				.sort((a, b) => healthEvidenceTime(b) - healthEvidenceTime(a))[0];
+			return courseCoverage(
+				{
+					section_id,
+					course_name: text(course.course_name),
+					source_policy: courseSourcePolicy(section_id, metadata),
+				},
+				teacher,
+				schoology,
+				now,
+			);
+		}),
 		reconciliation: sqlite.reconciliation,
 		auth: {
 			home_google: auth,

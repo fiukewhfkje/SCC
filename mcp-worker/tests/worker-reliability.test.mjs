@@ -111,6 +111,8 @@ test("the integrity audit reads canonical SQLite without an Apps Script request"
 	assert.deepEqual(result, {
 		ok: true,
 		canonical_work_count: 64,
+		audit_scope: "DATABASE",
+		requested_course_id: "college-course",
 		course_id: "college-course",
 	});
 	assert.deepEqual(

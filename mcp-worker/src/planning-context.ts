@@ -1,0 +1,326 @@
+import { sourceTaskItemKey } from "./manual-done.ts";
+type Row = Record<string, unknown>;
+const record = (value: unknown): Row =>
+	value && typeof value === "object" && !Array.isArray(value) ? (value as Row) : {};
+const rows = (value: unknown): Row[] => (Array.isArray(value) ? value.map(record) : []);
+const text = (value: unknown) => (typeof value === "string" ? value : "");
+export function instant(value: unknown): string | null {
+	const raw = text(value);
+	if (!raw || !/(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw)) return null;
+	const ms = Date.parse(raw);
+	return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+}
+// Explicit instants use the planning timezone; date-only/naive provider values
+// retain their supplied calendar date without inventing an offset.
+export function planningCalendarDate(value: unknown): string | null {
+	const at = instant(value);
+	if (at) {
+		const parts = Object.fromEntries(
+			new Intl.DateTimeFormat("en-US", {
+				timeZone: "America/New_York",
+				year: "numeric",
+				month: "2-digit",
+				day: "2-digit",
+			})
+				.formatToParts(new Date(at))
+				.map((part) => [part.type, part.value]),
+		);
+		return `${parts.year}-${parts.month}-${parts.day}`;
+	}
+	const candidate = text(value).slice(0, 10);
+	if (!/^\d{4}-\d{2}-\d{2}$/.test(candidate)) return null;
+	const ms = Date.parse(`${candidate}T12:00:00Z`);
+	return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === candidate
+		? candidate
+		: null;
+}
+export function resolvedAssignment(assignment: Row, overlay: Row | undefined) {
+	const submitted =
+		assignment.submission_state === "SUBMITTED" ||
+		assignment.submitted === true ||
+		instant(assignment.submitted_at) !== null;
+	const done = submitted || overlay?.done === true;
+	return {
+		...assignment,
+		manual_completion_state: overlay
+			? overlay.done === true
+				? "DONE"
+				: "NOT_DONE"
+			: "UNKNOWN",
+		completion_state: done ? "DONE" : overlay ? "NOT_DONE" : "UNKNOWN",
+		actionability: done ? "COMPLETED" : overlay ? "ACTIONABLE" : "AMBIGUOUS",
+		resolution_basis: submitted
+			? "PROVIDER_SUBMISSION"
+			: overlay
+				? "MANUAL_DONE"
+				: "SOURCE_EVIDENCE",
+	};
+}
+
+// Deliberately narrow mechanical segmentation. Raw evidence is never rewritten. A completion
+// applies only to a recomputed source-task key, not a substring or fuzzy title match.
+export async function resolveSourceTasks(row: Row, done: Map<string, Row>) {
+	const fragments = text(row.text)
+		.split(/\r?\n|;/)
+		.map((s) => s.trim().replace(/^[•*-]\s+/, ""))
+		.filter(Boolean);
+	return Promise.all(
+		fragments.map(async (evidence) => {
+			const title = evidence;
+			const section_id = text(row.section_id);
+			const source_task = { section_id, title };
+			if (
+				!section_id ||
+				section_id.length > 80 ||
+				title.length > 500 ||
+				!/[\p{L}\p{N}]/u.test(title)
+			)
+				return {
+					item_key: null,
+					source_task: null,
+					title: evidence,
+					evidence_text: evidence,
+					completion_state: "UNKNOWN",
+					actionability:
+						row.source_authority === "HISTORICAL" ? "INFORMATIONAL" : "AMBIGUOUS",
+					resolution_basis: "SOURCE_EVIDENCE",
+				};
+			const item_key = await sourceTaskItemKey(source_task);
+			const overlay = done.get(item_key);
+			const historical = row.source_authority === "HISTORICAL";
+			const completed = overlay?.done === true;
+			return {
+				item_key: overlay ? text(overlay.item_key) : item_key,
+				source_task,
+				title,
+				evidence_text: evidence,
+				completion_state: completed ? "DONE" : overlay ? "NOT_DONE" : "UNKNOWN",
+				actionability: completed
+					? "COMPLETED"
+					: historical
+						? "INFORMATIONAL"
+						: overlay
+							? "ACTIONABLE"
+							: "AMBIGUOUS",
+				resolution_basis: completed
+					? "MANUAL_DONE"
+					: historical
+						? "HISTORICAL_EVIDENCE"
+						: "SOURCE_EVIDENCE",
+			};
+		}),
+	);
+}
+
+export async function planningContext<T extends Row>(input: T, includeHistory = false) {
+	const done = new Map(rows(input.manual_done).map((row) => [text(row.item_key), row]));
+	const relevantKeys = new Set<string>();
+	const freshness = new Map(
+		rows(input.source_health)
+			.filter((row) => row.health_role === "CURRENT_COLLECTOR")
+			.map((row) => [text(row.source_id), row]),
+	);
+	const sourceRows = await Promise.all(
+		rows(input.source_context).map(async (original) => {
+			const { date, source_url, last_success_at, ...rest } = original;
+			const locator = text(original.source_locator) || text(source_url) || null;
+			const row = {
+				...rest,
+				anchor_date: text(original.anchor_date) || text(date) || null,
+				source_id: text(original.source_id) || null,
+				source_ref: text(original.source_ref),
+				section_id: text(original.section_id),
+				text: text(original.text),
+				structure: record(original.structure),
+				source_authority:
+					original.source_authority === "HISTORICAL" ? "HISTORICAL" : "CURRENT",
+				source_locator: locator,
+				source_url: locator && /^https?:\/\//.test(locator) ? locator : null,
+				row_last_changed_at: instant(original.row_last_changed_at),
+				row_observed_at: instant(original.row_observed_at),
+				collector_last_success_at: instant(
+					freshness.get(text(original.source_id))?.last_success_at,
+				),
+				row_last_success_at: instant(last_success_at),
+				superseded_at: instant(original.superseded_at),
+			};
+			const planning_tasks = await resolveSourceTasks(row, done);
+			for (const task of planning_tasks) if (task.item_key) relevantKeys.add(task.item_key);
+			return { ...row, planning_tasks };
+		}),
+	);
+	const schoology = record(input.schoology);
+	const secondary = [
+		"grading_category",
+		"grading_period",
+		"grading_scale",
+		"max_points",
+		"factor",
+		"is_final",
+		"count_in_grade",
+		"allow_dropbox",
+		"dropbox_locked",
+	];
+	const courses = rows(schoology.courses).map((course) => ({
+		...course,
+		section_id: text(course.section_id),
+		course_name: text(course.course_name),
+		events: rows(course.events),
+		assignments: rows(course.assignments).map((assignment) => {
+			const item_key = text(assignment.item_key);
+			relevantKeys.add(item_key);
+			const result: Row = resolvedAssignment(assignment, done.get(item_key));
+			const provider_metadata: Row = { ...record(assignment.provider_metadata) };
+			for (const key of secondary) {
+				if (key in result) {
+					provider_metadata[key] = result[key];
+					delete result[key];
+				}
+			}
+			provider_metadata.source_due = assignment.due ?? null;
+			delete result.due;
+			return {
+				...result,
+				due_at: instant(assignment.due),
+				due_date: planningCalendarDate(assignment.due),
+				due_timezone_state: instant(assignment.due) ? "EXPLICIT" : "UNKNOWN",
+				provider_metadata,
+				selection_mode: "COLLECTOR_CACHE",
+				selection_reason:
+					"Provider cache may include assignments outside the requested teacher-anchor window; inspect due before scheduling.",
+			};
+		}),
+	}));
+	const health = rows(input.source_health);
+	const source_health = health
+		.filter((row) => row.health_role === "CURRENT_COLLECTOR")
+		.map(({ status, ...row }) => ({ ...row, health_state: status }));
+	const historical_source_health = health
+		.filter((row) => row.health_role !== "CURRENT_COLLECTOR")
+		.map(({ status, ...row }) => ({ ...row, health_state: status }));
+	const { semantics: _semantics, source_system, ...preserved } = input;
+	const result = {
+		...preserved,
+		course_coverage: rows(input.course_coverage),
+		source_context: sourceRows.filter((row) => row.source_authority === "CURRENT"),
+		historical_source_context: sourceRows.filter(
+			(row) => row.source_authority === "HISTORICAL",
+		),
+		source_document_context: rows(input.source_document_context).map(
+			({ source_url, last_success_at, ...row }) => {
+				const locator = text(row.source_locator) || text(source_url) || null;
+				return {
+					...row,
+					source_locator: locator,
+					source_url: locator && /^https?:\/\//.test(locator) ? locator : null,
+					collector_last_success_at: instant(
+						freshness.get(text(row.source_id))?.last_success_at,
+					),
+					row_last_success_at: instant(last_success_at),
+				};
+			},
+		),
+		source_health,
+		historical_source_health,
+		system_health: "HEALTHY" as const,
+		coverage_state:
+			record(input.source_health_summary).status === "HEALTHY"
+				? ("COMPLETE" as const)
+				: ("INCOMPLETE" as const),
+		schoology: { ...schoology, courses },
+		college: {
+			...record(input.college),
+			work_items: rows(record(input.college).work_items).map(
+				({ status, canonical_status, ...row }) => ({
+					...row,
+					record_state: canonical_status,
+					completion_state: status === "DONE" ? "DONE" : "NOT_DONE",
+					actionability:
+						status === "DONE"
+							? "COMPLETED"
+							: row.has_conflict
+								? "AMBIGUOUS"
+								: row.requirement === "OPTIONAL"
+									? "INFORMATIONAL"
+									: "ACTIONABLE",
+					resolution_basis: status === "DONE" ? "MANUAL_STATE" : "SOURCE_EVIDENCE",
+				}),
+			),
+		},
+		manual_done: rows(input.manual_done).filter(
+			(row) => includeHistory || relevantKeys.has(text(row.item_key)),
+		),
+		...(includeHistory ? { historical_operational_state: source_system } : {}),
+		history_access: {
+			include_history: includeHistory,
+			full_snapshots_tool: "query_database_readonly",
+			tables: [
+				"source_context_history",
+				"source_document_context_history",
+				"legacy_manual_done",
+				"source_context_history_certifications",
+			],
+		},
+	};
+	const range = record(record(input.target).requested_range);
+	const date = planningCalendarDate;
+	const selection = (start: unknown, end: unknown) => {
+		const a = date(start),
+			b = date(end) ?? a;
+		if (!a || !b || b < a) return "UNKNOWN_DATE";
+		if (!range.from || !range.to) return "COLLECTOR_CACHE";
+		return a <= text(range.to) && b >= text(range.from) ? "REQUESTED_RANGE" : null;
+	};
+	const events = courses.flatMap((course) =>
+		rows(course.events).flatMap((event) => {
+			const mode = selection(event.start, event.end);
+			return mode
+				? [
+						{
+							...event,
+							section_id: course.section_id,
+							course_name: course.course_name,
+							selection_mode: mode,
+							interpretation: "MODEL_OWNED",
+						},
+					]
+				: [];
+		}),
+	);
+	const assignments = courses.flatMap((course) =>
+		course.assignments.flatMap((assignment) => {
+			const mode = selection(assignment.due_date, assignment.due_date);
+			return mode
+				? [
+						{
+							...assignment,
+							section_id: course.section_id,
+							course_name: course.course_name,
+							selection_mode: mode,
+						},
+					]
+				: [];
+		}),
+	);
+	return {
+		planning_evidence: {
+			manual_school_tasks: rows(input.manual_tasks).filter(
+				(task) => task.status === "ACTIVE",
+			),
+			general_todos: rows(input.todos).filter((task) => task.status === "ACTIVE"),
+			schoology_assignments: assignments,
+			schoology_events: events,
+			teacher_rows: result.source_context,
+			teacher_document_context: result.source_document_context,
+			college_work: result.college.work_items,
+		},
+		...result,
+		schoology: {
+			...result.schoology,
+			courses: courses.map((course) => ({
+				...course,
+				events: events.filter((event) => event.section_id === course.section_id),
+			})),
+		},
+	};
+}

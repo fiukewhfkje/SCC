@@ -1,0 +1,572 @@
+import { z } from "zod";
+import type { McpServer, ToolCallback } from "@modelcontextprotocol/server";
+
+const details = z.record(z.string(), z.unknown());
+const records = z.array(details);
+const id = z
+	.string()
+	.min(1)
+	.describe("Opaque stable identifier; copy exactly to the documented consumer.");
+const time = z
+	.string()
+	.datetime({ offset: true })
+	.nullable()
+	.describe("RFC 3339 instant with timezone, or null when not observed.");
+export const issueSchema = z.object({
+	code: z.string(),
+	severity: z.enum(["INFO", "WARNING", "ERROR"]),
+	entity_type: z.string(),
+	entity_id: z.string().nullable(),
+	message: z.string(),
+	action_required: z.boolean(),
+});
+const task = z
+	.object({
+		task_id: id,
+		task_scope: z.enum(["SCHOOL", "GENERAL"]),
+		title: z.string(),
+		status: z.enum(["ACTIVE", "DONE", "DELETED"]),
+		due_at: time,
+		section_id: z.string().nullable(),
+		course_name: z.string().nullable(),
+		note: z.string().nullable(),
+		origin: z.string(),
+		created_at: z.string(),
+		updated_at: z.string(),
+	})
+	.passthrough();
+const contextTask = task
+	.extend({
+		completion_state: z.literal("NOT_DONE"),
+		actionability: z.literal("ACTIONABLE"),
+		resolution_basis: z.literal("MANUAL_TASK_STATE"),
+		selection_mode: z.enum(["REQUESTED_RANGE", "RECENTLY_OVERDUE", "UNDATED_ACTIVE"]),
+	})
+	.describe(
+		"First-class user authority. Never suppress ACTIVE tasks based on provider completion or similarity. Selection includes undated ACTIVE tasks, inclusive America/New_York due dates, and at most 24-hour overdue tasks when the window contains today.",
+	);
+const completionState = z.enum(["DONE", "NOT_DONE", "UNKNOWN"]);
+const actionability = z.enum(["ACTIONABLE", "COMPLETED", "INFORMATIONAL", "AMBIGUOUS"]);
+const planningTask = z
+	.object({
+		item_key: id.nullable(),
+		source_task: z
+			.object({ section_id: z.string(), title: z.string(), due_date: z.string().optional() })
+			.nullable(),
+		title: z.string(),
+		evidence_text: z.string(),
+		completion_state: completionState,
+		actionability,
+		resolution_basis: z.enum(["MANUAL_DONE", "HISTORICAL_EVIDENCE", "SOURCE_EVIDENCE"]),
+	})
+	.describe(
+		"Mechanically identified teacher fragment. Use item_key for undo, source_task for marking done. COMPLETED is not actionable; AMBIGUOUS requires evidence review. Null identity requires model-defined task identity before mutation.",
+	);
+const assignment = z
+	.object({
+		item_key: id,
+		title: z.string(),
+		due_at: time,
+		due_date: z.string().nullable(),
+		due_timezone_state: z.enum(["EXPLICIT", "UNKNOWN"]),
+		submission_state: z.string(),
+		manual_completion_state: completionState,
+		completion_state: completionState,
+		actionability,
+		resolution_basis: z.enum(["PROVIDER_SUBMISSION", "MANUAL_DONE", "SOURCE_EVIDENCE"]),
+		provider_metadata: details,
+		selection_mode: z.literal("COLLECTOR_CACHE"),
+		selection_reason: z.string(),
+	})
+	.passthrough();
+const sourceRow = z
+	.object({
+		source_ref: id,
+		section_id: z.string(),
+		text: z.string().describe("Unmodified teacher evidence; not a resolved task list."),
+		anchor_date: z
+			.string()
+			.nullable()
+			.describe("Teacher-row anchor calendar date, not inherently a due date."),
+		source_id: z.string().nullable(),
+		source_authority: z
+			.enum(["CURRENT", "HISTORICAL"])
+			.describe(
+				"Only current active source references accept notes. Historical snapshots are evidence, not independent current work.",
+			),
+		source_locator: z
+			.string()
+			.nullable()
+			.describe("Original document locator or ID; need not be a URL."),
+		source_url: z.string().nullable(),
+		structure: details,
+		planning_tasks: z.array(planningTask),
+		row_observed_at: time,
+		row_last_changed_at: time,
+		collector_last_success_at: time,
+		row_last_success_at: time,
+		superseded_at: time,
+	})
+	.passthrough();
+const event = z
+	.object({
+		event_id: z.string(),
+		title: z.string(),
+		description: z.string(),
+		start: z.string(),
+		end: z.string(),
+		type: z.string(),
+		section_id: z.string(),
+		course_name: z.string(),
+		selection_mode: z.enum(["REQUESTED_RANGE", "UNKNOWN_DATE", "COLLECTOR_CACHE"]),
+		interpretation: z.literal("MODEL_OWNED"),
+	})
+	.passthrough();
+const courseCoverageSchema = z
+	.object({
+		section_id: z.string(),
+		course_name: z.string(),
+		coverage_state: z.enum(["COMPLETE", "INCOMPLETE"]),
+		schoology: z.object({ expectation: z.literal("REQUIRED"), status: z.string() }),
+		teacher_source: z.object({
+			expectation: z.enum(["REQUIRED", "OPTIONAL"]),
+			status: z.string(),
+		}),
+		discovery: z.literal("ENABLED"),
+	})
+	.passthrough();
+const planningEvidence = z
+	.object({
+		manual_school_tasks: z.array(contextTask),
+		general_todos: z.array(contextTask),
+		schoology_assignments: z.array(
+			assignment.extend({
+				section_id: z.string(),
+				course_name: z.string(),
+				selection_mode: z.enum(["REQUESTED_RANGE", "UNKNOWN_DATE", "COLLECTOR_CACHE"]),
+			}),
+		),
+		schoology_events: z.array(event),
+		teacher_rows: z.array(sourceRow),
+		teacher_document_context: records,
+		college_work: records,
+	})
+	.describe(
+		"Primary broad planning evidence. Include manual SCHOOL tasks and separate GENERAL todos. Events use inclusive America/New_York calendar-date overlap (date-only provider values retain their date), retain unknown dates for review, and never infer homework from English. Nested schoology assignments retain the collector cache for reference.",
+	);
+const context = z
+	.object({
+		planning_evidence: planningEvidence,
+		course_coverage: z.array(courseCoverageSchema),
+		target: z.object({
+			today: z.string(),
+			requested_range: z.object({ from: z.string(), to: z.string() }),
+		}),
+		manual_tasks: z.array(contextTask),
+		todos: z.array(contextTask),
+		source_context: z.array(sourceRow),
+		historical_source_context: z.array(sourceRow),
+		source_document_context: records,
+		source_health: records,
+		historical_source_health: records,
+		source_health_summary: details,
+		system_health: z
+			.enum(["HEALTHY", "DEGRADED", "UNKNOWN"])
+			.describe(
+				"Canonical planning read availability/integrity only. diagnose_system covers full operational health.",
+			),
+		coverage_state: z.enum(["COMPLETE", "INCOMPLETE", "UNKNOWN"]),
+		schoology: z
+			.object({
+				courses: z.array(
+					z
+						.object({
+							section_id: z.string(),
+							assignments: z.array(assignment),
+							events: z.array(event).optional(),
+						})
+						.passthrough(),
+				),
+			})
+			.passthrough(),
+		college: z
+			.object({
+				courses: records,
+				sources: records,
+				work_items: records,
+				reconciliation: records,
+			})
+			.passthrough(),
+		manual_done: records,
+		timing_ms: details,
+	})
+	.passthrough();
+const mutation = z
+	.object({
+		mutation_id: id,
+		changed: z.boolean(),
+		replay: z.boolean(),
+		entity_version: z.number().int().nonnegative(),
+		generation: z.number().int().nonnegative(),
+	})
+	.passthrough();
+const domains: Record<string, z.ZodType> = {
+	get_context: context,
+	diagnose_system: z
+		.object({
+			overall: z.object({
+				status: z.enum(["HEALTHY", "DEGRADED", "ACTION_REQUIRED"]),
+				generated_at: z.string(),
+				summary: z.string(),
+				reasons: z.array(z.string()),
+				action_required: z.boolean(),
+			}),
+			authority: details,
+			integrity: details,
+			collectors: details,
+			deployment: details,
+		})
+		.passthrough()
+		.describe(
+			"Read-only system diagnostic report, including deployment, collector, integrity, auth, outbox, warning and error evidence.",
+		),
+	check_integrity: z
+		.object({
+			ok: z.boolean(),
+			manual_tasks: details,
+			source_history: details,
+			source_structure: details,
+			inbox: details,
+		})
+		.passthrough(),
+	query_database_readonly: z
+		.object({
+			rows: records,
+			columns: z.array(z.string()),
+			row_count: z.number().int().nonnegative(),
+			truncated: z.boolean(),
+			max_rows: z.number().int().positive(),
+			rows_read: z.number().nonnegative(),
+			timing_ms: z.number().nonnegative(),
+		})
+		.passthrough()
+		.describe(
+			"Read-only query rows, execution bounds and column metadata; arbitrary SQL column names are preserved.",
+		),
+	get_inbox_entries: z
+		.object({ entries: records, count: z.number().int().nonnegative(), has_more: z.boolean() })
+		.passthrough(),
+	resolve_inbox_entries: mutation.extend({
+		entries: records,
+		resolved_count: z.number().int().nonnegative(),
+		already_resolved_count: z.number().int().nonnegative(),
+	}),
+	import_captured_items: mutation.extend({
+		entries: records,
+		imported_count: z.number().int().nonnegative(),
+		remaining_count: z.number().int().nonnegative(),
+		canonical_writes_applied: z.literal(false),
+		handoff_state: z.literal("RETURNED_FOR_PROCESSING"),
+	}),
+	mark_done: mutation.extend({
+		item_key: id,
+		done: z.literal(true),
+		marked_at: time,
+		note: z.string(),
+		title: z.string(),
+	}),
+	unmark_done: mutation.extend({
+		item_key: id,
+		done: z.literal(false),
+		marked_at: time,
+		note: z.string(),
+		title: z.string(),
+	}),
+	set_manual_note: mutation.extend({ source_ref: id, manual_note: z.string() }),
+	create_manual_task: mutation.extend({ task }),
+	create_todo: mutation.extend({ task }),
+	update_manual_task: mutation.extend({ task }),
+	set_manual_task_status: mutation.extend({ task }),
+	delete_manual_task: mutation.extend({ task }),
+	import_course_plan: z
+		.union([
+			z
+				.object({
+					ok: z.boolean(),
+					mode: z.literal("preview"),
+					proposal_hash: id,
+					preview_token: id,
+					course_id: id,
+					source_id: id,
+					items: records,
+					conflicts: records,
+					changes: details,
+				})
+				.passthrough(),
+			mutation.extend({
+				mode: z.literal("commit"),
+				course_id: id,
+				source_id: id,
+				work_ids: z.array(id),
+				changes: details,
+			}),
+		])
+		.describe(
+			"Preview includes the signed proposal preview token and conflicts; commit includes canonical mutation receipt and imported evidence result.",
+		),
+	set_work_status: mutation.extend({
+		work_id: id,
+		status: z.enum(["DONE", "NOT_DONE"]),
+		manual_state: details,
+	}),
+	resolve_blackboard_due_conflict: mutation.extend({
+		work_id: id,
+		reconciliation_issue_id: id,
+		reconciliation_status: z.literal("RESOLVED"),
+		preserved_evidence: records,
+	}),
+	refresh_blackboard_ics: z
+		.object({
+			refresh_result: z.enum(["UPDATED", "UNCHANGED", "SKIPPED_TTL", "FAILED"]),
+			ok: z.boolean(),
+			results: records,
+		})
+		.passthrough(),
+};
+const reads = new Set([
+	"get_context",
+	"diagnose_system",
+	"query_database_readonly",
+	"get_inbox_entries",
+	"check_integrity",
+]);
+export const outputSchemas = Object.fromEntries(
+	Object.entries(domains).map(([name, data]) => [
+		name,
+		z.object({
+			schema_version: z
+				.literal("2.0")
+				.describe(
+					"MCP presentation contract version; independent of SQLite migration version.",
+				),
+			ok: z
+				.boolean()
+				.describe(
+					"True when the tool completed successfully; inspect domain integrity/coverage separately.",
+				),
+			operation: z.literal(name),
+			generated_at: z.string().datetime(),
+			data: data
+				.nullable()
+				.describe(
+					"Domain result; null on tool execution failure. Detailed evidence remains available here.",
+				),
+			issues: z.array(issueSchema),
+			mutation:
+				reads.has(name) || name === "refresh_blackboard_ics"
+					? z.null()
+					: z
+							.object({
+								mutation_id: z.string().nullable(),
+								applied: z
+									.boolean()
+									.nullable()
+									.describe(
+										"Canonical state changed. Null when execution outcome is unknown.",
+									),
+								idempotent_replay: z.boolean().nullable(),
+								entity_id: z.string().nullable(),
+								entity_version: z.number().int().nonnegative().nullable(),
+							})
+							.nullable(),
+		}),
+	]),
+);
+
+export type DomainResult = { data: Record<string, unknown> } | { error: string };
+export function domainResult(data: object): DomainResult {
+	return { data: data as Record<string, unknown> };
+}
+export function domainFailure(error: string): DomainResult {
+	return { error };
+}
+function errorCode(message: string): string {
+	if (/permission is missing/i.test(message)) return "PERMISSION_DENIED";
+	if (/mutation.*reuse|idempotency/i.test(message)) return "IDEMPOTENCY_CONFLICT";
+	if (/version|stale|conflict/i.test(message)) return "CONFLICT";
+	if (/unknown|invalid|required|must|pass exactly/i.test(message)) return "INVALID_ARGUMENT";
+	return "OPERATION_FAILED";
+}
+function domainIssues(
+	name: string,
+	data: Record<string, unknown> | null,
+): z.infer<typeof issueSchema>[] {
+	if (!data) return [];
+	const issues: z.infer<typeof issueSchema>[] = [];
+	const add = (code: string, message: string, severity: "WARNING" | "ERROR" = "WARNING") =>
+		issues.push({
+			code,
+			message,
+			severity,
+			entity_type: name,
+			entity_id: null,
+			action_required: true,
+		});
+	if (name === "get_context" && data.coverage_state === "INCOMPLETE")
+		add(
+			"INCOMPLETE_COVERAGE",
+			"Some course sources are missing, stale or unavailable; preserved manual tasks remain authoritative.",
+		);
+	if (name === "check_integrity" && data.ok === false)
+		add(
+			"INTEGRITY_FINDINGS",
+			"Integrity categories contain findings; inspect data before making repairs.",
+			"ERROR",
+		);
+	if (name === "refresh_blackboard_ics" && data.refresh_result === "FAILED")
+		add(
+			"REFRESH_FAILED",
+			"Refresh did not establish fresh provider evidence. Last-known-good data was preserved.",
+			"ERROR",
+		);
+	if (name === "import_course_plan" && data.mode === "preview" && data.ok === false)
+		add(
+			"PREVIEW_CONFLICT",
+			"Resolve the reported conflicts and preview again before committing.",
+		);
+	if (name === "import_captured_items")
+		add(
+			"CANONICAL_PROCESSING_REQUIRED",
+			"This receipt returns raw captures, not canonical tasks. Complete canonical writes with stable mutation IDs; replay this receipt after uncertain delivery.",
+		);
+	if (name === "diagnose_system") {
+		const overall = data.overall as Record<string, unknown> | undefined;
+		if (overall?.status !== "HEALTHY")
+			add(
+				"SYSTEM_HEALTH_FINDINGS",
+				String(overall?.summary || "Inspect diagnostic categories."),
+			);
+	}
+	return issues;
+}
+export function formatToolResult(
+	name: string,
+	result: DomainResult,
+	input: Record<string, unknown> = {},
+) {
+	const data = "data" in result ? result.data : null;
+	const error = "error" in result ? result.error : null;
+	const entity =
+		data?.task && typeof data.task === "object" ? (data.task as Record<string, unknown>) : data;
+	const isWrite = !reads.has(name) && name !== "refresh_blackboard_ics";
+	const envelope = {
+		schema_version: "2.0" as const,
+		ok: !error,
+		operation: name,
+		generated_at: new Date().toISOString(),
+		data,
+		issues: error
+			? [
+					{
+						code: errorCode(error),
+						severity: "ERROR" as const,
+						entity_type: name,
+						entity_id: null,
+						message: error,
+						action_required: true,
+					},
+				]
+			: domainIssues(name, data),
+		mutation: isWrite
+			? {
+					mutation_id:
+						typeof data?.mutation_id === "string"
+							? data.mutation_id
+							: typeof input.mutation_id === "string"
+								? input.mutation_id
+								: null,
+					applied:
+						data?.mode === "preview"
+							? false
+							: data?.replay === true
+								? false
+								: typeof data?.changed === "boolean"
+									? data.changed
+									: null,
+					idempotent_replay: typeof data?.replay === "boolean" ? data.replay : null,
+					entity_id:
+						typeof entity?.task_id === "string"
+							? entity.task_id
+							: typeof data?.item_key === "string"
+								? data.item_key
+								: typeof data?.entity_key === "string"
+									? data.entity_key
+									: typeof input.work_id === "string"
+										? input.work_id
+										: typeof input.source_ref === "string"
+											? input.source_ref
+											: typeof input.item_key === "string"
+												? input.item_key
+												: null,
+					entity_version:
+						typeof data?.entity_version === "number" ? data.entity_version : null,
+				}
+			: null,
+	};
+	// Fail closed if a successful handler violates its public output contract; never drop evidence.
+	const parsed = outputSchemas[name].safeParse(envelope);
+	if (!parsed.success) {
+		console.error("MCP_OUTPUT_CONTRACT_INVALID", {
+			operation: name,
+			paths: parsed.error.issues.map((issue) => issue.path.join(".")),
+		});
+		if (error) throw new Error("MCP error contract is invalid");
+		return formatToolResult(
+			name,
+			{
+				error: "SCC output contract validation failed; mutation outcome may be committed. Retry with the same mutation_id.",
+			},
+			input,
+		);
+	}
+	return {
+		structuredContent: envelope,
+		content: [
+			{
+				type: "text" as const,
+				text: error ?? `${name} completed. Read structuredContent.data for the result.`,
+			},
+		],
+		...(error ? { isError: true } : {}),
+	};
+}
+
+// Preserve typed input inference while centralizing all public response semantics.
+export function registerSccTool<S extends z.ZodType>(
+	server: McpServer,
+	name: string,
+	config: { inputSchema: S; [key: string]: unknown },
+	handler: (input: z.infer<S>) => Promise<DomainResult>,
+) {
+	const schema = outputSchemas[name];
+	if (!schema) throw new Error(`Missing output schema for ${name}`);
+	return server.registerTool(name, { ...config, outputSchema: schema }, (async (
+		input: z.infer<S>,
+	) => {
+		// Generate once before execution; canonical receipt machinery remains responsible for replay.
+		const args = { ...(input as Record<string, unknown>) };
+		if (!reads.has(name) && name !== "refresh_blackboard_ics" && !args.mutation_id)
+			args.mutation_id = crypto.randomUUID();
+		try {
+			return formatToolResult(name, await handler(args as z.infer<S>), args);
+		} catch {
+			return formatToolResult(
+				name,
+				{
+					error: "SCC operation failed; retry with the same mutation_id if the outcome is uncertain.",
+				},
+				args,
+			);
+		}
+	}) as ToolCallback<S>);
+}

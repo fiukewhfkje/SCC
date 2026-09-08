@@ -138,15 +138,16 @@ describe("SCC Inbox canonical staging queue", () => {
 				.exec<{ total_changes: number }>("SELECT total_changes() AS total_changes")
 				.one().total_changes;
 			expect(repository.getInboxEntries()).toEqual({
-				entries: [earlier.entry, later.entry],
+				entries: [earlier.entry, later.entry], count: 2, has_more: false,
 			});
 			expect(repository.getInboxEntries()).toEqual({
-				entries: [earlier.entry, later.entry],
+				entries: [earlier.entry, later.entry], count: 2, has_more: false,
 			});
 			const after = state.storage.sql
 				.exec<{ total_changes: number }>("SELECT total_changes() AS total_changes")
 				.one().total_changes;
 			expect(after).toBe(before);
+ expect(repository.getInboxEntries(1)).toMatchObject({count:1,has_more:true});
 			expect(repository.count("inbox_entries")).toBe(2);
 		});
 	});

@@ -261,3 +261,27 @@ export async function discoverSchoologyGoogleSources(input: {
 	}
 	return [...byFile.values()].slice(0, 200);
 }
+
+// Initial adoption requires a strong existing authority signal and an unambiguous winner.
+// This selects a document source, never classifies assignments or calendar events.
+export function selectInitialGoogleSource(
+	candidates: GoogleSourceCandidate[],
+	now: Date,
+): GoogleSourceCandidate | null {
+	const today = now.toISOString().slice(0, 10);
+	const distinct = new Map(candidates.map((candidate) => [candidate.fileId, candidate]));
+	const ranked = [...distinct.values()]
+		.map((candidate) => ({
+			candidate,
+			signal: sourceSignal(candidate),
+			range: sourceDateRange(`${candidate.title} ${candidate.path}`, now),
+		}))
+		.filter(
+			(entry) =>
+				entry.signal >= 54 &&
+				(!entry.range || (entry.range.start <= today && entry.range.end >= today)),
+		)
+		.sort((a, b) => b.signal - a.signal);
+	if (!ranked.length || (ranked[1] && ranked[0].signal === ranked[1].signal)) return null;
+	return ranked[0].candidate;
+}

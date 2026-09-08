@@ -1,0 +1,221 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { McpServer } from "@modelcontextprotocol/server";
+import { z } from "zod";
+import { createServer, SCC_TOOL_NAMES } from "../src/index.ts";
+import {
+	outputSchemas,
+	formatToolResult,
+	registerSccTool,
+	domainResult,
+} from "../src/mcp-contract.ts";
+import { planningContext } from "../src/planning-context.ts";
+const receipt = {
+	mutation_id: "schema-receipt-01",
+	changed: true,
+	replay: false,
+	entity_version: 1,
+	generation: 1,
+};
+const task = {
+	task_id: "manual-task:1",
+	task_scope: "SCHOOL",
+	title: "Read chapter",
+	status: "ACTIVE",
+	due_at: null,
+	section_id: "csa",
+	course_name: "CSA",
+	note: null,
+	origin: "USER",
+	created_at: "2026-09-03T10:00:00Z",
+	updated_at: "2026-09-03T10:00:00Z",
+};
+const fixtures = {
+	get_context: await planningContext({
+		target: { today: "2026-09-03", requested_range: { from: "2026-09-03", to: "2026-09-03" } },
+		manual_tasks: [
+			{
+				...task,
+				actionability: "ACTIONABLE",
+				completion_state: "NOT_DONE",
+				resolution_basis: "MANUAL_TASK_STATE",
+				selection_mode: "UNDATED_ACTIVE",
+			},
+		],
+		todos: [],
+		source_context: [],
+		source_document_context: [],
+		source_health: [],
+		source_health_summary: { status: "HEALTHY" },
+		schoology: { courses: [] },
+		college: { courses: [], sources: [], work_items: [], reconciliation: [] },
+		manual_done: [],
+		timing_ms: {},
+	}),
+	diagnose_system: {
+		overall: {
+			status: "HEALTHY",
+			generated_at: "2026-09-03T10:00:00Z",
+			summary: "Healthy",
+			reasons: [],
+			action_required: false,
+		},
+		authority: {},
+		integrity: {},
+		collectors: {},
+		deployment: {},
+	},
+	check_integrity: {
+		ok: true,
+		manual_tasks: { ok: true },
+		source_history: { ok: true },
+		source_structure: { ok: true },
+		inbox: { ok: true },
+	},
+	query_database_readonly: {
+		columns: ["column", "number", "null"],
+		row_count: 1,
+		truncated: false,
+		max_rows: 100,
+		rows_read: 1,
+		timing_ms: 0,
+		rows: [{ column: "literal value", number: 1, null: null }],
+	},
+	get_inbox_entries: { entries: [], count: 0, has_more: false },
+	resolve_inbox_entries: {
+		...receipt,
+		entries: [],
+		resolved_count: 0,
+		already_resolved_count: 0,
+	},
+	import_captured_items: {
+		...receipt,
+		entries: [],
+		imported_count: 0,
+		remaining_count: 0,
+		canonical_writes_applied: false,
+		handoff_state: "RETURNED_FOR_PROCESSING",
+	},
+	mark_done: {
+		...receipt,
+		item_key: "source:csa:task:1",
+		done: true,
+		marked_at: "2026-09-03T10:00:00Z",
+		note: "",
+		title: "Read chapter",
+	},
+	unmark_done: {
+		...receipt,
+		item_key: "source:csa:task:1",
+		done: false,
+		marked_at: "2026-09-03T10:00:00Z",
+		note: "",
+		title: "Read chapter",
+	},
+	set_manual_note: {
+		...receipt,
+		source_ref: "SCCSRC2|SCHOOL|csa|2026-09-03",
+		manual_note: "Calculator",
+	},
+	create_manual_task: { ...receipt, task },
+	create_todo: {
+		...receipt,
+		task: { ...task, task_scope: "GENERAL", section_id: null, course_name: null },
+	},
+	update_manual_task: { ...receipt, task },
+	set_manual_task_status: { ...receipt, task: { ...task, status: "DONE" } },
+	delete_manual_task: { ...receipt, task: { ...task, status: "DELETED" } },
+	import_course_plan: {
+		ok: true,
+		mode: "preview",
+		proposal_hash: "hash",
+		preview_token: "opaque",
+		course_id: "college:1",
+		source_id: "pdf:1",
+		items: [],
+		conflicts: [],
+		changes: {},
+	},
+	set_work_status: {
+		...receipt,
+		work_id: "work:1",
+		status: "DONE",
+		manual_state: { status: "DONE" },
+	},
+	resolve_blackboard_due_conflict: {
+		...receipt,
+		work_id: "work:1",
+		reconciliation_issue_id: "issue:1",
+		reconciliation_status: "RESOLVED",
+		preserved_evidence: [],
+	},
+	refresh_blackboard_ics: {
+		refresh_result: "FAILED",
+		ok: false,
+		results: [{ status: "HEALTH_ONLY" }],
+	},
+};
+for (const name of Object.values(SCC_TOOL_NAMES)) {
+	test(`${name} advertises and validates structured success and failure`, async () => {
+		assert.ok(fixtures[name]);
+		const server = new McpServer({ name: "schema-test", version: "1" });
+		registerSccTool(server, name, { inputSchema: z.object({}) }, async () =>
+			domainResult(fixtures[name]),
+		);
+		const client = new Client({ name: "schema-test", version: "1" });
+		const [a, b] = InMemoryTransport.createLinkedPair();
+		try {
+			await server.connect(a);
+			await client.connect(b);
+			const listed = (await client.listTools()).tools[0];
+			assert.equal(listed.outputSchema.type, "object");
+			const result = await client.callTool({ name, arguments: {} });
+			assert.notEqual(result.isError, true, JSON.stringify(result));
+			assert.deepEqual(result.structuredContent.data, fixtures[name]);
+			assert.ok(outputSchemas[name].safeParse(result.structuredContent).success);
+			assert.throws(() => JSON.parse(result.content[0].text));
+			const failure = formatToolResult(name, {
+				error: "SCC Lite write permission is missing.",
+			});
+			assert.equal(failure.structuredContent.issues[0].code, "PERMISSION_DENIED");
+			assert.ok(outputSchemas[name].safeParse(failure.structuredContent).success);
+		} finally {
+			await client.close();
+			await server.close();
+		}
+	});
+}
+test("actual server registers all 19 output schemas with unchanged inventory", async () => {
+	const server = createServer({}, { sub: "test", scope: "" });
+	const client = new Client({ name: "inventory", version: "1" });
+	const [a, b] = InMemoryTransport.createLinkedPair();
+	try {
+		await server.connect(a);
+		await client.connect(b);
+		const { tools } = await client.listTools();
+		assert.deepEqual(tools.map((t) => t.name).sort(), Object.values(SCC_TOOL_NAMES).sort());
+		assert.equal(tools.filter((t) => t.outputSchema).length, 19);
+	} finally {
+		await client.close();
+		await server.close();
+	}
+});
+test("replay reports no new application and preserves original receipt", () => {
+	const data = { ...fixtures.set_manual_note, replay: true };
+	const result = formatToolResult("set_manual_note", { data });
+	assert.equal(result.structuredContent.mutation.applied, false);
+	assert.equal(result.structuredContent.mutation.idempotent_replay, true);
+	assert.equal(result.structuredContent.data.changed, true);
+});
+test("malformed domain output cannot become a successful MCP response", () => {
+	const result = formatToolResult(
+		"create_manual_task",
+		{ data: {} },
+		{ mutation_id: "uncertain-001" },
+	);
+	assert.equal(result.isError, true);
+	assert.equal(result.structuredContent.mutation.mutation_id, "uncertain-001");
+	assert.equal(result.structuredContent.mutation.applied, null);
+});

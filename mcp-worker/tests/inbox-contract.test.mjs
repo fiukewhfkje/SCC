@@ -80,7 +80,7 @@ test("Inbox Worker helpers use one local Durable Object call and no provider", a
 			},
 		},
 	};
-	assert.deepEqual(await getInboxEntries(fakeEnv, 12), { entries: [] });
+	assert.deepEqual(await getInboxEntries(fakeEnv, 12), { entries: [], count: 0, has_more: false });
 	await resolveInboxEntries(
 		fakeEnv,
 		{ entry_ids: ["inbox:test"], status: "APPLIED", mutation_id: "inbox_contract_mutation" },

@@ -1,3 +1,6 @@
+import { discoverInitialSchoolSources } from "./collectors/initial-source-discovery.ts";
+import { planningContext } from "./planning-context.ts";
+import { registerSccTool, domainResult, domainFailure } from "./mcp-contract.ts";
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
@@ -244,6 +247,7 @@ type SccPrincipal = {
 };
 
 type AppsScriptContext = {
+	course_coverage?: unknown[];
 	target: {
 		today: string;
 		requested_range: { from: string; to: string };
@@ -283,7 +287,7 @@ const SCC_ROUTINE_CRON = "*/10 * * * *";
 const SCC_WORKER_PLACEMENT = "gcp:us-east4";
 
 export const GET_CONTEXT_TOOL_DESCRIPTION =
-	"Primary SCC Lite read tool for ordinary schoolwork questions such as what do I have to do tonight, what else do I still need to do, what homework do I have, what do I need to work on, am I done for tonight, what's due tomorrow, what should I work on next, or what's coming up. Returns first-class active user-authored SCHOOL work in manual_tasks and active GENERAL personal todos separately in todos, live formal Schoology assignment facts, the additive college LMS work_items/evidence model when configured, Schoology section events as agenda evidence (not automatically homework), dated raw teacher-source rows in source_context, undated outside-table Google Doc paragraphs in source_document_context, machine-readable source health/warnings, and the legacy ManualDone overlay. todos are normal first-class manual tasks, not reminders. source_document_context rows have context_scope SOURCE and no date: interpret their text without treating them as due today or assigning semantic categories. Dated teacher rows each carry a stable source_ref and raw manual_note when present. Teacher rows identify source_authority as CURRENT or HISTORICAL; historical retention can satisfy past date ranges but never controls current planning when a current row exists for that course/date. DONE and DELETED manual_tasks/todos are not actionable; undated ACTIVE and recently overdue manual_tasks/todos remain discoverable. Return manual and imported work faithfully even when they look alike: ChatGPT owns semantic duplicate reasoning and must ask before deleting a manual copy. College work uses one stable work_id, separate evidence, manual overrides, and source precedence manual override > live Blackboard ICS > course-plan PDF > optional REST. When a college course has no work in the requested ordinary window, college.work_items includes up to three nearest unfinished upcoming items marked selection_mode NEAREST_UPCOMING, so the course must not be treated as empty or omitted. Ordinary non-conflicting college items carry only the selected authoritative evidence; conflicting items retain their full evidence set. Do not infer that an absent source item was deleted; inspect reconciliation, reconciliation_summary, integrity, and source health. Pass source_ref directly to set_manual_note when the user supplies timing or other context for that legacy source row; no spreadsheet lookup is needed. Schoology is not the sole source of work: teacher-source rows are first-class evidence, source-level document context is first-class evidence, and manual_note is first-class evidence alongside Schoology. The manual_note is opaque, unstructured natural-language context from the spreadsheet; ChatGPT interprets it itself. For every broad current-schoolwork answer, inspect the relevant teacher-source rows and source-level document context for every course, including courses with no Schoology assignment, and account for every distinct plausibly actionable item. Split rows containing multiple actions and semantically deduplicate repeated mentions. A source item does not need a due date, an HW/homework label, or a matching Schoology assignment. Surface ambiguous plausible work with a clear qualification instead of silently discarding it; explicitly classify genuinely non-actionable items. Distinguish facts from interpretation and tonight/tomorrow/upcoming timing. Reconcile ManualDone and confirmed Schoology submissions so completed items are not presented as unfinished, without letting one completed item hide other source work. Treat stale, failed, pending-rollover, unavailable, or missing teacher sources as incomplete evidence rather than proof that no work exists. The source row date is only an anchor date, not necessarily a due date; teacher text and manual_note must be interpreted by ChatGPT. For broad current-work questions, make one get_context call spanning 7 days before today through 7 days after today. Do not split that window across multiple calls unless the user specifically asks about a date outside it. The prominent manual_tasks (SCHOOL) and todos (GENERAL) sections are resolved actionable planning inputs alongside imported work: every returned task has completion_state NOT_DONE, actionability ACTIONABLE, and resolution_basis MANUAL_TASK_STATE. Only explicit manual-task lifecycle changes complete or delete these tasks; unavailable sources, provider completion, and similar titles never suppress them. Similar titles do not establish shared identity: preserve both items and explain uncertain duplication. Both sections include undated ACTIVE tasks, tasks due in the requested inclusive America/New_York calendar-date window, and tasks overdue by at most 24 hours when the window contains today. Preserve task_id for update/status/delete calls.";
+	"Start broad planning from planning_evidence. Missing optional teacher documents do not degrade expected coverage; inspect course_coverage. Interpret generic Schoology events yourself; selection uses date overlap. Primary planning read for what to do, what is due, and what remains. For broad current work use one window spanning seven days before through seven days after today. manual_tasks are SCHOOL user authority; todos separately are GENERAL personal work, not reminders. ACTIVE tasks remain actionable regardless of provider matches. Preserve semantic duplicate candidates and ask before deleting a manual copy. Schoology is not the sole source of work: teacher-source rows are first-class evidence, manual_note is first-class evidence and opaque, unstructured natural-language context; ChatGPT interprets it itself. Inspect teacher text and source_document_context for every course and every distinct plausibly actionable item, including courses without assignments. Work does not need a due date, HW/homework label, or matching provider item. Split rows containing multiple actions and semantically deduplicate repeated mentions without suppressing distinct tasks. Surface ambiguous plausible work instead of silently discarding it. Reconcile ManualDone and confirmed Schoology submissions using backend completion_state/actionability; COMPLETED tasks must not reappear as unfinished. Backend planning_tasks use only mechanically reproducible identities; AMBIGUOUS means review raw evidence. Historical evidence never independently creates current work. Missing required sources and stale or failed configured sources mean incomplete coverage, not no work. source_context contains CURRENT rows; historical_source_context contains retained past evidence. Each row has a stable source_ref for set_manual_note; copy it exactly. College NEAREST_UPCOMING items are explicitly selected outside the window when no in-window work exists. Preserve source disappearance/conflict evidence and user/provider precedence. Read schemas for selection and timestamp meaning; include_history retrieves the full completion overlay, and query_database_readonly retrieves retained snapshots.";
 
 export const CREATE_MANUAL_TASK_TOOL_DESCRIPTION =
 	"Create one first-class manual school task for an exact canonical high-school section_id. Send a concise title and optional exact ISO due_at with a timezone; the Worker stores structured time and does not parse natural-language dates. ChatGPT/caller must interpret day/date language before calling. When a due day is clear but no clock time is given, the caller convention is 11:59 PM America/New_York on that date; use a clearly stated time exactly when one is given. Supply the same mutation_id when retrying the same logical create so the retry is idempotent and returns the same task; different mutation IDs intentionally allow identical tasks.";
@@ -295,7 +299,7 @@ export const UPDATE_MANUAL_TASK_TOOL_DESCRIPTION =
 	"Update one first-class manual task by task_id. Only supplied fields change. Send due_at as an exact ISO timestamp with a timezone; ChatGPT/caller interprets dates, using 11:59 PM America/New_York when only a day/date is given, because the Worker does not parse natural-language dates. Pass null to explicitly clear due_at or note; omission leaves the field unchanged. A SCHOOL task's supplied section_id is re-resolved to its canonical course name; a GENERAL todo cannot acquire a section or course. Reuse mutation_id for an idempotent retry.";
 
 export const SET_MANUAL_TASK_STATUS_TOOL_DESCRIPTION =
-	"Set one manual task or GENERAL todo to ACTIVE or DONE by task_id. DONE removes it from unfinished/actionable context and ACTIVE is the undo path. This does not use ManualDone. Reuse mutation_id for an idempotent retry.";
+	"Set one manual task or GENERAL todo to ACTIVE or DONE by task_id. DONE removes it from unfinished/actionable context and ACTIVE is the undo/restoration path, including a soft-deleted task. This does not use ManualDone. Reuse mutation_id for an idempotent retry.";
 
 export const DELETE_MANUAL_TASK_TOOL_DESCRIPTION =
 	"Soft-delete one manual task or GENERAL todo by task_id by setting status DELETED; the canonical row is retained and is no longer actionable. Reuse mutation_id for an idempotent retry. This never physically deletes the row.";
@@ -1029,7 +1033,7 @@ async function runCoursePlanImport(
 		},
 	);
 	const result = await response.json<Record<string, unknown>>();
-	if (!response.ok || result.ok === false) {
+	if (!response.ok || (mode !== "preview" && result.ok === false)) {
 		throw new Error(String(result.error || `Course-plan ${mode} failed`));
 	}
 	if (mode === "preview") return result;
@@ -1290,6 +1294,8 @@ export async function getInboxEntries(
 	if (!response.ok || result.ok !== true)
 		throw new Error(String(result.error || "SCC Inbox read failed"));
 	return {
+		count: Array.isArray(result.entries) ? result.entries.length : 0,
+		has_more: result.has_more === true,
 		entries: Array.isArray(result.entries)
 			? result.entries.map((entry) =>
 					entry && typeof entry === "object" && !Array.isArray(entry)
@@ -1345,6 +1351,8 @@ export async function importCapturedItems(
 	const workerTotal = Date.now() - workerStartedAt;
 	return {
 		...saved,
+		canonical_writes_applied: false,
+		handoff_state: "RETURNED_FOR_PROCESSING",
 		timing_ms: {
 			...timing,
 			sqlite_round_trip: workerTotal,
@@ -1445,9 +1453,32 @@ export async function refreshBlackboardIcs(
 		new Set<CollectorProvider>(["BLACKBOARD_ICS"]),
 		force,
 	);
+	const failed =
+		!env.COLLEGE_BLACKBOARD_ICS_URL ||
+		!run.selection?.length ||
+		!run.ok ||
+		run.results.some((row) => ["HEALTH_ONLY", "STALE_REJECTED"].includes(String(row.status)));
+	const refresh_result = failed
+		? "FAILED"
+		: !run.results.length
+			? "SKIPPED_TTL"
+			: run.results.some((row) => row.status === "APPLIED")
+				? "UPDATED"
+				: "UNCHANGED";
 	return {
-		status: run.results.length ? (run.ok ? "OK" : "ERROR") : "SKIPPED_TTL_OR_NO_SOURCE",
+		refresh_result,
+		last_known_good_preserved: true,
+		canonical_writes_applied: refresh_result === "UPDATED",
+		next_eligible_refresh_at:
+			run.selection
+				?.map((row) => String(row.next_eligible_refresh_at || ""))
+				.filter(Boolean)
+				.sort()[0] || null,
+		configuration_state:
+			run.selection?.length && env.COLLEGE_BLACKBOARD_ICS_URL ? "CONFIGURED" : "NOT_CONFIGURED",
+		status: failed ? "ERROR" : run.results.length ? "OK" : "SKIPPED_TTL",
 		...run,
+		ok: !failed,
 		timing_ms: { worker_total: Date.now() - startedAt },
 	};
 }
@@ -1585,7 +1616,12 @@ export async function getSqliteIntegrity(env: Pick<SccEnv, "SCC_SQLITE">, course
 	const result = await response.json<unknown>();
 	if (!result || typeof result !== "object" || Array.isArray(result))
 		throw new Error("SQLite integrity audit was malformed");
-	return courseId ? { ...result, course_id: courseId } : result;
+	return {
+		...result,
+		audit_scope: "DATABASE",
+		requested_course_id: courseId || null,
+		...(courseId ? { course_id: courseId } : {}),
+	};
 }
 
 export async function querySqliteDatabaseReadonly(
@@ -1610,6 +1646,7 @@ export async function getProductionContext(
 	from?: string,
 	to?: string,
 	_scheduleShadow?: (promise: Promise<void>) => void,
+	includeHistory = false,
 ) {
 	const started = Date.now();
 	const today = dateInNewYork();
@@ -1683,6 +1720,7 @@ export async function getProductionContext(
 			today,
 			requested_range: { from: requestedFrom, to: requestedTo },
 		},
+		course_coverage: normalizeArray(context.course_coverage),
 		manual_tasks: normalizeArray(context.manual_tasks),
 		todos: normalizeArray(context.todos),
 		source_health_summary: context.source_health_summary ?? {
@@ -1733,7 +1771,7 @@ export async function getProductionContext(
 		sqlite_ms: sqlite.roundTripMs,
 		total_worker_ms: Date.now() - started,
 	});
-	return result;
+	return planningContext(result, includeHistory);
 }
 
 export function safeErrorMessage(error: unknown): string {
@@ -2092,6 +2130,13 @@ async function safeHomeAuthDiagnostic(env: SccEnv): Promise<SafeAuthDiagnostic> 
 	}
 }
 
+function workerBuildCommit(env: SccEnv): string | null {
+	const configured = String(env.SCC_BUILD_COMMIT || "");
+	if (configured) return configured;
+	const tag = String(env.CF_VERSION_METADATA?.tag || "");
+	return /^[0-9a-f]{40}$/.test(tag) ? tag : null;
+}
+
 export async function getSystemDiagnostic(env: SccEnv, now = new Date()) {
 	const started = Date.now();
 	let sqlite: SqliteDiagnosticSnapshot | null = null;
@@ -2115,7 +2160,7 @@ export async function getSystemDiagnostic(env: SccEnv, now = new Date()) {
 	const auth = await safeHomeAuthDiagnostic(env);
 	const runtime: RuntimeDiagnosticConfig = {
 		worker_version: SCC_WORKER_VERSION,
-		build_commit: String(env.SCC_BUILD_COMMIT || "") || null,
+		build_commit: workerBuildCommit(env),
 		cron: SCC_ROUTINE_CRON,
 		placement: SCC_WORKER_PLACEMENT,
 		write_budget_profile: String(env.WRITE_BUDGET_PROFILE || "UNKNOWN"),
@@ -2135,7 +2180,7 @@ export async function getSystemDiagnostic(env: SccEnv, now = new Date()) {
 		),
 		home_google_encryption_configured: Boolean(env.GOOGLE_TOKEN_ENCRYPTION_KEY),
 	};
-	return buildSystemDiagnostic({
+	const report = buildSystemDiagnostic({
 		now,
 		sqlite,
 		sqlite_error: sqliteError,
@@ -2143,6 +2188,22 @@ export async function getSystemDiagnostic(env: SccEnv, now = new Date()) {
 		auth,
 		runtime,
 	});
+	return {
+		...report,
+		deployment: {
+			...(report.deployment as Record<string, unknown>),
+			worker_git_commit: workerBuildCommit(env),
+			worker_version_id: env.CF_VERSION_METADATA?.id || null,
+			version_created_at: env.CF_VERSION_METADATA?.timestamp || null,
+			version_identity_state: env.CF_VERSION_METADATA?.id ? "AVAILABLE" : "UNKNOWN",
+			worker_deployment_id: null,
+			deployed_at: null,
+			deployment_identity_state: "UNAVAILABLE",
+			configured_apps_script_deployment_id:
+				/\/s\/([^/]+)\//.exec(String(env.SCHOOL_BRIDGE_URL || ""))?.[1] || null,
+			apps_script_version_state: "UNAVAILABLE",
+		},
+	};
 }
 
 const toolAuthRead = {
@@ -2162,31 +2223,17 @@ export function createServer(
 	const manualTaskToolHandler =
 		(operation: ManualTaskMutationOperation) => async (input: Record<string, unknown>) => {
 			if (!hasScope(principal, WRITE_SCOPE))
-				return {
-					content: [
-						{ type: "text" as const, text: "SCC Lite write permission is missing." },
-					],
-					isError: true,
-				};
+				return domainFailure("SCC Lite write permission is missing.");
 			try {
 				const result = await runManualTaskMutation(env, operation, input, principal.sub);
-				return {
-					content: [{ type: "text" as const, text: JSON.stringify(result) }],
-				};
+				return domainResult(result);
 			} catch (error) {
-				return {
-					content: [
-						{
-							type: "text" as const,
-							text: `SCC Lite ${operation} failed: ${safeErrorMessage(error)}`,
-						},
-					],
-					isError: true,
-				};
+				return domainFailure(`SCC Lite ${operation} failed: ${safeErrorMessage(error)}`);
 			}
 		};
 
-	server.registerTool(
+	registerSccTool(
+		server,
 		SCC_TOOL_NAMES.DIAGNOSE_SYSTEM,
 		{
 			description: DIAGNOSE_SYSTEM_TOOL_DESCRIPTION,
@@ -2202,35 +2249,28 @@ export function createServer(
 		},
 		async () => {
 			if (!hasScope(principal, READ_SCOPE))
-				return {
-					content: [{ type: "text", text: "SCC Lite read permission is missing." }],
-					isError: true,
-				};
+				return domainFailure("SCC Lite read permission is missing.");
 			try {
 				const report = await getSystemDiagnostic(env);
-				return {
-					content: [{ type: "text", text: JSON.stringify(report) }],
-					structuredContent: report,
-				};
+				return domainResult(report);
 			} catch (error) {
-				return {
-					content: [
-						{
-							type: "text",
-							text: `SCC Lite diagnose_system failed: ${safeErrorMessage(error)}`,
-						},
-					],
-					isError: true,
-				};
+				return domainFailure(`SCC Lite diagnose_system failed: ${safeErrorMessage(error)}`);
 			}
 		},
 	);
 
-	server.registerTool(
+	registerSccTool(
+		server,
 		SCC_TOOL_NAMES.GET_CONTEXT,
 		{
 			description: GET_CONTEXT_TOOL_DESCRIPTION,
 			inputSchema: z.object({
+				include_history: z
+					.boolean()
+					.default(false)
+					.describe(
+						"Include the full completion overlay and retired operational metadata. Full source snapshots remain available through read-only SQL.",
+					),
 				from: z
 					.string()
 					.regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -2251,43 +2291,26 @@ export function createServer(
 			},
 			...toolAuthRead,
 		},
-		async ({ from, to }) => {
+		async ({ from, to, include_history }) => {
 			if (!hasScope(principal, READ_SCOPE))
-				return {
-					content: [{ type: "text", text: "SCC Lite read permission is missing." }],
-					isError: true,
-				};
+				return domainFailure("SCC Lite read permission is missing.");
 			try {
-				const context = await getProductionContext(env, from, to, scheduleMirror);
-				const serializationStarted = Date.now();
-				JSON.stringify(context);
-				const serializationMs = Date.now() - serializationStarted;
-				context.timing_ms.worker_serialization = serializationMs;
-				context.timing_ms.total_worker += serializationMs;
-				return {
-					content: [
-						{
-							type: "text",
-							text: JSON.stringify(context),
-						},
-					],
-					structuredContent: context,
-				};
+				const context = await getProductionContext(
+					env,
+					from,
+					to,
+					scheduleMirror,
+					include_history,
+				);
+				return domainResult(context);
 			} catch (error) {
-				return {
-					content: [
-						{
-							type: "text",
-							text: `SCC Lite context failed: ${safeErrorMessage(error)}`,
-						},
-					],
-					isError: true,
-				};
+				return domainFailure(`SCC Lite context failed: ${safeErrorMessage(error)}`);
 			}
 		},
 	);
 
-	server.registerTool(
+	registerSccTool(
+		server,
 		SCC_TOOL_NAMES.QUERY_DATABASE_READONLY,
 		{
 			description: QUERY_DATABASE_READONLY_TOOL_DESCRIPTION,
@@ -2306,31 +2329,20 @@ export function createServer(
 		},
 		async ({ sql, max_rows }) => {
 			if (!hasScope(principal, READ_SCOPE))
-				return {
-					content: [{ type: "text", text: "SCC Lite read permission is missing." }],
-					isError: true,
-				};
+				return domainFailure("SCC Lite read permission is missing.");
 			try {
 				const result = await querySqliteDatabaseReadonly(env, sql, max_rows);
-				return {
-					content: [{ type: "text", text: JSON.stringify(result) }],
-					structuredContent: result,
-				};
+				return domainResult(result);
 			} catch (error) {
-				return {
-					content: [
-						{
-							type: "text",
-							text: `SCC Lite query_database_readonly failed: ${safeErrorMessage(error)}`,
-						},
-					],
-					isError: true,
-				};
+				return domainFailure(
+					`SCC Lite query_database_readonly failed: ${safeErrorMessage(error)}`,
+				);
 			}
 		},
 	);
 
-	server.registerTool(
+	registerSccTool(
+		server,
 		SCC_TOOL_NAMES.GET_INBOX_ENTRIES,
 		{
 			description: GET_INBOX_ENTRIES_TOOL_DESCRIPTION,
@@ -2346,31 +2358,20 @@ export function createServer(
 		},
 		async ({ limit }) => {
 			if (!hasScope(principal, READ_SCOPE))
-				return {
-					content: [{ type: "text", text: "SCC Lite read permission is missing." }],
-					isError: true,
-				};
+				return domainFailure("SCC Lite read permission is missing.");
 			try {
 				const result = await getInboxEntries(env, limit);
-				return {
-					content: [{ type: "text", text: JSON.stringify(result) }],
-					structuredContent: result,
-				};
+				return domainResult(result);
 			} catch (error) {
-				return {
-					content: [
-						{
-							type: "text",
-							text: `SCC Lite get_inbox_entries failed: ${safeErrorMessage(error)}`,
-						},
-					],
-					isError: true,
-				};
+				return domainFailure(
+					`SCC Lite get_inbox_entries failed: ${safeErrorMessage(error)}`,
+				);
 			}
 		},
 	);
 
-	server.registerTool(
+	registerSccTool(
+		server,
 		SCC_TOOL_NAMES.RESOLVE_INBOX_ENTRIES,
 		{
 			description: RESOLVE_INBOX_ENTRIES_TOOL_DESCRIPTION,
@@ -2378,7 +2379,13 @@ export function createServer(
 				entry_ids: z.array(z.string().trim().min(1).max(200)).min(1).max(100),
 				status: z.enum(["APPLIED", "DISMISSED"]),
 				processing_note: z.string().max(1000).optional(),
-				mutation_id: z.string().min(8).max(160).optional(),
+				mutation_id: z
+					.string()
+					.regex(/^[A-Za-z0-9_-]{8,160}$/)
+					.optional()
+					.describe(
+						"Reuse exactly for an uncertain retry; a different request must use a different ID.",
+					),
 			}),
 			annotations: {
 				title: "Resolve SCC Inbox Entries",
@@ -2391,31 +2398,20 @@ export function createServer(
 		},
 		async (input) => {
 			if (!hasScope(principal, WRITE_SCOPE))
-				return {
-					content: [{ type: "text", text: "SCC Lite write permission is missing." }],
-					isError: true,
-				};
+				return domainFailure("SCC Lite write permission is missing.");
 			try {
 				const result = await resolveInboxEntries(env, input, principal.sub);
-				return {
-					content: [{ type: "text", text: JSON.stringify(result) }],
-					structuredContent: result,
-				};
+				return domainResult(result);
 			} catch (error) {
-				return {
-					content: [
-						{
-							type: "text",
-							text: `SCC Lite resolve_inbox_entries failed: ${safeErrorMessage(error)}`,
-						},
-					],
-					isError: true,
-				};
+				return domainFailure(
+					`SCC Lite resolve_inbox_entries failed: ${safeErrorMessage(error)}`,
+				);
 			}
 		},
 	);
 
-	server.registerTool(
+	registerSccTool(
+		server,
 		SCC_TOOL_NAMES.IMPORT_CAPTURED_ITEMS,
 		{
 			description: IMPORT_CAPTURED_ITEMS_TOOL_DESCRIPTION,
@@ -2434,10 +2430,7 @@ export function createServer(
 		},
 		async (input) => {
 			if (!hasScope(principal, WRITE_SCOPE))
-				return {
-					content: [{ type: "text", text: "SCC Lite write permission is missing." }],
-					isError: true,
-				};
+				return domainFailure("SCC Lite write permission is missing.");
 			try {
 				const handlerStartedAt = Date.now();
 				const result = await importCapturedItems(env, input, principal.sub);
@@ -2451,33 +2444,38 @@ export function createServer(
 					...result,
 					timing_ms: { ...timing, mcp_handler: Date.now() - handlerStartedAt },
 				};
-				return {
-					content: [{ type: "text", text: JSON.stringify(instrumented) }],
-					structuredContent: instrumented,
-				};
+				return domainResult(instrumented);
 			} catch (error) {
-				return {
-					content: [
-						{
-							type: "text",
-							text: `SCC Lite import_captured_items failed: ${safeErrorMessage(error)}`,
-						},
-					],
-					isError: true,
-				};
+				return domainFailure(
+					`SCC Lite import_captured_items failed: ${safeErrorMessage(error)}`,
+				);
 			}
 		},
 	);
 
-	server.registerTool(
+	registerSccTool(
+		server,
 		SCC_TOOL_NAMES.MARK_DONE,
 		{
 			description:
 				"Mark one explicitly identified school item complete in the authenticated ManualDone overlay. Use only after the user says they finished it. For a Schoology assignment, pass its exact item_key from get_context. For a task found only in source_context, omit item_key and pass source_task using the row's exact section_id, a concise task-specific title interpreted from the teacher text, and the ISO due_date when the teacher gives one. Do not use an entire source row as the title because one row may contain multiple tasks. This never writes to Schoology and cannot erase a real Schoology submission.",
 			inputSchema: z
 				.object({
-					mutation_id: z.string().min(8).max(160).optional(),
-					expected_version: z.number().int().nonnegative().optional(),
+					mutation_id: z
+						.string()
+						.regex(/^[A-Za-z0-9_-]{8,160}$/)
+						.optional()
+						.describe(
+							"Reuse exactly for an uncertain retry; a different request must use a different ID.",
+						),
+					expected_version: z
+						.number()
+						.int()
+						.nonnegative()
+						.optional()
+						.describe(
+							"Expected canonical entity version, not collection generation. A mismatch rejects the write; exact receipt replay takes precedence.",
+						),
 					item_key: z
 						.string()
 						.min(1)
@@ -2530,10 +2528,7 @@ export function createServer(
 		},
 		async (input) => {
 			if (!hasScope(principal, WRITE_SCOPE))
-				return {
-					content: [{ type: "text", text: "SCC Lite write permission is missing." }],
-					isError: true,
-				};
+				return domainFailure("SCC Lite write permission is missing.");
 			try {
 				const workerStartedAtMs = Date.now();
 				const request = await prepareManualDoneRequest(input);
@@ -2545,30 +2540,42 @@ export function createServer(
 					workerStartedAtMs,
 					scheduleMirror,
 				);
-				return { content: [{ type: "text", text: JSON.stringify(result) }] };
+				return domainResult(result);
 			} catch (error) {
-				return {
-					content: [
-						{
-							type: "text",
-							text: `SCC Lite mark_done failed: ${safeErrorMessage(error)}`,
-						},
-					],
-					isError: true,
-				};
+				return domainFailure(`SCC Lite mark_done failed: ${safeErrorMessage(error)}`);
 			}
 		},
 	);
 
-	server.registerTool(
+	registerSccTool(
+		server,
 		SCC_TOOL_NAMES.UNMARK_DONE,
 		{
 			description:
 				"Remove an SCC Lite manual completion overlay by setting ManualDone false. Use only when the user explicitly says the item should no longer be treated as manually complete. This does not undo a Schoology submission.",
 			inputSchema: z.object({
-				mutation_id: z.string().min(8).max(160).optional(),
-				expected_version: z.number().int().nonnegative().optional(),
-				restore_marked_at: z.string().datetime().optional(),
+				mutation_id: z
+					.string()
+					.regex(/^[A-Za-z0-9_-]{8,160}$/)
+					.optional()
+					.describe(
+						"Reuse exactly for an uncertain retry; a different request must use a different ID.",
+					),
+				expected_version: z
+					.number()
+					.int()
+					.nonnegative()
+					.optional()
+					.describe(
+						"Expected canonical entity version, not collection generation. A mismatch rejects the write; exact receipt replay takes precedence.",
+					),
+				restore_marked_at: z
+					.string()
+					.datetime()
+					.optional()
+					.describe(
+						"Advanced rollback compatibility: restore the prior overlay timestamp. Omit for ordinary undo.",
+					),
 				item_key: z
 					.string()
 					.min(1)
@@ -2589,10 +2596,7 @@ export function createServer(
 		},
 		async (input) => {
 			if (!hasScope(principal, WRITE_SCOPE))
-				return {
-					content: [{ type: "text", text: "SCC Lite write permission is missing." }],
-					isError: true,
-				};
+				return domainFailure("SCC Lite write permission is missing.");
 			try {
 				const result = await runAuthoritativeManualMutation(
 					env,
@@ -2602,28 +2606,34 @@ export function createServer(
 					Date.now(),
 					scheduleMirror,
 				);
-				return { content: [{ type: "text", text: JSON.stringify(result) }] };
+				return domainResult(result);
 			} catch (error) {
-				return {
-					content: [
-						{
-							type: "text",
-							text: `SCC Lite unmark_done failed: ${safeErrorMessage(error)}`,
-						},
-					],
-					isError: true,
-				};
+				return domainFailure(`SCC Lite unmark_done failed: ${safeErrorMessage(error)}`);
 			}
 		},
 	);
 
-	server.registerTool(
+	registerSccTool(
+		server,
 		SCC_TOOL_NAMES.SET_MANUAL_NOTE,
 		{
 			description: SET_MANUAL_NOTE_TOOL_DESCRIPTION,
 			inputSchema: z.object({
-				mutation_id: z.string().min(8).max(160).optional(),
-				expected_version: z.number().int().nonnegative().optional(),
+				mutation_id: z
+					.string()
+					.regex(/^[A-Za-z0-9_-]{8,160}$/)
+					.optional()
+					.describe(
+						"Reuse exactly for an uncertain retry; a different request must use a different ID.",
+					),
+				expected_version: z
+					.number()
+					.int()
+					.nonnegative()
+					.optional()
+					.describe(
+						"Expected canonical entity version, not collection generation. A mismatch rejects the write; exact receipt replay takes precedence.",
+					),
 				source_ref: z
 					.string()
 					.min(1)
@@ -2649,10 +2659,7 @@ export function createServer(
 		},
 		async (input) => {
 			if (!hasScope(principal, WRITE_SCOPE))
-				return {
-					content: [{ type: "text", text: "SCC Lite write permission is missing." }],
-					isError: true,
-				};
+				return domainFailure("SCC Lite write permission is missing.");
 			try {
 				const result = await runAuthoritativeManualMutation(
 					env,
@@ -2662,22 +2669,15 @@ export function createServer(
 					Date.now(),
 					scheduleMirror,
 				);
-				return { content: [{ type: "text", text: JSON.stringify(result) }] };
+				return domainResult(result);
 			} catch (error) {
-				return {
-					content: [
-						{
-							type: "text",
-							text: `SCC Lite set_manual_note failed: ${safeErrorMessage(error)}`,
-						},
-					],
-					isError: true,
-				};
+				return domainFailure(`SCC Lite set_manual_note failed: ${safeErrorMessage(error)}`);
 			}
 		},
 	);
 
-	server.registerTool(
+	registerSccTool(
+		server,
 		SCC_TOOL_NAMES.CREATE_MANUAL_TASK,
 		{
 			description: CREATE_MANUAL_TASK_TOOL_DESCRIPTION,
@@ -2686,7 +2686,13 @@ export function createServer(
 				title: z.string().trim().min(1).max(500),
 				due_at: z.string().datetime({ offset: true }).max(40).nullable().optional(),
 				note: z.string().max(2000).nullable().optional(),
-				mutation_id: z.string().min(8).max(160).optional(),
+				mutation_id: z
+					.string()
+					.regex(/^[A-Za-z0-9_-]{8,160}$/)
+					.optional()
+					.describe(
+						"Reuse exactly for an uncertain retry; a different request must use a different ID.",
+					),
 			}),
 			annotations: {
 				title: "Create Manual School Task",
@@ -2700,7 +2706,8 @@ export function createServer(
 		manualTaskToolHandler("create_manual_task"),
 	);
 
-	server.registerTool(
+	registerSccTool(
+		server,
 		SCC_TOOL_NAMES.CREATE_TODO,
 		{
 			description: CREATE_TODO_TOOL_DESCRIPTION,
@@ -2708,7 +2715,13 @@ export function createServer(
 				title: z.string().trim().min(1).max(500),
 				due_at: z.string().datetime({ offset: true }).max(40).nullable().optional(),
 				note: z.string().max(2000).nullable().optional(),
-				mutation_id: z.string().min(8).max(160).optional(),
+				mutation_id: z
+					.string()
+					.regex(/^[A-Za-z0-9_-]{8,160}$/)
+					.optional()
+					.describe(
+						"Reuse exactly for an uncertain retry; a different request must use a different ID.",
+					),
 			}),
 			annotations: {
 				title: "Create General Todo",
@@ -2722,18 +2735,33 @@ export function createServer(
 		manualTaskToolHandler("create_todo"),
 	);
 
-	server.registerTool(
+	registerSccTool(
+		server,
 		SCC_TOOL_NAMES.UPDATE_MANUAL_TASK,
 		{
 			description: UPDATE_MANUAL_TASK_TOOL_DESCRIPTION,
 			inputSchema: z
 				.object({
 					task_id: z.string().trim().min(1).max(200),
+					expected_version: z
+						.number()
+						.int()
+						.nonnegative()
+						.optional()
+						.describe(
+							"Expected task entity_version; reject concurrent changes. Exact mutation receipt retries still replay.",
+						),
 					title: z.string().trim().min(1).max(500).optional(),
 					due_at: z.string().datetime({ offset: true }).max(40).nullable().optional(),
 					note: z.string().max(2000).nullable().optional(),
 					section_id: z.string().trim().min(1).max(80).optional(),
-					mutation_id: z.string().min(8).max(160).optional(),
+					mutation_id: z
+						.string()
+						.regex(/^[A-Za-z0-9_-]{8,160}$/)
+						.optional()
+						.describe(
+							"Reuse exactly for an uncertain retry; a different request must use a different ID.",
+						),
 				})
 				.refine(
 					(input) =>
@@ -2754,14 +2782,29 @@ export function createServer(
 		manualTaskToolHandler("update_manual_task"),
 	);
 
-	server.registerTool(
+	registerSccTool(
+		server,
 		SCC_TOOL_NAMES.SET_MANUAL_TASK_STATUS,
 		{
 			description: SET_MANUAL_TASK_STATUS_TOOL_DESCRIPTION,
 			inputSchema: z.object({
 				task_id: z.string().trim().min(1).max(200),
+				expected_version: z
+					.number()
+					.int()
+					.nonnegative()
+					.optional()
+					.describe(
+						"Expected task entity_version; reject concurrent changes. Exact mutation receipt retries still replay.",
+					),
 				status: z.enum(["ACTIVE", "DONE"]),
-				mutation_id: z.string().min(8).max(160).optional(),
+				mutation_id: z
+					.string()
+					.regex(/^[A-Za-z0-9_-]{8,160}$/)
+					.optional()
+					.describe(
+						"Reuse exactly for an uncertain retry; a different request must use a different ID.",
+					),
 			}),
 			annotations: {
 				title: "Set Manual School Task Status",
@@ -2775,13 +2818,28 @@ export function createServer(
 		manualTaskToolHandler("set_manual_task_status"),
 	);
 
-	server.registerTool(
+	registerSccTool(
+		server,
 		SCC_TOOL_NAMES.DELETE_MANUAL_TASK,
 		{
 			description: DELETE_MANUAL_TASK_TOOL_DESCRIPTION,
 			inputSchema: z.object({
 				task_id: z.string().trim().min(1).max(200),
-				mutation_id: z.string().min(8).max(160).optional(),
+				expected_version: z
+					.number()
+					.int()
+					.nonnegative()
+					.optional()
+					.describe(
+						"Expected task entity_version; reject concurrent changes. Exact mutation receipt retries still replay.",
+					),
+				mutation_id: z
+					.string()
+					.regex(/^[A-Za-z0-9_-]{8,160}$/)
+					.optional()
+					.describe(
+						"Reuse exactly for an uncertain retry; a different request must use a different ID.",
+					),
 			}),
 			annotations: {
 				title: "Delete Manual School Task",
@@ -2795,15 +2853,29 @@ export function createServer(
 		manualTaskToolHandler("delete_manual_task"),
 	);
 
-	server.registerTool(
+	registerSccTool(
+		server,
 		SCC_TOOL_NAMES.IMPORT_COURSE_PLAN,
 		{
 			description: IMPORT_COURSE_PLAN_TOOL_DESCRIPTION,
 			inputSchema: z.object({
 				mode: z.enum(["preview", "commit"]),
 				preview_token: z.string().max(160).optional(),
-				mutation_id: z.string().min(8).max(160).optional(),
-				expected_version: z.number().int().nonnegative().optional(),
+				mutation_id: z
+					.string()
+					.regex(/^[A-Za-z0-9_-]{8,160}$/)
+					.optional()
+					.describe(
+						"Reuse exactly for an uncertain retry; a different request must use a different ID.",
+					),
+				expected_version: z
+					.number()
+					.int()
+					.nonnegative()
+					.optional()
+					.describe(
+						"Expected canonical entity version, not collection generation. A mismatch rejects the write; exact receipt replay takes precedence.",
+					),
 				proposal: z.object({
 					course: z.object({
 						course_id: z.string().min(3).max(180),
@@ -2884,51 +2956,49 @@ export function createServer(
 		},
 		async (input) => {
 			if (!hasScope(principal, WRITE_SCOPE))
-				return {
-					content: [{ type: "text", text: "SCC Lite write permission is missing." }],
-					isError: true,
-				};
+				return domainFailure("SCC Lite write permission is missing.");
 			try {
-				return {
-					content: [
-						{
-							type: "text",
-							text: JSON.stringify(
-								await runCoursePlanImport(
-									env,
-									input.mode,
-									input.proposal,
-									input.preview_token,
-									input.mutation_id,
-									input.expected_version,
-									principal.sub,
-									scheduleMirror,
-								),
-							),
-						},
-					],
-				};
+				return domainResult(
+					await runCoursePlanImport(
+						env,
+						input.mode,
+						input.proposal,
+						input.preview_token,
+						input.mutation_id,
+						input.expected_version,
+						principal.sub,
+						scheduleMirror,
+					),
+				);
 			} catch (error) {
-				return {
-					content: [
-						{
-							type: "text",
-							text: `SCC Lite import_course_plan failed: ${safeErrorMessage(error)}`,
-						},
-					],
-					isError: true,
-				};
+				return domainFailure(
+					`SCC Lite import_course_plan failed: ${safeErrorMessage(error)}`,
+				);
 			}
 		},
 	);
 
-	server.registerTool(
+	registerSccTool(
+		server,
 		SCC_TOOL_NAMES.SET_WORK_STATUS,
 		{
 			description: SET_WORK_STATUS_TOOL_DESCRIPTION,
 			inputSchema: z.object({
-				mutation_id: z.string().min(8).max(160).optional(),
-				expected_version: z.number().int().nonnegative().optional(),
+				mutation_id: z
+					.string()
+					.regex(/^[A-Za-z0-9_-]{8,160}$/)
+					.optional()
+					.describe(
+						"Reuse exactly for an uncertain retry; a different request must use a different ID.",
+					),
+				expected_version: z
+					.number()
+					.int()
+					.nonnegative()
+					.optional()
+					.describe(
+						"Expected canonical entity version, not collection generation. A mismatch rejects the write; exact receipt replay takes precedence.",
+					),
 				work_id: z.string().min(1).max(240),
 				status: z.enum(["DONE", "NOT_DONE"]),
 				due_override_at: z.string().max(40).nullable().optional(),
@@ -2938,7 +3008,13 @@ export function createServer(
 					.optional(),
 				title_override: z.string().max(500).nullable().optional(),
 				manual_note_append: z.string().max(1000).optional(),
-				updated_by: z.string().max(120).optional(),
+				updated_by: z
+					.string()
+					.max(120)
+					.optional()
+					.describe(
+						"Compatibility field; ignored for authority. The authenticated principal is recorded as author.",
+					),
 			}),
 			annotations: {
 				title: "Set College Work Status",
@@ -2951,49 +3027,45 @@ export function createServer(
 		},
 		async (input) => {
 			if (!hasScope(principal, WRITE_SCOPE))
-				return {
-					content: [{ type: "text", text: "SCC Lite write permission is missing." }],
-					isError: true,
-				};
+				return domainFailure("SCC Lite write permission is missing.");
 			try {
-				return {
-					content: [
-						{
-							type: "text",
-							text: JSON.stringify(
-								await runAuthoritativeManualMutation(
-									env,
-									"set_work_status",
-									input,
-									principal.sub,
-									Date.now(),
-									scheduleMirror,
-								),
-							),
-						},
-					],
-				};
+				return domainResult(
+					await runAuthoritativeManualMutation(
+						env,
+						"set_work_status",
+						input,
+						principal.sub,
+						Date.now(),
+						scheduleMirror,
+					),
+				);
 			} catch (error) {
-				return {
-					content: [
-						{
-							type: "text",
-							text: `SCC Lite set_work_status failed: ${safeErrorMessage(error)}`,
-						},
-					],
-					isError: true,
-				};
+				return domainFailure(`SCC Lite set_work_status failed: ${safeErrorMessage(error)}`);
 			}
 		},
 	);
 
-	server.registerTool(
+	registerSccTool(
+		server,
 		SCC_TOOL_NAMES.RESOLVE_BLACKBOARD_DUE_CONFLICT,
 		{
 			description: RESOLVE_BLACKBOARD_DUE_CONFLICT_TOOL_DESCRIPTION,
 			inputSchema: z.object({
-				mutation_id: z.string().min(8).max(160).optional(),
-				expected_version: z.number().int().nonnegative().optional(),
+				mutation_id: z
+					.string()
+					.regex(/^[A-Za-z0-9_-]{8,160}$/)
+					.optional()
+					.describe(
+						"Reuse exactly for an uncertain retry; a different request must use a different ID.",
+					),
+				expected_version: z
+					.number()
+					.int()
+					.nonnegative()
+					.optional()
+					.describe(
+						"Expected canonical entity version, not collection generation. A mismatch rejects the write; exact receipt replay takes precedence.",
+					),
 				course_id: z.string().min(1).max(180),
 				title: z.string().min(1).max(500),
 				expected_pdf_due_at: z.string().min(1).max(40),
@@ -3010,47 +3082,40 @@ export function createServer(
 		},
 		async (input) => {
 			if (!hasScope(principal, WRITE_SCOPE))
-				return {
-					content: [{ type: "text", text: "SCC Lite write permission is missing." }],
-					isError: true,
-				};
+				return domainFailure("SCC Lite write permission is missing.");
 			try {
-				return {
-					content: [
-						{
-							type: "text",
-							text: JSON.stringify(
-								await runAuthoritativeManualMutation(
-									env,
-									"resolve_blackboard_due_conflict",
-									input,
-									principal.sub,
-									Date.now(),
-									scheduleMirror,
-								),
-							),
-						},
-					],
-				};
+				return domainResult(
+					await runAuthoritativeManualMutation(
+						env,
+						"resolve_blackboard_due_conflict",
+						input,
+						principal.sub,
+						Date.now(),
+						scheduleMirror,
+					),
+				);
 			} catch (error) {
-				return {
-					content: [
-						{
-							type: "text",
-							text: `SCC Lite resolve_blackboard_due_conflict failed: ${safeErrorMessage(error)}`,
-						},
-					],
-					isError: true,
-				};
+				return domainFailure(
+					`SCC Lite resolve_blackboard_due_conflict failed: ${safeErrorMessage(error)}`,
+				);
 			}
 		},
 	);
 
-	server.registerTool(
+	registerSccTool(
+		server,
 		SCC_TOOL_NAMES.CHECK_INTEGRITY,
 		{
 			description: CHECK_INTEGRITY_TOOL_DESCRIPTION,
-			inputSchema: z.object({ course_id: z.string().max(180).optional() }),
+			inputSchema: z.object({
+				course_id: z
+					.string()
+					.max(180)
+					.optional()
+					.describe(
+						"Compatibility request context only. Integrity checks always audit the complete database; returned audit_scope is DATABASE.",
+					),
+			}),
 			annotations: {
 				title: "Check College LMS Integrity",
 				readOnlyHint: true,
@@ -3062,31 +3127,18 @@ export function createServer(
 		},
 		async ({ course_id }) => {
 			if (!hasScope(principal, READ_SCOPE))
-				return {
-					content: [{ type: "text", text: "SCC Lite read permission is missing." }],
-					isError: true,
-				};
+				return domainFailure("SCC Lite read permission is missing.");
 			try {
 				const integrity = await getSqliteIntegrity(env, course_id || "");
-				return {
-					content: [{ type: "text", text: JSON.stringify(integrity) }],
-					structuredContent: integrity as Record<string, unknown>,
-				};
+				return domainResult(integrity);
 			} catch (error) {
-				return {
-					content: [
-						{
-							type: "text",
-							text: `SCC Lite check_integrity failed: ${safeErrorMessage(error)}`,
-						},
-					],
-					isError: true,
-				};
+				return domainFailure(`SCC Lite check_integrity failed: ${safeErrorMessage(error)}`);
 			}
 		},
 	);
 
-	server.registerTool(
+	registerSccTool(
+		server,
 		SCC_TOOL_NAMES.REFRESH_BLACKBOARD_ICS,
 		{
 			description:
@@ -3103,29 +3155,13 @@ export function createServer(
 		},
 		async ({ force }) => {
 			if (!hasScope(principal, WRITE_SCOPE))
-				return {
-					content: [{ type: "text", text: "SCC Lite write permission is missing." }],
-					isError: true,
-				};
+				return domainFailure("SCC Lite write permission is missing.");
 			try {
-				return {
-					content: [
-						{
-							type: "text",
-							text: JSON.stringify(await refreshBlackboardIcs(env, force)),
-						},
-					],
-				};
+				return domainResult(await refreshBlackboardIcs(env, force));
 			} catch (error) {
-				return {
-					content: [
-						{
-							type: "text",
-							text: `SCC Lite refresh_blackboard_ics failed: ${safeErrorMessage(error)}`,
-						},
-					],
-					isError: true,
-				};
+				return domainFailure(
+					`SCC Lite refresh_blackboard_ics failed: ${safeErrorMessage(error)}`,
+				);
 			}
 		},
 	);
@@ -3523,9 +3559,39 @@ export async function runConfiguredCollectors(
 	]),
 	force = false,
 	now = new Date(),
-): Promise<{ ok: boolean; results: Array<Record<string, unknown>> }> {
+): Promise<{
+	ok: boolean;
+	results: Array<Record<string, unknown>>;
+	selection?: Array<Record<string, unknown>>;
+}> {
 	const configuration = await collectorConfiguration(env);
 	const results: Array<Record<string, unknown>> = [];
+	const selection = providers.has("BLACKBOARD_ICS")
+		? configuration.sources
+				.filter((source) => String(source.source_type).toUpperCase() === "BLACKBOARD_ICS")
+				.map((source) => {
+					const source_id = String(source.source_id);
+					const state = collectorRunState(configuration, source_id);
+					const decision = collectorDue(
+						{
+							provider: "BLACKBOARD_ICS",
+							source_id,
+							minimum_interval_seconds: ENABLED_COLLECTOR_SLOT_SECONDS,
+							freshness_target_seconds: ENABLED_COLLECTOR_SLOT_SECONDS,
+							enabled: true,
+						},
+						state,
+						now,
+					);
+					return {
+						source_id,
+						configured: Boolean(env.COLLEGE_BLACKBOARD_ICS_URL),
+						last_success_at: state.last_success_at,
+						next_eligible_refresh_at: decision.next_at,
+						selection_reason: force ? "FORCED" : decision.reason,
+					};
+				})
+		: [];
 	if (
 		!configuration.write_budget ||
 		!new Set(["NORMAL", "WARNING"]).has(String(configuration.write_budget.mode))
@@ -3693,14 +3759,45 @@ export async function runConfiguredCollectors(
 				previous_etag: prior.etag,
 				previous_last_modified: prior.lastModified,
 			});
+			const selected = selection.find((row) => row.source_id === sourceId);
+			if (selected) {
+				const observed = Date.parse(collected.observed_at),
+					slot = ENABLED_COLLECTOR_SLOT_SECONDS * 1000;
+				selected.next_eligible_refresh_at = new Date(
+					Math.max(
+						Math.floor(observed / slot) * slot + slot,
+						observed + (collected.health.retry_after_seconds ?? 0) * 1000,
+					),
+				).toISOString();
+				if (collected.complete) selected.last_success_at = collected.observed_at;
+			}
 			results.push({
 				provider: "BLACKBOARD_ICS",
+				collection_complete: collected.complete,
+				collection_health: collected.health.status,
+				last_attempt_at: collected.observed_at,
 				source_id: sourceId,
 				...(await ingestCollectorResult(env, collected)),
 			});
 		}
 	}
 
+	// SCHOOL bridge reads stay inside the authenticated fetch-context self-relay.
+	if (providers.has("SCHOOL_GOOGLE_BRIDGE"))
+		results.push(
+			...(await discoverInitialSchoolSources(
+				{
+					courses: configuration.courses,
+					sources: configuration.sources,
+					now,
+					consumer_key: env.SCHOOLOGY_CONSUMER_KEY,
+					consumer_secret: env.SCHOOLOGY_CONSUMER_SECRET,
+					bridge_url: env.SCHOOL_BRIDGE_URL,
+					bridge_secret: env.SCHOOL_BRIDGE_SECRET,
+				},
+				{ ingest: (result) => ingestCollectorResult(env, result) },
+			)),
+		);
 	const schoologySourceId = "collector:schoology";
 	if (shouldRun("SCHOOLOGY", schoologySourceId, ENABLED_COLLECTOR_SLOT_SECONDS)) {
 		const schoologyCourses = configuration.courses
@@ -3727,7 +3824,7 @@ export async function runConfiguredCollectors(
 			...(await ingestCollectorResult(env, collected)),
 		});
 	}
-	return { ok: results.every((result) => result.ok === true), results };
+	return { ok: results.every((result) => result.ok === true), results, selection };
 }
 
 function randomBase64Url(length: number): string {

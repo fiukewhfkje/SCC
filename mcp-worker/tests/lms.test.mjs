@@ -120,3 +120,34 @@ test("refresh uses canonical SQLite ingestion and sends only structured events",
 		globalThis.fetch = originalFetch;
 	}
 });
+
+test("refresh distinguishes no configured source from a healthy TTL skip", async () => {
+	const makeEnv = (sources) => ({
+		COLLEGE_BLACKBOARD_ICS_URL: "https://example.invalid/feed",
+		SCC_SQLITE: {
+			getByName: () => ({
+				fetch: async () =>
+					json({
+						sources,
+						courses: [],
+						state: sources.map((row) => ({
+							source_id: row.source_id,
+							last_observed_at: new Date().toISOString(),
+							last_complete_at: new Date().toISOString(),
+						})),
+						health: [],
+						write_budget: { mode: "NORMAL" },
+					}),
+			}),
+		},
+	});
+	const absent = await refreshBlackboardIcs(makeEnv([]));
+	assert.equal(absent.refresh_result, "FAILED");
+	assert.equal(absent.configuration_state, "NOT_CONFIGURED");
+	const skipped = await refreshBlackboardIcs(
+		makeEnv([{ source_id: "ics", source_type: "BLACKBOARD_ICS" }]),
+	);
+	assert.equal(skipped.refresh_result, "SKIPPED_TTL");
+	assert.equal(skipped.ok, true);
+	assert.ok(skipped.next_eligible_refresh_at);
+});

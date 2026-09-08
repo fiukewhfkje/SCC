@@ -521,6 +521,37 @@ describe("ManualTask schema and canonical mutations", () => {
 	});
 });
 
+describe("ManualTask optimistic concurrency", () => {
+	it("rejects stale updates and preserves exact receipt replay", async () => {
+		await withRepository("version-guard", (repository) => {
+			seedHighSchoolCourse(repository);
+			const created = create(repository, "manual_version_create");
+			const taskId = (created.task as any).task_id;
+			const request = mutation("manual_version_update", "update_manual_task", {
+				task_id: taskId,
+				title: "Changed",
+				expected_version: 1,
+			});
+			const updated = repository.mutateManualTask(request);
+			expect(updated.entity_version).toBe(2);
+			expect(() =>
+				repository.mutateManualTask(
+					mutation("manual_version_stale", "set_manual_task_status", {
+						task_id: taskId,
+						status: "DONE",
+						expected_version: 1,
+					}),
+				),
+			).toThrow("STALE_VERSION");
+			expect(repository.mutateManualTask(request)).toMatchObject({
+				replay: true,
+				entity_version: 2,
+			});
+			expect(repository.getById("manual_tasks", "task_id", taskId)?.status).toBe("ACTIVE");
+		});
+	});
+});
+
 describe("ManualTask context and integrity", () => {
 	it("returns active bounded, undated, and recently overdue work alongside imported branches", async () => {
 		await withRepository("context", (repository, state) => {

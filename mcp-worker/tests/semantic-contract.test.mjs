@@ -182,7 +182,7 @@ test("the Physics regression fixture reaches the exact response with coverage se
 				"2026-08-18",
 				"2026-09-01",
 			);
-			assert.deepEqual(response.semantics, CONTEXT_SEMANTICS);
+			assert.equal(response.semantics, undefined);
 			assert.equal(response.source_context.length, 1);
 			assert.equal(
 				response.source_context[0].source_ref,
@@ -202,7 +202,8 @@ test("the Physics regression fixture reaches the exact response with coverage se
 				response.schoology.courses[0].assignments.map((item) => item.title),
 				["Student Survey", "Motion Man PhET"],
 			);
-			assert.equal(response.manual_done[0].done, true);
+			assert.ok(response.manual_done.every(row => row.item_key));
+ assert.equal(response.history_access.full_snapshots_tool, "query_database_readonly");
 		},
 	);
 	assert.deepEqual(requests, [], "healthy aggregation performs no provider request");

@@ -509,5 +509,42 @@ test("MCP registration exposes exactly one comprehensive read-only diagnostic to
 	const source = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
 	assert.match(source, /SCC_TOOL_NAMES\.DIAGNOSE_SYSTEM/);
 	assert.match(source, /title: "Diagnose SCC Lite System"[\s\S]*?readOnlyHint: true/);
-	assert.match(source, /structuredContent: report/);
+	assert.match(source, /domainResult\(report\)/);
+});
+
+test("diagnostics expose an absent optional Stats document without adding an operational warning", () => {
+	const snapshot = healthySnapshot();
+	snapshot.courses = [
+		{
+			course_id: "stats",
+			course_name: "AP Statistics",
+			metadata_json: JSON.stringify({ section_id: "1000000004" }),
+		},
+	];
+	snapshot.collector_state.push({
+		source_id: "collector:schoology",
+		provider: "SCHOOLOGY",
+		last_observed_at: NOW.toISOString(),
+		last_complete_at: NOW.toISOString(),
+		result_json: JSON.stringify({ complete: true, health: { status: "HEALTHY" } }),
+	});
+	snapshot.source_health.push({
+		source_id: "collector:schoology",
+		status: "HEALTHY",
+		last_success_at: NOW.toISOString(),
+		last_attempt_at: NOW.toISOString(),
+		ttl_seconds: 600,
+	});
+	const report = diagnose(snapshot);
+	assert.deepEqual(report.course_coverage[0].teacher_source, {
+		expectation: "OPTIONAL",
+		status: "NOT_CONFIGURED",
+	});
+	assert.equal(report.course_coverage[0].coverage_state, "COMPLETE");
+	assert.equal(
+		report.overall.reasons.some((reason) => /stats|source_not_configured/i.test(reason)),
+		false,
+	);
+	snapshot.source_health[0].status = "INCOMPLETE";
+	assert.equal(diagnose(snapshot).course_coverage[0].coverage_state, "INCOMPLETE");
 });

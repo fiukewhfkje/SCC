@@ -232,7 +232,9 @@ function getNumber(value, path) {
 
 function contextFromToolResult(result) {
 	if (result?.isError) throw new Error("get_context returned an MCP tool error");
-	const text = result?.content?.find((item) => item?.type === "text")?.text;
+	if (result?.structuredContent?.schema_version === "2.0") return result.structuredContent.data;
+ if (result?.structuredContent) return result.structuredContent;
+ const text = result?.content?.find((item) => item?.type === "text")?.text;
 	if (typeof text !== "string") throw new Error("get_context returned no text result");
 	return JSON.parse(text);
 }
@@ -242,7 +244,9 @@ function mutationFromToolResult(result, toolName) {
 		const message = result?.content?.find((item) => item?.type === "text")?.text;
 		throw new Error(typeof message === "string" ? message : `${toolName} returned an MCP tool error`);
 	}
-	const text = result?.content?.find((item) => item?.type === "text")?.text;
+	if (result?.structuredContent?.schema_version === "2.0") return result.structuredContent.data;
+ if (result?.structuredContent) return result.structuredContent;
+ const text = result?.content?.find((item) => item?.type === "text")?.text;
 	if (typeof text !== "string") throw new Error(`${toolName} returned no text result`);
 	return JSON.parse(text);
 }
@@ -365,6 +369,11 @@ function selfTest() {
 	}
 	const parsed = parseMcpResponse("event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"ok\":true}}\n\n", "text/event-stream", 2);
 	if (parsed?.result?.ok !== true) throw new Error("MCP parsing self-test failed");
+ const payload={source_context:[{source_ref:"opaque"}]};
+ for(const result of [{structuredContent:{schema_version:"2.0",data:payload}}, {structuredContent:payload}, {content:[{type:"text",text:JSON.stringify(payload)}]}]) {
+  if(JSON.stringify(contextFromToolResult(result))!==JSON.stringify(payload)||JSON.stringify(mutationFromToolResult(result,"test"))!==JSON.stringify(payload))throw new Error("MCP result contract compatibility failed");
+ }
+
 	const localOnly = benchmarkCredentials({}, { mcp_login_secret: "local-login" });
 	if (localOnly.loginSecret !== "local-login" || localOnly.benchmarkToken !== "") {
 		throw new Error("local credential resolution self-test failed");

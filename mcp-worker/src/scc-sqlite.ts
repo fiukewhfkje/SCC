@@ -1854,9 +1854,14 @@ export class SccRepository {
 			counts: this.liveCounts(),
 			integrity: this.currentIntegrity(now) as JsonRecord,
 			invariants: this.verifyHistoricalConflicts(),
+			courses: this.sql
+				.exec<SqlRow>(
+					"SELECT course_id, course_name, metadata_json FROM courses WHERE active = 1 AND UPPER(lms) = 'SCHOOLOGY' ORDER BY course_id",
+				)
+				.toArray(),
 			sources: this.sql
 				.exec<SqlRow>(
-					`SELECT source_id, source_type, source_title, owner, refresh_mode,
+					`SELECT source_id, course_id, source_type, source_title, owner, refresh_mode,
 					 last_checked_at, last_imported_at, active FROM sources ORDER BY source_id`,
 				)
 				.toArray(),
@@ -3502,20 +3507,18 @@ export class SccRepository {
 		};
 	}
 
-	getInboxEntries(limit = 50): { entries: JsonRecord[] } {
+	getInboxEntries(limit = 50): { entries: JsonRecord[]; count: number; has_more: boolean } {
 		if (!Number.isInteger(limit) || limit < 1 || limit > 100)
 			throw new Error("inbox limit must be between 1 and 100");
-		return {
-			entries: this.sql
-				.exec<SqlRow>(
-					`SELECT id, created_at, captured_at, raw_text, source, status, processed_at, processing_note
-					 FROM inbox_entries WHERE status = 'NEW'
-					 ORDER BY created_at, id LIMIT ?`,
-					limit,
-				)
-				.toArray()
-				.map((row) => this.inboxEntryResult(row)),
-		};
+		const candidates = this.sql
+			.exec<SqlRow>(
+				`SELECT id, created_at, captured_at, raw_text, source, status, processed_at, processing_note
+			 FROM inbox_entries WHERE status = 'NEW' ORDER BY created_at, id LIMIT ?`,
+				limit + 1,
+			)
+			.toArray();
+		const entries = candidates.slice(0, limit).map((row) => this.inboxEntryResult(row));
+		return { entries, count: entries.length, has_more: candidates.length > limit };
 	}
 
 	private cleanupExpiredInbox(committedAt: string): { writes: number; purged: number } {
@@ -4544,7 +4547,10 @@ export class SccRepository {
 					: boundedText(input.note, "note", 2000) || null;
 			const taskId = `manual-task:${crypto.randomUUID()}`;
 			const entityKey = `manual_task:${taskId}`;
-			const priorEntityVersion = this.entityVersion(entityKey, null);
+			const priorEntityVersion = this.entityVersion(
+				entityKey,
+				optionalVersion(input.expected_version),
+			);
 			this.sql.exec(
 				`INSERT INTO manual_tasks
 				 (task_id, task_scope, section_id, course_name, title, due_at, status, note, origin, created_at, updated_at)
@@ -4593,7 +4599,10 @@ export class SccRepository {
 		)
 			throw new Error("Malformed manual task scope/association.");
 		const entityKey = `manual_task:${taskId}`;
-		const priorEntityVersion = this.entityVersion(entityKey, null);
+		const priorEntityVersion = this.entityVersion(
+			entityKey,
+			optionalVersion(input.expected_version),
+		);
 		let sectionId: string | null =
 			prior.section_id === null ? null : textValue(prior.section_id);
 		let courseName: string | null =

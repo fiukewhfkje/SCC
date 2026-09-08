@@ -1,3 +1,9 @@
+import {
+	courseSourcePolicy,
+	courseCoverage as evaluateCourseCoverage,
+	planningSourceState,
+	type CourseSourcePolicy,
+} from "./course-source-policy.ts";
 import type { SccSql } from "./scc-sqlite.ts";
 import {
 	emptySourceStructure,
@@ -99,7 +105,6 @@ export type SourceHealthSummary = {
 
 const MAX_CONTEXT_ROWS = 2500;
 const MAX_SOURCE_DOCUMENT_CONTEXT_ROWS = 250;
-const MAX_MANUAL_ROWS = 500;
 const SOURCE_PRECEDENCE = [
 	"MANUAL_STATE",
 	"BLACKBOARD_ICS",
@@ -144,13 +149,22 @@ function healthySourceStatus(status: string): boolean {
 
 export function summarizeSourceHealth(
 	sourceHealth: Json[],
-	configuredCourses: Array<{ course_name: string; section_id: string }>,
+	configuredCourses: Array<{
+		course_name: string;
+		section_id: string;
+		source_policy?: CourseSourcePolicy;
+	}>,
 	now = new Date(),
 ): SourceHealthSummary {
 	const warnings: SourceHealthSummary["warnings"] = [];
 	for (const course of configuredCourses) {
 		const candidates = sourceHealth
-			.filter((row) => text(row.section_id) === course.section_id)
+			.filter(
+				(row) =>
+					text(row.section_id) === course.section_id &&
+					(course.source_policy?.teacher_document !== "OPTIONAL" ||
+						row.health_role === "CURRENT_COLLECTOR"),
+			)
 			.sort((left, right) => {
 				const collectorRank = (row: Json) =>
 					text(row.health_role) === "CURRENT_COLLECTOR" ? 2 : row.provider ? 1 : 0;
@@ -160,15 +174,20 @@ export function summarizeSourceHealth(
 				);
 			});
 		const selected = candidates[0];
+		if (
+			course.source_policy?.teacher_document === "OPTIONAL" &&
+			(!selected || ["NO_SOURCE", "NOT_CONFIGURED"].includes(text(selected.status)))
+		)
+			continue;
 		const lastSuccessAt = text(selected?.last_success_at) || null;
 		const selectedStatus = text(selected?.status) || "NOT_CONFIGURED";
 		const ttlSeconds = Number(selected?.ttl_seconds ?? 0);
 		const lastSuccessMs = Date.parse(text(lastSuccessAt));
 		const stale = Boolean(
 			selected &&
-				healthySourceStatus(selectedStatus) &&
-				ttlSeconds > 0 &&
-				(!Number.isFinite(lastSuccessMs) || now.getTime() - lastSuccessMs > ttlSeconds * 1_000),
+			healthySourceStatus(selectedStatus) &&
+			ttlSeconds > 0 &&
+			(!Number.isFinite(lastSuccessMs) || now.getTime() - lastSuccessMs > ttlSeconds * 1_000),
 		);
 		if (selected && healthySourceStatus(selectedStatus) && !stale) continue;
 		const status = stale && healthySourceStatus(selectedStatus) ? "STALE" : selectedStatus;
@@ -517,15 +536,15 @@ export function buildSqliteGoogleContext(
 	const sources = rows(sql, "SELECT * FROM sources ORDER BY source_id");
 	const contextRows = rows(
 		sql,
-		`SELECT source_ref, section_id, course_name, context_date, source_title, source_locator,
+		`SELECT source_id, source_context_id, row_observed_at, row_last_changed_at, superseded_at, source_ref, section_id, course_name, context_date, source_title, source_locator,
 			 context_text, structure_json, last_success_at, source_authority
 		 FROM (
-		  SELECT source_ref, section_id, course_name, context_date, source_title, source_locator,
+		  SELECT source_id, source_context_id, observed_at AS row_observed_at, updated_at AS row_last_changed_at, NULL AS superseded_at, source_ref, section_id, course_name, context_date, source_title, source_locator,
 			   context_text, structure_json, last_success_at, 'CURRENT' AS source_authority
 		  FROM source_context
 		  WHERE active = 1 AND context_date >= ? AND context_date <= ?
 		  UNION ALL
-		  SELECT history.source_ref, history.section_id, history.course_name, history.context_date,
+		  SELECT history.source_id, history.source_context_id, history.observed_at, NULL, history.archived_at, history.source_ref, history.section_id, history.course_name, history.context_date,
 			   history.source_title, history.source_locator, history.context_text, history.structure_json,
 		   history.last_success_at, 'HISTORICAL' AS source_authority
 		  FROM source_context_history history
@@ -556,8 +575,7 @@ export function buildSqliteGoogleContext(
 	const healthRows = rows(sql, "SELECT * FROM source_health ORDER BY health_id");
 	const manualDoneRows = rows(
 		sql,
-		"SELECT * FROM legacy_manual_done ORDER BY marked_at DESC, item_key DESC LIMIT ?",
-		MAX_MANUAL_ROWS,
+		"SELECT * FROM legacy_manual_done ORDER BY marked_at, item_key",
 	).sort(
 		(left, right) =>
 			text(left.marked_at).localeCompare(text(right.marked_at)) ||
@@ -572,7 +590,9 @@ export function buildSqliteGoogleContext(
 			includeRecentOverdue ? now.getTime() - 86_400_000 : broadRangeStart,
 		),
 	).toISOString();
-	const activeManualTaskQuery = `SELECT * FROM manual_tasks WHERE task_scope = ? AND status = 'ACTIVE'
+	const activeManualTaskQuery = `SELECT manual_tasks.*, COALESCE(versions.entity_version, 0) AS entity_version
+ FROM manual_tasks LEFT JOIN manual_entity_versions versions ON versions.entity_key = 'manual_task:' || manual_tasks.task_id
+ WHERE task_scope = ? AND status = 'ACTIVE'
 		 AND (due_at IS NULL OR (due_at >= ? AND due_at < ?))
 		 ORDER BY due_at IS NULL, due_at, course_name, title, task_id`;
 	const manualTaskRows = rows(
@@ -624,6 +644,7 @@ export function buildSqliteGoogleContext(
 		return {
 			course_name: text(course.course_name),
 			section_id: text(metadata.section_id),
+			source_policy: courseSourcePolicy(text(metadata.section_id), metadata),
 			course_id: text(metadata.section_id) ? text(course.course_id) : "",
 		};
 	});
@@ -641,6 +662,10 @@ export function buildSqliteGoogleContext(
 		.filter((row) => enabledSections.has(text(row.section_id)))
 		.map((row) => ({
 			source_ref: text(row.source_ref),
+			source_id: text(row.source_id) || null,
+			row_observed_at: apiValue(row.row_observed_at),
+			row_last_changed_at: apiValue(row.row_last_changed_at),
+			superseded_at: apiValue(row.superseded_at),
 			section_id: text(row.section_id),
 			course_name: text(row.course_name),
 			date: text(row.context_date),
@@ -708,16 +733,38 @@ export function buildSqliteGoogleContext(
 		configuredCourses,
 		now,
 	);
-	const sourceHealth = sourceHealthWithAuthority.map(
-		({
-			source_id: _sourceId,
-			provider: _provider,
-			health_role: _healthRole,
-			has_last_known_good: _hasLastKnownGood,
-			ttl_seconds: _ttlSeconds,
-			...row
-		}) => row,
-	);
+	const schoologyHealth = healthRows
+		.filter((row) => json(row.metadata_json).provider === "SCHOOLOGY")
+		.sort((a, b) => healthEvidenceTime(b) - healthEvidenceTime(a))[0];
+	const schoologyState = planningSourceState(schoologyHealth, now);
+	const courseCoverage = configuredCourses.map((course) => {
+		const teacher = sourceHealthWithAuthority
+			.filter(
+				(row) =>
+					row.section_id === course.section_id &&
+					(course.source_policy.teacher_document !== "OPTIONAL" ||
+						row.health_role === "CURRENT_COLLECTOR"),
+			)
+			.sort(
+				(a, b) =>
+					Number(b.health_role === "CURRENT_COLLECTOR") -
+						Number(a.health_role === "CURRENT_COLLECTOR") ||
+					healthEvidenceTime(b) - healthEvidenceTime(a),
+			)[0];
+		if (schoologyState !== "HEALTHY")
+			sourceHealthSummary.warnings.push({
+				course_name: course.course_name,
+				section_id: course.section_id,
+				status: schoologyState,
+				warning_code: "schoology_coverage_unavailable",
+				using_last_known_good: truthy(schoologyHealth?.has_last_known_good),
+				last_success_at: text(schoologyHealth?.last_success_at) || null,
+				message: `${course.course_name} required Schoology coverage is ${schoologyState.toLowerCase()}.`,
+			});
+		return evaluateCourseCoverage(course, teacher, schoologyHealth, now);
+	});
+	sourceHealthSummary.status = sourceHealthSummary.warnings.length ? "DEGRADED" : "HEALTHY";
+	const sourceHealth = sourceHealthWithAuthority;
 	const manualDone = manualDoneRows.map((row) => ({
 		item_key: text(row.item_key),
 		done: truthy(row.done),
@@ -737,6 +784,7 @@ export function buildSqliteGoogleContext(
 		if (dueAt && !(dueDate >= from && dueDate <= to) && !recentlyOverdue) return null;
 		return {
 			task_id: text(row.task_id),
+			entity_version: Number(row.entity_version) || 0,
 			task_scope: text(row.task_scope),
 			section_id: row.section_id === null ? null : text(row.section_id),
 			course_name: row.course_name === null ? null : text(row.course_name),
@@ -819,6 +867,8 @@ export function buildSqliteGoogleContext(
 				});
 			} else if (text(item.kind) === "SCHOOLOGY_EVENT") {
 				course.events.push({
+					item_key: text(item.item_id),
+					...content,
 					event_id: text(metadata.provider_id),
 					title: text(content.title),
 					description: text(content.description),
@@ -1078,6 +1128,7 @@ export function buildSqliteGoogleContext(
 		),
 		manual_done: manualDone,
 		configured_courses: configuredCourses,
+		course_coverage: courseCoverage,
 		configured_courses_error: "",
 		college: {
 			target: { today, requested_range: { from, to } },

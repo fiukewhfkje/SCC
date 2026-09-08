@@ -38,7 +38,15 @@ for (const version of ["SCCSRC1", "SCCSRC2"]) {
 					requests.push(request);
 					return Response.json({
 						ok: true,
-						result: { changed: true, source_ref, manual_note: request.input.note },
+						result: {
+							changed: true,
+							source_ref,
+							manual_note: request.input.note,
+							mutation_id: request.mutation_id,
+							replay: false,
+							entity_version: 1,
+							generation: 1,
+						},
 					});
 				}
 				return Response.json({
@@ -67,9 +75,11 @@ for (const version of ["SCCSRC1", "SCCSRC2"]) {
 					name: "get_context",
 					arguments: { from: "2026-09-03", to: "2026-09-03" },
 				});
-				// Read compatibility text too: both representations must preserve the evidence.
-				const parsed = JSON.parse(context.content[0].text);
-				assert.deepEqual(parsed.source_context, [row]);
+				// Contract v2 presents the evidence once in structured data.
+				const parsed = context.structuredContent.data;
+				assert.equal(context.structuredContent.schema_version, "2.0");
+				assert.equal(parsed.source_context[0].text, row.text);
+				assert.deepEqual(parsed.source_context[0].structure, row.structure);
 				const result = await client.callTool({
 					name: "set_manual_note",
 					arguments: {
@@ -82,7 +92,8 @@ for (const version of ["SCCSRC1", "SCCSRC2"]) {
 				assert.equal(requests.length, 1);
 				assert.equal(requests[0].input.source_ref, source_ref);
 				assert.equal(requests[0].mutation_id, "boundary-note-001");
-				assert.deepEqual(context.structuredContent, parsed);
+				assert.equal(context.structuredContent.ok, true);
+				assert.throws(() => JSON.parse(context.content[0].text));
 			},
 		);
 	});
@@ -92,14 +103,21 @@ test("check_integrity returns detailed categories as structured content", async 
 	const report = {
 		ok: false,
 		source_history: { ok: false, missing: ["history:1"] },
+		source_structure: { ok: true },
+		inbox: { ok: true },
 		manual_tasks: { ok: true },
 	};
 	await session(
 		async () => Response.json(report),
 		async (client) => {
 			const result = await client.callTool({ name: "check_integrity", arguments: {} });
-			assert.deepEqual(result.structuredContent, report);
-			assert.deepEqual(JSON.parse(result.content[0].text), report);
+			assert.deepEqual(result.structuredContent.data, {
+				...report,
+				audit_scope: "DATABASE",
+				requested_course_id: null,
+			});
+			assert.equal(result.structuredContent.ok, true);
+			assert.throws(() => JSON.parse(result.content[0].text));
 		},
 	);
 });
