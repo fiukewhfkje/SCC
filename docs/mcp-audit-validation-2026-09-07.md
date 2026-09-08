@@ -61,3 +61,9 @@ bytes. One SQLite request/read remains. The real full response is still substant
 
 Post-refinement tests: 238 Node cases and 130 Worker cases pass; type check and lint
 pass. The final release identity and post-refinement production checks follow below.
+
+A final diagnostic regression reproduced another LKG bug: `collector_state.result_json`
+retains the last successful payload, so preferring its health hid a newer failed attempt.
+Diagnostics now prefer source-health telemetry tied to the latest attempt and report
+FAILED while retaining last_known_good_available. Focused diagnostic tests (26) and
+Worker coverage/diagnostic tests (6) passed, along with TypeScript and lint.

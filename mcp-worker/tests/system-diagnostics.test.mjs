@@ -548,3 +548,33 @@ test("diagnostics expose an absent optional Stats document without adding an ope
 	snapshot.source_health[0].status = "INCOMPLETE";
 	assert.equal(diagnose(snapshot).course_coverage[0].coverage_state, "INCOMPLETE");
 });
+
+test("a failed latest attempt cannot inherit HEALTHY from retained last-known-good content", () => {
+	const snapshot = healthySnapshot();
+	snapshot.collector_state.push({
+		source_id: "collector:schoology",
+		provider: "SCHOOLOGY",
+		last_observed_at: NOW.toISOString(),
+		last_complete_at: "2026-08-29T15:59:00.000Z",
+		result_json: JSON.stringify({
+			complete: true,
+			changed: true,
+			observed_at: "2026-08-29T15:59:00.000Z",
+			health: { status: "HEALTHY" },
+		}),
+	});
+	snapshot.source_health.push({
+		source_id: "collector:schoology",
+		status: "INCOMPLETE",
+		last_attempt_at: NOW.toISOString(),
+		last_success_at: "2026-08-29T15:59:00.000Z",
+		ttl_seconds: 600,
+		has_last_known_good: 1,
+		last_error: "provider unavailable",
+	});
+	const report = diagnose(snapshot);
+	assert.equal(report.collectors.schoology.sources[0].status, "FAILING");
+	assert.equal(report.collectors.schoology.sources[0].semantic_result, "FAILED");
+	assert.equal(report.collectors.schoology.sources[0].last_known_good_available, true);
+	assert.notEqual(report.overall.status, "HEALTHY");
+});

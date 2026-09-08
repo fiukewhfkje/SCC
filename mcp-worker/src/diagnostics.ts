@@ -233,14 +233,20 @@ function collectorSections(snapshot: SqliteDiagnosticSnapshot, now: Date) {
 				const stale = Boolean(
 					ttl && (!lastSuccess || (ageSeconds(lastSuccess, now) ?? 0) > ttl),
 				);
+				// result_json deliberately retains last-known-good content after failed reads.
+				// Only telemetry tied to this attempt can override that retained health.
+				const currentAttemptHealth =
+					text(health.last_attempt_at) === text(state.last_observed_at);
 				const healthStatus = text(
-					currentCollectorState
+					currentCollectorState && !currentAttemptHealth
 						? resultHealth.status || health.status
 						: health.status || resultHealth.status,
 				);
 				const changed = result.changed;
 				const semanticResult =
-					result.complete === false
+					result.complete === false ||
+					(currentAttemptHealth &&
+						!["HEALTHY", "UNCHANGED", "FRESH", "OK"].includes(healthStatus))
 						? "FAILED"
 						: changed === false || healthStatus === "UNCHANGED"
 							? "UNCHANGED"
