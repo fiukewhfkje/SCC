@@ -127,7 +127,9 @@ test("history and current evidence are separated without changing teacher cells 
 	assert.equal(result.source_context[0].source_url, null);
 	assert.equal(result.source_context[0].anchor_date, "2026-09-03");
 	assert.equal(result.source_context[0].date, undefined);
-	assert.deepEqual(result.manual_tasks, [manual]);
+	assert.deepEqual(result.manual_tasks, [
+		{ ...manual, completion_state: "NOT_DONE", resolution_basis: "MANUAL_TASK_STATE" },
+	]);
 	assert.equal(result.manual_done.length, 1);
 	assert.equal(result.system_health, "HEALTHY");
 	assert.equal(result.coverage_state, "INCOMPLETE");
@@ -211,4 +213,16 @@ test("unknown submission timestamps cannot complete work and exact not-done over
 	const reopened = resolvedAssignment(item, { done: false });
 	assert.equal(reopened.completion_state, "NOT_DONE");
 	assert.equal(reopened.actionability, "ACTIONABLE");
+});
+
+test("rolling deployment resolves old internal ACTIVE tasks without relying on new presentation fields", async () => {
+	const result = await planningContext({
+		manual_tasks: [{ task_id: "s", status: "ACTIVE" }],
+		todos: [{ task_id: "g", status: "ACTIVE" }],
+	});
+	for (const task of [...result.manual_tasks, ...result.todos]) {
+		assert.equal(task.actionability, "ACTIONABLE");
+		assert.equal(task.completion_state, "NOT_DONE");
+		assert.equal(task.resolution_basis, "MANUAL_TASK_STATE");
+	}
 });

@@ -221,7 +221,25 @@ test("normal get_context preserves the dedicated manual_tasks branch", async () 
 		today,
 		today,
 	);
-	assert.deepEqual(response.manual_tasks, [task]);
-	assert.deepEqual(response.source_context.map(row => ({text:row.text,structure:row.structure,source_ref:row.source_ref})), [structuredSource,unstructuredSource].map(row=>({text:row.text,structure:row.structure,source_ref:row.source_ref})));
- assert.equal(response.source_context[0].anchor_date, today);
+	assert.deepEqual(response.manual_tasks, [
+		{
+			...task,
+			completion_state: "NOT_DONE",
+			actionability: "ACTIONABLE",
+			resolution_basis: "MANUAL_TASK_STATE",
+		},
+	]);
+	assert.deepEqual(
+		response.source_context.map((row) => ({
+			text: row.text,
+			structure: row.structure,
+			source_ref: row.source_ref,
+		})),
+		[structuredSource, unstructuredSource].map((row) => ({
+			text: row.text,
+			structure: row.structure,
+			source_ref: row.source_ref,
+		})),
+	);
+	assert.equal(response.source_context[0].anchor_date, today);
 });

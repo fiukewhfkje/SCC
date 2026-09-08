@@ -113,6 +113,20 @@ export async function resolveSourceTasks(row: Row, done: Map<string, Row>) {
 }
 
 export async function planningContext<T extends Row>(input: T, includeHistory = false) {
+	// A zero-traffic Worker may read a Durable Object still running the previous
+	// version. Explicit ACTIVE lifecycle is sufficient authority across that boundary.
+	const activeManualTasks = (value: unknown) =>
+		rows(value)
+			.filter((task) => task.status === "ACTIVE")
+			.map((task) => ({
+				...task,
+				completion_state: "NOT_DONE",
+				actionability: "ACTIONABLE",
+				resolution_basis: "MANUAL_TASK_STATE",
+			}));
+	const manualTasks = activeManualTasks(input.manual_tasks);
+	const todos = activeManualTasks(input.todos);
+
 	const done = new Map(rows(input.manual_done).map((row) => [text(row.item_key), row]));
 	const relevantKeys = new Set<string>();
 	const freshness = new Map(
@@ -201,6 +215,8 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 	const { semantics: _semantics, source_system, ...preserved } = input;
 	const result = {
 		...preserved,
+		manual_tasks: manualTasks,
+		todos,
 		course_coverage: rows(input.course_coverage),
 		source_context: sourceRows.filter((row) => row.source_authority === "CURRENT"),
 		historical_source_context: sourceRows.filter(
@@ -307,7 +323,7 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 			manual_school_tasks: rows(input.manual_tasks).filter(
 				(task) => task.status === "ACTIVE",
 			),
-			general_todos: rows(input.todos).filter((task) => task.status === "ACTIVE"),
+			general_todos: todos,
 			schoology_assignments: assignments,
 			schoology_events: events,
 			teacher_rows: result.source_context,

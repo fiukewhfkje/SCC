@@ -524,7 +524,9 @@ export function formatToolResult(
 		return formatToolResult(
 			name,
 			{
-				error: "SCC output contract validation failed; mutation outcome may be committed. Retry with the same mutation_id.",
+				error: isWrite
+					? "SCC output contract validation failed; mutation outcome may be committed. Retry with the same mutation_id."
+					: "SCC output contract validation failed; read result unavailable.",
 			},
 			input,
 		);
