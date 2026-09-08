@@ -63,6 +63,17 @@ async function collectorResult(observedAt = "2026-08-29T12:00:00.000Z") {
 }
 
 describe("fail-closed SCC write budget", () => {
+	it("exposes physical database size without allowing unscoped writes", async () => {
+		await inObject("size-accessor", (object, state) => {
+			expect(object.writeBudget.storage.sql.databaseSize).toBe(
+				state.storage.sql.databaseSize,
+			);
+			expect(object.writeBudget.storage.sql.databaseSize).toBeGreaterThan(0);
+			expect(() => object.writeBudget.storage.sql.exec("DELETE FROM courses")).toThrow(
+				"UNSCOPED_SQLITE_MUTATION_REJECTED",
+			);
+		});
+	});
 	it("strictly selects only the two explicit profiles", () => {
 		expect(parseWriteBudgetProfile("PAID_MIGRATION")).toBe("PAID_MIGRATION");
 		expect(parseWriteBudgetProfile("FREE")).toBe("FREE");

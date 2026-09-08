@@ -153,6 +153,9 @@ export class WriteBudgetGuard {
 		this.profile = parseWriteBudgetProfile(profileValue);
 		this.alerter = new WriteBudgetAlerter(this.profile, alertTransport);
 		const guardedSql = {
+			get databaseSize() {
+				return storage.sql.databaseSize;
+			},
 			exec: <T extends Record<string, SqlValue> = Record<string, SqlValue>>(
 				query: string,
 				...bindings: SqlValue[]

@@ -377,3 +377,30 @@ raw event dates/text, notes/header topology, exact partial completion, college I
 and completed state, failed source diagnostics and non-mutating detail projection.
 Existing planning, course policy/discovery, provider selection, history, mutation
 lifecycle and scheduled self-relay regressions all remain enabled in the full suite.
+
+## Production qualification and measured backend follow-up
+
+Commit 145074f passed the authenticated private-source candidate gate, all 19 MCP
+schemas, same-window fast/detail equivalence, Calc raw-source presence, Statistics
+Book HW event/policy, HEALTHY diagnostics and integrity before promotion. Production
+qualification passed afterward. Real context counters: 15 queries, 2,986 rows read,
+1,180 returned and zero written; observed Worker round trip was 27 ms. Runtime
+sub-millisecond timers reported zero backend durations, so these do not establish
+literal zero query cost.
+
+All 30 equal-text history groups have different structure, fingerprints and
+observation timestamps. None are duplicate-equivalent snapshots; no cleanup is safe.
+
+A further measured read inefficiency was found: the assembler fetched all six
+collector result blobs but consumed only SCHOOLOGY. By-provider live blob bytes:
+Schoology 27,010; Blackboard 110,072; HOME 133,395; SCHOOL bridge 4,542. Moving the
+existing exact provider predicate into SQL avoids materializing **248,009 unused
+bytes per context assembly**, while retaining every cache and all current normalized
+teacher/college evidence. History `6fb61ea` confirms this read was introduced solely
+for Schoology cache assembly. The six-row table still needs no new provider index.
+A real SQLite regression keeps a 100 KB unrelated cache stored and proves it is not
+returned by the context cache query.
+
+Post-promotion database_bytes was null because WriteBudgetGuard's SQL wrapper did
+not forward the read-only accessor. The wrapper now forwards databaseSize while
+continuing to reject unscoped writes; a real-DO regression checks both properties.

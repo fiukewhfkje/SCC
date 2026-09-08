@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
-import { compareShadowContexts } from "../src/phase4-shadow.ts";
+import { buildSqliteGoogleContext, compareShadowContexts } from "../src/phase4-shadow.ts";
 import type { SccDurableObject, SccGoogleSnapshot } from "../src/scc-sqlite.ts";
 
 const NOW = "2026-08-27T16:00:00.000Z";
@@ -794,5 +794,54 @@ describe("Phase 4 semantic comparator", () => {
 		expect(comparison.caught_up).toBe(false);
 		expect(comparison.diagnostic.sqlite_mirror_in_sync).toBe(false);
 		expect(comparison.diagnostic.sqlite_mirror_last_attempt_status).toBe("FAILED");
+	});
+});
+
+it("context does not materialize unrelated rich collector caches", async () => {
+	const stub = env.SCC_SQLITE.getByName("phase4-selective-cache-read");
+	await stub.fetch("https://test.invalid/not-found");
+	await runInDurableObject(stub, (object: SccDurableObject, state) => {
+		object.repository.backfill(richSnapshot(), () => NOW);
+		state.storage.sql.exec(
+			"INSERT INTO collector_state (source_id, provider, last_observed_at, result_json, updated_at) VALUES (?, 'BLACKBOARD_ICS', ?, ?, ?)",
+			ICS,
+			NOW,
+			JSON.stringify({ unused: "x".repeat(100000) }),
+			NOW,
+		);
+		let returnedCacheRows = -1;
+		const sql = {
+			exec(query: string, ...bindings: any[]) {
+				const cursor = state.storage.sql.exec(query, ...bindings);
+				if (query.includes("result_json FROM collector_state")) {
+					const values = cursor.toArray();
+					returnedCacheRows = values.length;
+					return {
+						...cursor,
+						rowsRead: cursor.rowsRead,
+						rowsWritten: cursor.rowsWritten,
+						toArray: () => values,
+					} as any;
+				}
+				return cursor;
+			},
+		};
+		const result = buildSqliteGoogleContext(
+			sql,
+			"2026-08-20",
+			"2026-09-03",
+			"2026-08-27",
+			new Date(NOW),
+		);
+		expect(returnedCacheRows).toBe(0);
+		expect(result.read_metrics.rows_written).toBe(0);
+		expect(
+			state.storage.sql
+				.exec(
+					"SELECT length(result_json) AS bytes FROM collector_state WHERE source_id = ?",
+					ICS,
+				)
+				.one().bytes,
+		).toBeGreaterThan(100000);
 	});
 });

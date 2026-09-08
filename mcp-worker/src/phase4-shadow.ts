@@ -636,7 +636,7 @@ export function buildSqliteGoogleContext(
 	);
 	const noteRows = readRows("SELECT source_ref, note FROM manual_notes ORDER BY source_ref");
 	const collectorRows = readRows(
-		"SELECT source_id, provider, result_json FROM collector_state ORDER BY source_id",
+		"SELECT source_id, provider, result_json FROM collector_state WHERE provider = 'SCHOOLOGY' ORDER BY source_id",
 	);
 	const retrievalMs = performance.now() - retrievalStarted;
 
