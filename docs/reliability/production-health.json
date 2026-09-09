@@ -1,66 +1,24 @@
 {
-  "diagnose_system": {
-    "overall": {
-      "status": "HEALTHY",
-      "generated_at": "2026-09-09T04:25:15.050Z",
-      "summary": "Canonical SCC health and safety checks passed.",
-      "reasons": [],
-      "action_required": false
-    },
-    "authority": {
-      "reachable": true,
-      "canonical_read_authority": "SQLITE",
-      "canonical_write_authority": "SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX",
-      "schema_version": 15
-    },
-    "deployment": {
-      "worker_git_commit": null,
-      "worker_version_id": "c037aa3f-36ff-4c32-9d70-ac53b181e229",
-      "version_identity_state": "AVAILABLE",
-      "deployment_identity_state": "UNAVAILABLE"
-    },
-    "collectors": {
-      "home_google": {
-        "status": "HEALTHY",
-        "enabled": true,
-        "configured": true,
-        "failures": []
-      },
-      "school_google_bridge": {
-        "status": "HEALTHY",
-        "enabled": true,
-        "configured": true,
-        "failures": []
-      },
-      "schoology": {
-        "status": "HEALTHY",
-        "enabled": true,
-        "configured": true,
-        "failures": []
-      },
-      "blackboard_ics": {
-        "status": "HEALTHY",
-        "enabled": true,
-        "configured": true,
-        "failures": []
-      },
-      "canvas": {
-        "status": "EXPECTED_DISABLED",
-        "enabled": false,
-        "configured": false,
-        "failures": []
-      }
-    },
-    "warnings": [],
-    "errors": []
+  "status": "PASS",
+  "checked_at": "2026-09-09T15:22:05.380Z",
+  "version": "6ee13dd2-27a9-44a2-ae45-c76b747a19b3",
+  "commit": "8f41ee2ce640fffad12e66ddc6714de914810184",
+  "health": "HEALTHY",
+  "integrity_ok": true,
+  "tool_count": 16,
+  "output_schema_count": 16,
+  "schema_checks": 5,
+  "storage_counts": {
+    "current_rows": 61,
+    "documents": 3
   },
-  "check_integrity": {
-    "ok": true,
-    "canonical_work_count": 211,
-    "active_work_count": 168,
-    "evidence_count": 434,
-    "unresolved_reconciliation": 0,
-    "duplicate_candidates": 0,
-    "source_conflicts": 0
-  }
+  "returned_current_rows": 61,
+  "returned_historical_rows": 5,
+  "item_preservation_checks": 104,
+  "teacher_and_document_checks": 69,
+  "detailed_bytes": 917294,
+  "planning_bytes": 184823,
+  "coverage_state": "COMPLETE",
+  "failures": [],
+  "failure_count": 0
 }
