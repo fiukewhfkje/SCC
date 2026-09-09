@@ -134,5 +134,5 @@ The suites assert intermediate and persisted behavior where applicable:
 ## Current expectation
 
 The source-rotation command contains two passing tests. The Worker certification contains
-thirteen passing tests. Any nonzero exit is a release blocker and must be investigated;
+fifteen passing tests (thirteen import tests and two semantic release holdouts). Any nonzero exit is a release blocker and must be investigated;
 assertions must not be relaxed merely to obtain a green checkpoint.

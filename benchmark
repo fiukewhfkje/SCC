@@ -596,7 +596,9 @@ async function main() {
 	if (failures) process.exitCode = 1;
 }
 
-main().catch((error) => {
+module.exports = { accessToken, createMcpClient, contextFromToolResult };
+
+if (require.main === module) main().catch((error) => {
 	console.error(`Benchmark failed: ${error instanceof Error ? error.message : "unknown error"}`);
 	process.exitCode = 1;
 });

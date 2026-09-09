@@ -211,3 +211,271 @@ test("an undated document remention retains old authoritative completion and unr
 	assert.ok(course.completed_reference?.some((item) => item.title === title));
 	assert.ok(JSON.stringify(course.teacher_sources).includes("Finish a separate analysis"));
 });
+
+test("deduping multiple linked events preserves every distinct instruction", async () => {
+	const detail = await planningContext({
+		target,
+		schoology: {
+			courses: [
+				{
+					section_id: "csa",
+					assignments: [
+						{
+							item_key: "schoology:assignment:csa:lab",
+							title: "Lab",
+							due: "2026-09-09",
+						},
+					],
+					events: [
+						{
+							event_id: "first",
+							assignment_id: "lab",
+							type: "assignment",
+							title: "Lab",
+							start: "2026-09-09",
+							description: "Bring the physical notebook",
+						},
+						{
+							event_id: "second",
+							assignment_id: "lab",
+							type: "assignment",
+							title: "Lab",
+							start: "2026-09-09",
+							description: "Upload the separate code file",
+						},
+					],
+				},
+			],
+		},
+	});
+	const compact = JSON.stringify(fastPlanningContext(detail));
+	assert.ok(compact.includes("Bring the physical notebook"));
+	assert.ok(compact.includes("Upload the separate code file"));
+});
+
+test("reprojection retains provider deadline and submitted completion", async () => {
+	const first = await planningContext({
+		target,
+		schoology: {
+			courses: [
+				{
+					section_id: "stats",
+					assignments: [
+						{
+							item_key: "schoology:assignment:stats:deadline",
+							title: "Project",
+							due: "2026-09-10T03:59:00Z",
+							submission_state: "SUBMITTED",
+						},
+					],
+				},
+			],
+		},
+	});
+	const second = await planningContext(first);
+	assert.equal(second.schoology.courses[0].assignments[0].due_at, "2026-09-10T03:59:00.000Z");
+	assert.equal(second.schoology.courses[0].assignments[0].due_date, "2026-09-09");
+	assert.equal(second.schoology.courses[0].assignments[0].completion_state, "DONE");
+});
+
+test("reprojection cannot resurrect completed college work", async () => {
+	const first = await planningContext({
+		target,
+		college: {
+			courses: [{ course_id: "psych", course_name: "Psych" }],
+			work_items: [
+				{
+					work_id: "done-psych",
+					course_id: "psych",
+					title: "Finished quiz",
+					status: "DONE",
+					canonical_status: "ACTIVE",
+				},
+			],
+		},
+	});
+	const second = fastPlanningContext(await planningContext(first));
+	assert.equal(second.planning_evidence.courses[0].college_work, undefined);
+	assert.equal(second.planning_evidence.courses[0].completed_reference[0].work_id, "done-psych");
+});
+
+test("document completion remains authoritative after a second projection", async () => {
+	const first = await planningContext({
+		target,
+		source_document_context: [
+			{
+				source_document_context_id: "doc",
+				section_id: "stats",
+				text: "Old report; Finish appendix",
+			},
+		],
+		manual_done: [
+			{
+				item_key: "schoology:assignment:stats:report",
+				title: "Old report",
+				done: true,
+				marked_at: "2020-01-01T12:00:00Z",
+			},
+		],
+	});
+	const second = fastPlanningContext(await planningContext(first));
+	assert.ok(
+		second.planning_evidence.courses
+			.find((c) => c.section_id === "stats")
+			.completed_reference?.some((item) => item.title === "Old report"),
+	);
+});
+
+test("old completion rementioned only in a manual note remains exclusion evidence", async () => {
+	const result = fastPlanningContext(
+		await planningContext({
+			target,
+			source_context: [
+				{
+					source_ref: "note-row",
+					section_id: "stats",
+					text: "Course reminders",
+					manual_note: "Old report; Finish independent appendix",
+				},
+			],
+			manual_done: [
+				{
+					item_key: "schoology:assignment:stats:report",
+					title: "Old report",
+					done: true,
+					marked_at: "2020-01-01T12:00:00Z",
+				},
+			],
+		}),
+	);
+	assert.ok(
+		result.planning_evidence.courses
+			.find((c) => c.section_id === "stats")
+			.completed_reference?.some((item) => item.title === "Old report"),
+	);
+});
+
+test("an aged same-course completion remains available for a paraphrased teacher remention", async () => {
+	const result = fastPlanningContext(
+		await planningContext({
+			target,
+			source_context: [
+				{
+					source_ref: "ap-reminder",
+					section_id: "csa",
+					text: "Remember to work through 1.0-1.8 in AP Classroom; Finish new Java lab",
+				},
+			],
+			manual_done: [
+				{
+					item_key: "schoology:assignment:csa:quiz",
+					title: "AP Classroom Quizzes 1.0-1.8",
+					done: true,
+					marked_at: "2020-01-01T12:00:00Z",
+				},
+			],
+		}),
+	);
+	assert.ok(
+		result.planning_evidence.courses
+			.find((c) => c.section_id === "csa")
+			.completed_reference?.some((item) => item.title === "AP Classroom Quizzes 1.0-1.8"),
+	);
+});
+
+test("undated document retains explicit reopen state independently of completed neighbor", async () => {
+	const titles = ["Old essay", "Bring the draft"];
+	const keys = await Promise.all(
+		titles.map((title) => sourceTaskItemKey({ section_id: "stats", title })),
+	);
+	const result = fastPlanningContext(
+		await planningContext({
+			target,
+			source_document_context: [
+				{
+					source_document_context_id: "reopen-doc",
+					section_id: "stats",
+					text: titles.join("; "),
+				},
+			],
+			manual_done: keys.map((item_key, i) => ({
+				item_key,
+				title: titles[i],
+				done: i === 0,
+				marked_at: "2020-01-01T12:00:00Z",
+			})),
+		}),
+	);
+	const doc = result.planning_evidence.courses.find((c) => c.section_id === "stats")
+		.teacher_sources[0].document_context[0];
+	assert.ok(
+		doc.completion_effects?.some(
+			(item) => item.item_key === keys[1] && item.completion_state === "NOT_DONE",
+		),
+	);
+	assert.ok(
+		doc.completion_effects?.some(
+			(item) => item.item_key === keys[0] && item.completion_state === "DONE",
+		),
+	);
+});
+
+test("college instructions and distinct source facts survive compact planning", async () => {
+	const result = fastPlanningContext(
+		await planningContext({
+			target,
+			college: {
+				courses: [{ course_id: "psych", course_name: "Psych" }],
+				work_items: [
+					{
+						work_id: "psych-facts",
+						course_id: "psych",
+						title: "Response",
+						status: "NOT_DONE",
+						notes: "Include an annotated bibliography",
+						evidence: [
+							{
+								evidence_id: "plan",
+								source_id: "syllabus",
+								source_text: "Upload a separate PDF",
+							},
+							{
+								evidence_id: "board",
+								source_id: "blackboard",
+								source_text: "Bring the signed paper copy",
+							},
+						],
+					},
+				],
+			},
+		}),
+	);
+	for (const fact of [
+		"Include an annotated bibliography",
+		"Upload a separate PDF",
+		"Bring the signed paper copy",
+		"plan",
+		"board",
+	])
+		assert.ok(JSON.stringify(result).includes(fact), fact);
+});
+
+test("real synthetic-biology coursework is not mistaken for a certification fixture", async () => {
+	const { explicitlySyntheticEvidence } = await import("../src/phase4-shadow.ts");
+	assert.equal(
+		explicitlySyntheticEvidence({
+			source_item_id: "assignment:real",
+			observed_title: "Synthetic biology certification",
+			source_text: "Design the test fixture for your lab",
+		}),
+		false,
+	);
+	assert.equal(
+		explicitlySyntheticEvidence({
+			source_item_id: "fixture:synthetic:item",
+			observed_title: "Certification-only practice item",
+			source_text: "Synthetic production certification record; not assigned coursework.",
+		}),
+		true,
+	);
+});

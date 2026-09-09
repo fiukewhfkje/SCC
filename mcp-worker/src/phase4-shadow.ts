@@ -1,3 +1,4 @@
+import { planningCalendarDate } from "./planning-context.ts";
 import {
 	courseSourcePolicy,
 	courseCoverage as evaluateCourseCoverage,
@@ -228,18 +229,13 @@ function apiValue(value: unknown): string {
 }
 
 export function explicitlySyntheticEvidence(row: SqlRow): boolean {
-	const value =
-		`${text(row.source_item_id)}\n${text(row.observed_title)}\n${text(row.source_text)}`
-			.toLowerCase()
-			.slice(0, 12_000);
-	return (
-		/\bsynthetic\b/.test(value) &&
-		/\b(?:certification|test fixture|not assigned coursework|certification-only)\b/.test(value)
-	);
+	// Certification fixtures carry a reserved provider-item namespace. Ordinary
+	// coursework may discuss synthetic data or test fixtures; prose is not identity.
+	return text(row.source_item_id).startsWith("fixture:synthetic:");
 }
 
 function dateKey(value: unknown): string {
-	return text(value).slice(0, 10);
+	return planningCalendarDate(value) ?? "";
 }
 
 function dateInNewYork(value: unknown): string {
@@ -952,16 +948,7 @@ export function buildSqliteGoogleContext(
 		if (workEvidence.length && workEvidence.every(explicitlySyntheticEvidence)) continue;
 		const evidenceStarted = performance.now();
 		const due = dueFor(work, workEvidence, manual, sourceById);
-		let selectedEvidence = workEvidence;
-		const hasAuditableIdentityMatch = workEvidence.some((row) =>
-			/"identity_match":"MECHANICAL_ALIAS_AND_DUE"/.test(text(row.source_text)),
-		);
-		if (!due.has_conflict && workEvidence.length > 1 && !hasAuditableIdentityMatch) {
-			const selectedId = text(due.selected[0]?.evidence_id);
-			selectedEvidence = selectedId
-				? workEvidence.filter((row) => text(row.evidence_id) === selectedId).slice(0, 1)
-				: workEvidence.slice(0, 1);
-		}
+		// Choosing the authoritative deadline does not make other source instructions redundant.
 		evidenceSelectionMs += performance.now() - evidenceStarted;
 		workCandidates.push({
 			due_key: dateKey(due.due_at),
@@ -996,7 +983,7 @@ export function buildSqliteGoogleContext(
 					requirement_override: text(manual?.requirement_override),
 					title_override: text(manual?.title_override),
 				},
-				evidence: selectedEvidence.slice(0, 20).map((row) => ({
+				evidence: workEvidence.map((row) => ({
 					evidence_id: text(row.evidence_id),
 					source_id: text(row.source_id),
 					source_type: text(sourceById.get(text(row.source_id))?.source_type),

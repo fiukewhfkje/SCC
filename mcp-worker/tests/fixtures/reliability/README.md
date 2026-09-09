@@ -70,3 +70,25 @@ Both helpers accept the corpus path; the scorer takes the response file first.
 A passing corpus proves its declared obligations. It does not prove arbitrary source
 English, unlimited payload sizes, or deployed behavior. See the certification report in
 `docs/reliability/2026-09-09-certification.md` for release blockers and measured scope.
+
+## Continuation release qualification
+
+The user requested continued bug discovery and release qualification after the initial
+report. `release-holdout.json` adds 16 fresh questions across 11 contexts, including
+multi-event instructions, repeated projection, aged paraphrased completion, undated
+reopen, healthy optional Stats coverage, failed Calc coverage and real coursework using
+synthetic/test-fixture vocabulary. The new
+`tests/certification/semantic-release-holdout.certification.test.ts` adds two fresh real
+SQLite holdouts for winter local-midnight deadlines and 25 supplementary instructions.
+They first passed after the continuation development tests passed; no implementation
+was tuned against them. The certification runner now expects 15 Worker + 2 rotation tests.
+
+The live read-only checker reuses the existing benchmark MCP transport:
+
+```sh
+node --experimental-strip-types scripts/verify-live-reliability.mjs --expected-version VERSION --expected-commit COMMIT
+```
+
+It validates live MCP schemas, source health, integrity, exact release identity,
+SQLite-to-response counts, active identities and detailed-to-compact source preservation.
+It prints aggregate counts only. It never mutates production coursework or provider data.

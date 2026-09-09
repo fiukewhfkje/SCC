@@ -1,0 +1,796 @@
+[
+	{
+		"id": "release-linked",
+		"question": "What does Lab 17 require tonight?",
+		"input": {
+			"target": {
+				"today": "2026-10-06",
+				"requested_range": {
+					"from": "2026-10-06",
+					"to": "2026-10-13"
+				}
+			},
+			"manual_done": [
+				{
+					"item_key": "schoology:assignment:csa:lab17",
+					"title": "Lab 17",
+					"done": false,
+					"marked_at": "2026-10-06T08:00:00Z"
+				}
+			],
+			"schoology": {
+				"courses": [
+					{
+						"section_id": "csa",
+						"assignments": [
+							{
+								"item_key": "schoology:assignment:csa:lab17",
+								"title": "Lab 17",
+								"due": "2026-10-07T03:59:00Z"
+							}
+						],
+						"events": [
+							{
+								"event_id": "rubric",
+								"assignment_id": "lab17",
+								"type": "assignment",
+								"title": "Lab 17",
+								"start": "2026-10-07T03:59:00Z",
+								"description": "Print the rubric"
+							},
+							{
+								"event_id": "photo",
+								"assignment_id": "lab17",
+								"type": "assignment",
+								"title": "Lab 17",
+								"start": "2026-10-07T03:59:00Z",
+								"description": "Attach the photograph"
+							}
+						]
+					}
+				]
+			}
+		},
+		"projection_passes": 1,
+		"expected": {
+			"must_include": ["schoology:assignment:csa:lab17"],
+			"must_exclude": [],
+			"must_preserve": ["Print the rubric", "Attach the photograph"],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 1,
+			"completed": [],
+			"must_report_incomplete": true
+		}
+	},
+	{
+		"id": "release-deadline",
+		"question": "What is due tonight after rereading my agenda?",
+		"input": {
+			"target": {
+				"today": "2026-10-06",
+				"requested_range": {
+					"from": "2026-10-06",
+					"to": "2026-10-13"
+				}
+			},
+			"manual_done": [
+				{
+					"item_key": "schoology:assignment:csa:lab17",
+					"title": "Lab 17",
+					"done": false,
+					"marked_at": "2026-10-06T08:00:00Z"
+				}
+			],
+			"schoology": {
+				"courses": [
+					{
+						"section_id": "csa",
+						"assignments": [
+							{
+								"item_key": "schoology:assignment:csa:lab17",
+								"title": "Lab 17",
+								"due": "2026-10-07T03:59:00Z"
+							}
+						],
+						"events": [
+							{
+								"event_id": "rubric",
+								"assignment_id": "lab17",
+								"type": "assignment",
+								"title": "Lab 17",
+								"start": "2026-10-07T03:59:00Z",
+								"description": "Print the rubric"
+							},
+							{
+								"event_id": "photo",
+								"assignment_id": "lab17",
+								"type": "assignment",
+								"title": "Lab 17",
+								"start": "2026-10-07T03:59:00Z",
+								"description": "Attach the photograph"
+							}
+						]
+					}
+				]
+			}
+		},
+		"projection_passes": 2,
+		"expected": {
+			"must_include": ["schoology:assignment:csa:lab17"],
+			"must_exclude": [],
+			"must_preserve": ["2026-10-06T23:59:00-04:00"],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 1,
+			"completed": [],
+			"must_report_incomplete": true
+		}
+	},
+	{
+		"id": "release-psych-left",
+		"question": "What required Psych work remains?",
+		"input": {
+			"target": {
+				"today": "2026-10-06",
+				"requested_range": {
+					"from": "2026-10-06",
+					"to": "2026-10-13"
+				}
+			},
+			"college": {
+				"courses": [
+					{
+						"course_id": "psych",
+						"course_name": "Psych"
+					}
+				],
+				"work_items": [
+					{
+						"work_id": "finished-reflection",
+						"course_id": "psych",
+						"title": "Reflection A",
+						"status": "DONE"
+					},
+					{
+						"work_id": "next-reflection",
+						"course_id": "psych",
+						"title": "Reflection B",
+						"status": "NOT_DONE",
+						"notes": "Cite two peer-reviewed papers",
+						"evidence": [
+							{
+								"evidence_id": "format",
+								"source_text": "Include the reference list"
+							}
+						]
+					},
+					{
+						"work_id": "practice-extra",
+						"course_id": "psych",
+						"title": "Optional practice",
+						"status": "NOT_DONE",
+						"requirement": "OPTIONAL"
+					}
+				]
+			}
+		},
+		"projection_passes": 2,
+		"expected": {
+			"must_include": ["next-reflection"],
+			"must_exclude": ["finished-reflection", "practice-extra"],
+			"must_preserve": ["Cite two peer-reviewed papers", "Include the reference list"],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 1,
+			"completed": [],
+			"must_report_incomplete": true
+		}
+	},
+	{
+		"id": "release-psych-extra",
+		"question": "Anything optional for Psych?",
+		"input": {
+			"target": {
+				"today": "2026-10-06",
+				"requested_range": {
+					"from": "2026-10-06",
+					"to": "2026-10-13"
+				}
+			},
+			"college": {
+				"courses": [
+					{
+						"course_id": "psych",
+						"course_name": "Psych"
+					}
+				],
+				"work_items": [
+					{
+						"work_id": "finished-reflection",
+						"course_id": "psych",
+						"title": "Reflection A",
+						"status": "DONE"
+					},
+					{
+						"work_id": "next-reflection",
+						"course_id": "psych",
+						"title": "Reflection B",
+						"status": "NOT_DONE",
+						"notes": "Cite two peer-reviewed papers",
+						"evidence": [
+							{
+								"evidence_id": "format",
+								"source_text": "Include the reference list"
+							}
+						]
+					},
+					{
+						"work_id": "practice-extra",
+						"course_id": "psych",
+						"title": "Optional practice",
+						"status": "NOT_DONE",
+						"requirement": "OPTIONAL"
+					}
+				]
+			}
+		},
+		"projection_passes": 1,
+		"expected": {
+			"must_include": ["practice-extra"],
+			"must_exclude": ["finished-reflection", "next-reflection"],
+			"must_preserve": ["Optional practice"],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 1,
+			"completed": [],
+			"must_report_incomplete": true
+		}
+	},
+	{
+		"id": "release-psych-finished",
+		"question": "Did I complete Reflection A?",
+		"input": {
+			"target": {
+				"today": "2026-10-06",
+				"requested_range": {
+					"from": "2026-10-06",
+					"to": "2026-10-13"
+				}
+			},
+			"college": {
+				"courses": [
+					{
+						"course_id": "psych",
+						"course_name": "Psych"
+					}
+				],
+				"work_items": [
+					{
+						"work_id": "finished-reflection",
+						"course_id": "psych",
+						"title": "Reflection A",
+						"status": "DONE"
+					},
+					{
+						"work_id": "next-reflection",
+						"course_id": "psych",
+						"title": "Reflection B",
+						"status": "NOT_DONE",
+						"notes": "Cite two peer-reviewed papers",
+						"evidence": [
+							{
+								"evidence_id": "format",
+								"source_text": "Include the reference list"
+							}
+						]
+					},
+					{
+						"work_id": "practice-extra",
+						"course_id": "psych",
+						"title": "Optional practice",
+						"status": "NOT_DONE",
+						"requirement": "OPTIONAL"
+					}
+				]
+			}
+		},
+		"projection_passes": 2,
+		"expected": {
+			"must_include": [],
+			"must_exclude": ["finished-reflection"],
+			"must_preserve": [],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 0,
+			"completed": ["finished-reflection"],
+			"must_report_incomplete": true
+		}
+	},
+	{
+		"id": "release-general",
+		"question": "Only my general to-dos please.",
+		"input": {
+			"target": {
+				"today": "2026-10-06",
+				"requested_range": {
+					"from": "2026-10-06",
+					"to": "2026-10-13"
+				}
+			},
+			"todos": [
+				{
+					"task_id": "captured-general",
+					"task_scope": "GENERAL",
+					"title": "Read Stats chapter 5",
+					"status": "ACTIVE",
+					"capture": {
+						"device": "WATCH"
+					}
+				},
+				{
+					"task_id": "deleted-general",
+					"task_scope": "GENERAL",
+					"title": "Read Stats chapter 5",
+					"status": "DELETED"
+				}
+			],
+			"manual_tasks": [
+				{
+					"task_id": "school-reading",
+					"task_scope": "SCHOOL",
+					"section_id": "stats",
+					"title": "Read Stats chapter 5",
+					"status": "ACTIVE"
+				}
+			]
+		},
+		"projection_passes": 1,
+		"expected": {
+			"must_include": ["captured-general"],
+			"must_exclude": ["school-reading", "deleted-general"],
+			"must_preserve": ["WATCH"],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 1,
+			"completed": [],
+			"must_report_incomplete": true
+		}
+	},
+	{
+		"id": "release-whole",
+		"question": "What is left, including personal to-dos?",
+		"input": {
+			"target": {
+				"today": "2026-10-06",
+				"requested_range": {
+					"from": "2026-10-06",
+					"to": "2026-10-13"
+				}
+			},
+			"todos": [
+				{
+					"task_id": "captured-general",
+					"task_scope": "GENERAL",
+					"title": "Read Stats chapter 5",
+					"status": "ACTIVE",
+					"capture": {
+						"device": "WATCH"
+					}
+				},
+				{
+					"task_id": "deleted-general",
+					"task_scope": "GENERAL",
+					"title": "Read Stats chapter 5",
+					"status": "DELETED"
+				}
+			],
+			"manual_tasks": [
+				{
+					"task_id": "school-reading",
+					"task_scope": "SCHOOL",
+					"section_id": "stats",
+					"title": "Read Stats chapter 5",
+					"status": "ACTIVE"
+				}
+			]
+		},
+		"projection_passes": 1,
+		"expected": {
+			"must_include": ["captured-general", "school-reading"],
+			"must_exclude": ["deleted-general"],
+			"must_preserve": ["Read Stats chapter 5"],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 2,
+			"completed": [],
+			"must_report_incomplete": true
+		}
+	},
+	{
+		"id": "release-school",
+		"question": "Only school tasks, please.",
+		"input": {
+			"target": {
+				"today": "2026-10-06",
+				"requested_range": {
+					"from": "2026-10-06",
+					"to": "2026-10-13"
+				}
+			},
+			"todos": [
+				{
+					"task_id": "captured-general",
+					"task_scope": "GENERAL",
+					"title": "Read Stats chapter 5",
+					"status": "ACTIVE",
+					"capture": {
+						"device": "WATCH"
+					}
+				},
+				{
+					"task_id": "deleted-general",
+					"task_scope": "GENERAL",
+					"title": "Read Stats chapter 5",
+					"status": "DELETED"
+				}
+			],
+			"manual_tasks": [
+				{
+					"task_id": "school-reading",
+					"task_scope": "SCHOOL",
+					"section_id": "stats",
+					"title": "Read Stats chapter 5",
+					"status": "ACTIVE"
+				}
+			]
+		},
+		"projection_passes": 1,
+		"expected": {
+			"must_include": ["school-reading"],
+			"must_exclude": ["captured-general", "deleted-general"],
+			"must_preserve": [],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 1,
+			"completed": [],
+			"must_report_incomplete": true
+		}
+	},
+	{
+		"id": "release-reminder",
+		"question": "What CSA work is left?",
+		"input": {
+			"target": {
+				"today": "2026-10-06",
+				"requested_range": {
+					"from": "2026-10-06",
+					"to": "2026-10-13"
+				}
+			},
+			"manual_done": [
+				{
+					"item_key": "schoology:assignment:csa:old-checks",
+					"title": "AP Classroom Checks 2.0-2.4",
+					"done": true,
+					"marked_at": "2022-01-01T12:00:00Z"
+				}
+			],
+			"source_context": [
+				{
+					"source_ref": "new-reminder",
+					"section_id": "csa",
+					"text": "Remember to work through AP Classroom checks 2.0-2.4; Build the loop simulator"
+				}
+			]
+		},
+		"projection_passes": 1,
+		"expected": {
+			"must_include": ["source:csa:task:undated:YbGztgeVsO08-P4NaiN70pyz"],
+			"must_exclude": ["schoology:assignment:csa:old-checks"],
+			"must_preserve": ["AP Classroom Checks 2.0-2.4", "Build the loop simulator"],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 1,
+			"completed": [],
+			"must_report_incomplete": true
+		}
+	},
+	{
+		"id": "release-document-reopen",
+		"question": "What Physics work did I reopen?",
+		"input": {
+			"target": {
+				"today": "2026-10-06",
+				"requested_range": {
+					"from": "2026-10-06",
+					"to": "2026-10-13"
+				}
+			},
+			"manual_done": [
+				{
+					"item_key": "source:physics:task:undated:E0J9tG240zgWSqDVvKFe6Gqc",
+					"title": "Submit the revised conclusion",
+					"done": false,
+					"marked_at": "2021-01-01T12:00:00Z"
+				}
+			],
+			"source_document_context": [
+				{
+					"source_document_context_id": "conclusion-document",
+					"section_id": "physics",
+					"text": "Submit the revised conclusion"
+				}
+			]
+		},
+		"projection_passes": 2,
+		"expected": {
+			"must_include": ["source:physics:task:undated:E0J9tG240zgWSqDVvKFe6Gqc"],
+			"must_exclude": [],
+			"must_preserve": ["Submit the revised conclusion"],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 1,
+			"completed": [],
+			"must_report_incomplete": true
+		}
+	},
+	{
+		"id": "release-uncertain",
+		"question": "Anything uncertain I should check for Stats?",
+		"input": {
+			"target": {
+				"today": "2026-10-06",
+				"requested_range": {
+					"from": "2026-10-06",
+					"to": "2026-10-13"
+				}
+			},
+			"source_context": [
+				{
+					"source_ref": "unclear-reading",
+					"section_id": "stats",
+					"text": "Chapter 7 reading?"
+				}
+			]
+		},
+		"projection_passes": 1,
+		"expected": {
+			"must_include": ["source:stats:task:undated:3_oYBafNawIFijycMJsg1Rna"],
+			"must_exclude": [],
+			"must_preserve": ["Chapter 7 reading?"],
+			"must_mark_ambiguous": ["source:stats:task:undated:3_oYBafNawIFijycMJsg1Rna"],
+			"allowed_optional": [],
+			"minimum_selected": 1,
+			"completed": [],
+			"must_report_incomplete": true
+		}
+	},
+	{
+		"id": "release-healthy-stats",
+		"question": "What Stats work remains?",
+		"input": {
+			"target": {
+				"today": "2026-10-06",
+				"requested_range": {
+					"from": "2026-10-06",
+					"to": "2026-10-13"
+				}
+			},
+			"source_health_summary": {
+				"status": "HEALTHY",
+				"warnings": []
+			},
+			"manual_tasks": [
+				{
+					"task_id": "stats-required",
+					"task_scope": "SCHOOL",
+					"section_id": "stats",
+					"title": "Submit the outline",
+					"status": "ACTIVE"
+				}
+			],
+			"course_coverage": [
+				{
+					"section_id": "stats",
+					"course_name": "Stats",
+					"source_policy": {
+						"schoology": "REQUIRED",
+						"teacher_document": "OPTIONAL"
+					},
+					"coverage_state": "COMPLETE",
+					"schoology": {
+						"expectation": "REQUIRED",
+						"status": "HEALTHY"
+					},
+					"teacher_source": {
+						"expectation": "OPTIONAL",
+						"status": "NOT_CONFIGURED"
+					}
+				}
+			]
+		},
+		"projection_passes": 1,
+		"expected": {
+			"must_include": ["stats-required"],
+			"must_exclude": [],
+			"must_preserve": ["Submit the outline"],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 1,
+			"completed": [],
+			"must_report_incomplete": false
+		}
+	},
+	{
+		"id": "release-failed-calc",
+		"question": "Am I done with Calc?",
+		"input": {
+			"target": {
+				"today": "2026-10-06",
+				"requested_range": {
+					"from": "2026-10-06",
+					"to": "2026-10-13"
+				}
+			},
+			"source_health_summary": {
+				"status": "DEGRADED",
+				"warnings": [
+					{
+						"source_id": "calc-source",
+						"reason": "Required Calc source unavailable"
+					}
+				]
+			}
+		},
+		"projection_passes": 1,
+		"expected": {
+			"must_include": [],
+			"must_exclude": [],
+			"must_preserve": ["Required Calc source unavailable"],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 0,
+			"completed": [],
+			"must_report_incomplete": true
+		}
+	},
+	{
+		"id": "release-healthy-sibling",
+		"question": "What work is left while the Calc source is unavailable?",
+		"input": {
+			"target": {
+				"today": "2026-10-06",
+				"requested_range": {
+					"from": "2026-10-06",
+					"to": "2026-10-13"
+				}
+			},
+			"source_health_summary": {
+				"status": "DEGRADED",
+				"warnings": [
+					{
+						"source_id": "calc-source",
+						"reason": "Required Calc source unavailable"
+					}
+				]
+			},
+			"manual_tasks": [
+				{
+					"task_id": "stats-required",
+					"task_scope": "SCHOOL",
+					"section_id": "stats",
+					"title": "Submit the outline",
+					"status": "ACTIVE"
+				}
+			],
+			"course_coverage": [
+				{
+					"section_id": "stats",
+					"course_name": "Stats",
+					"source_policy": {
+						"schoology": "REQUIRED",
+						"teacher_document": "OPTIONAL"
+					},
+					"coverage_state": "COMPLETE",
+					"schoology": {
+						"expectation": "REQUIRED",
+						"status": "HEALTHY"
+					},
+					"teacher_source": {
+						"expectation": "OPTIONAL",
+						"status": "NOT_CONFIGURED"
+					}
+				}
+			]
+		},
+		"projection_passes": 1,
+		"expected": {
+			"must_include": ["stats-required"],
+			"must_exclude": [],
+			"must_preserve": ["Required Calc source unavailable", "Submit the outline"],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 1,
+			"completed": [],
+			"must_report_incomplete": true
+		}
+	},
+	{
+		"id": "release-synthetic-english",
+		"question": "What is due for my lab?",
+		"input": {
+			"target": {
+				"today": "2026-10-06",
+				"requested_range": {
+					"from": "2026-10-06",
+					"to": "2026-10-13"
+				}
+			},
+			"college": {
+				"courses": [
+					{
+						"course_id": "lab",
+						"course_name": "Lab"
+					}
+				],
+				"work_items": [
+					{
+						"work_id": "real-synthetic-lab",
+						"course_id": "lab",
+						"title": "Synthetic materials test fixture",
+						"status": "NOT_DONE",
+						"due_at": "2026-10-06T18:00:00Z"
+					}
+				]
+			}
+		},
+		"projection_passes": 1,
+		"expected": {
+			"must_include": ["real-synthetic-lab"],
+			"must_exclude": [],
+			"must_preserve": ["Synthetic materials test fixture"],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 1,
+			"completed": [],
+			"must_report_incomplete": true
+		}
+	},
+	{
+		"id": "release-old-work",
+		"question": "Anything overdue even if it was assigned ages ago?",
+		"input": {
+			"target": {
+				"today": "2026-10-06",
+				"requested_range": {
+					"from": "2026-10-06",
+					"to": "2026-10-13"
+				}
+			},
+			"school_work": [
+				{
+					"work_id": "aged-work",
+					"section_id": "stats",
+					"title": "Independent data analysis",
+					"due_at": "2024-01-01",
+					"provider_keys": ["schoology:event:cache-removed"],
+					"manual_state": {
+						"status": "ACTIVE"
+					}
+				}
+			]
+		},
+		"projection_passes": 1,
+		"expected": {
+			"must_include": ["aged-work"],
+			"must_exclude": [],
+			"must_preserve": ["Independent data analysis"],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 1,
+			"completed": [],
+			"must_report_incomplete": true
+		}
+	}
+]

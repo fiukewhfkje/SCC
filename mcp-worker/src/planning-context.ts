@@ -177,7 +177,10 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 	const done = new Map<string, Row>();
 	// Latest explicit transition wins across provider key versions. Stable sorting makes
 	// equal/missing timestamps deterministic while retaining the original ledger in detail.
-	for (const row of rows(input.manual_done).sort(
+	for (const row of [
+		...rows(input.completed_reference).map<Row>((row) => ({ ...row, done: true })),
+		...rows(input.manual_done),
+	].sort(
 		(a, b) =>
 			text(a.marked_at).localeCompare(text(b.marked_at)) ||
 			text(a.item_key).localeCompare(text(b.item_key)),
@@ -256,6 +259,15 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 			},
 		),
 	);
+	const sourceDocumentRows: (Row & {
+		planning_tasks: Awaited<ReturnType<typeof resolveSourceTasks>>;
+	})[] = await Promise.all(
+		rows(input.source_document_context).map(async (row) => {
+			const planning_tasks = await resolveSourceTasks(row, done);
+			for (const task of planning_tasks) if (task.item_key) relevantKeys.add(task.item_key);
+			return { ...row, planning_tasks };
+		}),
+	);
 	const schoology = record(input.schoology);
 	const secondary = [
 		"grading_category",
@@ -299,6 +311,13 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 			);
 		}),
 		assignments: rows(course.assignments).map((assignment) => {
+			const sourceDue =
+				"due" in assignment
+					? assignment.due
+					: (record(assignment.provider_metadata).source_due ??
+						assignment.due_at ??
+						assignment.due_local ??
+						assignment.due_date);
 			const item_key = identity.canonical(text(assignment.item_key));
 			relevantKeys.add(identity.canonical(item_key));
 			const result: Row = resolvedAssignment(
@@ -318,17 +337,17 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 					delete result[key];
 				}
 			}
-			provider_metadata.source_due = assignment.due ?? null;
+			provider_metadata.source_due = sourceDue ?? null;
 			delete result.due;
 			return {
 				...result,
-				due_at: instant(assignment.due),
-				...(!instant(assignment.due) &&
-				/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(text(assignment.due))
-					? { due_local: planningTime(text(assignment.due)) }
+				due_at: instant(sourceDue),
+				...(!instant(sourceDue) &&
+				/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(text(sourceDue))
+					? { due_local: planningTime(text(sourceDue)) }
 					: {}),
-				due_date: planningCalendarDate(assignment.due),
-				due_timezone_state: instant(assignment.due) ? "EXPLICIT" : "UNKNOWN",
+				due_date: planningCalendarDate(sourceDue),
+				due_timezone_state: instant(sourceDue) ? "EXPLICIT" : "UNKNOWN",
 				provider_metadata,
 				selection_mode: "COLLECTOR_CACHE",
 				selection_reason:
@@ -353,7 +372,7 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 		historical_source_context: sourceRows.filter(
 			(row) => row.source_authority === "HISTORICAL",
 		),
-		source_document_context: rows(input.source_document_context).map(
+		source_document_context: sourceDocumentRows.map(
 			({ source_url, last_success_at, ...row }) => {
 				const locator = text(row.source_locator) || text(source_url) || null;
 				return {
@@ -378,28 +397,50 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 		college: {
 			...record(input.college),
 			work_items: rows(record(input.college).work_items).map(
-				({ status, canonical_status, ...row }) => ({
-					...row,
-					record_state: canonical_status,
-					completion_state: status === "DONE" ? "DONE" : "NOT_DONE",
-					actionability:
-						status === "DONE"
+				({ status, canonical_status, ...row }) => {
+					const completed =
+						status === undefined ? row.completion_state === "DONE" : status === "DONE";
+					return {
+						...row,
+						source_evidence: rows(row.evidence ?? row.source_evidence)
+							.map((evidence) =>
+								Object.fromEntries(
+									[
+										"evidence_id",
+										"source_id",
+										"source_type",
+										"source_item_id",
+										"observed_title",
+										"observed_due_at",
+										"observed_assessment_date",
+										"observed_available_from",
+										"observed_available_until",
+										"source_anchor",
+										"source_text",
+										"active",
+									]
+										.filter(
+											(key) =>
+												evidence[key] !== undefined && evidence[key] !== "",
+										)
+										.map((key) => [key, evidence[key]]),
+								),
+							)
+							.filter((evidence) => Object.keys(evidence).length),
+						record_state: canonical_status ?? row.record_state,
+						completion_state: completed ? "DONE" : "NOT_DONE",
+						actionability: completed
 							? "COMPLETED"
 							: row.has_conflict
 								? "AMBIGUOUS"
 								: row.requirement === "OPTIONAL"
 									? "INFORMATIONAL"
 									: "ACTIONABLE",
-					resolution_basis: status === "DONE" ? "MANUAL_STATE" : "SOURCE_EVIDENCE",
-				}),
+						resolution_basis: completed ? "MANUAL_STATE" : "SOURCE_EVIDENCE",
+					};
+				},
 			),
 		},
-		manual_done: rows(input.manual_done).filter(
-			(row) =>
-				includeHistory ||
-				relevantKeys.has(text(row.item_key)) ||
-				relevantKeys.has(identity.canonical(text(row.item_key))),
-		),
 		...(includeHistory ? { historical_operational_state: source_system } : {}),
 		history_access: {
 			include_history: includeHistory,
@@ -533,16 +574,33 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 				section_id: course.section_id,
 				course_name: course.course_name,
 			});
+	const sourceEvidence: Row[] = [...sourceRows, ...sourceDocumentRows];
+	const normalizedMention = (value: unknown) =>
+		text(value).normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+	const completionRelevant = (row: Row) => {
+		const key = identity.canonical(text(row.item_key));
+		if (relevantKeys.has(key)) return true;
+		const section =
+			text(workByKey.get(key)?.section_id) ||
+			key.match(/^(?:source|section):([^:]+):/)?.[1] ||
+			key.match(/^schoology:assignment:([^:]+):/)?.[1];
+		const title = normalizedMention(row.title);
+		return sourceEvidence.some(
+			(source) =>
+				(section && source.section_id === section) ||
+				(row.course_name && source.course_name === row.course_name) ||
+				(title &&
+					[source.text, source.manual_note].some((value) =>
+						normalizedMention(value).includes(title),
+					)),
+		);
+	};
 	const completed_reference = [...canonicalDone.values()]
 		.filter((row) => {
 			if (row.done !== true) return false;
 			const day = planningCalendarDate(row.marked_at);
 			return (
-				relevantKeys.has(text(row.item_key)) ||
-				(text(row.title).length > 0 &&
-					[...sourceRows, ...rows(input.source_document_context)].some((source) =>
-						text(source.text).includes(text(row.title)),
-					)) ||
+				completionRelevant(row) ||
 				(!!day && !!cutoff && day >= cutoff && (!to || day <= to))
 			);
 		})
@@ -557,6 +615,7 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 				courses.find((course) => course.course_name === row.course_name)?.section_id;
 			return {
 				item_key: row.item_key,
+				...(row.marked_at ? { marked_at: row.marked_at } : {}),
 				...(row.work_id ? { work_id: row.work_id } : {}),
 				title: row.title || meta.title || row.item_key,
 				section_id: section || null,
@@ -567,6 +626,9 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 	return {
 		...result,
 		completed_reference,
+		manual_done: rows(input.manual_done).filter(
+			(row) => includeHistory || completionRelevant(row),
+		),
 		planning_evidence: {
 			manual_school_tasks: manualTasks,
 			school_work,

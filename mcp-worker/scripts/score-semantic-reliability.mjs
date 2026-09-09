@@ -61,9 +61,17 @@ for (const c of corpus) {
 	tp += e.must_include.length - missing.length;
 	fn += missing.length;
 	fp += extra.length;
-	const completedIds = new Set(
-		(c.input.manual_done ?? []).filter((row) => row.done === true).map((row) => row.item_key),
-	);
+	const completedIds = new Set([
+		...(c.input.manual_done ?? [])
+			.filter((row) => row.done === true)
+			.map((row) => row.item_key),
+		...(c.input.college?.work_items ?? [])
+			.filter((row) => row.status === "DONE" || row.completion_state === "DONE")
+			.map((row) => row.work_id),
+		...[...(c.input.manual_tasks ?? []), ...(c.input.todos ?? [])]
+			.filter((row) => row.status === "DONE")
+			.map((row) => row.task_id),
+	]);
 	resurrection += p.selected.filter((id) => completedIds.has(id)).length;
 	ambiguityErrors += Number(ambiguousMismatch);
 	if (

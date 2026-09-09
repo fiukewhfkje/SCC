@@ -4,16 +4,16 @@ set -uo pipefail
 worker_dir=$(cd "$(dirname "$0")/.." && pwd)
 cd "$worker_dir"
 
-echo "Import/parsing certification (expected 13/13)"
+echo "Import/parsing + semantic release holdout certification (expected 15/15)"
 import_output=$(npx vitest run --config vitest.certification.config.ts 2>&1)
 import_status=$?
 printf '%s\n' "$import_output"
 if [[ $import_status -eq 0 ]] &&
-	grep -Eq 'Tests[[:space:]]+13 passed \(13\)' <<<"$import_output"; then
-	import_result="PASS (13/13)"
+	grep -Eq 'Tests[[:space:]]+15 passed \(15\)' <<<"$import_output"; then
+	import_result="PASS (15/15)"
 	import_passed=true
 else
-	import_result="FAIL (expected 13/13)"
+	import_result="FAIL (expected 15/15)"
 	import_passed=false
 fi
 
@@ -35,10 +35,10 @@ fi
 
 echo
 echo "Certification summary"
-echo "  Import/parsing: $import_result"
+echo "  Worker certification: $import_result"
 echo "  Source rotation: $rotation_result"
 if [[ $import_passed == true && $rotation_passed == true ]]; then
-	echo "  Overall: PASS (15/15 across 2 suites)"
+	echo "  Overall: PASS (17/17: 15 Worker + 2 source rotation)"
 	exit 0
 fi
 

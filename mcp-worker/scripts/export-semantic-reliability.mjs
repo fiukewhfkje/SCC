@@ -20,11 +20,16 @@ console.log(
 				completed: ["IDs explicitly asked about and confirmed done"],
 			},
 			cases: await Promise.all(
-				cases.map(async (c) => ({
-					id: c.id,
-					question: c.question,
-					context: fastPlanningContext(await planningContext(c.input)),
-				})),
+				cases.map(async (c) => {
+					let context = c.input;
+					for (let pass = 0; pass < (c.projection_passes ?? 1); pass++)
+						context = await planningContext(context);
+					return {
+						id: c.id,
+						question: c.question,
+						context: fastPlanningContext(context),
+					};
+				}),
 			),
 		},
 		null,

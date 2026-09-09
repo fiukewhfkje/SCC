@@ -11,9 +11,17 @@ const cases = JSON.parse(
 );
 let obligations = 0;
 for (const scenario of cases) {
-	const compact = fastPlanningContext(await planningContext(scenario.input));
+	let detail = scenario.input;
+	for (let pass = 0; pass < (scenario.projection_passes ?? 1); pass++)
+		detail = await planningContext(detail);
+	const compact = fastPlanningContext(detail);
 	const courses = compact.planning_evidence.courses;
 	const items = [
+		...[
+			...detail.source_context,
+			...detail.historical_source_context,
+			...detail.source_document_context,
+		].flatMap((row) => row.planning_tasks ?? []),
 		...compact.planning_evidence.general_todos,
 		...courses.flatMap((c) => [
 			...(c.assignments ?? []),

@@ -6,6 +6,17 @@ const record = (value: unknown): Row =>
 const rows = (value: unknown): Row[] => (Array.isArray(value) ? value.map(record) : []);
 const pick = (row: Row, keys: string[]) =>
 	Object.fromEntries(keys.filter((key) => row[key] !== undefined).map((key) => [key, row[key]]));
+
+const completionEffects = (row: Row) =>
+	rows(row.planning_tasks)
+		.filter(
+			(task) =>
+				task.resolution_basis === "MANUAL_DONE" || task.completion_state === "NOT_DONE",
+		)
+		.map((task) => ({
+			...pick(task, ["item_key", "completion_state", "actionability", "resolution_basis"]),
+			title: record(task.source_task).title ?? task.title,
+		}));
 // Only exact redundant text is removed; headers, links and other structure survive.
 export function compactStructure(value: unknown, rawText: unknown): Row | undefined {
 	const structure = record(value),
@@ -97,23 +108,10 @@ export function flatPlanningContext(input: Row) {
 				...(compactStructure(row.structure, row.text)
 					? { structure: compactStructure(row.structure, row.text) }
 					: {}),
-				completion_effects: rows(row.planning_tasks)
-					.filter(
-						(task) =>
-							task.resolution_basis === "MANUAL_DONE" ||
-							task.completion_state === "NOT_DONE",
-					)
-					.map((task) => ({
-						...pick(task, [
-							"item_key",
-							"completion_state",
-							"actionability",
-							"resolution_basis",
-						]),
-						title: record(task.source_task).title ?? task.title,
-					})),
+				completion_effects: completionEffects(row),
 			})),
 			teacher_document_context: rows(input.source_document_context).map((row) => ({
+				completion_effects: completionEffects(row),
 				...pick(row, [
 					"source_document_context_id",
 					"source_id",
@@ -134,6 +132,9 @@ export function flatPlanningContext(input: Row) {
 						"course_name",
 						"title",
 						"work_type",
+						"notes",
+						"source_evidence",
+						"due_source",
 						"requirement",
 						"due_mode",
 						"due_at",
@@ -338,6 +339,9 @@ export function fastPlanningContext(input: Row) {
 		"events",
 		rows(record(input.planning_evidence).schoology_events).map((row) => ({
 			...cleanItem(row),
+			...(row.type === "assignment" && row.event_id
+				? { provider_event_id: row.event_id }
+				: {}),
 			section_id: row.section_id,
 			course_name: row.course_name,
 		})),
@@ -363,7 +367,16 @@ export function fastPlanningContext(input: Row) {
 						JSON.stringify(assignment[key]) !== JSON.stringify(value),
 				),
 			);
-			if (Object.keys(extra).length) assignment.event = extra;
+			if (Object.keys(extra).length) {
+				if (!assignment.event) assignment.event = extra;
+				else if (
+					![assignment.event, ...rows(assignment.additional_events)].some(
+						(value) => JSON.stringify(value) === JSON.stringify(extra),
+					)
+				) {
+					assignment.additional_events = [...rows(assignment.additional_events), extra];
+				}
+			}
 			return false;
 		});
 	}

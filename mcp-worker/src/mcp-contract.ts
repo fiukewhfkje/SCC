@@ -308,6 +308,12 @@ const fastContext = z
 										.describe(
 											"Provider local ISO clock with UNKNOWN timezone; do not interpret as UTC.",
 										),
+									additional_events: z
+										.array(details)
+										.optional()
+										.describe(
+											"Additional exactly linked provider events. Preserve their distinct instructions; these share the parent assignment completion identity.",
+										),
 									event: details
 										.optional()
 										.describe(

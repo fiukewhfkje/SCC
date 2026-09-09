@@ -128,3 +128,100 @@ it("undated document evidence also survives beyond its former 250-source cap", a
 		).toHaveLength(251);
 	});
 });
+
+for (const [day, due] of [
+	["2026-09-13", "2026-09-14T03:59:00Z"],
+	["2026-03-08", "2026-03-09T03:59:00Z"],
+	["2026-11-01", "2026-11-02T04:59:00Z"],
+])
+	it(`SQLite includes every college deadline on its Eastern day ${day}`, async () => {
+		const stub = env.SCC_SQLITE.getByName(`college-midnight-${day}`);
+		await stub.fetch("https://test.invalid/init");
+		await runInDurableObject(stub, async (object: SccDurableObject) => {
+			const r = object.repository,
+				now = "2026-09-09T12:00:00Z";
+			r.insertCourse({
+				course_id: "psych",
+				course_name: "Psych",
+				lms: "BLACKBOARD",
+				timezone: "America/New_York",
+				active: true,
+				created_at: now,
+				updated_at: now,
+			});
+			for (let i = 0; i < 4; i++)
+				r.insertWorkItem({
+					work_id: `psych-${i}`,
+					course_id: "psych",
+					title: `Response ${i}`,
+					due_at: due,
+					canonical_status: "ACTIVE",
+					created_at: now,
+					updated_at: now,
+				});
+			const raw = r.phase4Context(day, day, day).context as any;
+			expect(raw.college.work_items).toHaveLength(4);
+			expect(
+				raw.college.work_items.every(
+					(item: any) => item.selection_mode === "REQUESTED_RANGE",
+				),
+			).toBe(true);
+		});
+	});
+
+it("college source selection preserves supplementary facts beyond twenty evidence records", async () => {
+	const stub = env.SCC_SQLITE.getByName("college-source-facts");
+	await stub.fetch("https://test.invalid/init");
+	await runInDurableObject(stub, async (object: SccDurableObject) => {
+		const r = object.repository,
+			now = "2026-09-09T12:00:00Z";
+		r.insertCourse({
+			course_id: "psych",
+			course_name: "Psych",
+			lms: "BLACKBOARD",
+			timezone: "America/New_York",
+			active: true,
+			created_at: now,
+			updated_at: now,
+		});
+		r.insertSource({
+			source_id: "board",
+			course_id: "psych",
+			source_type: "BLACKBOARD_ICS",
+			owner: "COLLEGE",
+			active: true,
+			created_at: now,
+			updated_at: now,
+		});
+		r.insertWorkItem({
+			work_id: "response",
+			course_id: "psych",
+			title: "Response",
+			due_at: "2026-09-10T03:59:00Z",
+			canonical_status: "ACTIVE",
+			created_at: now,
+			updated_at: now,
+		});
+		for (let i = 0; i < 21; i++)
+			r.insertWorkEvidence({
+				evidence_id: `evidence-${i}`,
+				work_id: "response",
+				course_id: "psych",
+				source_id: "board",
+				source_item_id: `provider-${i}`,
+				observed_title: "Response",
+				observed_due_at: "2026-09-10T03:59:00Z",
+				source_text: `Independent instruction ${i}`,
+				observed_at: now,
+				active: true,
+			});
+		const raw = r.phase4Context("2026-09-09", "2026-09-09", "2026-09-09").context as any;
+		expect(raw.college.work_items[0].evidence).toHaveLength(21);
+		const compact = fastPlanningContext(await planningContext(raw));
+		const facts = compact.planning_evidence.courses.find(
+			(course: any) => course.course_id === "psych",
+		)!.college_work as any[];
+		expect(facts[0].source_evidence).toHaveLength(21);
+		expect(JSON.stringify(facts)).toContain("Independent instruction 20");
+	});
+});

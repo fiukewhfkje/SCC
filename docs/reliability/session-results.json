@@ -68,5 +68,24 @@
       "preservation_obligations": 10,
       "preservation_recall": 1
     }
+  },
+  "release-holdout": {
+    "status": "PASS",
+    "model": "Astra (current Codex session)",
+    "run_id": "2026-09-09-release-holdout",
+    "cases": 16,
+    "passed": 16,
+    "actionable_recall": 1,
+    "actionable_precision": 1,
+    "source_policy_violations": 0,
+    "completion_resurrection": 0,
+    "ambiguity_resolution_errors": 0,
+    "failures": [],
+    "deterministic": {
+      "status": "PASS",
+      "cases": 16,
+      "preservation_obligations": 33,
+      "preservation_recall": 1
+    }
   }
 }
