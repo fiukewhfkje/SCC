@@ -273,6 +273,7 @@ const compactEvent = z
 	.passthrough();
 const fastContext = z
 	.object({
+		planning_payload_format: z.literal("factored-college-v1").optional(),
 		view: z.literal("planning"),
 		timezone: z
 			.literal("America/New_York")
@@ -323,6 +324,26 @@ const fastContext = z
 							)
 							.optional(),
 						events: z.array(compactEvent).optional(),
+						college_work_defaults: details
+							.optional()
+							.describe(
+								"Exact defaults for every college_work record; explicit item fields override these defaults.",
+							),
+						college_evidence_sources: z
+							.record(z.string(), details)
+							.optional()
+							.describe(
+								"Shared college provenance templates. evidence_source selects a template: merge defaults, inherit missing parent_fields from the owning work item, then apply explicit evidence fields. id_prefixes concatenate literally with each ID suffix; id_suffix_aliases copies a suffix before prefix expansion. anchor_defaults merge with source_anchor; anchor_keys preserves the original JSON-string key order. These are exact fact encodings, never identity matching rules.",
+							),
+						college_evidence_table: z
+							.object({
+								columns: z.array(z.string()),
+								rows: z.array(z.array(z.unknown())),
+							})
+							.optional()
+							.describe(
+								"All supporting evidence is HERE in this response. college_work.evidence_rows lists zero-based row indices. Map each row to columns; the final additional_fields object supplies sparse fields. Then apply college_evidence_sources templates. Preserve every distinct instruction/conflicting deadline. Full work_id values remain literal for mutations.",
+							),
 						teacher_sources: z
 							.array(
 								z.object({

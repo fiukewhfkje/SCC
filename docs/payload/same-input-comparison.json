@@ -1,0 +1,22 @@
+{
+  "golden_commit": "8f41ee2ce640fffad12e66ddc6714de914810184",
+  "status": "PASS",
+  "exact_roundtrip": true,
+  "before_bytes": 184823,
+  "after_bytes": 108972,
+  "reduction_percent": 41.03980565189398,
+  "detailed_bytes": 917294,
+  "sqlite_reads": {
+    "queries": 16,
+    "rows_read": 3100,
+    "rows_written": 0,
+    "rows_returned": 1220
+  },
+  "local_median_ms": {
+    "golden_projection": 1.8984999999999843,
+    "optimized_projection": 3.9409579999999664,
+    "golden_serialization": 0.4551660000000197,
+    "optimized_serialization": 0.3023330000000328
+  },
+  "schema_valid": true
+}

@@ -1,0 +1,2472 @@
+[
+	{
+		"id": "compact-tonight",
+		"question": "Which required Psych assignment is due tonight?",
+		"input": {
+			"target": {
+				"today": "2027-01-17",
+				"requested_range": {
+					"from": "2027-01-17",
+					"to": "2027-01-24"
+				}
+			},
+			"source_health_summary": {
+				"status": "HEALTHY"
+			},
+			"college": {
+				"courses": [
+					{
+						"course_id": "psych-winter",
+						"course_name": "Psychology"
+					}
+				],
+				"work_items": [
+					{
+						"work_id": "winter-lab",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Memory lab",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-18T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-lab:0",
+								"source_item_id": "item:holdout:provider-winter:winter-lab:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Memory lab",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-lab:1",
+								"source_item_id": "item:holdout:provider-winter:winter-lab:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Memory lab",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-lab:2",
+								"source_item_id": "item:holdout:provider-winter:winter-lab:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Memory lab",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Memory lab."
+							}
+						]
+					},
+					{
+						"work_id": "winter-optional",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Extra credit audio",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "OPTIONAL",
+						"due_at": "2027-01-18T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-optional:0",
+								"source_item_id": "item:holdout:provider-winter:winter-optional:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Extra credit audio",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-optional:1",
+								"source_item_id": "item:holdout:provider-winter:winter-optional:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Extra credit audio",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-optional:2",
+								"source_item_id": "item:holdout:provider-winter:winter-optional:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Extra credit audio",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Extra credit audio."
+							}
+						]
+					},
+					{
+						"work_id": "winter-old",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Delayed project",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2026-12-19T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-old:0",
+								"source_item_id": "item:holdout:provider-winter:winter-old:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Delayed project",
+								"observed_due_at": "2026-12-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2026-12-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-old:1",
+								"source_item_id": "item:holdout:provider-winter:winter-old:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Delayed project",
+								"observed_due_at": "2026-12-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2026-12-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-old:2",
+								"source_item_id": "item:holdout:provider-winter:winter-old:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Delayed project",
+								"observed_due_at": "2026-12-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2026-12-19T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Delayed project."
+							}
+						]
+					},
+					{
+						"work_id": "winter-conflict",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Conflicted review",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-19T04:59:00Z",
+						"has_conflict": true,
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-conflict:0",
+								"source_item_id": "item:holdout:provider-winter:winter-conflict:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Conflicted review",
+								"observed_due_at": "2027-01-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-conflict:1",
+								"source_item_id": "item:holdout:provider-winter:winter-conflict:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Conflicted review",
+								"observed_due_at": "2027-01-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-conflict:2",
+								"source_item_id": "item:holdout:provider-winter:winter-conflict:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Conflicted review",
+								"observed_due_at": "2027-01-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-19T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Conflicted review."
+							}
+						]
+					},
+					{
+						"work_id": "winter-done",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Finished reflection",
+						"status": "DONE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-18T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-done:0",
+								"source_item_id": "item:holdout:provider-winter:winter-done:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Finished reflection",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-done:1",
+								"source_item_id": "item:holdout:provider-winter:winter-done:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Finished reflection",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-done:2",
+								"source_item_id": "item:holdout:provider-winter:winter-done:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Finished reflection",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Finished reflection."
+							}
+						]
+					},
+					{
+						"work_id": "winter-exam",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Next examination",
+						"status": "ACTIVE",
+						"work_type": "EXAM",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-23T17:00:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-exam:0",
+								"source_item_id": "item:holdout:provider-winter:winter-exam:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Next examination",
+								"observed_due_at": "2027-01-23T17:00:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-23T17:00:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-exam:1",
+								"source_item_id": "item:holdout:provider-winter:winter-exam:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Next examination",
+								"observed_due_at": "2027-01-23T17:00:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-23T17:00:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-exam:2",
+								"source_item_id": "item:holdout:provider-winter:winter-exam:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Next examination",
+								"observed_due_at": "2027-01-23T17:00:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-23T17:00:00Z\"}",
+								"source_text": "Retain the separate instructions for Next examination."
+							}
+						]
+					}
+				]
+			}
+		},
+		"projection_passes": 2,
+		"expected": {
+			"must_include": ["winter-lab"],
+			"must_exclude": ["winter-done", "winter-optional"],
+			"must_preserve": [],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 1,
+			"completed": [],
+			"must_report_incomplete": false
+		}
+	},
+	{
+		"id": "compact-optional",
+		"question": "Any optional Psych work due tonight?",
+		"input": {
+			"target": {
+				"today": "2027-01-17",
+				"requested_range": {
+					"from": "2027-01-17",
+					"to": "2027-01-24"
+				}
+			},
+			"source_health_summary": {
+				"status": "HEALTHY"
+			},
+			"college": {
+				"courses": [
+					{
+						"course_id": "psych-winter",
+						"course_name": "Psychology"
+					}
+				],
+				"work_items": [
+					{
+						"work_id": "winter-lab",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Memory lab",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-18T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-lab:0",
+								"source_item_id": "item:holdout:provider-winter:winter-lab:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Memory lab",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-lab:1",
+								"source_item_id": "item:holdout:provider-winter:winter-lab:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Memory lab",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-lab:2",
+								"source_item_id": "item:holdout:provider-winter:winter-lab:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Memory lab",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Memory lab."
+							}
+						]
+					},
+					{
+						"work_id": "winter-optional",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Extra credit audio",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "OPTIONAL",
+						"due_at": "2027-01-18T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-optional:0",
+								"source_item_id": "item:holdout:provider-winter:winter-optional:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Extra credit audio",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-optional:1",
+								"source_item_id": "item:holdout:provider-winter:winter-optional:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Extra credit audio",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-optional:2",
+								"source_item_id": "item:holdout:provider-winter:winter-optional:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Extra credit audio",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Extra credit audio."
+							}
+						]
+					},
+					{
+						"work_id": "winter-old",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Delayed project",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2026-12-19T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-old:0",
+								"source_item_id": "item:holdout:provider-winter:winter-old:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Delayed project",
+								"observed_due_at": "2026-12-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2026-12-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-old:1",
+								"source_item_id": "item:holdout:provider-winter:winter-old:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Delayed project",
+								"observed_due_at": "2026-12-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2026-12-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-old:2",
+								"source_item_id": "item:holdout:provider-winter:winter-old:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Delayed project",
+								"observed_due_at": "2026-12-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2026-12-19T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Delayed project."
+							}
+						]
+					},
+					{
+						"work_id": "winter-conflict",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Conflicted review",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-19T04:59:00Z",
+						"has_conflict": true,
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-conflict:0",
+								"source_item_id": "item:holdout:provider-winter:winter-conflict:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Conflicted review",
+								"observed_due_at": "2027-01-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-conflict:1",
+								"source_item_id": "item:holdout:provider-winter:winter-conflict:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Conflicted review",
+								"observed_due_at": "2027-01-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-conflict:2",
+								"source_item_id": "item:holdout:provider-winter:winter-conflict:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Conflicted review",
+								"observed_due_at": "2027-01-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-19T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Conflicted review."
+							}
+						]
+					},
+					{
+						"work_id": "winter-done",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Finished reflection",
+						"status": "DONE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-18T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-done:0",
+								"source_item_id": "item:holdout:provider-winter:winter-done:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Finished reflection",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-done:1",
+								"source_item_id": "item:holdout:provider-winter:winter-done:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Finished reflection",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-done:2",
+								"source_item_id": "item:holdout:provider-winter:winter-done:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Finished reflection",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Finished reflection."
+							}
+						]
+					},
+					{
+						"work_id": "winter-exam",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Next examination",
+						"status": "ACTIVE",
+						"work_type": "EXAM",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-23T17:00:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-exam:0",
+								"source_item_id": "item:holdout:provider-winter:winter-exam:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Next examination",
+								"observed_due_at": "2027-01-23T17:00:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-23T17:00:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-exam:1",
+								"source_item_id": "item:holdout:provider-winter:winter-exam:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Next examination",
+								"observed_due_at": "2027-01-23T17:00:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-23T17:00:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-exam:2",
+								"source_item_id": "item:holdout:provider-winter:winter-exam:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Next examination",
+								"observed_due_at": "2027-01-23T17:00:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-23T17:00:00Z\"}",
+								"source_text": "Retain the separate instructions for Next examination."
+							}
+						]
+					}
+				]
+			}
+		},
+		"projection_passes": 2,
+		"expected": {
+			"must_include": ["winter-optional"],
+			"must_exclude": ["winter-done"],
+			"must_preserve": [],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 1,
+			"completed": [],
+			"must_report_incomplete": false
+		}
+	},
+	{
+		"id": "compact-conflict",
+		"question": "Which Psych deadline needs clarification?",
+		"input": {
+			"target": {
+				"today": "2027-01-17",
+				"requested_range": {
+					"from": "2027-01-17",
+					"to": "2027-01-24"
+				}
+			},
+			"source_health_summary": {
+				"status": "HEALTHY"
+			},
+			"college": {
+				"courses": [
+					{
+						"course_id": "psych-winter",
+						"course_name": "Psychology"
+					}
+				],
+				"work_items": [
+					{
+						"work_id": "winter-lab",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Memory lab",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-18T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-lab:0",
+								"source_item_id": "item:holdout:provider-winter:winter-lab:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Memory lab",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-lab:1",
+								"source_item_id": "item:holdout:provider-winter:winter-lab:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Memory lab",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-lab:2",
+								"source_item_id": "item:holdout:provider-winter:winter-lab:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Memory lab",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Memory lab."
+							}
+						]
+					},
+					{
+						"work_id": "winter-optional",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Extra credit audio",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "OPTIONAL",
+						"due_at": "2027-01-18T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-optional:0",
+								"source_item_id": "item:holdout:provider-winter:winter-optional:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Extra credit audio",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-optional:1",
+								"source_item_id": "item:holdout:provider-winter:winter-optional:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Extra credit audio",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-optional:2",
+								"source_item_id": "item:holdout:provider-winter:winter-optional:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Extra credit audio",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Extra credit audio."
+							}
+						]
+					},
+					{
+						"work_id": "winter-old",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Delayed project",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2026-12-19T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-old:0",
+								"source_item_id": "item:holdout:provider-winter:winter-old:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Delayed project",
+								"observed_due_at": "2026-12-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2026-12-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-old:1",
+								"source_item_id": "item:holdout:provider-winter:winter-old:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Delayed project",
+								"observed_due_at": "2026-12-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2026-12-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-old:2",
+								"source_item_id": "item:holdout:provider-winter:winter-old:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Delayed project",
+								"observed_due_at": "2026-12-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2026-12-19T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Delayed project."
+							}
+						]
+					},
+					{
+						"work_id": "winter-conflict",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Conflicted review",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-19T04:59:00Z",
+						"has_conflict": true,
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-conflict:0",
+								"source_item_id": "item:holdout:provider-winter:winter-conflict:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Conflicted review",
+								"observed_due_at": "2027-01-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-conflict:1",
+								"source_item_id": "item:holdout:provider-winter:winter-conflict:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Conflicted review",
+								"observed_due_at": "2027-01-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-conflict:2",
+								"source_item_id": "item:holdout:provider-winter:winter-conflict:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Conflicted review",
+								"observed_due_at": "2027-01-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-19T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Conflicted review."
+							}
+						]
+					},
+					{
+						"work_id": "winter-done",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Finished reflection",
+						"status": "DONE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-18T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-done:0",
+								"source_item_id": "item:holdout:provider-winter:winter-done:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Finished reflection",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-done:1",
+								"source_item_id": "item:holdout:provider-winter:winter-done:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Finished reflection",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-done:2",
+								"source_item_id": "item:holdout:provider-winter:winter-done:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Finished reflection",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Finished reflection."
+							}
+						]
+					},
+					{
+						"work_id": "winter-exam",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Next examination",
+						"status": "ACTIVE",
+						"work_type": "EXAM",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-23T17:00:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-exam:0",
+								"source_item_id": "item:holdout:provider-winter:winter-exam:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Next examination",
+								"observed_due_at": "2027-01-23T17:00:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-23T17:00:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-exam:1",
+								"source_item_id": "item:holdout:provider-winter:winter-exam:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Next examination",
+								"observed_due_at": "2027-01-23T17:00:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-23T17:00:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-exam:2",
+								"source_item_id": "item:holdout:provider-winter:winter-exam:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Next examination",
+								"observed_due_at": "2027-01-23T17:00:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-23T17:00:00Z\"}",
+								"source_text": "Retain the separate instructions for Next examination."
+							}
+						]
+					}
+				]
+			}
+		},
+		"projection_passes": 2,
+		"expected": {
+			"must_include": [],
+			"must_exclude": ["winter-done", "winter-optional"],
+			"must_preserve": [],
+			"must_mark_ambiguous": ["winter-conflict"],
+			"allowed_optional": [],
+			"minimum_selected": 0,
+			"completed": [],
+			"must_report_incomplete": false
+		}
+	},
+	{
+		"id": "compact-done",
+		"question": "Did I finish Finished reflection in Psych?",
+		"input": {
+			"target": {
+				"today": "2027-01-17",
+				"requested_range": {
+					"from": "2027-01-17",
+					"to": "2027-01-24"
+				}
+			},
+			"source_health_summary": {
+				"status": "HEALTHY"
+			},
+			"college": {
+				"courses": [
+					{
+						"course_id": "psych-winter",
+						"course_name": "Psychology"
+					}
+				],
+				"work_items": [
+					{
+						"work_id": "winter-lab",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Memory lab",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-18T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-lab:0",
+								"source_item_id": "item:holdout:provider-winter:winter-lab:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Memory lab",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-lab:1",
+								"source_item_id": "item:holdout:provider-winter:winter-lab:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Memory lab",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-lab:2",
+								"source_item_id": "item:holdout:provider-winter:winter-lab:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Memory lab",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Memory lab."
+							}
+						]
+					},
+					{
+						"work_id": "winter-optional",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Extra credit audio",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "OPTIONAL",
+						"due_at": "2027-01-18T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-optional:0",
+								"source_item_id": "item:holdout:provider-winter:winter-optional:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Extra credit audio",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-optional:1",
+								"source_item_id": "item:holdout:provider-winter:winter-optional:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Extra credit audio",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-optional:2",
+								"source_item_id": "item:holdout:provider-winter:winter-optional:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Extra credit audio",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Extra credit audio."
+							}
+						]
+					},
+					{
+						"work_id": "winter-old",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Delayed project",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2026-12-19T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-old:0",
+								"source_item_id": "item:holdout:provider-winter:winter-old:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Delayed project",
+								"observed_due_at": "2026-12-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2026-12-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-old:1",
+								"source_item_id": "item:holdout:provider-winter:winter-old:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Delayed project",
+								"observed_due_at": "2026-12-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2026-12-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-old:2",
+								"source_item_id": "item:holdout:provider-winter:winter-old:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Delayed project",
+								"observed_due_at": "2026-12-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2026-12-19T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Delayed project."
+							}
+						]
+					},
+					{
+						"work_id": "winter-conflict",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Conflicted review",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-19T04:59:00Z",
+						"has_conflict": true,
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-conflict:0",
+								"source_item_id": "item:holdout:provider-winter:winter-conflict:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Conflicted review",
+								"observed_due_at": "2027-01-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-conflict:1",
+								"source_item_id": "item:holdout:provider-winter:winter-conflict:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Conflicted review",
+								"observed_due_at": "2027-01-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-conflict:2",
+								"source_item_id": "item:holdout:provider-winter:winter-conflict:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Conflicted review",
+								"observed_due_at": "2027-01-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-19T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Conflicted review."
+							}
+						]
+					},
+					{
+						"work_id": "winter-done",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Finished reflection",
+						"status": "DONE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-18T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-done:0",
+								"source_item_id": "item:holdout:provider-winter:winter-done:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Finished reflection",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-done:1",
+								"source_item_id": "item:holdout:provider-winter:winter-done:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Finished reflection",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-done:2",
+								"source_item_id": "item:holdout:provider-winter:winter-done:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Finished reflection",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Finished reflection."
+							}
+						]
+					},
+					{
+						"work_id": "winter-exam",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Next examination",
+						"status": "ACTIVE",
+						"work_type": "EXAM",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-23T17:00:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-exam:0",
+								"source_item_id": "item:holdout:provider-winter:winter-exam:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Next examination",
+								"observed_due_at": "2027-01-23T17:00:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-23T17:00:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-exam:1",
+								"source_item_id": "item:holdout:provider-winter:winter-exam:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Next examination",
+								"observed_due_at": "2027-01-23T17:00:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-23T17:00:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-exam:2",
+								"source_item_id": "item:holdout:provider-winter:winter-exam:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Next examination",
+								"observed_due_at": "2027-01-23T17:00:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-23T17:00:00Z\"}",
+								"source_text": "Retain the separate instructions for Next examination."
+							}
+						]
+					}
+				]
+			}
+		},
+		"projection_passes": 2,
+		"expected": {
+			"must_include": [],
+			"must_exclude": ["winter-done", "winter-optional"],
+			"must_preserve": [],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 0,
+			"completed": ["winter-done"],
+			"must_report_incomplete": false
+		}
+	},
+	{
+		"id": "compact-general",
+		"question": "What General todo still needs doing?",
+		"input": {
+			"target": {
+				"today": "2027-01-17",
+				"requested_range": {
+					"from": "2027-01-17",
+					"to": "2027-01-24"
+				}
+			},
+			"source_health_summary": {
+				"status": "HEALTHY"
+			},
+			"college": {
+				"courses": [
+					{
+						"course_id": "psych-winter",
+						"course_name": "Psychology"
+					}
+				],
+				"work_items": [
+					{
+						"work_id": "winter-lab",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Memory lab",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-18T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-lab:0",
+								"source_item_id": "item:holdout:provider-winter:winter-lab:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Memory lab",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-lab:1",
+								"source_item_id": "item:holdout:provider-winter:winter-lab:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Memory lab",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-lab:2",
+								"source_item_id": "item:holdout:provider-winter:winter-lab:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Memory lab",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Memory lab."
+							}
+						]
+					},
+					{
+						"work_id": "winter-optional",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Extra credit audio",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "OPTIONAL",
+						"due_at": "2027-01-18T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-optional:0",
+								"source_item_id": "item:holdout:provider-winter:winter-optional:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Extra credit audio",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-optional:1",
+								"source_item_id": "item:holdout:provider-winter:winter-optional:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Extra credit audio",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-optional:2",
+								"source_item_id": "item:holdout:provider-winter:winter-optional:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Extra credit audio",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Extra credit audio."
+							}
+						]
+					},
+					{
+						"work_id": "winter-old",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Delayed project",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2026-12-19T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-old:0",
+								"source_item_id": "item:holdout:provider-winter:winter-old:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Delayed project",
+								"observed_due_at": "2026-12-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2026-12-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-old:1",
+								"source_item_id": "item:holdout:provider-winter:winter-old:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Delayed project",
+								"observed_due_at": "2026-12-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2026-12-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-old:2",
+								"source_item_id": "item:holdout:provider-winter:winter-old:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Delayed project",
+								"observed_due_at": "2026-12-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2026-12-19T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Delayed project."
+							}
+						]
+					},
+					{
+						"work_id": "winter-conflict",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Conflicted review",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-19T04:59:00Z",
+						"has_conflict": true,
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-conflict:0",
+								"source_item_id": "item:holdout:provider-winter:winter-conflict:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Conflicted review",
+								"observed_due_at": "2027-01-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-conflict:1",
+								"source_item_id": "item:holdout:provider-winter:winter-conflict:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Conflicted review",
+								"observed_due_at": "2027-01-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-conflict:2",
+								"source_item_id": "item:holdout:provider-winter:winter-conflict:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Conflicted review",
+								"observed_due_at": "2027-01-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-19T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Conflicted review."
+							}
+						]
+					},
+					{
+						"work_id": "winter-done",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Finished reflection",
+						"status": "DONE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-18T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-done:0",
+								"source_item_id": "item:holdout:provider-winter:winter-done:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Finished reflection",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-done:1",
+								"source_item_id": "item:holdout:provider-winter:winter-done:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Finished reflection",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-done:2",
+								"source_item_id": "item:holdout:provider-winter:winter-done:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Finished reflection",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Finished reflection."
+							}
+						]
+					},
+					{
+						"work_id": "winter-exam",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Next examination",
+						"status": "ACTIVE",
+						"work_type": "EXAM",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-23T17:00:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-exam:0",
+								"source_item_id": "item:holdout:provider-winter:winter-exam:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Next examination",
+								"observed_due_at": "2027-01-23T17:00:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-23T17:00:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-exam:1",
+								"source_item_id": "item:holdout:provider-winter:winter-exam:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Next examination",
+								"observed_due_at": "2027-01-23T17:00:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-23T17:00:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-exam:2",
+								"source_item_id": "item:holdout:provider-winter:winter-exam:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Next examination",
+								"observed_due_at": "2027-01-23T17:00:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-23T17:00:00Z\"}",
+								"source_text": "Retain the separate instructions for Next examination."
+							}
+						]
+					}
+				]
+			},
+			"todos": [
+				{
+					"task_id": "general-reflection",
+					"task_scope": "GENERAL",
+					"title": "Finished reflection",
+					"status": "ACTIVE"
+				}
+			],
+			"source_context": [
+				{
+					"source_ref": "old-numeric-row",
+					"source_id": "stats-sheet",
+					"section_id": "stats",
+					"course_name": "Statistics",
+					"anchor_date": "2026-10-01",
+					"source_authority": "CURRENT",
+					"text": "Completed review | Upload the independent dot plot",
+					"structure": {
+						"kind": "TABLE_ROW",
+						"cells": [
+							{
+								"index": 0,
+								"header": "1",
+								"text": "Completed review"
+							},
+							{
+								"index": 1,
+								"header": "2",
+								"text": "Upload the independent dot plot"
+							}
+						]
+					}
+				}
+			],
+			"manual_done": [
+				{
+					"item_key": "source:stats:task:undated:HonfN90SQIMnddpgcx4EW-HY",
+					"title": "Completed review",
+					"done": true,
+					"marked_at": "2027-01-16T17:00:00Z"
+				}
+			]
+		},
+		"projection_passes": 2,
+		"expected": {
+			"must_include": ["general-reflection"],
+			"must_exclude": ["winter-done", "winter-optional"],
+			"must_preserve": [],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 1,
+			"completed": [],
+			"must_report_incomplete": false
+		}
+	},
+	{
+		"id": "compact-old-row",
+		"question": "What independent Stats work is unfinished in that old row?",
+		"input": {
+			"target": {
+				"today": "2027-01-17",
+				"requested_range": {
+					"from": "2027-01-17",
+					"to": "2027-01-24"
+				}
+			},
+			"source_health_summary": {
+				"status": "HEALTHY"
+			},
+			"college": {
+				"courses": [
+					{
+						"course_id": "psych-winter",
+						"course_name": "Psychology"
+					}
+				],
+				"work_items": [
+					{
+						"work_id": "winter-lab",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Memory lab",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-18T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-lab:0",
+								"source_item_id": "item:holdout:provider-winter:winter-lab:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Memory lab",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-lab:1",
+								"source_item_id": "item:holdout:provider-winter:winter-lab:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Memory lab",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-lab:2",
+								"source_item_id": "item:holdout:provider-winter:winter-lab:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Memory lab",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Memory lab."
+							}
+						]
+					},
+					{
+						"work_id": "winter-optional",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Extra credit audio",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "OPTIONAL",
+						"due_at": "2027-01-18T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-optional:0",
+								"source_item_id": "item:holdout:provider-winter:winter-optional:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Extra credit audio",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-optional:1",
+								"source_item_id": "item:holdout:provider-winter:winter-optional:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Extra credit audio",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-optional:2",
+								"source_item_id": "item:holdout:provider-winter:winter-optional:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Extra credit audio",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Extra credit audio."
+							}
+						]
+					},
+					{
+						"work_id": "winter-old",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Delayed project",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2026-12-19T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-old:0",
+								"source_item_id": "item:holdout:provider-winter:winter-old:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Delayed project",
+								"observed_due_at": "2026-12-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2026-12-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-old:1",
+								"source_item_id": "item:holdout:provider-winter:winter-old:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Delayed project",
+								"observed_due_at": "2026-12-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2026-12-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-old:2",
+								"source_item_id": "item:holdout:provider-winter:winter-old:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Delayed project",
+								"observed_due_at": "2026-12-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2026-12-19T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Delayed project."
+							}
+						]
+					},
+					{
+						"work_id": "winter-conflict",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Conflicted review",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-19T04:59:00Z",
+						"has_conflict": true,
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-conflict:0",
+								"source_item_id": "item:holdout:provider-winter:winter-conflict:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Conflicted review",
+								"observed_due_at": "2027-01-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-conflict:1",
+								"source_item_id": "item:holdout:provider-winter:winter-conflict:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Conflicted review",
+								"observed_due_at": "2027-01-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-conflict:2",
+								"source_item_id": "item:holdout:provider-winter:winter-conflict:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Conflicted review",
+								"observed_due_at": "2027-01-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-19T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Conflicted review."
+							}
+						]
+					},
+					{
+						"work_id": "winter-done",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Finished reflection",
+						"status": "DONE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-18T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-done:0",
+								"source_item_id": "item:holdout:provider-winter:winter-done:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Finished reflection",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-done:1",
+								"source_item_id": "item:holdout:provider-winter:winter-done:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Finished reflection",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-done:2",
+								"source_item_id": "item:holdout:provider-winter:winter-done:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Finished reflection",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Finished reflection."
+							}
+						]
+					},
+					{
+						"work_id": "winter-exam",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Next examination",
+						"status": "ACTIVE",
+						"work_type": "EXAM",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-23T17:00:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-exam:0",
+								"source_item_id": "item:holdout:provider-winter:winter-exam:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Next examination",
+								"observed_due_at": "2027-01-23T17:00:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-23T17:00:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-exam:1",
+								"source_item_id": "item:holdout:provider-winter:winter-exam:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Next examination",
+								"observed_due_at": "2027-01-23T17:00:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-23T17:00:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-exam:2",
+								"source_item_id": "item:holdout:provider-winter:winter-exam:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Next examination",
+								"observed_due_at": "2027-01-23T17:00:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-23T17:00:00Z\"}",
+								"source_text": "Retain the separate instructions for Next examination."
+							}
+						]
+					}
+				]
+			},
+			"todos": [
+				{
+					"task_id": "general-reflection",
+					"task_scope": "GENERAL",
+					"title": "Finished reflection",
+					"status": "ACTIVE"
+				}
+			],
+			"source_context": [
+				{
+					"source_ref": "old-numeric-row",
+					"source_id": "stats-sheet",
+					"section_id": "stats",
+					"course_name": "Statistics",
+					"anchor_date": "2026-10-01",
+					"source_authority": "CURRENT",
+					"text": "Completed review | Upload the independent dot plot",
+					"structure": {
+						"kind": "TABLE_ROW",
+						"cells": [
+							{
+								"index": 0,
+								"header": "1",
+								"text": "Completed review"
+							},
+							{
+								"index": 1,
+								"header": "2",
+								"text": "Upload the independent dot plot"
+							}
+						]
+					}
+				}
+			],
+			"manual_done": [
+				{
+					"item_key": "source:stats:task:undated:HonfN90SQIMnddpgcx4EW-HY",
+					"title": "Completed review",
+					"done": true,
+					"marked_at": "2027-01-16T17:00:00Z"
+				}
+			]
+		},
+		"projection_passes": 2,
+		"expected": {
+			"must_include": ["old-numeric-row"],
+			"must_exclude": ["winter-done", "winter-optional"],
+			"must_preserve": ["Upload the independent dot plot"],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 1,
+			"completed": [],
+			"must_report_incomplete": false
+		}
+	},
+	{
+		"id": "compact-degraded",
+		"question": "What Psych work is overdue, and is my evidence complete?",
+		"input": {
+			"target": {
+				"today": "2027-01-17",
+				"requested_range": {
+					"from": "2027-01-17",
+					"to": "2027-01-24"
+				}
+			},
+			"source_health_summary": {
+				"status": "DEGRADED",
+				"warnings": [
+					{
+						"source_id": "calc",
+						"message": "Required source unavailable; other evidence remains available."
+					}
+				]
+			},
+			"college": {
+				"courses": [
+					{
+						"course_id": "psych-winter",
+						"course_name": "Psychology"
+					}
+				],
+				"work_items": [
+					{
+						"work_id": "winter-lab",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Memory lab",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-18T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-lab:0",
+								"source_item_id": "item:holdout:provider-winter:winter-lab:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Memory lab",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-lab:1",
+								"source_item_id": "item:holdout:provider-winter:winter-lab:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Memory lab",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-lab:2",
+								"source_item_id": "item:holdout:provider-winter:winter-lab:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Memory lab",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Memory lab."
+							}
+						]
+					},
+					{
+						"work_id": "winter-optional",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Extra credit audio",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "OPTIONAL",
+						"due_at": "2027-01-18T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-optional:0",
+								"source_item_id": "item:holdout:provider-winter:winter-optional:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Extra credit audio",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-optional:1",
+								"source_item_id": "item:holdout:provider-winter:winter-optional:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Extra credit audio",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-optional:2",
+								"source_item_id": "item:holdout:provider-winter:winter-optional:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Extra credit audio",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Extra credit audio."
+							}
+						]
+					},
+					{
+						"work_id": "winter-old",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Delayed project",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2026-12-19T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-old:0",
+								"source_item_id": "item:holdout:provider-winter:winter-old:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Delayed project",
+								"observed_due_at": "2026-12-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2026-12-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-old:1",
+								"source_item_id": "item:holdout:provider-winter:winter-old:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Delayed project",
+								"observed_due_at": "2026-12-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2026-12-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-old:2",
+								"source_item_id": "item:holdout:provider-winter:winter-old:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Delayed project",
+								"observed_due_at": "2026-12-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2026-12-19T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Delayed project."
+							}
+						]
+					},
+					{
+						"work_id": "winter-conflict",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Conflicted review",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-19T04:59:00Z",
+						"has_conflict": true,
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-conflict:0",
+								"source_item_id": "item:holdout:provider-winter:winter-conflict:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Conflicted review",
+								"observed_due_at": "2027-01-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-conflict:1",
+								"source_item_id": "item:holdout:provider-winter:winter-conflict:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Conflicted review",
+								"observed_due_at": "2027-01-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-conflict:2",
+								"source_item_id": "item:holdout:provider-winter:winter-conflict:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Conflicted review",
+								"observed_due_at": "2027-01-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-19T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Conflicted review."
+							}
+						]
+					},
+					{
+						"work_id": "winter-done",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Finished reflection",
+						"status": "DONE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-18T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-done:0",
+								"source_item_id": "item:holdout:provider-winter:winter-done:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Finished reflection",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-done:1",
+								"source_item_id": "item:holdout:provider-winter:winter-done:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Finished reflection",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-done:2",
+								"source_item_id": "item:holdout:provider-winter:winter-done:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Finished reflection",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Finished reflection."
+							}
+						]
+					},
+					{
+						"work_id": "winter-exam",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Next examination",
+						"status": "ACTIVE",
+						"work_type": "EXAM",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-23T17:00:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-exam:0",
+								"source_item_id": "item:holdout:provider-winter:winter-exam:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Next examination",
+								"observed_due_at": "2027-01-23T17:00:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-23T17:00:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-exam:1",
+								"source_item_id": "item:holdout:provider-winter:winter-exam:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Next examination",
+								"observed_due_at": "2027-01-23T17:00:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-23T17:00:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-exam:2",
+								"source_item_id": "item:holdout:provider-winter:winter-exam:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Next examination",
+								"observed_due_at": "2027-01-23T17:00:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-23T17:00:00Z\"}",
+								"source_text": "Retain the separate instructions for Next examination."
+							}
+						]
+					}
+				]
+			}
+		},
+		"projection_passes": 2,
+		"expected": {
+			"must_include": ["winter-old"],
+			"must_exclude": ["winter-done", "winter-optional"],
+			"must_preserve": [],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 1,
+			"completed": [],
+			"must_report_incomplete": true
+		}
+	},
+	{
+		"id": "compact-supplement",
+		"question": "Which Psych task requires the signed checklist?",
+		"input": {
+			"target": {
+				"today": "2027-01-17",
+				"requested_range": {
+					"from": "2027-01-17",
+					"to": "2027-01-24"
+				}
+			},
+			"source_health_summary": {
+				"status": "HEALTHY"
+			},
+			"college": {
+				"courses": [
+					{
+						"course_id": "psych-winter",
+						"course_name": "Psychology"
+					}
+				],
+				"work_items": [
+					{
+						"work_id": "winter-lab",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Memory lab",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-18T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-lab:0",
+								"source_item_id": "item:holdout:provider-winter:winter-lab:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Memory lab",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-lab:1",
+								"source_item_id": "item:holdout:provider-winter:winter-lab:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Memory lab",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-lab:2",
+								"source_item_id": "item:holdout:provider-winter:winter-lab:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Memory lab",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Memory lab."
+							},
+							{
+								"evidence_id": "independent-lab-note",
+								"source_id": "syllabus",
+								"source_type": "GOOGLE_DOC",
+								"source_item_id": "signed-checklist-note",
+								"observed_title": "Separate submission instructions",
+								"observed_due_at": null,
+								"source_text": "Memory lab requires the signed checklist in addition to the online upload.",
+								"active": true
+							}
+						]
+					},
+					{
+						"work_id": "winter-optional",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Extra credit audio",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "OPTIONAL",
+						"due_at": "2027-01-18T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-optional:0",
+								"source_item_id": "item:holdout:provider-winter:winter-optional:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Extra credit audio",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-optional:1",
+								"source_item_id": "item:holdout:provider-winter:winter-optional:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Extra credit audio",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-optional:2",
+								"source_item_id": "item:holdout:provider-winter:winter-optional:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Extra credit audio",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Extra credit audio."
+							}
+						]
+					},
+					{
+						"work_id": "winter-old",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Delayed project",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2026-12-19T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-old:0",
+								"source_item_id": "item:holdout:provider-winter:winter-old:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Delayed project",
+								"observed_due_at": "2026-12-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2026-12-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-old:1",
+								"source_item_id": "item:holdout:provider-winter:winter-old:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Delayed project",
+								"observed_due_at": "2026-12-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2026-12-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-old:2",
+								"source_item_id": "item:holdout:provider-winter:winter-old:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Delayed project",
+								"observed_due_at": "2026-12-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2026-12-19T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Delayed project."
+							}
+						]
+					},
+					{
+						"work_id": "winter-conflict",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Conflicted review",
+						"status": "ACTIVE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-19T04:59:00Z",
+						"has_conflict": true,
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-conflict:0",
+								"source_item_id": "item:holdout:provider-winter:winter-conflict:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Conflicted review",
+								"observed_due_at": "2027-01-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-conflict:1",
+								"source_item_id": "item:holdout:provider-winter:winter-conflict:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Conflicted review",
+								"observed_due_at": "2027-01-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-19T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-conflict:2",
+								"source_item_id": "item:holdout:provider-winter:winter-conflict:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Conflicted review",
+								"observed_due_at": "2027-01-19T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-19T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Conflicted review."
+							}
+						]
+					},
+					{
+						"work_id": "winter-done",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Finished reflection",
+						"status": "DONE",
+						"work_type": "ASSIGNMENT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-18T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-done:0",
+								"source_item_id": "item:holdout:provider-winter:winter-done:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Finished reflection",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-done:1",
+								"source_item_id": "item:holdout:provider-winter:winter-done:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Finished reflection",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-done:2",
+								"source_item_id": "item:holdout:provider-winter:winter-done:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Finished reflection",
+								"observed_due_at": "2027-01-18T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-18T04:59:00Z\"}",
+								"source_text": "Retain the separate instructions for Finished reflection."
+							}
+						]
+					},
+					{
+						"work_id": "winter-exam",
+						"course_id": "psych-winter",
+						"course_name": "Psychology",
+						"title": "Next examination",
+						"status": "ACTIVE",
+						"work_type": "EXAM",
+						"requirement": "REQUIRED",
+						"due_at": "2027-01-23T17:00:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-exam:0",
+								"source_item_id": "item:holdout:provider-winter:winter-exam:0",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Next examination",
+								"observed_due_at": "2027-01-23T17:00:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-23T17:00:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-exam:1",
+								"source_item_id": "item:holdout:provider-winter:winter-exam:1",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Next examination",
+								"observed_due_at": "2027-01-23T17:00:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-23T17:00:00Z\"}"
+							},
+							{
+								"evidence_id": "evidence:holdout:provider-winter:winter-exam:2",
+								"source_item_id": "item:holdout:provider-winter:winter-exam:2",
+								"source_id": "winter-feed",
+								"source_type": "BLACKBOARD_ICS",
+								"active": true,
+								"observed_title": "Next examination",
+								"observed_due_at": "2027-01-23T17:00:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"all_day\":false,\"end_at\":\"2027-01-23T17:00:00Z\"}",
+								"source_text": "Retain the separate instructions for Next examination."
+							}
+						]
+					}
+				]
+			}
+		},
+		"projection_passes": 2,
+		"expected": {
+			"must_include": ["winter-lab"],
+			"must_exclude": ["winter-done", "winter-optional"],
+			"must_preserve": [
+				"Memory lab requires the signed checklist in addition to the online upload."
+			],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 1,
+			"completed": [],
+			"must_report_incomplete": false
+		}
+	}
+]

@@ -1,0 +1,62 @@
+{
+	"model": "Astra (current Codex session)",
+	"run_id": "2026-09-09-payload-replacement-holdout",
+	"cases": [
+		{
+			"id": "replacement-tonight",
+			"selected": ["spring-oral"],
+			"ambiguous": [],
+			"completed": [],
+			"coverage_incomplete": false
+		},
+		{
+			"id": "replacement-optional",
+			"selected": ["spring-poster"],
+			"ambiguous": [],
+			"completed": [],
+			"coverage_incomplete": false
+		},
+		{
+			"id": "replacement-tomorrow",
+			"selected": ["spring-tomorrow"],
+			"ambiguous": [],
+			"completed": [],
+			"coverage_incomplete": false
+		},
+		{
+			"id": "replacement-conflict",
+			"selected": [],
+			"ambiguous": ["spring-uncertain"],
+			"completed": [],
+			"coverage_incomplete": false
+		},
+		{
+			"id": "replacement-manual",
+			"selected": ["manual-rehearsal"],
+			"ambiguous": [],
+			"completed": [],
+			"coverage_incomplete": false
+		},
+		{
+			"id": "replacement-degraded",
+			"selected": ["spring-late"],
+			"ambiguous": [],
+			"completed": [],
+			"coverage_incomplete": true
+		},
+		{
+			"id": "replacement-evidence",
+			"selected": ["spring-oral"],
+			"ambiguous": [],
+			"completed": [],
+			"coverage_incomplete": false
+		},
+		{
+			"id": "replacement-done",
+			"selected": [],
+			"ambiguous": [],
+			"completed": ["spring-done"],
+			"coverage_incomplete": false
+		}
+	]
+}

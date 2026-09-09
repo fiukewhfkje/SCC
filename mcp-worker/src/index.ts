@@ -1,3 +1,4 @@
+import { compactPlanningPayload } from "./planning-payload.ts";
 import { fastPlanningContext, fastDiagnostic } from "./fast-context.ts";
 import { discoverInitialSchoolSources } from "./collectors/initial-source-discovery.ts";
 import { planningContext } from "./planning-context.ts";
@@ -2266,7 +2267,7 @@ export function createServer(
 				return domainResult(
 					view === "detailed" || include_history
 						? { ...context, view: "detailed" }
-						: fastPlanningContext(context),
+						: compactPlanningPayload(fastPlanningContext(context)),
 				);
 			} catch (error) {
 				return domainFailure(`SCC Lite context failed: ${safeErrorMessage(error)}`);

@@ -1,0 +1,77 @@
+{
+  "checked_at": "2026-09-09T15:43:02.060Z",
+  "samples": [
+    {
+      "latency_ms": 337.9258749999999,
+      "planning_bytes": 184823,
+      "tool_bytes": 185087
+    },
+    {
+      "latency_ms": 313.95108300000015,
+      "planning_bytes": 184823,
+      "tool_bytes": 185087
+    },
+    {
+      "latency_ms": 327.636125,
+      "planning_bytes": 184823,
+      "tool_bytes": 185087
+    },
+    {
+      "latency_ms": 311.55879200000027,
+      "planning_bytes": 184823,
+      "tool_bytes": 185087
+    },
+    {
+      "latency_ms": 225.05379200000016,
+      "planning_bytes": 184823,
+      "tool_bytes": 185087
+    }
+  ],
+  "median_latency_ms": 313.95108300000015,
+  "detailed_bytes": 917294,
+  "sqlite_reads": {
+    "queries": 16,
+    "rows_read": 3100,
+    "rows_written": 0,
+    "rows_returned": 1220
+  },
+  "version": {
+    "worker_git_commit": "8f41ee2ce640fffad12e66ddc6714de914810184",
+    "worker_version_id": "6ee13dd2-27a9-44a2-ae45-c76b747a19b3",
+    "version_identity_state": "AVAILABLE",
+    "deployment_identity_state": "UNAVAILABLE"
+  },
+  "health": "HEALTHY",
+  "collectors": {
+    "home_google": {
+      "status": "HEALTHY",
+      "enabled": true,
+      "configured": true,
+      "failures": []
+    },
+    "school_google_bridge": {
+      "status": "HEALTHY",
+      "enabled": true,
+      "configured": true,
+      "failures": []
+    },
+    "schoology": {
+      "status": "HEALTHY",
+      "enabled": true,
+      "configured": true,
+      "failures": []
+    },
+    "blackboard_ics": {
+      "status": "HEALTHY",
+      "enabled": true,
+      "configured": true,
+      "failures": []
+    },
+    "canvas": {
+      "status": "EXPECTED_DISABLED",
+      "enabled": false,
+      "configured": false,
+      "failures": []
+    }
+  }
+}

@@ -1,0 +1,98 @@
+{
+  "data_bytes": 108972,
+  "tool_bytes": 108972,
+  "envelope_bytes": 0,
+  "ranked_sections": {
+    "top_level": {
+      "planning_evidence": 108687,
+      "target": 80,
+      "planning_payload_format": 21,
+      "timezone": 18,
+      "view": 10,
+      "coverage_state": 10,
+      "system_health": 9,
+      "coverage_warnings": 2
+    },
+    "course_fields": {
+      "college_work": 36819,
+      "teacher_sources": 27327,
+      "college_evidence_table": 23206,
+      "completed_reference": 7036,
+      "assignments": 4405,
+      "school_work": 3641,
+      "events": 2327,
+      "college_evidence_sources": 939,
+      "source_policy": 380,
+      "college_work_defaults": 111,
+      "teacher_source": 109,
+      "course_name": 108,
+      "schoology": 102,
+      "course_id": 79,
+      "section_id": 60,
+      "coverage_state": 50,
+      "kind": 49
+    },
+    "teacher_fields": {
+      "columns": 6175,
+      "structure": 6166,
+      "text": 3747,
+      "source_ref": 2396,
+      "completion_effects": 2027,
+      "anchor_date": 792,
+      "source_authority": 609,
+      "manual_note": 482,
+      "source_document_context_id": 158
+    },
+    "teacher_text_detail": {
+      "column_cell_text": 5020,
+      "raw_row_text": 3747,
+      "structured_cell_text": 3050,
+      "column_headers": 1008,
+      "cell_headers": 718,
+      "paragraph_text": 72
+    },
+    "teacher_structure_fields": {
+      "cells": 5322,
+      "kind": 276,
+      "paragraphs": 113
+    },
+    "historical": {
+      "whole_rows": 1049
+    },
+    "college_fields": {
+      "work_id": 17159,
+      "due_at": 2754,
+      "title": 2640,
+      "selection_mode": 1958,
+      "actionability": 1008,
+      "due_mode": 760,
+      "evidence_rows": 552,
+      "late_until": 81,
+      "has_conflict": 72,
+      "work_type": 55,
+      "due_source": 17,
+      "requirement": 13
+    }
+  },
+  "disjoint_value_categories": {
+    "other_values": 20507,
+    "dates_timestamps": 11777,
+    "identifiers": 28143,
+    "human_text": 14464,
+    "null_empty_false": 105
+  },
+  "recursive_metadata_field_values": {
+    "provider_metadata": 0,
+    "source_metadata": 0,
+    "source_id": 207,
+    "source_ref": 2396,
+    "course_name": 108,
+    "section_id": 60,
+    "source_url": 0,
+    "source_name": 0,
+    "source_anchor": 5636
+  },
+  "keys_containers_separators_bytes": 33976,
+  "repeated_exact_string_value_bytes": 14275,
+  "note": "Section sizes overlap across levels and exclude parent keys/separators. Leaf categories plus keys/containers/separators partition data bytes. Repeated-string bytes overlap categories and are an opportunity estimate, not automatically removable facts."
+}

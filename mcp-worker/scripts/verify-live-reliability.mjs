@@ -1,6 +1,9 @@
 // Read-only live certification. Reuse the existing benchmark's authenticated MCP
 // transport; never print tokens, raw provider bodies, task text, or private URLs.
 import { createRequire } from "node:module";
+import { isDeepStrictEqual } from "node:util";
+import { fastPlanningContext } from "../src/fast-context.ts";
+import { expandPlanningPayload } from "../src/planning-payload.ts";
 import { outputSchemas } from "../src/mcp-contract.ts";
 import { normalizedGoogleText } from "../src/collectors/google-structure.ts";
 const require = createRequire(import.meta.url);
@@ -12,7 +15,9 @@ const option = (name) => {
 };
 const expectedVersion = option("--expected-version"),
 	expectedCommit = option("--expected-commit");
-const client = createMcpClient(endpoint, await accessToken(endpoint));
+const client = createMcpClient(endpoint, await accessToken(endpoint), {
+	versionOverride: option("--candidate"),
+});
 await client.initialize();
 const definitions = await client.listTools();
 const failures = [];
@@ -34,11 +39,14 @@ if (expectedVersion && diagnostic.deployment.worker_version_id !== expectedVersi
 if (expectedCommit && diagnostic.deployment.worker_git_commit !== expectedCommit)
 	failures.push("git_identity");
 const detailed = await call("get_context", { view: "detailed" });
-const compact = await call("get_context", {
+const encoded = await call("get_context", {
 	view: "planning",
 	from: detailed.target.requested_range.from,
 	to: detailed.target.requested_range.to,
 });
+const compact = expandPlanningPayload(encoded);
+const allFactsMatch = isDeepStrictEqual(compact, fastPlanningContext(detailed));
+if (!allFactsMatch) failures.push("full_projection_fact_mismatch");
 const sqlString = (value) => "'" + String(value).replace(/'/g, "''") + "'";
 const sectionIds = detailed.schoology.courses.map((course) => course.section_id);
 const selection = sectionIds.length ? sectionIds.map(sqlString).join(",") : "NULL";
@@ -134,13 +142,14 @@ console.log(
 			tool_count: definitions.tools.length,
 			output_schema_count: schemaDefinitions,
 			schema_checks: schemaChecks,
+			full_projection_fact_match: allFactsMatch,
 			storage_counts: storageCounts.rows[0],
 			returned_current_rows: detailed.source_context.length,
 			returned_historical_rows: detailed.historical_source_context.length,
 			item_preservation_checks: itemChecks,
 			teacher_and_document_checks: evidenceChecks,
 			detailed_bytes: Buffer.byteLength(JSON.stringify(detailed)),
-			planning_bytes: Buffer.byteLength(JSON.stringify(compact)),
+			planning_bytes: Buffer.byteLength(JSON.stringify(encoded)),
 			coverage_state: compact.coverage_state,
 			failures: [...new Set(failures)],
 			failure_count: failures.length,

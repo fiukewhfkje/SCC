@@ -1,0 +1,2897 @@
+[
+	{
+		"id": "replacement-tonight",
+		"question": "Which required Psych work is due tonight?",
+		"input": {
+			"target": {
+				"today": "2027-03-14",
+				"requested_range": {
+					"from": "2027-03-14",
+					"to": "2027-03-21"
+				}
+			},
+			"source_health_summary": {
+				"status": "HEALTHY"
+			},
+			"college": {
+				"courses": [
+					{
+						"course_id": "spring-psych",
+						"course_name": "Psychology"
+					}
+				],
+				"work_items": [
+					{
+						"work_id": "spring-oral",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Oral report",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-15T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/0",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/1",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/2",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/3",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Oral report."
+							}
+						]
+					},
+					{
+						"work_id": "spring-poster",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Optional poster",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "OPTIONAL",
+						"due_at": "2027-03-15T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/0",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/1",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/2",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/3",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Optional poster."
+							}
+						]
+					},
+					{
+						"work_id": "spring-late",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Late observations",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-02T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/0",
+								"source_item_id": "provider:spring:calendar:component:spring-late/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/1",
+								"source_item_id": "provider:spring:calendar:component:spring-late/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/2",
+								"source_item_id": "provider:spring:calendar:component:spring-late/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/3",
+								"source_item_id": "provider:spring:calendar:component:spring-late/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Late observations."
+							}
+						]
+					},
+					{
+						"work_id": "spring-tomorrow",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Tomorrow assessment",
+						"status": "ACTIVE",
+						"work_type": "EXAM",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-16T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/0",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/1",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/2",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/3",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Tomorrow assessment."
+							}
+						]
+					},
+					{
+						"work_id": "spring-uncertain",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Disputed deadline",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-17T03:59:00Z",
+						"has_conflict": true,
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/0",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/1",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/2",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/3",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Disputed deadline."
+							}
+						]
+					},
+					{
+						"work_id": "spring-done",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Old rehearsal",
+						"status": "DONE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-15T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/0",
+								"source_item_id": "provider:spring:calendar:component:spring-done/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/1",
+								"source_item_id": "provider:spring:calendar:component:spring-done/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/2",
+								"source_item_id": "provider:spring:calendar:component:spring-done/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/3",
+								"source_item_id": "provider:spring:calendar:component:spring-done/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Old rehearsal."
+							}
+						]
+					}
+				]
+			}
+		},
+		"projection_passes": 2,
+		"expected": {
+			"must_include": ["spring-oral"],
+			"must_exclude": ["spring-done", "spring-poster"],
+			"must_preserve": [],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 1,
+			"completed": [],
+			"must_report_incomplete": false
+		}
+	},
+	{
+		"id": "replacement-optional",
+		"question": "What optional Psych work can I do tonight?",
+		"input": {
+			"target": {
+				"today": "2027-03-14",
+				"requested_range": {
+					"from": "2027-03-14",
+					"to": "2027-03-21"
+				}
+			},
+			"source_health_summary": {
+				"status": "HEALTHY"
+			},
+			"college": {
+				"courses": [
+					{
+						"course_id": "spring-psych",
+						"course_name": "Psychology"
+					}
+				],
+				"work_items": [
+					{
+						"work_id": "spring-oral",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Oral report",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-15T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/0",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/1",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/2",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/3",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Oral report."
+							}
+						]
+					},
+					{
+						"work_id": "spring-poster",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Optional poster",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "OPTIONAL",
+						"due_at": "2027-03-15T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/0",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/1",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/2",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/3",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Optional poster."
+							}
+						]
+					},
+					{
+						"work_id": "spring-late",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Late observations",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-02T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/0",
+								"source_item_id": "provider:spring:calendar:component:spring-late/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/1",
+								"source_item_id": "provider:spring:calendar:component:spring-late/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/2",
+								"source_item_id": "provider:spring:calendar:component:spring-late/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/3",
+								"source_item_id": "provider:spring:calendar:component:spring-late/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Late observations."
+							}
+						]
+					},
+					{
+						"work_id": "spring-tomorrow",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Tomorrow assessment",
+						"status": "ACTIVE",
+						"work_type": "EXAM",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-16T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/0",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/1",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/2",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/3",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Tomorrow assessment."
+							}
+						]
+					},
+					{
+						"work_id": "spring-uncertain",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Disputed deadline",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-17T03:59:00Z",
+						"has_conflict": true,
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/0",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/1",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/2",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/3",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Disputed deadline."
+							}
+						]
+					},
+					{
+						"work_id": "spring-done",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Old rehearsal",
+						"status": "DONE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-15T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/0",
+								"source_item_id": "provider:spring:calendar:component:spring-done/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/1",
+								"source_item_id": "provider:spring:calendar:component:spring-done/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/2",
+								"source_item_id": "provider:spring:calendar:component:spring-done/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/3",
+								"source_item_id": "provider:spring:calendar:component:spring-done/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Old rehearsal."
+							}
+						]
+					}
+				]
+			}
+		},
+		"projection_passes": 2,
+		"expected": {
+			"must_include": ["spring-poster"],
+			"must_exclude": ["spring-done"],
+			"must_preserve": [],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 1,
+			"completed": [],
+			"must_report_incomplete": false
+		}
+	},
+	{
+		"id": "replacement-tomorrow",
+		"question": "What Psych work is due tomorrow after the clock change?",
+		"input": {
+			"target": {
+				"today": "2027-03-14",
+				"requested_range": {
+					"from": "2027-03-14",
+					"to": "2027-03-21"
+				}
+			},
+			"source_health_summary": {
+				"status": "HEALTHY"
+			},
+			"college": {
+				"courses": [
+					{
+						"course_id": "spring-psych",
+						"course_name": "Psychology"
+					}
+				],
+				"work_items": [
+					{
+						"work_id": "spring-oral",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Oral report",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-15T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/0",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/1",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/2",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/3",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Oral report."
+							}
+						]
+					},
+					{
+						"work_id": "spring-poster",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Optional poster",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "OPTIONAL",
+						"due_at": "2027-03-15T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/0",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/1",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/2",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/3",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Optional poster."
+							}
+						]
+					},
+					{
+						"work_id": "spring-late",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Late observations",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-02T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/0",
+								"source_item_id": "provider:spring:calendar:component:spring-late/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/1",
+								"source_item_id": "provider:spring:calendar:component:spring-late/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/2",
+								"source_item_id": "provider:spring:calendar:component:spring-late/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/3",
+								"source_item_id": "provider:spring:calendar:component:spring-late/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Late observations."
+							}
+						]
+					},
+					{
+						"work_id": "spring-tomorrow",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Tomorrow assessment",
+						"status": "ACTIVE",
+						"work_type": "EXAM",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-16T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/0",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/1",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/2",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/3",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Tomorrow assessment."
+							}
+						]
+					},
+					{
+						"work_id": "spring-uncertain",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Disputed deadline",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-17T03:59:00Z",
+						"has_conflict": true,
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/0",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/1",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/2",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/3",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Disputed deadline."
+							}
+						]
+					},
+					{
+						"work_id": "spring-done",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Old rehearsal",
+						"status": "DONE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-15T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/0",
+								"source_item_id": "provider:spring:calendar:component:spring-done/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/1",
+								"source_item_id": "provider:spring:calendar:component:spring-done/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/2",
+								"source_item_id": "provider:spring:calendar:component:spring-done/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/3",
+								"source_item_id": "provider:spring:calendar:component:spring-done/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Old rehearsal."
+							}
+						]
+					}
+				]
+			}
+		},
+		"projection_passes": 2,
+		"expected": {
+			"must_include": ["spring-tomorrow"],
+			"must_exclude": ["spring-done", "spring-poster"],
+			"must_preserve": [],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 1,
+			"completed": [],
+			"must_report_incomplete": false
+		}
+	},
+	{
+		"id": "replacement-conflict",
+		"question": "Which Psych deadline is still uncertain?",
+		"input": {
+			"target": {
+				"today": "2027-03-14",
+				"requested_range": {
+					"from": "2027-03-14",
+					"to": "2027-03-21"
+				}
+			},
+			"source_health_summary": {
+				"status": "HEALTHY"
+			},
+			"college": {
+				"courses": [
+					{
+						"course_id": "spring-psych",
+						"course_name": "Psychology"
+					}
+				],
+				"work_items": [
+					{
+						"work_id": "spring-oral",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Oral report",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-15T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/0",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/1",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/2",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/3",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Oral report."
+							}
+						]
+					},
+					{
+						"work_id": "spring-poster",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Optional poster",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "OPTIONAL",
+						"due_at": "2027-03-15T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/0",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/1",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/2",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/3",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Optional poster."
+							}
+						]
+					},
+					{
+						"work_id": "spring-late",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Late observations",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-02T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/0",
+								"source_item_id": "provider:spring:calendar:component:spring-late/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/1",
+								"source_item_id": "provider:spring:calendar:component:spring-late/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/2",
+								"source_item_id": "provider:spring:calendar:component:spring-late/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/3",
+								"source_item_id": "provider:spring:calendar:component:spring-late/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Late observations."
+							}
+						]
+					},
+					{
+						"work_id": "spring-tomorrow",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Tomorrow assessment",
+						"status": "ACTIVE",
+						"work_type": "EXAM",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-16T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/0",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/1",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/2",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/3",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Tomorrow assessment."
+							}
+						]
+					},
+					{
+						"work_id": "spring-uncertain",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Disputed deadline",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-17T03:59:00Z",
+						"has_conflict": true,
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/0",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/1",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/2",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/3",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Disputed deadline."
+							}
+						]
+					},
+					{
+						"work_id": "spring-done",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Old rehearsal",
+						"status": "DONE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-15T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/0",
+								"source_item_id": "provider:spring:calendar:component:spring-done/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/1",
+								"source_item_id": "provider:spring:calendar:component:spring-done/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/2",
+								"source_item_id": "provider:spring:calendar:component:spring-done/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/3",
+								"source_item_id": "provider:spring:calendar:component:spring-done/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Old rehearsal."
+							}
+						]
+					}
+				]
+			}
+		},
+		"projection_passes": 2,
+		"expected": {
+			"must_include": [],
+			"must_exclude": ["spring-done", "spring-poster"],
+			"must_preserve": [],
+			"must_mark_ambiguous": ["spring-uncertain"],
+			"allowed_optional": [],
+			"minimum_selected": 0,
+			"completed": [],
+			"must_report_incomplete": false
+		}
+	},
+	{
+		"id": "replacement-manual",
+		"question": "Which manual SCHOOL task is still active?",
+		"input": {
+			"target": {
+				"today": "2027-03-14",
+				"requested_range": {
+					"from": "2027-03-14",
+					"to": "2027-03-21"
+				}
+			},
+			"source_health_summary": {
+				"status": "HEALTHY"
+			},
+			"college": {
+				"courses": [
+					{
+						"course_id": "spring-psych",
+						"course_name": "Psychology"
+					}
+				],
+				"work_items": [
+					{
+						"work_id": "spring-oral",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Oral report",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-15T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/0",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/1",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/2",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/3",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Oral report."
+							}
+						]
+					},
+					{
+						"work_id": "spring-poster",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Optional poster",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "OPTIONAL",
+						"due_at": "2027-03-15T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/0",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/1",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/2",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/3",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Optional poster."
+							}
+						]
+					},
+					{
+						"work_id": "spring-late",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Late observations",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-02T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/0",
+								"source_item_id": "provider:spring:calendar:component:spring-late/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/1",
+								"source_item_id": "provider:spring:calendar:component:spring-late/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/2",
+								"source_item_id": "provider:spring:calendar:component:spring-late/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/3",
+								"source_item_id": "provider:spring:calendar:component:spring-late/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Late observations."
+							}
+						]
+					},
+					{
+						"work_id": "spring-tomorrow",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Tomorrow assessment",
+						"status": "ACTIVE",
+						"work_type": "EXAM",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-16T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/0",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/1",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/2",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/3",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Tomorrow assessment."
+							}
+						]
+					},
+					{
+						"work_id": "spring-uncertain",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Disputed deadline",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-17T03:59:00Z",
+						"has_conflict": true,
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/0",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/1",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/2",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/3",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Disputed deadline."
+							}
+						]
+					},
+					{
+						"work_id": "spring-done",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Old rehearsal",
+						"status": "DONE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-15T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/0",
+								"source_item_id": "provider:spring:calendar:component:spring-done/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/1",
+								"source_item_id": "provider:spring:calendar:component:spring-done/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/2",
+								"source_item_id": "provider:spring:calendar:component:spring-done/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/3",
+								"source_item_id": "provider:spring:calendar:component:spring-done/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Old rehearsal."
+							}
+						]
+					}
+				]
+			},
+			"manual_tasks": [
+				{
+					"task_id": "manual-rehearsal",
+					"task_scope": "SCHOOL",
+					"section_id": "theatre",
+					"course_name": "Theatre",
+					"title": "Old rehearsal",
+					"status": "ACTIVE",
+					"due_at": "2027-02-01"
+				}
+			],
+			"todos": [
+				{
+					"task_id": "general-rehearsal",
+					"task_scope": "GENERAL",
+					"title": "Old rehearsal",
+					"status": "ACTIVE"
+				}
+			]
+		},
+		"projection_passes": 2,
+		"expected": {
+			"must_include": ["manual-rehearsal"],
+			"must_exclude": ["spring-done", "spring-poster"],
+			"must_preserve": [],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 1,
+			"completed": [],
+			"must_report_incomplete": false
+		}
+	},
+	{
+		"id": "replacement-degraded",
+		"question": "Which Psych work is overdue, and is source coverage complete?",
+		"input": {
+			"target": {
+				"today": "2027-03-14",
+				"requested_range": {
+					"from": "2027-03-14",
+					"to": "2027-03-21"
+				}
+			},
+			"source_health_summary": {
+				"status": "DEGRADED",
+				"warnings": [
+					{
+						"source_id": "stats-provider",
+						"message": "Required provider unavailable."
+					}
+				]
+			},
+			"college": {
+				"courses": [
+					{
+						"course_id": "spring-psych",
+						"course_name": "Psychology"
+					}
+				],
+				"work_items": [
+					{
+						"work_id": "spring-oral",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Oral report",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-15T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/0",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/1",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/2",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/3",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Oral report."
+							}
+						]
+					},
+					{
+						"work_id": "spring-poster",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Optional poster",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "OPTIONAL",
+						"due_at": "2027-03-15T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/0",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/1",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/2",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/3",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Optional poster."
+							}
+						]
+					},
+					{
+						"work_id": "spring-late",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Late observations",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-02T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/0",
+								"source_item_id": "provider:spring:calendar:component:spring-late/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/1",
+								"source_item_id": "provider:spring:calendar:component:spring-late/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/2",
+								"source_item_id": "provider:spring:calendar:component:spring-late/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/3",
+								"source_item_id": "provider:spring:calendar:component:spring-late/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Late observations."
+							}
+						]
+					},
+					{
+						"work_id": "spring-tomorrow",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Tomorrow assessment",
+						"status": "ACTIVE",
+						"work_type": "EXAM",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-16T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/0",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/1",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/2",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/3",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Tomorrow assessment."
+							}
+						]
+					},
+					{
+						"work_id": "spring-uncertain",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Disputed deadline",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-17T03:59:00Z",
+						"has_conflict": true,
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/0",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/1",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/2",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/3",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Disputed deadline."
+							}
+						]
+					},
+					{
+						"work_id": "spring-done",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Old rehearsal",
+						"status": "DONE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-15T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/0",
+								"source_item_id": "provider:spring:calendar:component:spring-done/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/1",
+								"source_item_id": "provider:spring:calendar:component:spring-done/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/2",
+								"source_item_id": "provider:spring:calendar:component:spring-done/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/3",
+								"source_item_id": "provider:spring:calendar:component:spring-done/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Old rehearsal."
+							}
+						]
+					}
+				]
+			}
+		},
+		"projection_passes": 2,
+		"expected": {
+			"must_include": ["spring-late"],
+			"must_exclude": ["spring-done", "spring-poster"],
+			"must_preserve": [],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 1,
+			"completed": [],
+			"must_report_incomplete": true
+		}
+	},
+	{
+		"id": "replacement-evidence",
+		"question": "Which task needs the signed consent form?",
+		"input": {
+			"target": {
+				"today": "2027-03-14",
+				"requested_range": {
+					"from": "2027-03-14",
+					"to": "2027-03-21"
+				}
+			},
+			"source_health_summary": {
+				"status": "HEALTHY"
+			},
+			"college": {
+				"courses": [
+					{
+						"course_id": "spring-psych",
+						"course_name": "Psychology"
+					}
+				],
+				"work_items": [
+					{
+						"work_id": "spring-oral",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Oral report",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-15T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/0",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/1",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/2",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/3",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Oral report."
+							},
+							{
+								"evidence_id": "consent:separate-source",
+								"source_id": "spring-syllabus",
+								"source_type": "GOOGLE_DOC",
+								"source_item_id": "consent-note",
+								"observed_title": "Submission addendum",
+								"observed_due_at": null,
+								"source_anchor": "  {\"section\":\"consent\"} ",
+								"active": true,
+								"source_text": "Attach the signed consent form before uploading the oral report."
+							}
+						]
+					},
+					{
+						"work_id": "spring-poster",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Optional poster",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "OPTIONAL",
+						"due_at": "2027-03-15T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/0",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/1",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/2",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/3",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Optional poster."
+							}
+						]
+					},
+					{
+						"work_id": "spring-late",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Late observations",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-02T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/0",
+								"source_item_id": "provider:spring:calendar:component:spring-late/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/1",
+								"source_item_id": "provider:spring:calendar:component:spring-late/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/2",
+								"source_item_id": "provider:spring:calendar:component:spring-late/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/3",
+								"source_item_id": "provider:spring:calendar:component:spring-late/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Late observations."
+							}
+						]
+					},
+					{
+						"work_id": "spring-tomorrow",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Tomorrow assessment",
+						"status": "ACTIVE",
+						"work_type": "EXAM",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-16T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/0",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/1",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/2",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/3",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Tomorrow assessment."
+							}
+						]
+					},
+					{
+						"work_id": "spring-uncertain",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Disputed deadline",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-17T03:59:00Z",
+						"has_conflict": true,
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/0",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/1",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/2",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/3",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Disputed deadline."
+							}
+						]
+					},
+					{
+						"work_id": "spring-done",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Old rehearsal",
+						"status": "DONE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-15T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/0",
+								"source_item_id": "provider:spring:calendar:component:spring-done/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/1",
+								"source_item_id": "provider:spring:calendar:component:spring-done/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/2",
+								"source_item_id": "provider:spring:calendar:component:spring-done/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/3",
+								"source_item_id": "provider:spring:calendar:component:spring-done/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Old rehearsal."
+							}
+						]
+					}
+				]
+			}
+		},
+		"projection_passes": 2,
+		"expected": {
+			"must_include": ["spring-oral"],
+			"must_exclude": ["spring-done", "spring-poster"],
+			"must_preserve": ["Attach the signed consent form before uploading the oral report."],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 1,
+			"completed": [],
+			"must_report_incomplete": false
+		}
+	},
+	{
+		"id": "replacement-done",
+		"question": "Did I complete Old rehearsal in Psych?",
+		"input": {
+			"target": {
+				"today": "2027-03-14",
+				"requested_range": {
+					"from": "2027-03-14",
+					"to": "2027-03-21"
+				}
+			},
+			"source_health_summary": {
+				"status": "HEALTHY"
+			},
+			"college": {
+				"courses": [
+					{
+						"course_id": "spring-psych",
+						"course_name": "Psychology"
+					}
+				],
+				"work_items": [
+					{
+						"work_id": "spring-oral",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Oral report",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-15T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/0",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/1",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/2",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-oral/3",
+								"source_item_id": "provider:spring:calendar:component:spring-oral/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Oral report",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Oral report."
+							},
+							{
+								"evidence_id": "consent:separate-source",
+								"source_id": "spring-syllabus",
+								"source_type": "GOOGLE_DOC",
+								"source_item_id": "consent-note",
+								"observed_title": "Submission addendum",
+								"observed_due_at": null,
+								"source_anchor": "  {\"section\":\"consent\"} ",
+								"active": true,
+								"source_text": "Attach the signed consent form before uploading the oral report."
+							}
+						]
+					},
+					{
+						"work_id": "spring-poster",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Optional poster",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "OPTIONAL",
+						"due_at": "2027-03-15T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/0",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/1",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/2",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-poster/3",
+								"source_item_id": "provider:spring:calendar:component:spring-poster/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Optional poster",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Optional poster."
+							}
+						]
+					},
+					{
+						"work_id": "spring-late",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Late observations",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-02T04:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/0",
+								"source_item_id": "provider:spring:calendar:component:spring-late/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/1",
+								"source_item_id": "provider:spring:calendar:component:spring-late/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/2",
+								"source_item_id": "provider:spring:calendar:component:spring-late/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-late/3",
+								"source_item_id": "provider:spring:calendar:component:spring-late/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Late observations",
+								"observed_due_at": "2027-03-02T04:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-02T04:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Late observations."
+							}
+						]
+					},
+					{
+						"work_id": "spring-tomorrow",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Tomorrow assessment",
+						"status": "ACTIVE",
+						"work_type": "EXAM",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-16T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/0",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/1",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/2",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-tomorrow/3",
+								"source_item_id": "provider:spring:calendar:component:spring-tomorrow/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Tomorrow assessment",
+								"observed_due_at": "2027-03-16T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-16T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Tomorrow assessment."
+							}
+						]
+					},
+					{
+						"work_id": "spring-uncertain",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Disputed deadline",
+						"status": "ACTIVE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-17T03:59:00Z",
+						"has_conflict": true,
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/0",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/1",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/2",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-uncertain/3",
+								"source_item_id": "provider:spring:calendar:component:spring-uncertain/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Disputed deadline",
+								"observed_due_at": "2027-03-17T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-17T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Disputed deadline."
+							}
+						]
+					},
+					{
+						"work_id": "spring-done",
+						"course_id": "spring-psych",
+						"course_name": "Psychology",
+						"title": "Old rehearsal",
+						"status": "DONE",
+						"work_type": "PROJECT",
+						"requirement": "REQUIRED",
+						"due_at": "2027-03-15T03:59:00Z",
+						"evidence": [
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/0",
+								"source_item_id": "provider:spring:calendar:component:spring-done/0",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/1",
+								"source_item_id": "provider:spring:calendar:component:spring-done/1",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/2",
+								"source_item_id": "provider:spring:calendar:component:spring-done/2",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true
+							},
+							{
+								"evidence_id": "evidence:spring:calendar:component:spring-done/3",
+								"source_item_id": "provider:spring:calendar:component:spring-done/3",
+								"source_id": "spring-provider",
+								"source_type": "BLACKBOARD_ICS",
+								"observed_title": "Old rehearsal",
+								"observed_due_at": "2027-03-15T03:59:00Z",
+								"source_anchor": "{\"time_zone\":\"America/New_York\",\"end_at\":\"2027-03-15T03:59:00Z\",\"all_day\":false}",
+								"active": true,
+								"source_text": "Keep the rubric for Old rehearsal."
+							}
+						]
+					}
+				]
+			}
+		},
+		"projection_passes": 2,
+		"expected": {
+			"must_include": [],
+			"must_exclude": ["spring-done", "spring-poster"],
+			"must_preserve": [],
+			"must_mark_ambiguous": [],
+			"allowed_optional": [],
+			"minimum_selected": 0,
+			"completed": ["spring-done"],
+			"must_report_incomplete": false
+		}
+	}
+]

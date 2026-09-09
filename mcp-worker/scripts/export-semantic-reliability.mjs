@@ -1,6 +1,7 @@
 // Export questions and real compact evidence without leaking expected selections.
 import { readFileSync } from "node:fs";
 import { planningContext } from "../src/planning-context.ts";
+import { compactPlanningPayload } from "../src/planning-payload.ts";
 import { fastPlanningContext } from "../src/fast-context.ts";
 import { GET_CONTEXT_TOOL_DESCRIPTION } from "../src/index.ts";
 const cases = JSON.parse(
@@ -27,7 +28,7 @@ console.log(
 					return {
 						id: c.id,
 						question: c.question,
-						context: fastPlanningContext(context),
+						context: compactPlanningPayload(fastPlanningContext(context)),
 					};
 				}),
 			),

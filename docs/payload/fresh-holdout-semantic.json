@@ -1,0 +1,13 @@
+{
+  "status": "PASS",
+  "model": "Astra (current Codex session)",
+  "run_id": "2026-09-09-payload-replacement-holdout",
+  "cases": 8,
+  "passed": 8,
+  "actionable_recall": 1,
+  "actionable_precision": 1,
+  "source_policy_violations": 0,
+  "completion_resurrection": 0,
+  "ambiguity_resolution_errors": 0,
+  "failures": []
+}
