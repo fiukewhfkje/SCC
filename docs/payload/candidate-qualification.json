@@ -1,0 +1,25 @@
+{
+  "status": "PASS",
+  "checked_at": "2026-09-09T20:55:35.268Z",
+  "version": "0fb21ade-b313-48c0-a3e7-74b3b8d00088",
+  "commit": "735d19e4ee20a2667d649a86aafd2b8026473533",
+  "health": "HEALTHY",
+  "integrity_ok": true,
+  "tool_count": 16,
+  "output_schema_count": 16,
+  "schema_checks": 5,
+  "full_projection_fact_match": true,
+  "storage_counts": {
+    "current_rows": 61,
+    "documents": 3
+  },
+  "returned_current_rows": 61,
+  "returned_historical_rows": 5,
+  "item_preservation_checks": 104,
+  "teacher_and_document_checks": 69,
+  "detailed_bytes": 921367,
+  "planning_bytes": 109425,
+  "coverage_state": "COMPLETE",
+  "failures": [],
+  "failure_count": 0
+}

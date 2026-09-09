@@ -1,0 +1,28 @@
+{
+  "status": "FAIL",
+  "checked_at": "2026-09-09T20:56:12.578Z",
+  "version": "6ee13dd2-27a9-44a2-ae45-c76b747a19b3",
+  "commit": "8f41ee2ce640fffad12e66ddc6714de914810184",
+  "health": "HEALTHY",
+  "integrity_ok": true,
+  "tool_count": 16,
+  "output_schema_count": 16,
+  "schema_checks": 5,
+  "full_projection_fact_match": true,
+  "storage_counts": {
+    "current_rows": 61,
+    "documents": 3
+  },
+  "returned_current_rows": 61,
+  "returned_historical_rows": 5,
+  "item_preservation_checks": 104,
+  "teacher_and_document_checks": 69,
+  "detailed_bytes": 921367,
+  "planning_bytes": 109425,
+  "coverage_state": "COMPLETE",
+  "failures": [
+    "version_identity",
+    "git_identity"
+  ],
+  "failure_count": 2
+}
