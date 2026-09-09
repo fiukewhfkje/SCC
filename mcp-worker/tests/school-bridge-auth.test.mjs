@@ -227,6 +227,42 @@ test("an upstream HTML 403 is authorization-blocked, not a shared-secret mismatc
 	assert.doesNotMatch(JSON.stringify(result), new RegExp(SECRET));
 });
 
+test("a followed HTTP 200 HTML response is malformed and preserves last-known-good semantics", async () => {
+	const response = new Response(
+		"<!doctype html><html><head><title>Sign in</title></head><body>Not the bridge contract</body></html>",
+		{ status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
+	);
+	Object.defineProperties(response, {
+		redirected: { value: true },
+		url: { value: "https://script.google.com/macros/s/fixture/exec" },
+	});
+	const result = await collectSchoolGoogleBridge({
+		bridge_url: "https://script.google.com/macros/s/fixture/exec",
+		bridge_secret: SECRET,
+		target: TARGET,
+		previous_item_count: 61,
+		fetch_impl: async () => response,
+	});
+	assert.equal(result.complete, false);
+	assert.equal(result.disappeared, false);
+	assert.equal(result.items.length, 0);
+	assert.equal(result.health.status, "MALFORMED_RESPONSE");
+	assert.equal(result.health.errors[0].code, "malformed_bridge_response");
+	assert.equal(result.health.errors[0].status, null);
+	assert.match(result.health.errors[0].detail, /HTTP 200/);
+	assert.match(result.health.errors[0].detail, /from script\.google\.com/);
+	assert.match(result.health.errors[0].detail, /response=HTML/);
+	assert.deepEqual(result.provider_metadata.structural_diagnostic, {
+		status: 200,
+		redirected: true,
+		content_type: "text/html; charset=utf-8",
+		final_host: "script.google.com",
+		response_kind: "HTML",
+		response_code: null,
+	});
+	assert.doesNotMatch(JSON.stringify(result), new RegExp(SECRET));
+});
+
 test("a bridge-side source error remains distinct from transport authorization", async () => {
 	const result = await collectSchoolGoogleBridge({
 		bridge_url: "https://bridge.example/exec",

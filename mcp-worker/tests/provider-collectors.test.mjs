@@ -526,6 +526,12 @@ test("current trigger-only SCHOOL bridge response is explicitly degraded, not em
 	assert.equal(bodies[0].secret, "bridge-secret");
 	assert.equal(result.complete, false);
 	assert.equal(result.health.status, "MALFORMED_RESPONSE");
+	assert.equal(result.health.errors[0].code, "malformed_bridge_response");
+	assert.equal(result.health.errors[0].status, null);
+	assert.match(result.health.errors[0].detail, /HTTP 200/);
+	assert.match(result.health.errors[0].detail, /response=NON_JSON/);
+	assert.equal(result.provider_metadata.structural_diagnostic.response_kind, "NON_JSON");
+	assert.equal(result.provider_metadata.structural_diagnostic.status, 200);
 	assert.equal(result.disappeared, false);
 });
 
