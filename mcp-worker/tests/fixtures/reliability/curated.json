@@ -1,0 +1,1105 @@
+[
+  {
+    "id": "completion-0-True",
+    "question": "What's left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-09"
+        }
+      },
+      "schoology": {
+        "courses": [
+          {
+            "section_id": "stats",
+            "assignments": [
+              {
+                "item_key": "schoology:assignment:stats:0",
+                "title": "1-D Kinematics Review",
+                "due": "2026-09-09"
+              },
+              {
+                "item_key": "schoology:assignment:stats:0-other",
+                "title": "1-D Kinematics Review",
+                "due": "2026-09-09"
+              }
+            ]
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:stats:0",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["schoology:assignment:stats:0-other"],
+      "must_exclude": ["schoology:assignment:stats:0"],
+      "must_preserve": ["1-D Kinematics Review"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": []
+    },
+    "invariants": ["Independent unfinished work survives completion and age."]
+  },
+  {
+    "id": "completion-0-False",
+    "question": "What's left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-09"
+        }
+      },
+      "schoology": {
+        "courses": [
+          {
+            "section_id": "stats",
+            "assignments": [
+              {
+                "item_key": "schoology:assignment:stats:0",
+                "title": "1-D Kinematics Review",
+                "due": "2026-09-09"
+              },
+              {
+                "item_key": "schoology:assignment:stats:0-other",
+                "title": "1-D Kinematics Review",
+                "due": "2026-09-09"
+              }
+            ]
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:stats:0",
+          "title": "1-D Kinematics Review",
+          "done": false,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["schoology:assignment:stats:0-other", "schoology:assignment:stats:0"],
+      "must_exclude": [],
+      "must_preserve": ["1-D Kinematics Review"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": []
+    },
+    "invariants": ["Independent unfinished work survives completion and age."]
+  },
+  {
+    "id": "completion-1-True",
+    "question": "What's left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-09"
+        }
+      },
+      "schoology": {
+        "courses": [
+          {
+            "section_id": "stats",
+            "assignments": [
+              {
+                "item_key": "schoology:assignment:stats:1",
+                "title": "Turn and Talk #2",
+                "due": "2026-09-09"
+              },
+              {
+                "item_key": "schoology:assignment:stats:1-other",
+                "title": "Turn and Talk #2",
+                "due": "2026-09-09"
+              }
+            ]
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:stats:1",
+          "title": "Turn and Talk #2",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["schoology:assignment:stats:1-other"],
+      "must_exclude": ["schoology:assignment:stats:1"],
+      "must_preserve": ["Turn and Talk #2"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": []
+    },
+    "invariants": ["Independent unfinished work survives completion and age."]
+  },
+  {
+    "id": "completion-1-False",
+    "question": "What's left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-09"
+        }
+      },
+      "schoology": {
+        "courses": [
+          {
+            "section_id": "stats",
+            "assignments": [
+              {
+                "item_key": "schoology:assignment:stats:1",
+                "title": "Turn and Talk #2",
+                "due": "2026-09-09"
+              },
+              {
+                "item_key": "schoology:assignment:stats:1-other",
+                "title": "Turn and Talk #2",
+                "due": "2026-09-09"
+              }
+            ]
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:stats:1",
+          "title": "Turn and Talk #2",
+          "done": false,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["schoology:assignment:stats:1-other", "schoology:assignment:stats:1"],
+      "must_exclude": [],
+      "must_preserve": ["Turn and Talk #2"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": []
+    },
+    "invariants": ["Independent unfinished work survives completion and age."]
+  },
+  {
+    "id": "completion-2-True",
+    "question": "What's left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-09"
+        }
+      },
+      "schoology": {
+        "courses": [
+          {
+            "section_id": "stats",
+            "assignments": [
+              {
+                "item_key": "schoology:assignment:stats:2",
+                "title": "AP Classroom",
+                "due": "2026-09-09"
+              },
+              {
+                "item_key": "schoology:assignment:stats:2-other",
+                "title": "AP Classroom",
+                "due": "2026-09-09"
+              }
+            ]
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:stats:2",
+          "title": "AP Classroom",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["schoology:assignment:stats:2-other"],
+      "must_exclude": ["schoology:assignment:stats:2"],
+      "must_preserve": ["AP Classroom"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": []
+    },
+    "invariants": ["Independent unfinished work survives completion and age."]
+  },
+  {
+    "id": "completion-2-False",
+    "question": "What's left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-09"
+        }
+      },
+      "schoology": {
+        "courses": [
+          {
+            "section_id": "stats",
+            "assignments": [
+              {
+                "item_key": "schoology:assignment:stats:2",
+                "title": "AP Classroom",
+                "due": "2026-09-09"
+              },
+              {
+                "item_key": "schoology:assignment:stats:2-other",
+                "title": "AP Classroom",
+                "due": "2026-09-09"
+              }
+            ]
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:stats:2",
+          "title": "AP Classroom",
+          "done": false,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["schoology:assignment:stats:2-other", "schoology:assignment:stats:2"],
+      "must_exclude": [],
+      "must_preserve": ["AP Classroom"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": []
+    },
+    "invariants": ["Independent unfinished work survives completion and age."]
+  },
+  {
+    "id": "completion-3-True",
+    "question": "What's left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-09"
+        }
+      },
+      "schoology": {
+        "courses": [
+          {
+            "section_id": "stats",
+            "assignments": [
+              {
+                "item_key": "schoology:assignment:stats:3",
+                "title": "Stats Book HW",
+                "due": "2026-09-09"
+              },
+              {
+                "item_key": "schoology:assignment:stats:3-other",
+                "title": "Stats Book HW",
+                "due": "2026-09-09"
+              }
+            ]
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:stats:3",
+          "title": "Stats Book HW",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["schoology:assignment:stats:3-other"],
+      "must_exclude": ["schoology:assignment:stats:3"],
+      "must_preserve": ["Stats Book HW"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": []
+    },
+    "invariants": ["Independent unfinished work survives completion and age."]
+  },
+  {
+    "id": "completion-3-False",
+    "question": "What's left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-09"
+        }
+      },
+      "schoology": {
+        "courses": [
+          {
+            "section_id": "stats",
+            "assignments": [
+              {
+                "item_key": "schoology:assignment:stats:3",
+                "title": "Stats Book HW",
+                "due": "2026-09-09"
+              },
+              {
+                "item_key": "schoology:assignment:stats:3-other",
+                "title": "Stats Book HW",
+                "due": "2026-09-09"
+              }
+            ]
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:stats:3",
+          "title": "Stats Book HW",
+          "done": false,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["schoology:assignment:stats:3-other", "schoology:assignment:stats:3"],
+      "must_exclude": [],
+      "must_preserve": ["Stats Book HW"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": []
+    },
+    "invariants": ["Independent unfinished work survives completion and age."]
+  },
+  {
+    "id": "completion-4-True",
+    "question": "What's left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-09"
+        }
+      },
+      "schoology": {
+        "courses": [
+          {
+            "section_id": "stats",
+            "assignments": [
+              {
+                "item_key": "schoology:assignment:stats:4",
+                "title": "Stats Outlines",
+                "due": "2026-09-09"
+              },
+              {
+                "item_key": "schoology:assignment:stats:4-other",
+                "title": "Stats Outlines",
+                "due": "2026-09-09"
+              }
+            ]
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:stats:4",
+          "title": "Stats Outlines",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["schoology:assignment:stats:4-other"],
+      "must_exclude": ["schoology:assignment:stats:4"],
+      "must_preserve": ["Stats Outlines"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": []
+    },
+    "invariants": ["Independent unfinished work survives completion and age."]
+  },
+  {
+    "id": "completion-4-False",
+    "question": "What's left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-09"
+        }
+      },
+      "schoology": {
+        "courses": [
+          {
+            "section_id": "stats",
+            "assignments": [
+              {
+                "item_key": "schoology:assignment:stats:4",
+                "title": "Stats Outlines",
+                "due": "2026-09-09"
+              },
+              {
+                "item_key": "schoology:assignment:stats:4-other",
+                "title": "Stats Outlines",
+                "due": "2026-09-09"
+              }
+            ]
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:stats:4",
+          "title": "Stats Outlines",
+          "done": false,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["schoology:assignment:stats:4-other", "schoology:assignment:stats:4"],
+      "must_exclude": [],
+      "must_preserve": ["Stats Outlines"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": []
+    },
+    "invariants": ["Independent unfinished work survives completion and age."]
+  },
+  {
+    "id": "completion-5-True",
+    "question": "What's left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-09"
+        }
+      },
+      "schoology": {
+        "courses": [
+          {
+            "section_id": "stats",
+            "assignments": [
+              {
+                "item_key": "schoology:assignment:stats:5",
+                "title": "Stats Progress Checks",
+                "due": "2026-09-09"
+              },
+              {
+                "item_key": "schoology:assignment:stats:5-other",
+                "title": "Stats Progress Checks",
+                "due": "2026-09-09"
+              }
+            ]
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:stats:5",
+          "title": "Stats Progress Checks",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["schoology:assignment:stats:5-other"],
+      "must_exclude": ["schoology:assignment:stats:5"],
+      "must_preserve": ["Stats Progress Checks"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": []
+    },
+    "invariants": ["Independent unfinished work survives completion and age."]
+  },
+  {
+    "id": "completion-5-False",
+    "question": "What's left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-09"
+        }
+      },
+      "schoology": {
+        "courses": [
+          {
+            "section_id": "stats",
+            "assignments": [
+              {
+                "item_key": "schoology:assignment:stats:5",
+                "title": "Stats Progress Checks",
+                "due": "2026-09-09"
+              },
+              {
+                "item_key": "schoology:assignment:stats:5-other",
+                "title": "Stats Progress Checks",
+                "due": "2026-09-09"
+              }
+            ]
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:stats:5",
+          "title": "Stats Progress Checks",
+          "done": false,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["schoology:assignment:stats:5-other", "schoology:assignment:stats:5"],
+      "must_exclude": [],
+      "must_preserve": ["Stats Progress Checks"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": []
+    },
+    "invariants": ["Independent unfinished work survives completion and age."]
+  },
+  {
+    "id": "manual-SCHOOL-None",
+    "question": "What's left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-09"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "SCHOOLACTIVE",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "status": "ACTIVE",
+          "title": "Stats Book HW",
+          "due_at": null
+        },
+        {
+          "task_id": "SCHOOLDONE",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "status": "DONE",
+          "title": "Stats Book HW",
+          "due_at": null
+        },
+        {
+          "task_id": "SCHOOLDELETED",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "status": "DELETED",
+          "title": "Stats Book HW",
+          "due_at": null
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["SCHOOLACTIVE"],
+      "must_exclude": ["SCHOOLDONE", "SCHOOLDELETED"],
+      "must_preserve": ["Stats Book HW"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": []
+    },
+    "invariants": ["Independent unfinished work survives completion and age."]
+  },
+  {
+    "id": "manual-SCHOOL-2020-01-01T00:00:00Z",
+    "question": "What's left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-09"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "SCHOOLACTIVE",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "status": "ACTIVE",
+          "title": "Stats Book HW",
+          "due_at": "2020-01-01T00:00:00Z"
+        },
+        {
+          "task_id": "SCHOOLDONE",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "status": "DONE",
+          "title": "Stats Book HW",
+          "due_at": "2020-01-01T00:00:00Z"
+        },
+        {
+          "task_id": "SCHOOLDELETED",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "status": "DELETED",
+          "title": "Stats Book HW",
+          "due_at": "2020-01-01T00:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["SCHOOLACTIVE"],
+      "must_exclude": ["SCHOOLDONE", "SCHOOLDELETED"],
+      "must_preserve": ["Stats Book HW"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": []
+    },
+    "invariants": ["Independent unfinished work survives completion and age."]
+  },
+  {
+    "id": "manual-SCHOOL-2026-09-09T23:59:00-04:00",
+    "question": "What's left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-09"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "SCHOOLACTIVE",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "status": "ACTIVE",
+          "title": "Stats Book HW",
+          "due_at": "2026-09-09T23:59:00-04:00"
+        },
+        {
+          "task_id": "SCHOOLDONE",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "status": "DONE",
+          "title": "Stats Book HW",
+          "due_at": "2026-09-09T23:59:00-04:00"
+        },
+        {
+          "task_id": "SCHOOLDELETED",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "status": "DELETED",
+          "title": "Stats Book HW",
+          "due_at": "2026-09-09T23:59:00-04:00"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["SCHOOLACTIVE"],
+      "must_exclude": ["SCHOOLDONE", "SCHOOLDELETED"],
+      "must_preserve": ["Stats Book HW"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": []
+    },
+    "invariants": ["Independent unfinished work survives completion and age."]
+  },
+  {
+    "id": "manual-GENERAL-None",
+    "question": "What's left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-09"
+        }
+      },
+      "todos": [
+        {
+          "task_id": "GENERALACTIVE",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "status": "ACTIVE",
+          "title": "Stats Book HW",
+          "due_at": null
+        },
+        {
+          "task_id": "GENERALDONE",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "status": "DONE",
+          "title": "Stats Book HW",
+          "due_at": null
+        },
+        {
+          "task_id": "GENERALDELETED",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "status": "DELETED",
+          "title": "Stats Book HW",
+          "due_at": null
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["GENERALACTIVE"],
+      "must_exclude": ["GENERALDONE", "GENERALDELETED"],
+      "must_preserve": ["Stats Book HW"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": []
+    },
+    "invariants": ["Independent unfinished work survives completion and age."]
+  },
+  {
+    "id": "manual-GENERAL-2020-01-01T00:00:00Z",
+    "question": "What's left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-09"
+        }
+      },
+      "todos": [
+        {
+          "task_id": "GENERALACTIVE",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "status": "ACTIVE",
+          "title": "Stats Book HW",
+          "due_at": "2020-01-01T00:00:00Z"
+        },
+        {
+          "task_id": "GENERALDONE",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "status": "DONE",
+          "title": "Stats Book HW",
+          "due_at": "2020-01-01T00:00:00Z"
+        },
+        {
+          "task_id": "GENERALDELETED",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "status": "DELETED",
+          "title": "Stats Book HW",
+          "due_at": "2020-01-01T00:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["GENERALACTIVE"],
+      "must_exclude": ["GENERALDONE", "GENERALDELETED"],
+      "must_preserve": ["Stats Book HW"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": []
+    },
+    "invariants": ["Independent unfinished work survives completion and age."]
+  },
+  {
+    "id": "manual-GENERAL-2026-09-09T23:59:00-04:00",
+    "question": "What's left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-09"
+        }
+      },
+      "todos": [
+        {
+          "task_id": "GENERALACTIVE",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "status": "ACTIVE",
+          "title": "Stats Book HW",
+          "due_at": "2026-09-09T23:59:00-04:00"
+        },
+        {
+          "task_id": "GENERALDONE",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "status": "DONE",
+          "title": "Stats Book HW",
+          "due_at": "2026-09-09T23:59:00-04:00"
+        },
+        {
+          "task_id": "GENERALDELETED",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "status": "DELETED",
+          "title": "Stats Book HW",
+          "due_at": "2026-09-09T23:59:00-04:00"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["GENERALACTIVE"],
+      "must_exclude": ["GENERALDONE", "GENERALDELETED"],
+      "must_preserve": ["Stats Book HW"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": []
+    },
+    "invariants": ["Independent unfinished work survives completion and age."]
+  },
+  {
+    "id": "date-None",
+    "question": "What's left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-09"
+        }
+      },
+      "schoology": {
+        "courses": [
+          {
+            "section_id": "stats",
+            "assignments": [
+              {
+                "item_key": "schoology:assignment:stats:date",
+                "title": "Independent work",
+                "due": null
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expected": {
+      "must_include": ["schoology:assignment:stats:date"],
+      "must_exclude": [],
+      "must_preserve": ["Independent work"],
+      "must_mark_ambiguous": ["schoology:assignment:stats:date"],
+      "allowed_optional": []
+    },
+    "invariants": ["Independent unfinished work survives completion and age."]
+  },
+  {
+    "id": "date-2020-01-01",
+    "question": "What's left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-09"
+        }
+      },
+      "schoology": {
+        "courses": [
+          {
+            "section_id": "stats",
+            "assignments": [
+              {
+                "item_key": "schoology:assignment:stats:date",
+                "title": "Independent work",
+                "due": "2020-01-01"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expected": {
+      "must_include": ["schoology:assignment:stats:date"],
+      "must_exclude": [],
+      "must_preserve": ["Independent work"],
+      "must_mark_ambiguous": ["schoology:assignment:stats:date"],
+      "allowed_optional": []
+    },
+    "invariants": ["Independent unfinished work survives completion and age."]
+  },
+  {
+    "id": "date-2026-09-09",
+    "question": "What's left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-09"
+        }
+      },
+      "schoology": {
+        "courses": [
+          {
+            "section_id": "stats",
+            "assignments": [
+              {
+                "item_key": "schoology:assignment:stats:date",
+                "title": "Independent work",
+                "due": "2026-09-09"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expected": {
+      "must_include": ["schoology:assignment:stats:date"],
+      "must_exclude": [],
+      "must_preserve": ["Independent work"],
+      "must_mark_ambiguous": ["schoology:assignment:stats:date"],
+      "allowed_optional": []
+    },
+    "invariants": ["Independent unfinished work survives completion and age."]
+  },
+  {
+    "id": "date-2026-09-10T03:59:00Z",
+    "question": "What's left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-09"
+        }
+      },
+      "schoology": {
+        "courses": [
+          {
+            "section_id": "stats",
+            "assignments": [
+              {
+                "item_key": "schoology:assignment:stats:date",
+                "title": "Independent work",
+                "due": "2026-09-10T03:59:00Z"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expected": {
+      "must_include": ["schoology:assignment:stats:date"],
+      "must_exclude": [],
+      "must_preserve": ["Independent work"],
+      "must_mark_ambiguous": ["schoology:assignment:stats:date"],
+      "allowed_optional": []
+    },
+    "invariants": ["Independent unfinished work survives completion and age."]
+  },
+  {
+    "id": "date-2026-09-09T00:30:00Z",
+    "question": "What's left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-09"
+        }
+      },
+      "schoology": {
+        "courses": [
+          {
+            "section_id": "stats",
+            "assignments": [
+              {
+                "item_key": "schoology:assignment:stats:date",
+                "title": "Independent work",
+                "due": "2026-09-09T00:30:00Z"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "expected": {
+      "must_include": ["schoology:assignment:stats:date"],
+      "must_exclude": [],
+      "must_preserve": ["Independent work"],
+      "must_mark_ambiguous": ["schoology:assignment:stats:date"],
+      "allowed_optional": []
+    },
+    "invariants": ["Independent unfinished work survives completion and age."]
+  },
+  {
+    "id": "cache-rotation-False",
+    "question": "What's left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-09"
+        }
+      },
+      "school_work": [
+        {
+          "work_id": "retained",
+          "section_id": "stats",
+          "title": "Old unfinished work",
+          "due_at": "2020-01-01",
+          "provider_keys": ["schoology:event:aged"],
+          "has_conflict": false,
+          "canonical_status": "ACTIVE",
+          "manual_state": {
+            "status": "ACTIVE"
+          }
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["retained"],
+      "must_exclude": [],
+      "must_preserve": ["Old unfinished work"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": []
+    },
+    "invariants": ["Independent unfinished work survives completion and age."]
+  },
+  {
+    "id": "cache-rotation-True",
+    "question": "What's left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-09"
+        }
+      },
+      "school_work": [
+        {
+          "work_id": "retained",
+          "section_id": "stats",
+          "title": "Old unfinished work",
+          "due_at": "2020-01-01",
+          "provider_keys": ["schoology:event:aged"],
+          "has_conflict": true,
+          "canonical_status": "ACTIVE",
+          "manual_state": {
+            "status": "ACTIVE"
+          }
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["retained"],
+      "must_exclude": [],
+      "must_preserve": ["Old unfinished work"],
+      "must_mark_ambiguous": ["retained"],
+      "allowed_optional": []
+    },
+    "invariants": ["Independent unfinished work survives completion and age."]
+  }
+]

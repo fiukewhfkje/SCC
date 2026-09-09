@@ -80,13 +80,17 @@ export function flatPlanningContext(input: Row) {
 					],
 				),
 			),
-			teacher_rows: rows(input.source_context).map((row) => ({
+			teacher_rows: [
+				...rows(input.source_context),
+				...rows(input.historical_source_context),
+			].map((row) => ({
 				...pick(row, [
 					"source_ref",
 					"source_id",
 					"section_id",
 					"course_name",
 					"anchor_date",
+					"source_authority",
 					"text",
 					"manual_note",
 				]),

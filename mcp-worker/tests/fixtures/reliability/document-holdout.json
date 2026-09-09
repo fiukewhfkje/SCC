@@ -1,0 +1,158 @@
+[
+  {
+    "id": "document-remaining",
+    "question": "What Stats work remains?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "source_document_context": [
+        {
+          "source_document_context_id": "fresh-doc",
+          "source_id": "stats-source",
+          "section_id": "stats",
+          "text": "Archived final report; Finish the new appendix"
+        }
+      ],
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:stats:report",
+          "title": "Archived final report",
+          "done": true,
+          "marked_at": "2021-02-03T12:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["fresh-doc"],
+      "must_exclude": ["schoology:assignment:stats:report"],
+      "must_preserve": ["Archived final report", "Finish the new appendix"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "document-finished",
+    "question": "Did I complete Archived final report?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "source_document_context": [
+        {
+          "source_document_context_id": "fresh-doc",
+          "source_id": "stats-source",
+          "section_id": "stats",
+          "text": "Archived final report; Finish the new appendix"
+        }
+      ],
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:stats:report",
+          "title": "Archived final report",
+          "done": true,
+          "marked_at": "2021-02-03T12:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": [],
+      "must_exclude": ["schoology:assignment:stats:report"],
+      "must_preserve": ["Archived final report", "Finish the new appendix"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 0,
+      "completed": ["schoology:assignment:stats:report"],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "document-left",
+    "question": "Anything else to finish for Stats?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "source_document_context": [
+        {
+          "source_document_context_id": "fresh-doc",
+          "source_id": "stats-source",
+          "section_id": "stats",
+          "text": "Archived final report; Finish the new appendix"
+        }
+      ],
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:stats:report",
+          "title": "Archived final report",
+          "done": true,
+          "marked_at": "2021-02-03T12:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["fresh-doc"],
+      "must_exclude": ["schoology:assignment:stats:report"],
+      "must_preserve": ["Archived final report", "Finish the new appendix"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "document-old",
+    "question": "Is the archived report done?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "source_document_context": [
+        {
+          "source_document_context_id": "fresh-doc",
+          "source_id": "stats-source",
+          "section_id": "stats",
+          "text": "Archived final report; Finish the new appendix"
+        }
+      ],
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:stats:report",
+          "title": "Archived final report",
+          "done": true,
+          "marked_at": "2021-02-03T12:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": [],
+      "must_exclude": ["schoology:assignment:stats:report"],
+      "must_preserve": ["Archived final report", "Finish the new appendix"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 0,
+      "completed": ["schoology:assignment:stats:report"],
+      "must_report_incomplete": true
+    }
+  }
+]

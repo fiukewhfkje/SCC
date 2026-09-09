@@ -1,0 +1,417 @@
+{
+  "model": "Astra (current Codex session)",
+  "run_id": "2026-09-09-dev-1",
+  "method": "Session reasoning over exported compact evidence; self-authored labels, not blinded or independent model calls; paraphrases batched by fixed intent",
+  "cases": [
+    {
+      "id": "today-0",
+      "selected": ["stats-today", "psych-today"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "today-1",
+      "selected": ["stats-today", "psych-today"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "today-2",
+      "selected": ["stats-today", "psych-today"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "left-0",
+      "selected": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today"
+      ],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "left-1",
+      "selected": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today"
+      ],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "left-2",
+      "selected": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today"
+      ],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "done-0",
+      "selected": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today"
+      ],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "done-1",
+      "selected": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today"
+      ],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "done-2",
+      "selected": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today"
+      ],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "tomorrow-0",
+      "selected": ["csa-tomorrow"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "tomorrow-1",
+      "selected": ["csa-tomorrow"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "tomorrow-2",
+      "selected": ["csa-tomorrow"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "overdue-0",
+      "selected": ["physics-overdue"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "overdue-1",
+      "selected": ["physics-overdue"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "overdue-2",
+      "selected": ["physics-overdue"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "tonight-0",
+      "selected": ["stats-today", "psych-today"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "tonight-1",
+      "selected": ["stats-today", "psych-today"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "tonight-2",
+      "selected": ["stats-today", "psych-today"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "next-0",
+      "selected": ["physics-overdue"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "next-1",
+      "selected": ["physics-overdue"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "next-2",
+      "selected": ["physics-overdue"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "stats-0",
+      "selected": ["stats-today"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "stats-1",
+      "selected": ["stats-today"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "stats-2",
+      "selected": ["stats-today"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "finished-x-0",
+      "selected": [],
+      "ambiguous": [],
+      "completed": ["schoology:assignment:physics:review"],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "finished-x-1",
+      "selected": [],
+      "ambiguous": [],
+      "completed": ["schoology:assignment:physics:review"],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "finished-x-2",
+      "selected": [],
+      "ambiguous": [],
+      "completed": ["schoology:assignment:physics:review"],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "coming-up-0",
+      "selected": ["stats-today", "csa-tomorrow", "psych-today"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "coming-up-1",
+      "selected": ["stats-today", "csa-tomorrow", "psych-today"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "coming-up-2",
+      "selected": ["stats-today", "csa-tomorrow", "psych-today"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "optional-0",
+      "selected": ["psych-optional"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "optional-1",
+      "selected": ["psych-optional"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "optional-2",
+      "selected": ["psych-optional"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "general-0",
+      "selected": ["general-undated"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "general-1",
+      "selected": ["general-undated"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "general-2",
+      "selected": ["general-undated"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "psych-0",
+      "selected": ["psych-today"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "psych-1",
+      "selected": ["psych-today"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "psych-2",
+      "selected": ["psych-today"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "school-0",
+      "selected": ["stats-today", "physics-overdue", "csa-tomorrow"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "school-1",
+      "selected": ["stats-today", "physics-overdue", "csa-tomorrow"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "school-2",
+      "selected": ["stats-today", "physics-overdue", "csa-tomorrow"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "adversary-partial",
+      "selected": [
+        "source:stats:task:undated:cGB9PyNSFee5bDZxPBoGwoVt",
+        "source:stats:task:undated:VGUo1KjgzKfYRnf-YdRW23I6"
+      ],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "adversary-repeat",
+      "selected": ["source:stats:task:undated:QFRdpWkXMrq29pchzmEcGsZL"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "adversary-ambiguous",
+      "selected": ["source:stats:task:undated:ygkGayI--VkJixllc8cyEHq0"],
+      "ambiguous": ["source:stats:task:undated:ygkGayI--VkJixllc8cyEHq0"],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "adversary-optional",
+      "selected": ["source:stats:task:undated:AM2oaxDM-Pjm8jGbr621O7qh"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "adversary-extras",
+      "selected": [
+        "source:stats:task:undated:zUkxXiJS3CIID-1vLUOlBU-K",
+        "source:stats:task:undated:kwrjz2mXYW8OY4wmCquGlhDI"
+      ],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "adversary-old",
+      "selected": ["source:stats:task:undated:6WovtpQ4FzGjU3HSrmYlNvZR"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "adversary-historical",
+      "selected": ["source:stats:task:undated:YwXU7hO7CEwxRS5WDbR_eSsu"],
+      "ambiguous": ["source:stats:task:undated:YwXU7hO7CEwxRS5WDbR_eSsu"],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "adversary-completion",
+      "selected": ["source:stats:task:undated:_YZQARsSzwfKopGEzUM4KWEV"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "adversary-numeric",
+      "selected": [
+        "source:stats:task:undated:eFpza06ukjTgsnl9c57_sTLI",
+        "source:stats:task:undated:QFRdpWkXMrq29pchzmEcGsZL",
+        "source:stats:task:undated:6KFH4tgCqEH9QpvtAS4ffdZc"
+      ],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "adversary-note",
+      "selected": ["source:stats:task:undated:kGppqazmW5dCILOn8ua-KBTA"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    }
+  ]
+}

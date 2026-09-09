@@ -109,8 +109,6 @@ export type SourceHealthSummary = {
 	}>;
 };
 
-const MAX_CONTEXT_ROWS = 2500;
-const MAX_SOURCE_DOCUMENT_CONTEXT_ROWS = 250;
 const SOURCE_PRECEDENCE = [
 	"MANUAL_STATE",
 	"BLACKBOARD_ICS",
@@ -557,6 +555,8 @@ export function buildSqliteGoogleContext(
 	};
 	const courses = readRows("SELECT * FROM courses ORDER BY course_id");
 	const sources = readRows("SELECT * FROM sources ORDER BY source_id");
+	// Row dates are evidence anchors, not deadlines. Keep older evidence; the model
+	// resolves relevance and completion. Never silently truncate the canonical rows.
 	const contextRows = readRows(
 		`SELECT source_id, source_context_id, row_observed_at, row_last_changed_at, superseded_at, source_ref, section_id, course_name, context_date, source_title, source_locator,
 			 context_text, structure_json, last_success_at, source_authority
@@ -564,13 +564,13 @@ export function buildSqliteGoogleContext(
 		  SELECT source_id, source_context_id, observed_at AS row_observed_at, updated_at AS row_last_changed_at, NULL AS superseded_at, source_ref, section_id, course_name, context_date, source_title, source_locator,
 			   context_text, structure_json, last_success_at, 'CURRENT' AS source_authority
 		  FROM source_context
-		  WHERE active = 1 AND context_date >= ? AND context_date <= ?
+		  WHERE active = 1 AND context_date <= ?
 		  UNION ALL
 		  SELECT history.source_id, history.source_context_id, history.observed_at, NULL, history.archived_at, history.source_ref, history.section_id, history.course_name, history.context_date,
 			   history.source_title, history.source_locator, history.context_text, history.structure_json,
 		   history.last_success_at, 'HISTORICAL' AS source_authority
 		  FROM source_context_history history
-		  WHERE history.context_date >= ? AND history.context_date <= ? AND history.context_date < ?
+		  WHERE history.context_date <= ? AND history.context_date < ?
 		   AND NOT EXISTS (
 		    SELECT 1 FROM source_context current
 		    WHERE current.active = 1 AND current.owner = history.owner
@@ -578,20 +578,16 @@ export function buildSqliteGoogleContext(
 		     AND current.context_date = history.context_date
 		   )
 		 )
-		 ORDER BY context_date, course_name, source_authority LIMIT ?`,
-		from,
+		 ORDER BY context_date, course_name, source_authority`,
 		to,
-		from,
 		to,
 		today,
-		MAX_CONTEXT_ROWS,
 	);
 	const documentContextRows = readRows(
 		`SELECT source_document_context_id, source_id, section_id, course_name, source_title,
 		 source_locator, context_text, structure_json, last_success_at
 		 FROM source_document_context WHERE active = 1
-		 ORDER BY course_name, source_title, source_id LIMIT ?`,
-		MAX_SOURCE_DOCUMENT_CONTEXT_ROWS,
+		 ORDER BY course_name, source_title, source_id`,
 	);
 	const healthRows = readRows("SELECT * FROM source_health ORDER BY health_id");
 	const manualDoneRows = readRows(

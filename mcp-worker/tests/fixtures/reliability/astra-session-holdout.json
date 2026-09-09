@@ -1,0 +1,91 @@
+{
+  "model": "Astra (current Codex session)",
+  "run_id": "2026-09-09-holdout-1",
+  "method": "New scenarios created and first projected only after development passed; session reasoning over exported evidence; same author, not blind external evaluation; no implementation tuning on this holdout",
+  "cases": [
+    {
+      "id": "holdout-collision",
+      "selected": ["b"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "holdout-capture",
+      "selected": ["capture"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "holdout-old",
+      "selected": ["old"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "holdout-undated",
+      "selected": ["undated"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "holdout-spring",
+      "selected": ["spring"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "holdout-fall",
+      "selected": ["fall"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "holdout-sunday",
+      "selected": ["sunday"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "holdout-date-only",
+      "selected": ["date-only"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "holdout-optional",
+      "selected": ["ec"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "holdout-retained",
+      "selected": ["kept"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "holdout-future",
+      "selected": ["exam"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "holdout-degraded",
+      "selected": ["still"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    }
+  ]
+}

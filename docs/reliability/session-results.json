@@ -1,0 +1,72 @@
+{
+  "dev": {
+    "status": "PASS",
+    "model": "Astra (current Codex session)",
+    "run_id": "2026-09-09-dev-1",
+    "cases": 52,
+    "passed": 52,
+    "actionable_recall": 1,
+    "actionable_precision": 1,
+    "source_policy_violations": 0,
+    "completion_resurrection": 0,
+    "ambiguity_resolution_errors": 0,
+    "failures": []
+  },
+  "holdout": {
+    "status": "PASS",
+    "model": "Astra (current Codex session)",
+    "run_id": "2026-09-09-holdout-1",
+    "cases": 12,
+    "passed": 12,
+    "actionable_recall": 1,
+    "actionable_precision": 1,
+    "source_policy_violations": 0,
+    "completion_resurrection": 0,
+    "ambiguity_resolution_errors": 0,
+    "failures": [],
+    "deterministic": {
+      "status": "PASS",
+      "cases": 12,
+      "preservation_obligations": 27,
+      "preservation_recall": 1
+    }
+  },
+  "final-holdout": {
+    "status": "PASS",
+    "model": "Astra (current Codex session)",
+    "run_id": "2026-09-09-final-holdout",
+    "cases": 8,
+    "passed": 8,
+    "actionable_recall": 1,
+    "actionable_precision": 1,
+    "source_policy_violations": 0,
+    "completion_resurrection": 0,
+    "ambiguity_resolution_errors": 0,
+    "failures": [],
+    "deterministic": {
+      "status": "PASS",
+      "cases": 8,
+      "preservation_obligations": 20,
+      "preservation_recall": 1
+    }
+  },
+  "document-holdout": {
+    "status": "PASS",
+    "model": "Astra (current Codex session)",
+    "run_id": "2026-09-09-document-holdout",
+    "cases": 4,
+    "passed": 4,
+    "actionable_recall": 1,
+    "actionable_precision": 1,
+    "source_policy_violations": 0,
+    "completion_resurrection": 0,
+    "ambiguity_resolution_errors": 0,
+    "failures": [],
+    "deterministic": {
+      "status": "PASS",
+      "cases": 4,
+      "preservation_obligations": 10,
+      "preservation_recall": 1
+    }
+  }
+}

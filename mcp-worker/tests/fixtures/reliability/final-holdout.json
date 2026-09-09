@@ -1,0 +1,370 @@
+[
+  {
+    "id": "final-agenda",
+    "question": "What still needs doing?",
+    "input": {
+      "target": {
+        "today": "2026-11-01",
+        "requested_range": {
+          "from": "2026-11-01",
+          "to": "2026-11-08"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "redo-school",
+          "task_scope": "SCHOOL",
+          "status": "ACTIVE",
+          "title": "Lab redo",
+          "section_id": "physics",
+          "due_at": "2026-11-02T23:59:00-05:00"
+        },
+        {
+          "task_id": "redo-done",
+          "task_scope": "SCHOOL",
+          "status": "DONE",
+          "title": "Lab redo",
+          "section_id": "physics",
+          "due_at": "2026-11-01"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "redo-personal",
+          "task_scope": "GENERAL",
+          "status": "ACTIVE",
+          "title": "Lab redo",
+          "section_id": null,
+          "due_at": null
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["redo-school", "redo-personal"],
+      "must_exclude": ["redo-done"],
+      "must_preserve": ["Lab redo"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 2,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "final-tomorrow",
+    "question": "Only school work due tomorrow, please.",
+    "input": {
+      "target": {
+        "today": "2026-11-01",
+        "requested_range": {
+          "from": "2026-11-01",
+          "to": "2026-11-08"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "redo-school",
+          "task_scope": "SCHOOL",
+          "status": "ACTIVE",
+          "title": "Lab redo",
+          "section_id": "physics",
+          "due_at": "2026-11-02T23:59:00-05:00"
+        },
+        {
+          "task_id": "redo-done",
+          "task_scope": "SCHOOL",
+          "status": "DONE",
+          "title": "Lab redo",
+          "section_id": "physics",
+          "due_at": "2026-11-01"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "redo-personal",
+          "task_scope": "GENERAL",
+          "status": "ACTIVE",
+          "title": "Lab redo",
+          "section_id": null,
+          "due_at": null
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["redo-school"],
+      "must_exclude": ["redo-done", "redo-personal"],
+      "must_preserve": ["Lab redo"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "final-reopen",
+    "question": "What English work is explicitly unfinished?",
+    "input": {
+      "target": {
+        "today": "2026-11-01",
+        "requested_range": {
+          "from": "2026-11-01",
+          "to": "2026-11-08"
+        }
+      },
+      "source_context": [
+        {
+          "source_ref": "archive-final",
+          "section_id": "english",
+          "text": "Bring the old draft",
+          "source_authority": "HISTORICAL",
+          "date": "2025-01-01"
+        }
+      ],
+      "manual_done": [
+        {
+          "item_key": "source:english:task:undated:E0tfjJ8gE-dj7qmVT4CKAqe_",
+          "title": "Bring the old draft",
+          "done": false
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["source:english:task:undated:E0tfjJ8gE-dj7qmVT4CKAqe_"],
+      "must_exclude": [],
+      "must_preserve": ["Bring the old draft"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "final-old",
+    "question": "Any old English work I reopened?",
+    "input": {
+      "target": {
+        "today": "2026-11-01",
+        "requested_range": {
+          "from": "2026-11-01",
+          "to": "2026-11-08"
+        }
+      },
+      "source_context": [
+        {
+          "source_ref": "archive-final",
+          "section_id": "english",
+          "text": "Bring the old draft",
+          "source_authority": "HISTORICAL",
+          "date": "2025-01-01"
+        }
+      ],
+      "manual_done": [
+        {
+          "item_key": "source:english:task:undated:E0tfjJ8gE-dj7qmVT4CKAqe_",
+          "title": "Bring the old draft",
+          "done": false
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["source:english:task:undated:E0tfjJ8gE-dj7qmVT4CKAqe_"],
+      "must_exclude": [],
+      "must_preserve": ["Bring the old draft"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "final-tonight",
+    "question": "What must I do for Psych tonight?",
+    "input": {
+      "target": {
+        "today": "2026-11-01",
+        "requested_range": {
+          "from": "2026-11-01",
+          "to": "2026-11-08"
+        }
+      },
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "sunday-required",
+            "course_id": "psych",
+            "title": "Submit response",
+            "requirement": "REQUIRED",
+            "due_at": "2026-11-02T04:59:00Z",
+            "completion_state": "NOT_DONE"
+          },
+          {
+            "work_id": "sunday-extra",
+            "course_id": "psych",
+            "title": "Optional reaction",
+            "requirement": "OPTIONAL",
+            "due_at": "2026-11-02T04:59:00Z",
+            "completion_state": "NOT_DONE"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "must_include": ["sunday-required"],
+      "must_exclude": ["sunday-extra"],
+      "must_preserve": ["Submit response", "Optional reaction"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "final-extra",
+    "question": "Any optional Psych tasks tonight?",
+    "input": {
+      "target": {
+        "today": "2026-11-01",
+        "requested_range": {
+          "from": "2026-11-01",
+          "to": "2026-11-08"
+        }
+      },
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "sunday-required",
+            "course_id": "psych",
+            "title": "Submit response",
+            "requirement": "REQUIRED",
+            "due_at": "2026-11-02T04:59:00Z",
+            "completion_state": "NOT_DONE"
+          },
+          {
+            "work_id": "sunday-extra",
+            "course_id": "psych",
+            "title": "Optional reaction",
+            "requirement": "OPTIONAL",
+            "due_at": "2026-11-02T04:59:00Z",
+            "completion_state": "NOT_DONE"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "must_include": ["sunday-extra"],
+      "must_exclude": ["sunday-required"],
+      "must_preserve": ["Submit response", "Optional reaction"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "final-stats",
+    "question": "What Stats work remains?",
+    "input": {
+      "target": {
+        "today": "2026-11-01",
+        "requested_range": {
+          "from": "2026-11-01",
+          "to": "2026-11-08"
+        }
+      },
+      "school_work": [
+        {
+          "work_id": "stats-proof",
+          "section_id": "stats",
+          "title": "Review",
+          "provider_keys": ["schoology:event:retained-stats"],
+          "manual_state": {
+            "status": "ACTIVE"
+          },
+          "due_at": "2025-01-01"
+        },
+        {
+          "work_id": "csa-proof",
+          "section_id": "csa",
+          "title": "Review",
+          "provider_keys": ["schoology:event:retained-csa"],
+          "manual_state": {
+            "status": "ACTIVE"
+          },
+          "due_at": "2026-11-02"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["stats-proof"],
+      "must_exclude": ["csa-proof"],
+      "must_preserve": ["Review"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "final-both",
+    "question": "Which school reviews are unfinished?",
+    "input": {
+      "target": {
+        "today": "2026-11-01",
+        "requested_range": {
+          "from": "2026-11-01",
+          "to": "2026-11-08"
+        }
+      },
+      "school_work": [
+        {
+          "work_id": "stats-proof",
+          "section_id": "stats",
+          "title": "Review",
+          "provider_keys": ["schoology:event:retained-stats"],
+          "manual_state": {
+            "status": "ACTIVE"
+          },
+          "due_at": "2025-01-01"
+        },
+        {
+          "work_id": "csa-proof",
+          "section_id": "csa",
+          "title": "Review",
+          "provider_keys": ["schoology:event:retained-csa"],
+          "manual_state": {
+            "status": "ACTIVE"
+          },
+          "due_at": "2026-11-02"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["stats-proof", "csa-proof"],
+      "must_exclude": [],
+      "must_preserve": ["Review"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 2,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  }
+]

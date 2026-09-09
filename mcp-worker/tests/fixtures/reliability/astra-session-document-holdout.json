@@ -1,0 +1,35 @@
+{
+  "model": "Astra (current Codex session)",
+  "run_id": "2026-09-09-document-holdout",
+  "method": "Fresh after undated-document fixes; first session evaluation of new compact evidence; no tuning; four queries sharing one new adversarial context.",
+  "cases": [
+    {
+      "id": "document-remaining",
+      "selected": ["fresh-doc"],
+      "completed": [],
+      "ambiguous": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "document-finished",
+      "selected": [],
+      "completed": ["schoology:assignment:stats:report"],
+      "ambiguous": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "document-left",
+      "selected": ["fresh-doc"],
+      "completed": [],
+      "ambiguous": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "document-old",
+      "selected": [],
+      "completed": ["schoology:assignment:stats:report"],
+      "ambiguous": [],
+      "coverage_incomplete": true
+    }
+  ]
+}

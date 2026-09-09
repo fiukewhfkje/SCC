@@ -239,6 +239,12 @@ const compactCompletion = z
 	.passthrough();
 const compactTeacher = z
 	.object({
+		source_authority: z
+			.enum(["CURRENT", "HISTORICAL"])
+			.optional()
+			.describe(
+				"Historical evidence is informational unless explicitly reopened. Current source authority wins conflicts; age alone does not prove completion.",
+			),
 		source_ref: id,
 		text: z.string().optional(),
 		columns: z.record(z.string(), z.string()).optional(),

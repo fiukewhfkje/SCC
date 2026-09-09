@@ -123,10 +123,10 @@ export async function resolveSourceTasks(row: Row, done: Map<string, Row>) {
 				completion_state: completed ? "DONE" : overlay ? "NOT_DONE" : "UNKNOWN",
 				actionability: completed
 					? "COMPLETED"
-					: historical
-						? "INFORMATIONAL"
-						: overlay
-							? "ACTIONABLE"
+					: overlay
+						? "ACTIONABLE"
+						: historical
+							? "INFORMATIONAL"
 							: "AMBIGUOUS",
 				resolution_basis: overlay
 					? "MANUAL_DONE"
@@ -224,34 +224,37 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 			.map((row) => [text(row.source_id), row]),
 	);
 	const sourceRows = await Promise.all(
-		rows(input.source_context).map(async (original) => {
-			const { date, source_url, last_success_at, ...rest } = original;
-			const locator = text(original.source_locator) || text(source_url) || null;
-			const row = {
-				...rest,
-				anchor_date: text(original.anchor_date) || text(date) || null,
-				source_id: text(original.source_id) || null,
-				source_ref: text(original.source_ref),
-				section_id: text(original.section_id),
-				text: text(original.text),
-				manual_note: text(original.manual_note),
-				structure: record(original.structure),
-				source_authority:
-					original.source_authority === "HISTORICAL" ? "HISTORICAL" : "CURRENT",
-				source_locator: locator,
-				source_url: locator && /^https?:\/\//.test(locator) ? locator : null,
-				row_last_changed_at: instant(original.row_last_changed_at),
-				row_observed_at: instant(original.row_observed_at),
-				collector_last_success_at: instant(
-					freshness.get(text(original.source_id))?.last_success_at,
-				),
-				row_last_success_at: instant(last_success_at),
-				superseded_at: instant(original.superseded_at),
-			};
-			const planning_tasks = await resolveSourceTasks(row, done);
-			for (const task of planning_tasks) if (task.item_key) relevantKeys.add(task.item_key);
-			return { ...row, planning_tasks };
-		}),
+		[...rows(input.source_context), ...rows(input.historical_source_context)].map(
+			async (original) => {
+				const { date, source_url, last_success_at, ...rest } = original;
+				const locator = text(original.source_locator) || text(source_url) || null;
+				const row = {
+					...rest,
+					anchor_date: text(original.anchor_date) || text(date) || null,
+					source_id: text(original.source_id) || null,
+					source_ref: text(original.source_ref),
+					section_id: text(original.section_id),
+					text: text(original.text),
+					manual_note: text(original.manual_note),
+					structure: record(original.structure),
+					source_authority:
+						original.source_authority === "HISTORICAL" ? "HISTORICAL" : "CURRENT",
+					source_locator: locator,
+					source_url: locator && /^https?:\/\//.test(locator) ? locator : null,
+					row_last_changed_at: instant(original.row_last_changed_at),
+					row_observed_at: instant(original.row_observed_at),
+					collector_last_success_at: instant(
+						freshness.get(text(original.source_id))?.last_success_at,
+					),
+					row_last_success_at: instant(last_success_at),
+					superseded_at: instant(original.superseded_at),
+				};
+				const planning_tasks = await resolveSourceTasks(row, done);
+				for (const task of planning_tasks)
+					if (task.item_key) relevantKeys.add(task.item_key);
+				return { ...row, planning_tasks };
+			},
+		),
 	);
 	const schoology = record(input.schoology);
 	const secondary = [
@@ -537,7 +540,9 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 			return (
 				relevantKeys.has(text(row.item_key)) ||
 				(text(row.title).length > 0 &&
-					sourceRows.some((source) => source.text.includes(text(row.title)))) ||
+					[...sourceRows, ...rows(input.source_document_context)].some((source) =>
+						text(source.text).includes(text(row.title)),
+					)) ||
 				(!!day && !!cutoff && day >= cutoff && (!to || day <= to))
 			);
 		})

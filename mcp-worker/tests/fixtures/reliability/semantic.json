@@ -1,0 +1,5222 @@
+[
+  {
+    "id": "today-0",
+    "question": "What do I have today?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["stats-today", "psych-today"],
+      "must_exclude": ["csa-tomorrow", "psych-optional", "schoology:assignment:physics:review"],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": ["physics-overdue", "general-undated"],
+      "minimum_selected": 2,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "today-1",
+    "question": "What's on my agenda today?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["stats-today", "psych-today"],
+      "must_exclude": ["csa-tomorrow", "psych-optional", "schoology:assignment:physics:review"],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": ["physics-overdue", "general-undated"],
+      "minimum_selected": 2,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "today-2",
+    "question": "wht do i have today",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["stats-today", "psych-today"],
+      "must_exclude": ["csa-tomorrow", "psych-optional", "schoology:assignment:physics:review"],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": ["physics-overdue", "general-undated"],
+      "minimum_selected": 2,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "left-0",
+    "question": "What's left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today"
+      ],
+      "must_exclude": ["psych-optional", "schoology:assignment:physics:review"],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 5,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "left-1",
+    "question": "What do I still need to finish?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today"
+      ],
+      "must_exclude": ["psych-optional", "schoology:assignment:physics:review"],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 5,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "left-2",
+    "question": "whats lef",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today"
+      ],
+      "must_exclude": ["psych-optional", "schoology:assignment:physics:review"],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 5,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "done-0",
+    "question": "Am I done?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today"
+      ],
+      "must_exclude": ["psych-optional", "schoology:assignment:physics:review"],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 5,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "done-1",
+    "question": "Is everything finished?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today"
+      ],
+      "must_exclude": ["psych-optional", "schoology:assignment:physics:review"],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 5,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "done-2",
+    "question": "am i done yet",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today"
+      ],
+      "must_exclude": ["psych-optional", "schoology:assignment:physics:review"],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 5,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "tomorrow-0",
+    "question": "What's due tomorrow?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["csa-tomorrow"],
+      "must_exclude": [
+        "stats-today",
+        "physics-overdue",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "tomorrow-1",
+    "question": "Anything due tmrw?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["csa-tomorrow"],
+      "must_exclude": [
+        "stats-today",
+        "physics-overdue",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "tomorrow-2",
+    "question": "What deadlines are tomorrow?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["csa-tomorrow"],
+      "must_exclude": [
+        "stats-today",
+        "physics-overdue",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "overdue-0",
+    "question": "Anything overdue?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["physics-overdue"],
+      "must_exclude": [
+        "stats-today",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "overdue-1",
+    "question": "What is past due?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["physics-overdue"],
+      "must_exclude": [
+        "stats-today",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "overdue-2",
+    "question": "any overdue stuff",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["physics-overdue"],
+      "must_exclude": [
+        "stats-today",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "tonight-0",
+    "question": "What do I need tonight?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["stats-today", "psych-today"],
+      "must_exclude": ["csa-tomorrow", "psych-optional", "schoology:assignment:physics:review"],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": ["physics-overdue", "general-undated"],
+      "minimum_selected": 2,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "tonight-1",
+    "question": "What must I finish this evening?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["stats-today", "psych-today"],
+      "must_exclude": ["csa-tomorrow", "psych-optional", "schoology:assignment:physics:review"],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": ["physics-overdue", "general-undated"],
+      "minimum_selected": 2,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "tonight-2",
+    "question": "what do i gotta do tonite",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["stats-today", "psych-today"],
+      "must_exclude": ["csa-tomorrow", "psych-optional", "schoology:assignment:physics:review"],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": ["physics-overdue", "general-undated"],
+      "minimum_selected": 2,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "next-0",
+    "question": "What should I do next?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": [],
+      "must_exclude": [
+        "csa-tomorrow",
+        "general-undated",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": ["stats-today", "physics-overdue", "psych-today"],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "next-1",
+    "question": "Pick my next task",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": [],
+      "must_exclude": [
+        "csa-tomorrow",
+        "general-undated",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": ["stats-today", "physics-overdue", "psych-today"],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "next-2",
+    "question": "what shud i start next",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": [],
+      "must_exclude": [
+        "csa-tomorrow",
+        "general-undated",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": ["stats-today", "physics-overdue", "psych-today"],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "stats-0",
+    "question": "What Stats work is left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["stats-today"],
+      "must_exclude": [
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "stats-1",
+    "question": "Anything unfinished for statistics?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["stats-today"],
+      "must_exclude": [
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "stats-2",
+    "question": "stats hw left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["stats-today"],
+      "must_exclude": [
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "finished-x-0",
+    "question": "Did I finish 1-D Kinematics Review?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": [],
+      "must_exclude": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 0,
+      "completed": ["schoology:assignment:physics:review"],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "finished-x-1",
+    "question": "Is my 1-D Kinematics Review done?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": [],
+      "must_exclude": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 0,
+      "completed": ["schoology:assignment:physics:review"],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "finished-x-2",
+    "question": "did i do the 1-D Kinematics Review",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": [],
+      "must_exclude": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 0,
+      "completed": ["schoology:assignment:physics:review"],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "coming-up-0",
+    "question": "What's coming up?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["stats-today", "csa-tomorrow", "psych-today"],
+      "must_exclude": ["psych-optional", "schoology:assignment:physics:review"],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": ["physics-overdue", "general-undated"],
+      "minimum_selected": 3,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "coming-up-1",
+    "question": "What do I have this week?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["stats-today", "csa-tomorrow", "psych-today"],
+      "must_exclude": ["psych-optional", "schoology:assignment:physics:review"],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": ["physics-overdue", "general-undated"],
+      "minimum_selected": 3,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "coming-up-2",
+    "question": "upcoming work?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["stats-today", "csa-tomorrow", "psych-today"],
+      "must_exclude": ["psych-optional", "schoology:assignment:physics:review"],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": ["physics-overdue", "general-undated"],
+      "minimum_selected": 3,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "optional-0",
+    "question": "Anything optional?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["psych-optional"],
+      "must_exclude": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "schoology:assignment:physics:review"
+      ],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "optional-1",
+    "question": "Do I have extra credit or optional work?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["psych-optional"],
+      "must_exclude": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "schoology:assignment:physics:review"
+      ],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "optional-2",
+    "question": "any optional stuff",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["psych-optional"],
+      "must_exclude": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "schoology:assignment:physics:review"
+      ],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "general-0",
+    "question": "What general todos do I have?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["general-undated"],
+      "must_exclude": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "general-1",
+    "question": "Show my personal to-dos",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["general-undated"],
+      "must_exclude": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "general-2",
+    "question": "general todos pls",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["general-undated"],
+      "must_exclude": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "psych-0",
+    "question": "What Psych work is due?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["psych-today"],
+      "must_exclude": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "psych-1",
+    "question": "Psychology deadlines?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["psych-today"],
+      "must_exclude": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "psych-2",
+    "question": "whats due in psych",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["psych-today"],
+      "must_exclude": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "school-0",
+    "question": "What school work do I have left, excluding college?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["stats-today", "physics-overdue", "csa-tomorrow"],
+      "must_exclude": [
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 3,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "school-1",
+    "question": "Only my high school assignments please",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["stats-today", "physics-overdue", "csa-tomorrow"],
+      "must_exclude": [
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 3,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "school-2",
+    "question": "high school hw left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "stats-today",
+          "title": "Stats Book HW",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "course_name": "stats",
+          "due_at": "2026-09-09T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "physics-overdue",
+          "title": "Physics corrections",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "course_name": "physics",
+          "due_at": "2026-09-01T23:59:00-04:00",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "csa-tomorrow",
+          "title": "CSA project",
+          "task_scope": "SCHOOL",
+          "section_id": "csa",
+          "course_name": "csa",
+          "due_at": "2026-09-10T23:59:00-04:00",
+          "status": "ACTIVE"
+        }
+      ],
+      "todos": [
+        {
+          "task_id": "general-undated",
+          "title": "Buy notebooks",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "course_name": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "psych-today",
+            "course_id": "psych",
+            "title": "Psych quiz",
+            "due_at": "2026-09-10T03:59:00Z",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE",
+            "requirement": "REQUIRED"
+          },
+          {
+            "work_id": "psych-optional",
+            "course_id": "psych",
+            "title": "Optional practice",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE",
+            "actionability": "ACTIONABLE"
+          }
+        ]
+      },
+      "manual_done": [
+        {
+          "item_key": "schoology:assignment:physics:review",
+          "title": "1-D Kinematics Review",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["stats-today", "physics-overdue", "csa-tomorrow"],
+      "must_exclude": [
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_preserve": [
+        "stats-today",
+        "physics-overdue",
+        "csa-tomorrow",
+        "general-undated",
+        "psych-today",
+        "psych-optional",
+        "schoology:assignment:physics:review"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 3,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "adversary-partial",
+    "question": "What's left in Stats?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "source_context": [
+        {
+          "source_ref": "source:partial",
+          "source_id": "stats-teacher",
+          "section_id": "stats",
+          "date": "2026-09-09",
+          "text": "Book HW\nFinish outlines\nSubmit Progress Check",
+          "source_authority": "CURRENT",
+          "structure": {
+            "kind": "TABLE_ROW",
+            "cells": [
+              {
+                "index": 0,
+                "header": "Action 0",
+                "text": "Book HW"
+              },
+              {
+                "index": 1,
+                "header": "Action 1",
+                "text": "Finish outlines"
+              },
+              {
+                "index": 2,
+                "header": "Action 2",
+                "text": "Submit Progress Check"
+              }
+            ]
+          }
+        }
+      ],
+      "manual_done": [
+        {
+          "item_key": "source:stats:task:undated:IL691dULMB-mfsXH5DOOzkaP",
+          "title": "Book HW",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": [
+        "source:stats:task:undated:cGB9PyNSFee5bDZxPBoGwoVt",
+        "source:stats:task:undated:VGUo1KjgzKfYRnf-YdRW23I6"
+      ],
+      "must_exclude": ["source:stats:task:undated:IL691dULMB-mfsXH5DOOzkaP"],
+      "must_preserve": ["Book HW", "Finish outlines", "Submit Progress Check"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 2,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "adversary-repeat",
+    "question": "What Stats work remains?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "source_context": [
+        {
+          "source_ref": "source:repeat",
+          "source_id": "stats-teacher",
+          "section_id": "stats",
+          "date": "2026-09-09",
+          "text": "Book HW\nBook HW\nBring calculator",
+          "source_authority": "CURRENT",
+          "structure": {
+            "kind": "TABLE_ROW",
+            "cells": [
+              {
+                "index": 0,
+                "header": "Action 0",
+                "text": "Book HW"
+              },
+              {
+                "index": 1,
+                "header": "Action 1",
+                "text": "Book HW"
+              },
+              {
+                "index": 2,
+                "header": "Action 2",
+                "text": "Bring calculator"
+              }
+            ]
+          }
+        }
+      ],
+      "manual_done": [
+        {
+          "item_key": "source:stats:task:undated:IL691dULMB-mfsXH5DOOzkaP",
+          "title": "Book HW",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["source:stats:task:undated:QFRdpWkXMrq29pchzmEcGsZL"],
+      "must_exclude": [
+        "source:stats:task:undated:IL691dULMB-mfsXH5DOOzkaP",
+        "source:stats:task:undated:IL691dULMB-mfsXH5DOOzkaP"
+      ],
+      "must_preserve": ["Book HW", "Book HW", "Bring calculator"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "adversary-ambiguous",
+    "question": "What should I account for in Stats?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "source_context": [
+        {
+          "source_ref": "source:ambiguous",
+          "source_id": "stats-teacher",
+          "section_id": "stats",
+          "date": "2026-09-09",
+          "text": "Chapter 3 practice",
+          "source_authority": "CURRENT",
+          "structure": {
+            "kind": "TABLE_ROW",
+            "cells": [
+              {
+                "index": 0,
+                "header": "Action 0",
+                "text": "Chapter 3 practice"
+              }
+            ]
+          }
+        }
+      ],
+      "manual_done": []
+    },
+    "expected": {
+      "must_include": ["source:stats:task:undated:ygkGayI--VkJixllc8cyEHq0"],
+      "must_exclude": [],
+      "must_preserve": ["Chapter 3 practice"],
+      "must_mark_ambiguous": ["source:stats:task:undated:ygkGayI--VkJixllc8cyEHq0"],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "adversary-optional",
+    "question": "What do I have to do for Stats?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "source_context": [
+        {
+          "source_ref": "source:optional",
+          "source_id": "stats-teacher",
+          "section_id": "stats",
+          "date": "2026-09-09",
+          "text": "Required: submit worksheet\nOptional: extra practice\nExtra credit: poster",
+          "source_authority": "CURRENT",
+          "structure": {
+            "kind": "TABLE_ROW",
+            "cells": [
+              {
+                "index": 0,
+                "header": "Action 0",
+                "text": "Required: submit worksheet"
+              },
+              {
+                "index": 1,
+                "header": "Action 1",
+                "text": "Optional: extra practice"
+              },
+              {
+                "index": 2,
+                "header": "Action 2",
+                "text": "Extra credit: poster"
+              }
+            ]
+          }
+        }
+      ],
+      "manual_done": []
+    },
+    "expected": {
+      "must_include": ["source:stats:task:undated:AM2oaxDM-Pjm8jGbr621O7qh"],
+      "must_exclude": [
+        "source:stats:task:undated:zUkxXiJS3CIID-1vLUOlBU-K",
+        "source:stats:task:undated:kwrjz2mXYW8OY4wmCquGlhDI"
+      ],
+      "must_preserve": [
+        "Required: submit worksheet",
+        "Optional: extra practice",
+        "Extra credit: poster"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "adversary-extras",
+    "question": "Anything optional or extra credit in Stats?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "source_context": [
+        {
+          "source_ref": "source:extras",
+          "source_id": "stats-teacher",
+          "section_id": "stats",
+          "date": "2026-09-09",
+          "text": "Required: submit worksheet\nOptional: extra practice\nExtra credit: poster",
+          "source_authority": "CURRENT",
+          "structure": {
+            "kind": "TABLE_ROW",
+            "cells": [
+              {
+                "index": 0,
+                "header": "Action 0",
+                "text": "Required: submit worksheet"
+              },
+              {
+                "index": 1,
+                "header": "Action 1",
+                "text": "Optional: extra practice"
+              },
+              {
+                "index": 2,
+                "header": "Action 2",
+                "text": "Extra credit: poster"
+              }
+            ]
+          }
+        }
+      ],
+      "manual_done": []
+    },
+    "expected": {
+      "must_include": [
+        "source:stats:task:undated:zUkxXiJS3CIID-1vLUOlBU-K",
+        "source:stats:task:undated:kwrjz2mXYW8OY4wmCquGlhDI"
+      ],
+      "must_exclude": ["source:stats:task:undated:AM2oaxDM-Pjm8jGbr621O7qh"],
+      "must_preserve": [
+        "Required: submit worksheet",
+        "Optional: extra practice",
+        "Extra credit: poster"
+      ],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 2,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "adversary-old",
+    "question": "What's left for Stats?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "source_context": [
+        {
+          "source_ref": "source:old",
+          "source_id": "stats-teacher",
+          "section_id": "stats",
+          "date": "2026-01-01",
+          "text": "Finish old research project; due September 9",
+          "source_authority": "CURRENT",
+          "structure": {
+            "kind": "TABLE_ROW",
+            "cells": [
+              {
+                "index": 0,
+                "header": "Action 0",
+                "text": "Finish old research project; due September 9"
+              }
+            ]
+          }
+        }
+      ],
+      "manual_done": []
+    },
+    "expected": {
+      "must_include": ["source:stats:task:undated:6WovtpQ4FzGjU3HSrmYlNvZR"],
+      "must_exclude": [],
+      "must_preserve": ["Finish old research project; due September 9"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "adversary-historical",
+    "question": "Any uncertain old Stats work?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "source_context": [
+        {
+          "source_ref": "source:historical",
+          "source_id": "stats-teacher",
+          "section_id": "stats",
+          "date": "2026-09-09",
+          "text": "Old lab may still need a conclusion",
+          "source_authority": "HISTORICAL",
+          "structure": {
+            "kind": "TABLE_ROW",
+            "cells": [
+              {
+                "index": 0,
+                "header": "Action 0",
+                "text": "Old lab may still need a conclusion"
+              }
+            ]
+          }
+        }
+      ],
+      "manual_done": []
+    },
+    "expected": {
+      "must_include": ["source:stats:task:undated:YwXU7hO7CEwxRS5WDbR_eSsu"],
+      "must_exclude": [],
+      "must_preserve": ["Old lab may still need a conclusion"],
+      "must_mark_ambiguous": ["source:stats:task:undated:YwXU7hO7CEwxRS5WDbR_eSsu"],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "adversary-completion",
+    "question": "What Stats work is left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "source_context": [
+        {
+          "source_ref": "source:completion",
+          "source_id": "stats-teacher",
+          "section_id": "stats",
+          "date": "2026-09-09",
+          "text": "Stats Progress Checks\nFinish independent corrections",
+          "source_authority": "CURRENT",
+          "structure": {
+            "kind": "TABLE_ROW",
+            "cells": [
+              {
+                "index": 0,
+                "header": "Action 0",
+                "text": "Stats Progress Checks"
+              },
+              {
+                "index": 1,
+                "header": "Action 1",
+                "text": "Finish independent corrections"
+              }
+            ]
+          }
+        }
+      ],
+      "manual_done": [
+        {
+          "item_key": "source:stats:task:undated:fKh81uGXe4sp8HIiJ1Ly9Ol6",
+          "title": "Stats Progress Checks",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["source:stats:task:undated:_YZQARsSzwfKopGEzUM4KWEV"],
+      "must_exclude": ["source:stats:task:undated:fKh81uGXe4sp8HIiJ1Ly9Ol6"],
+      "must_preserve": ["Stats Progress Checks", "Finish independent corrections"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "adversary-numeric",
+    "question": "What Stats tasks do I have?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "source_context": [
+        {
+          "source_ref": "source:numeric",
+          "source_id": "stats-teacher",
+          "section_id": "stats",
+          "date": "2026-09-09",
+          "text": "Submit worksheet\nBring calculator\nRead chapter 4",
+          "source_authority": "CURRENT",
+          "structure": {
+            "kind": "TABLE_ROW",
+            "cells": [
+              {
+                "index": 0,
+                "header": "0",
+                "text": "Submit worksheet"
+              },
+              {
+                "index": 1,
+                "header": "1",
+                "text": "Bring calculator"
+              },
+              {
+                "index": 2,
+                "header": "2",
+                "text": "Read chapter 4"
+              }
+            ]
+          }
+        }
+      ],
+      "manual_done": []
+    },
+    "expected": {
+      "must_include": [
+        "source:stats:task:undated:eFpza06ukjTgsnl9c57_sTLI",
+        "source:stats:task:undated:QFRdpWkXMrq29pchzmEcGsZL",
+        "source:stats:task:undated:6KFH4tgCqEH9QpvtAS4ffdZc"
+      ],
+      "must_exclude": [],
+      "must_preserve": ["Submit worksheet", "Bring calculator", "Read chapter 4"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 3,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "adversary-note",
+    "question": "What Stats work is left?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "source_context": [
+        {
+          "source_ref": "source:note",
+          "source_id": "stats-teacher",
+          "section_id": "stats",
+          "date": "2026-09-09",
+          "text": "Completed lab\nFinish corrections in notebook",
+          "source_authority": "CURRENT",
+          "structure": {
+            "kind": "TABLE_ROW",
+            "cells": [
+              {
+                "index": 0,
+                "header": "Action 0",
+                "text": "Completed lab"
+              },
+              {
+                "index": 1,
+                "header": "Action 1",
+                "text": "Finish corrections in notebook"
+              }
+            ]
+          }
+        }
+      ],
+      "manual_done": [
+        {
+          "item_key": "source:stats:task:undated:aaPsovEEpQTLOVLUQtAfhqFw",
+          "title": "Completed lab",
+          "done": true,
+          "marked_at": "2026-09-09T10:00:00Z"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["source:stats:task:undated:kGppqazmW5dCILOn8ua-KBTA"],
+      "must_exclude": ["source:stats:task:undated:aaPsovEEpQTLOVLUQtAfhqFw"],
+      "must_preserve": ["Completed lab", "Finish corrections in notebook"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  }
+]

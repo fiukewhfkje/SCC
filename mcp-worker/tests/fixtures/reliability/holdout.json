@@ -1,0 +1,490 @@
+[
+  {
+    "id": "holdout-collision",
+    "question": "What is still unfinished?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "a",
+          "title": "Review",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "due_at": null,
+          "status": "DONE"
+        },
+        {
+          "task_id": "b",
+          "title": "Review",
+          "task_scope": "SCHOOL",
+          "section_id": "physics",
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["b"],
+      "must_exclude": ["a"],
+      "must_preserve": ["Review"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "holdout-capture",
+    "question": "Show my personal tasks, including school-sounding ones.",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "todos": [
+        {
+          "task_id": "capture",
+          "title": "Study Stats",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "manual_tasks": [
+        {
+          "task_id": "school",
+          "title": "Study Stats",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["capture"],
+      "must_exclude": ["school"],
+      "must_preserve": ["Study Stats"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "holdout-old",
+    "question": "Anything past due?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "old",
+          "title": "Return library book",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "due_at": "2023-05-04T12:00:00Z",
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "new",
+          "title": "Start lab",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "due_at": "2026-09-15T12:00:00Z",
+          "status": "ACTIVE"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["old"],
+      "must_exclude": ["new"],
+      "must_preserve": ["Return library book", "Start lab"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "holdout-undated",
+    "question": "What general things remain?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "todos": [
+        {
+          "task_id": "undated",
+          "title": "Replace battery",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "due_at": null,
+          "status": "ACTIVE"
+        },
+        {
+          "task_id": "deleted",
+          "title": "Get charger",
+          "task_scope": "GENERAL",
+          "section_id": null,
+          "due_at": null,
+          "status": "DELETED"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["undated"],
+      "must_exclude": ["deleted"],
+      "must_preserve": ["Replace battery"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "holdout-spring",
+    "question": "What Psych work is due tonight?",
+    "input": {
+      "target": {
+        "today": "2026-03-08",
+        "requested_range": {
+          "from": "2026-03-08",
+          "to": "2026-03-08"
+        }
+      },
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "spring",
+            "course_id": "psych",
+            "title": "Psych response",
+            "requirement": "REQUIRED",
+            "completion_state": "NOT_DONE",
+            "due_at": "2026-03-09T03:59:00Z"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "must_include": ["spring"],
+      "must_exclude": [],
+      "must_preserve": ["Psych response"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "holdout-fall",
+    "question": "What Psych work is due tonight?",
+    "input": {
+      "target": {
+        "today": "2026-11-01",
+        "requested_range": {
+          "from": "2026-11-01",
+          "to": "2026-11-01"
+        }
+      },
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "fall",
+            "course_id": "psych",
+            "title": "Psych response",
+            "requirement": "REQUIRED",
+            "completion_state": "NOT_DONE",
+            "due_at": "2026-11-02T04:59:00Z"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "must_include": ["fall"],
+      "must_exclude": [],
+      "must_preserve": ["Psych response"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "holdout-sunday",
+    "question": "What Psych work is due tonight?",
+    "input": {
+      "target": {
+        "today": "2026-09-13",
+        "requested_range": {
+          "from": "2026-09-13",
+          "to": "2026-09-13"
+        }
+      },
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "sunday",
+            "course_id": "psych",
+            "title": "Psych response",
+            "requirement": "REQUIRED",
+            "completion_state": "NOT_DONE",
+            "due_at": "2026-09-14T03:59:00Z"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "must_include": ["sunday"],
+      "must_exclude": [],
+      "must_preserve": ["Psych response"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "holdout-date-only",
+    "question": "What is due today?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "date-only",
+          "title": "Essay",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "due_at": "2026-09-09",
+          "status": "ACTIVE"
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["date-only"],
+      "must_exclude": [],
+      "must_preserve": ["Essay"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "holdout-optional",
+    "question": "Any optional Psychology activities?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "ec",
+            "course_id": "psych",
+            "title": "Extra credit reflection",
+            "requirement": "OPTIONAL",
+            "completion_state": "NOT_DONE"
+          },
+          {
+            "work_id": "required",
+            "course_id": "psych",
+            "title": "Required quiz",
+            "requirement": "REQUIRED",
+            "completion_state": "NOT_DONE"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "must_include": ["ec"],
+      "must_exclude": ["required"],
+      "must_preserve": ["Extra credit reflection", "Required quiz"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "holdout-retained",
+    "question": "What remains after the provider cache refresh?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "school_work": [
+        {
+          "work_id": "kept",
+          "section_id": "csa",
+          "title": "Independent compiler project",
+          "provider_keys": ["schoology:event:former"],
+          "canonical_status": "ACTIVE",
+          "manual_state": {
+            "status": "ACTIVE"
+          }
+        }
+      ]
+    },
+    "expected": {
+      "must_include": ["kept"],
+      "must_exclude": [],
+      "must_preserve": ["Independent compiler project"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "holdout-future",
+    "question": "What exams are coming up?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "college": {
+        "courses": [
+          {
+            "course_id": "psych",
+            "course_name": "Psych"
+          }
+        ],
+        "work_items": [
+          {
+            "work_id": "exam",
+            "course_id": "psych",
+            "title": "Exam on cognition",
+            "work_type": "EXAM",
+            "requirement": "REQUIRED",
+            "completion_state": "NOT_DONE",
+            "due_at": "2026-09-15T14:00:00Z"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "must_include": ["exam"],
+      "must_exclude": [],
+      "must_preserve": ["Exam on cognition"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  },
+  {
+    "id": "holdout-degraded",
+    "question": "Am I done with Stats?",
+    "input": {
+      "target": {
+        "today": "2026-09-09",
+        "requested_range": {
+          "from": "2026-09-09",
+          "to": "2026-09-16"
+        }
+      },
+      "manual_tasks": [
+        {
+          "task_id": "still",
+          "title": "Finish outline",
+          "task_scope": "SCHOOL",
+          "section_id": "stats",
+          "due_at": null,
+          "status": "ACTIVE"
+        }
+      ],
+      "source_health_summary": {
+        "status": "DEGRADED",
+        "warnings": [
+          {
+            "source_id": "stats",
+            "reason": "Required provider unavailable"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "must_include": ["still"],
+      "must_exclude": [],
+      "must_preserve": ["Finish outline", "Required provider unavailable"],
+      "must_mark_ambiguous": [],
+      "allowed_optional": [],
+      "minimum_selected": 1,
+      "completed": [],
+      "must_report_incomplete": true
+    }
+  }
+]

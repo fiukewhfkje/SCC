@@ -1,0 +1,52 @@
+// Deliberately separate from the development gate. Run a fresh holdout only after
+// development passes. Once run, it is regression evidence, no longer untouched.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { planningContext } from "../src/planning-context.ts";
+import { fastPlanningContext } from "../src/fast-context.ts";
+const cases = JSON.parse(
+	readFileSync(
+		process.argv[2] ?? new URL("../tests/fixtures/reliability/holdout.json", import.meta.url),
+	),
+);
+let obligations = 0;
+for (const scenario of cases) {
+	const compact = fastPlanningContext(await planningContext(scenario.input));
+	const courses = compact.planning_evidence.courses;
+	const items = [
+		...compact.planning_evidence.general_todos,
+		...courses.flatMap((c) => [
+			...(c.assignments ?? []),
+			...(c.events ?? []),
+			...(c.manual_tasks ?? []),
+			...(c.school_work ?? []),
+			...(c.college_work ?? []),
+			...(c.teacher_sources ?? []).flatMap((source) => source.document_context ?? []),
+			...(c.teacher_sources ?? []).flatMap((source) =>
+				(source.rows ?? []).flatMap((row) => row.completion_effects ?? []),
+			),
+		]),
+	];
+	for (const id of scenario.expected.must_include) {
+		assert.ok(
+			items.some(
+				(i) =>
+					(i.task_id ?? i.work_id ?? i.item_key ?? i.source_document_context_id) === id,
+			),
+			`${scenario.id}: missing ${id}`,
+		);
+		obligations++;
+	}
+	for (const fact of scenario.expected.must_preserve) {
+		assert.ok(JSON.stringify(compact).includes(fact), `${scenario.id}: lost ${fact}`);
+		obligations++;
+	}
+}
+console.log(
+	JSON.stringify({
+		status: "PASS",
+		cases: cases.length,
+		preservation_obligations: obligations,
+		preservation_recall: 1,
+	}),
+);

@@ -1,0 +1,63 @@
+{
+  "model": "Astra (current Codex session)",
+  "run_id": "2026-09-09-final-holdout",
+  "method": "Fresh after all production-code fixes and passing dev corpus; four new combined contexts, eight queries. First evaluation, no implementation tuning. Same-session self-authored, not blinded.",
+  "cases": [
+    {
+      "id": "final-agenda",
+      "selected": ["redo-school", "redo-personal"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "final-tomorrow",
+      "selected": ["redo-school"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "final-reopen",
+      "selected": ["source:english:task:undated:E0tfjJ8gE-dj7qmVT4CKAqe_"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "final-old",
+      "selected": ["source:english:task:undated:E0tfjJ8gE-dj7qmVT4CKAqe_"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "final-tonight",
+      "selected": ["sunday-required"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "final-extra",
+      "selected": ["sunday-extra"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "final-stats",
+      "selected": ["stats-proof"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    },
+    {
+      "id": "final-both",
+      "selected": ["stats-proof", "csa-proof"],
+      "ambiguous": [],
+      "completed": [],
+      "coverage_incomplete": true
+    }
+  ]
+}
