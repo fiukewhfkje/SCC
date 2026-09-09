@@ -36,9 +36,13 @@ const contextTask = task
 		selection_mode: z.enum(["REQUESTED_RANGE", "RECENTLY_OVERDUE", "UNDATED_ACTIVE"]),
 	})
 	.describe(
-		"First-class user authority. Never suppress ACTIVE tasks based on provider completion or similarity. Selection includes undated ACTIVE tasks, inclusive America/New_York due dates, and at most 24-hour overdue tasks when the window contains today.",
+		"First-class user authority. Never suppress ACTIVE tasks based on provider completion or similarity. Selection includes undated ACTIVE tasks, inclusive America/New_York due dates, and all overdue ACTIVE tasks when the window contains today.",
 	);
-const completionState = z.enum(["DONE", "NOT_DONE", "UNKNOWN"]);
+const completionState = z
+	.enum(["DONE", "NOT_DONE", "UNKNOWN"])
+	.describe(
+		"DONE: silently exclude clear matches; never mention merely to state completion. Preserve independent unfinished actions and uncertain identity.",
+	);
 const actionability = z.enum(["ACTIONABLE", "COMPLETED", "INFORMATIONAL", "AMBIGUOUS"]);
 const planningTask = z
 	.object({
@@ -61,6 +65,12 @@ const assignment = z
 		title: z.string(),
 		due_at: time,
 		due_date: z.string().nullable(),
+		due_local: z
+			.string()
+			.optional()
+			.describe(
+				"Offset-free provider clock; timezone UNKNOWN. Retained rather than inventing UTC or an Eastern offset.",
+			),
 		due_timezone_state: z.enum(["EXPLICIT", "UNKNOWN"]),
 		submission_state: z.string(),
 		manual_completion_state: completionState,
@@ -111,7 +121,7 @@ const event = z
 		type: z.string(),
 		section_id: z.string(),
 		course_name: z.string(),
-		selection_mode: z.enum(["REQUESTED_RANGE", "UNKNOWN_DATE", "COLLECTOR_CACHE"]),
+		selection_mode: z.enum(["REQUESTED_RANGE", "UNKNOWN_DATE", "COLLECTOR_CACHE", "OVERDUE"]),
 		interpretation: z.literal("MODEL_OWNED"),
 	})
 	.passthrough();
@@ -130,13 +140,19 @@ const courseCoverageSchema = z
 	.passthrough();
 const planningEvidence = z
 	.object({
+		school_work: records,
 		manual_school_tasks: z.array(contextTask),
 		general_todos: z.array(contextTask),
 		schoology_assignments: z.array(
 			assignment.omit({ provider_metadata: true, selection_reason: true }).extend({
 				section_id: z.string(),
 				course_name: z.string(),
-				selection_mode: z.enum(["REQUESTED_RANGE", "UNKNOWN_DATE", "COLLECTOR_CACHE"]),
+				selection_mode: z.enum([
+					"REQUESTED_RANGE",
+					"UNKNOWN_DATE",
+					"COLLECTOR_CACHE",
+					"OVERDUE",
+				]),
 			}),
 		),
 		schoology_events: z.array(event),
@@ -231,7 +247,6 @@ const compactTeacher = z
 			.nullable()
 			.optional()
 			.describe("Teacher row date, not inherently a due date."),
-		item_key: id.optional(),
 		manual_note: z.string().optional(),
 		structure: details.optional(),
 		completion_effects: z.array(compactCompletion).optional(),
@@ -253,6 +268,11 @@ const compactEvent = z
 const fastContext = z
 	.object({
 		view: z.literal("planning"),
+		timezone: z
+			.literal("America/New_York")
+			.describe(
+				"Explicit instants use Eastern offsets; date-only values are calendar days. Offset-free ISO provider clocks have UNKNOWN timezone; never assume UTC.",
+			),
 		target: z.object({
 			today: z.string(),
 			requested_range: z.object({ from: z.string(), to: z.string() }),
@@ -266,7 +286,30 @@ const fastContext = z
 						section_id: z.string().optional(),
 						course_name: z.string().optional(),
 						manual_tasks: z.array(compactManual).optional(),
-						assignments: z.array(compactCompletion).optional(),
+						school_work: records
+							.optional()
+							.describe(
+								"Canonical SCHOOL work retained beyond provider cache windows. Use work_id with canonical work status mutation. Unfinished work never ages out.",
+							),
+						assignments: z
+							.array(
+								compactCompletion.extend({
+									due_at: time.optional(),
+									due_date: z.string().optional(),
+									due_local: z
+										.string()
+										.optional()
+										.describe(
+											"Provider local ISO clock with UNKNOWN timezone; do not interpret as UTC.",
+										),
+									event: details
+										.optional()
+										.describe(
+											"Unique metadata from the exactly linked assignment event. Same completion identity, not separate work.",
+										),
+								}),
+							)
+							.optional(),
 						events: z.array(compactEvent).optional(),
 						teacher_sources: z
 							.array(
@@ -288,7 +331,10 @@ const fastContext = z
 									})
 									.passthrough(),
 							)
-							.optional(),
+							.optional()
+							.describe(
+								"DONE exclusion evidence. Silently omit clear semantic matches; never list these merely to say they are done. Preserve independent unfinished actions and uncertain identity.",
+							),
 						college_work: records.optional(),
 					})
 					.passthrough(),
@@ -298,10 +344,9 @@ const fastContext = z
 		coverage_state: z.enum(["COMPLETE", "INCOMPLETE", "UNKNOWN"]),
 		system_health: z.string(),
 		coverage_warnings: records,
-		detail_access: details,
 	})
 	.describe(
-		"Course metadata applies to nested records. completed_reference entries are DONE. columns maps original unique table headers to raw cell text; text is omitted only when exactly the nonempty cells joined by ' | '. Missing collections are empty; missing optional strings/null fields mean absent, not unknown data loss. Absent completion_state/manual_completion_state/submission_state=UNKNOWN, actionability=COMPLETED when completion_state=DONE, otherwise AMBIGUOUS, resolution_basis=SOURCE_EVIDENCE, event type=event. Default selection_mode=REQUESTED_RANGE. Events are MODEL_OWNED, never classified as homework. Teacher text is raw; missing completion_effects means no exact known completion (UNKNOWN/AMBIGUOUS). One cell without text inherits its row text; other missing cell text is empty. Copy returned item_key for completion; otherwise use exact individual raw fragment in source_task. completed_reference contains user DONE facts: subtract clear semantic repeats for remaining-work answers, without backend fuzzy matching. General todos remain separate user authority.",
+		"Course metadata applies to nested records. completed_reference entries are DONE. columns maps original unique table headers to raw cell text; text is omitted when reproducible from ordered cells using collector whitespace normalization and ' | ' separators; original cell whitespace, duplicate/unnamed headers and topology survive. Absent published/available=1, has_conflict=false, record_state=ACTIVE, due_mode=DUE. Missing collections are empty; missing optional strings/null fields mean absent, not unknown data loss. Absent completion_state/manual_completion_state/submission_state=UNKNOWN, actionability=COMPLETED when completion_state=DONE, otherwise AMBIGUOUS, resolution_basis=SOURCE_EVIDENCE, event type=event. Default selection_mode=REQUESTED_RANGE. Events are MODEL_OWNED, never classified as homework. Teacher text is raw; missing completion_effects means no exact known completion (UNKNOWN/AMBIGUOUS). One cell without text inherits its row text; other missing cell text is empty. Copy returned item_key for completion; otherwise use exact individual raw fragment in source_task. completed_reference contains user DONE exclusion facts: SILENTLY remove clear matches from actionable answers; never mention them merely to state completion. Uncertain identity remains ambiguous, and separate unfinished actions survive. General todos remain separate user authority.",
 	);
 const mutation = z
 	.object({
@@ -309,7 +354,6 @@ const mutation = z
 		changed: z.boolean(),
 		replay: z.boolean(),
 		entity_version: z.number().int().nonnegative(),
-		generation: z.number().int().nonnegative(),
 	})
 	.passthrough();
 const domains: Record<string, z.ZodType> = {
@@ -355,21 +399,6 @@ const domains: Record<string, z.ZodType> = {
 		.describe(
 			"Read-only query rows, execution bounds and column metadata; arbitrary SQL column names are preserved.",
 		),
-	get_inbox_entries: z
-		.object({ entries: records, count: z.number().int().nonnegative(), has_more: z.boolean() })
-		.passthrough(),
-	resolve_inbox_entries: mutation.extend({
-		entries: records,
-		resolved_count: z.number().int().nonnegative(),
-		already_resolved_count: z.number().int().nonnegative(),
-	}),
-	import_captured_items: mutation.extend({
-		entries: records,
-		imported_count: z.number().int().nonnegative(),
-		remaining_count: z.number().int().nonnegative(),
-		canonical_writes_applied: z.literal(false),
-		handoff_state: z.literal("RETURNED_FOR_PROCESSING"),
-	}),
 	mark_done: mutation.extend({
 		item_key: id,
 		done: z.literal(true),
@@ -439,7 +468,6 @@ const reads = new Set([
 	"get_context",
 	"diagnose_system",
 	"query_database_readonly",
-	"get_inbox_entries",
 	"check_integrity",
 ]);
 export const outputSchemas = Object.fromEntries(
@@ -544,7 +572,29 @@ export function formatToolResult(
 	result: DomainResult,
 	input: Record<string, unknown> = {},
 ) {
-	const data = "data" in result ? result.data : null;
+	const original = "data" in result ? result.data : null;
+	const data =
+		original && !reads.has(name) && name !== "refresh_blackboard_ics"
+			? Object.fromEntries(
+					Object.entries(original).filter(
+						([key]) =>
+							![
+								"phase6_status",
+								"delivery_scheduling",
+								"google_mirror",
+								"downstream_mirror",
+								"timing_ms",
+								"write_budget",
+								"write_accounting",
+								"sql_accounting",
+								"row_write_estimate",
+								"writes",
+								"generation",
+								"authority",
+							].includes(key),
+					),
+				)
+			: original;
 	const error = "error" in result ? result.error : null;
 	const entity =
 		data?.task && typeof data.task === "object" ? (data.task as Record<string, unknown>) : data;
@@ -651,6 +701,23 @@ export function compactNullableSchema(value: unknown): any {
 		)
 			delete node[key];
 	if (Array.isArray(node.required) && node.required.length === 0) delete node.required;
+	// Finite const/enum values already enforce their primitive type. Remove only
+	// provably redundant type constraints; mixed/nullable constraints stay intact.
+	const allowed = node.const !== undefined ? [node.const] : node.enum;
+	if (
+		Array.isArray(allowed) &&
+		allowed.length &&
+		typeof node.type === "string" &&
+		allowed.every((value) =>
+			node.type === "null"
+				? value === null
+				: node.type === "integer"
+					? Number.isInteger(value)
+					: ["string", "number", "boolean"].includes(node.type) &&
+						typeof value === node.type,
+		)
+	)
+		delete node.type;
 	const branches = node.anyOf;
 	if (Array.isArray(branches) && branches.length === 2) {
 		const nil = branches.find(

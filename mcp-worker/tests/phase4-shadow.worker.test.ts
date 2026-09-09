@@ -845,3 +845,47 @@ it("context does not materialize unrelated rich collector caches", async () => {
 		).toBeGreaterThan(100000);
 	});
 });
+
+it("retains old unfinished college work while excluding completed history from current selection", async () => {
+	await inObject("college-year-retention", (object) => {
+		const snapshot = richSnapshot();
+		snapshot.data.work_items.push(
+			work(
+				"work:old:unfinished",
+				PSY,
+				"September work still open",
+				"2026-08-01T12:00:00.000Z",
+			),
+		);
+		snapshot.data.work_items.push(
+			work("work:old:completed", PSY, "September work completed", "2026-08-01T12:00:00.000Z"),
+		);
+		snapshot.data.manual_state.push({
+			work_id: "work:old:completed",
+			status: "DONE",
+			status_set_at: NOW,
+			due_override_at: "",
+			requirement_override: "",
+			title_override: "",
+			manual_note: "",
+			updated_at: NOW,
+			updated_by: "test",
+		});
+		object.repository.backfill(snapshot, () => NOW);
+		const context = object.repository.phase4Context(
+			"2026-11-01",
+			"2026-11-15",
+			"2026-11-08",
+			new Date("2026-11-08T12:00:00Z"),
+		).context as any;
+		expect(
+			context.college.work_items.some((item: any) => item.work_id === "work:old:unfinished"),
+		).toBe(true);
+		expect(
+			context.college.work_items.some((item: any) => item.work_id === "work:old:completed"),
+		).toBe(false);
+		expect(
+			object.repository.getById("work_items", "work_id", "work:old:completed"),
+		).not.toBeNull();
+	});
+});

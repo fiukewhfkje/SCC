@@ -22,6 +22,20 @@ try {
 		JSON.stringify(
 			{
 				bytes: bytes(list),
+				discovery_method:
+					"Exact identifier token in name/description; local lexical proxy, not ChatGPT search ranking.",
+				discovery: list.tools.map((target) => {
+					const query = new RegExp(`(?<![A-Za-z0-9_])${target.name}(?![A-Za-z0-9_])`);
+					const matches = list.tools.filter((tool) =>
+						query.test(`${tool.name} ${tool.description}`),
+					);
+					return {
+						name: target.name,
+						count: matches.length,
+						bytes: bytes({ tools: matches }),
+						matches: matches.map((tool) => tool.name),
+					};
+				}),
 				estimated_tokens_bytes_divided_by_four: Math.ceil(bytes(list) / 4),
 				tools: list.tools
 					.map((tool) => ({

@@ -31,19 +31,13 @@ import {
 	type GoogleGrantStore,
 	type SchoolBridgeTarget,
 } from "./collectors/index.ts";
-import type {
-	InboxImportMutationRequest,
-	InboxResolveMutationRequest,
-	ManualTaskMutationOperation,
-	SccManualMutationOperation,
-} from "./scc-sqlite.ts";
+import type { ManualTaskMutationOperation, SccManualMutationOperation } from "./scc-sqlite.ts";
 import {
 	buildSystemDiagnostic,
 	type RuntimeDiagnosticConfig,
 	type SafeAuthDiagnostic,
 	type SqliteDiagnosticSnapshot,
 } from "./diagnostics.ts";
-import { decorateInboxEntry } from "./schedule-context.ts";
 
 export { SccDurableObject } from "./scc-sqlite.ts";
 
@@ -288,7 +282,7 @@ const SCC_ROUTINE_CRON = "*/10 * * * *";
 const SCC_WORKER_PLACEMENT = "gcp:us-east4";
 
 export const GET_CONTEXT_TOOL_DESCRIPTION =
-	"Primary one-call planning read. For broad current work request today ±7 days. Default planning_evidence groups SCHOOL manual tasks, assignments, generic events, teacher rows and college work by course; GENERAL todos stay separate. ACTIVE manual work is authoritative regardless of source availability or similar imported titles. For what's left/what else/am I done/next: subtract explicit DONE/COMPLETED work and clear semantic repeats in completed_reference or other completed planning items. User-confirmed completion outranks stale reminders. Never confidently resurrect completed work; genuinely uncertain equivalence is AMBIGUOUS. One completed action never hides a separate unfinished action. Backend owns exact keys and explicitly confirmed links; natural-language interpretation is model-owned. Read raw teacher text, useful cells, document context and manual_note as first-class evidence, even without formal assignments or homework labels. Events use date overlap, not homework classifiers. Missing required or stale configured sources means incomplete coverage, not no work; optional absent Stats teacher documents do not fail coverage. Current source authority outranks history. College NEAREST_UPCOMING is explicit; preserve selected source precedence and conflicts. Copy stable item_key/source_ref/task_id/work_id exactly; use source_task with the exact individual raw fragment only when no key exists. completed_reference selects exact relevant identities plus DONE facts marked within 30 days before the window through its end. view=detailed/include_history retrieves caches, ledger and provenance; query_database_readonly retrieves full stored snapshots.";
+	"Primary one-call planning read. For broad current work request today ±7 days. Default planning_evidence groups SCHOOL manual tasks, assignments, generic events, teacher rows and college work by course; GENERAL todos stay separate. ACTIVE manual work is authoritative regardless of source availability or similar imported titles. For what's left/what else/am I done/next: subtract explicit DONE/COMPLETED work and clear semantic repeats in completed_reference or other completed planning items. Silently exclude clear completed matches; never mention them merely to say they are done. User-confirmed completion outranks stale reminders. Never confidently resurrect completed work; genuinely uncertain equivalence is AMBIGUOUS. One completed action never hides a separate unfinished action. Backend owns exact keys and explicitly confirmed links; natural-language interpretation is model-owned. Read raw teacher text, useful cells, document context and manual_note as first-class evidence, even without formal assignments or homework labels. Events use date overlap, not homework classifiers. Missing required or stale configured sources means incomplete coverage, not no work; optional absent Stats teacher documents do not fail coverage. Current source authority outranks history. College NEAREST_UPCOMING is explicit; preserve selected source precedence and conflicts. Copy stable item_key/source_ref/task_id/work_id exactly; use source_task with the exact individual raw fragment only when no key exists. completed_reference selects exact relevant identities plus DONE facts marked within 30 days before the window through its end. view=detailed/include_history retrieves caches, ledger and provenance; read-only SQL retrieves full stored snapshots.";
 
 export const CREATE_MANUAL_TASK_TOOL_DESCRIPTION =
 	"Create one first-class manual school task for an exact canonical high-school section_id. Send a concise title and optional exact ISO due_at with a timezone; the Worker stores structured time and does not parse natural-language dates. ChatGPT/caller must interpret day/date language before calling. When a due day is clear but no clock time is given, the caller convention is 11:59 PM America/New_York on that date; use a clearly stated time exactly when one is given. Supply the same mutation_id when retrying the same logical create so the retry is idempotent and returns the same task; different mutation IDs intentionally allow identical tasks.";
@@ -309,7 +303,7 @@ export const IMPORT_COURSE_PLAN_TOOL_DESCRIPTION =
 	"Preview or atomically commit a ChatGPT-interpreted course-plan proposal. ChatGPT, not TypeScript, reads the PDF and must resolve semantic ambiguity before preview. Always call mode=preview first. SCC deterministically validates course/source identity, stable WorkItem matching, assessment dates/windows, provenance, duplicates, and database/source conflicts without writing. If preview reports conflicts, ask the user and include explicit conflict_resolutions in a new preview. Commit requires the exact preview_token and revalidates the proposal against current SQLite state before differential transactional writes. Never send PDF bytes, secrets, bearer URLs, or unresolved guesses.";
 
 export const SET_WORK_STATUS_TOOL_DESCRIPTION =
-	"Set the explicit manual state for one canonical college LMS work_id to DONE or NOT_DONE. ManualState is user authority and is preserved separately from live source evidence. Optional due, requirement, title, and note fields are attached to that work_id; exact retries are idempotent. This never edits Blackboard or Schoology and never uses the legacy ManualDone table.";
+	"Set the explicit user state for any canonical SCHOOL or college work_id to DONE or NOT_DONE. ManualState is user authority and is preserved separately from live source evidence. Optional due, requirement, title, and note fields are attached to that work_id; exact retries are idempotent. This never edits Blackboard or Schoology and never uses the legacy ManualDone table.";
 
 export const CHECK_INTEGRITY_TOOL_DESCRIPTION =
 	"Run a bounded read-only integrity audit of the additive college LMS model, first-class manual tasks, and canonical teacher-source structure. It reports duplicate work/evidence IDs, duplicate candidates, orphaned manual state/evidence, invalid course references, unresolved reconciliation, unlinked ICS events, source conflicts, stale Blackboard ICS sources, malformed or orphaned manual-task state, and malformed dated or source-level document structure. Healthy manual tasks do not require Evidence or Reconciliation. It never repairs or deletes rows.";
@@ -324,16 +318,7 @@ export const RESOLVE_BLACKBOARD_DUE_CONFLICT_TOOL_DESCRIPTION =
 	"Resolve one explicitly audited college due-date conflict by selecting an exact active Blackboard ICS claim as the canonical planning date while preserving the conflicting course-plan PDF evidence and stable work_id. The operation requires the exact course, canonical title, and both expected dates, changes only WorkItems and the matching Reconciliation record, and leaves ManualState and legacy ManualDone untouched. A later change to either source claim reopens conflict detection.";
 
 export const SET_MANUAL_NOTE_TOOL_DESCRIPTION =
-	"Append a short user-provided fact to the ManualNote on one dated teacher-source row. Pass the exact stable source_ref returned by get_context. Existing notes are preserved, exact retries do not duplicate text, and the confirmed stored note is returned so no follow-up context read is needed. ChatGPT interprets user language before calling this tool; SCC Lite stores the note without parsing teacher English or changing source evidence.";
-
-export const GET_INBOX_ENTRIES_TOOL_DESCRIPTION =
-	"Read a bounded chronological list of NEW SCC Inbox entries exactly as captured. This is a fast SQLite-only staging read: it does not parse, normalize, deduplicate, mutate, resolve, or clean up entries. Each row may include a schedule_hint derived from its capture timestamp (or server received timestamp when capture metadata is unavailable); the hint is contextual only, never authoritative, and never chooses a class, scope, type, or due date.";
-
-export const RESOLVE_INBOX_ENTRIES_TOOL_DESCRIPTION =
-	"After all intended canonical SCC writes have succeeded, mark one or more explicit NEW SCC Inbox IDs APPLIED or DISMISSED. Raw text remains available for the 7-day audit window. Reuse mutation_id for an idempotent retry. This tool changes only inbox_entries and performs no semantic interpretation or canonical schoolwork mutation.";
-
-export const IMPORT_CAPTURED_ITEMS_TOOL_DESCRIPTION =
-	"Only when the user explicitly asks to import, process, or clean the capture inbox, atomically return and consume a bounded chronological batch of raw captures. This tool does not parse or write canonical SCC data. It marks only the exact returned IDs APPLIED; preview reads, startup, schedules, polling, collectors, and unrelated MCP calls never invoke it. mutation_id is required so a retry can replay the exact returned batch after an uncertain network result. Returned rows include any non-authoritative schedule_hint available from capture time.";
+	"Append a short user-provided fact to the ManualNote on one dated teacher-source row. Pass the exact stable source_ref returned by the planning read. Existing notes are preserved, exact retries do not duplicate text, and the confirmed stored note is returned so no follow-up context read is needed. ChatGPT interprets user language before calling this tool; SCC Lite stores the note without parsing teacher English or changing source evidence.";
 
 const sourceTaskInput = z
 	.object({
@@ -365,9 +350,6 @@ export const SCC_TOOL_NAMES = Object.freeze({
 	DIAGNOSE_SYSTEM: "diagnose_system",
 	QUERY_DATABASE_READONLY: "query_database_readonly",
 	REFRESH_BLACKBOARD_ICS: "refresh_blackboard_ics",
-	GET_INBOX_ENTRIES: "get_inbox_entries",
-	RESOLVE_INBOX_ENTRIES: "resolve_inbox_entries",
-	IMPORT_CAPTURED_ITEMS: "import_captured_items",
 });
 
 export const CONTEXT_SEMANTICS = Object.freeze({
@@ -1203,8 +1185,8 @@ export async function runAuthoritativeManualMutation(
 	// A distinct route makes old Durable Objects reject completion writes before
 	// they can silently ignore explicit links during a rolling deployment.
 	const mutationPath =
-		operation === "mark_done" || operation === "unmark_done"
-			? "/phase6/completion-mutate"
+		operation === "mark_done" || operation === "unmark_done" || operation === "set_work_status"
+			? "/phase6/completion-mutate-v2"
 			: "/phase6/mutate";
 	const response = await postSqlitePhase6(env, mutationPath, {
 		mutation_id: mutationId,
@@ -1303,85 +1285,7 @@ export async function runManualTaskMutation(
 	};
 }
 
-export async function getInboxEntries(
-	env: Pick<SccEnv, "SCC_SQLITE">,
-	limit = 50,
-): Promise<Record<string, unknown>> {
-	const response = await sqliteStub(env).fetch(
-		`https://scc-sqlite.internal/inbox/entries?limit=${limit}`,
-	);
-	const result = await response.json<Record<string, unknown>>();
-	if (!response.ok || result.ok !== true)
-		throw new Error(String(result.error || "SCC Inbox read failed"));
-	return {
-		count: Array.isArray(result.entries) ? result.entries.length : 0,
-		has_more: result.has_more === true,
-		entries: Array.isArray(result.entries)
-			? result.entries.map((entry) =>
-					entry && typeof entry === "object" && !Array.isArray(entry)
-						? decorateInboxEntry(entry as Record<string, unknown>)
-						: entry,
-				)
-			: [],
-	};
-}
-
-export async function resolveInboxEntries(
-	env: Pick<SccEnv, "SCC_SQLITE">,
-	input: Omit<InboxResolveMutationRequest, "mutation_id" | "updated_by"> & {
-		mutation_id?: string;
-	},
-	updatedBy: string,
-): Promise<Record<string, unknown>> {
-	const response = await postSqlitePhase6(env, "/inbox/resolve", {
-		...input,
-		mutation_id: input.mutation_id || crypto.randomUUID(),
-		updated_by: updatedBy || "chatgpt",
-	});
-	const result = response.result;
-	if (!result || typeof result !== "object" || Array.isArray(result))
-		throw new Error("SCC Inbox resolution response was malformed");
-	return result as Record<string, unknown>;
-}
-
-export async function importCapturedItems(
-	env: Pick<SccEnv, "SCC_SQLITE">,
-	input: Omit<InboxImportMutationRequest, "updated_by">,
-	updatedBy: string,
-): Promise<Record<string, unknown>> {
-	const workerStartedAt = Date.now();
-	const response = await postSqlitePhase6(env, "/inbox/import", {
-		...input,
-		updated_by: updatedBy || "chatgpt",
-	});
-	const result = response.result;
-	if (!result || typeof result !== "object" || Array.isArray(result))
-		throw new Error("SCC Inbox import response was malformed");
-	const saved = result as Record<string, unknown>;
-	if (Array.isArray(saved.entries))
-		saved.entries = saved.entries.map((entry) =>
-			entry && typeof entry === "object" && !Array.isArray(entry)
-				? decorateInboxEntry(entry as Record<string, unknown>)
-				: entry,
-		);
-	const timing =
-		saved.timing_ms && typeof saved.timing_ms === "object" && !Array.isArray(saved.timing_ms)
-			? (saved.timing_ms as Record<string, unknown>)
-			: {};
-	const workerTotal = Date.now() - workerStartedAt;
-	return {
-		...saved,
-		canonical_writes_applied: false,
-		handoff_state: "RETURNED_FOR_PROCESSING",
-		timing_ms: {
-			...timing,
-			sqlite_round_trip: workerTotal,
-			worker_total: workerTotal,
-		},
-	};
-}
-
-export async function handleInboxCapture(request: Request, env: SccEnv): Promise<Response> {
+export async function handleQuickCapture(request: Request, env: SccEnv): Promise<Response> {
 	if (!env.SCC_INBOX_CAPTURE_SECRET) return new Response("Not found", { status: 404 });
 	if (request.method !== "POST") return new Response("Not found", { status: 404 });
 	const authorization = request.headers.get("authorization") || "";
@@ -1401,6 +1305,8 @@ export async function handleInboxCapture(request: Request, env: SccEnv): Promise
 		source?: unknown;
 		mutation_id?: unknown;
 		captured_at?: unknown;
+		timezone?: string;
+		due_at?: string;
 	};
 	try {
 		const bodyText = await request.text();
@@ -1436,23 +1342,35 @@ export async function handleInboxCapture(request: Request, env: SccEnv): Promise
 	const mutationId =
 		typeof body.mutation_id === "string" && body.mutation_id
 			? body.mutation_id
-			: request.headers.get("x-idempotency-key") || crypto.randomUUID();
+			: request.headers.get("x-idempotency-key") || "";
 	if (!/^[A-Za-z0-9_-]{8,160}$/.test(mutationId))
 		return Response.json({ ok: false, error: "mutation_id is invalid" }, { status: 400 });
 	try {
-		const response = await postSqlitePhase6(env, "/inbox/capture", {
+		const response = await postSqlitePhase6(env, "/capture/todo", {
 			mutation_id: mutationId,
 			raw_text: body.raw_text,
 			source,
 			captured_at: body.captured_at,
+			timezone: body.timezone,
+			due_at: body.due_at,
 		});
 		const result = response.result as Record<string, unknown> | undefined;
 		if (!result || typeof result !== "object" || Array.isArray(result))
-			throw new Error("SCC Inbox capture response was malformed");
+			throw new Error("SCC capture response was malformed");
 		return Response.json(
 			{
 				ok: true,
-				entry: result.entry,
+				task: result.task,
+				legacy_processed: result.legacy_processed === true ? true : undefined,
+				// Old installed clients require an entry acknowledgement; both URLs create the same todo.
+				entry:
+					result.entry ??
+					(result.task
+						? {
+								id: (result.task as Record<string, unknown>).task_id,
+								created_at: (result.task as Record<string, unknown>).created_at,
+							}
+						: undefined),
 				mutation_id: result.mutation_id,
 				replay: result.replay,
 			},
@@ -1773,6 +1691,7 @@ export async function getProductionContext(
 		source_document_context: sourceDocumentContext,
 		source_health: sourceHealth,
 		source_system: context.source_system ?? {},
+		school_work: normalizeArray((context as unknown as Record<string, unknown>).school_work),
 		manual_done: normalizeArray(context.manual_done),
 		completion_aliases: normalizeArray(
 			(context as unknown as Record<string, unknown>).completion_aliases,
@@ -2389,120 +2308,10 @@ export function createServer(
 
 	registerSccTool(
 		server,
-		SCC_TOOL_NAMES.GET_INBOX_ENTRIES,
-		{
-			description: GET_INBOX_ENTRIES_TOOL_DESCRIPTION,
-			inputSchema: z.object({ limit: z.number().int().min(1).max(100).optional() }),
-			annotations: {
-				title: "Get SCC Inbox Entries",
-				readOnlyHint: true,
-				destructiveHint: false,
-				idempotentHint: true,
-				openWorldHint: false,
-			},
-			...toolAuthRead,
-		},
-		async ({ limit }) => {
-			if (!hasScope(principal, READ_SCOPE))
-				return domainFailure("SCC Lite read permission is missing.");
-			try {
-				const result = await getInboxEntries(env, limit);
-				return domainResult(result);
-			} catch (error) {
-				return domainFailure(
-					`SCC Lite get_inbox_entries failed: ${safeErrorMessage(error)}`,
-				);
-			}
-		},
-	);
-
-	registerSccTool(
-		server,
-		SCC_TOOL_NAMES.RESOLVE_INBOX_ENTRIES,
-		{
-			description: RESOLVE_INBOX_ENTRIES_TOOL_DESCRIPTION,
-			inputSchema: z.object({
-				entry_ids: z.array(z.string().trim().min(1).max(200)).min(1).max(100),
-				status: z.enum(["APPLIED", "DISMISSED"]),
-				processing_note: z.string().max(1000).optional(),
-				mutation_id: z
-					.string()
-					.regex(/^[A-Za-z0-9_-]{8,160}$/)
-					.optional()
-					.describe("Reuse for identical retries; new request, new ID."),
-			}),
-			annotations: {
-				title: "Resolve SCC Inbox Entries",
-				readOnlyHint: false,
-				destructiveHint: false,
-				idempotentHint: true,
-				openWorldHint: false,
-			},
-			...toolAuthWrite,
-		},
-		async (input) => {
-			if (!hasScope(principal, WRITE_SCOPE))
-				return domainFailure("SCC Lite write permission is missing.");
-			try {
-				const result = await resolveInboxEntries(env, input, principal.sub);
-				return domainResult(result);
-			} catch (error) {
-				return domainFailure(
-					`SCC Lite resolve_inbox_entries failed: ${safeErrorMessage(error)}`,
-				);
-			}
-		},
-	);
-
-	registerSccTool(
-		server,
-		SCC_TOOL_NAMES.IMPORT_CAPTURED_ITEMS,
-		{
-			description: IMPORT_CAPTURED_ITEMS_TOOL_DESCRIPTION,
-			inputSchema: z.object({
-				mutation_id: z.string().regex(/^[A-Za-z0-9_-]{8,160}$/),
-				limit: z.number().int().min(1).max(100).default(50),
-			}),
-			annotations: {
-				title: "Import Captured Items",
-				readOnlyHint: false,
-				destructiveHint: true,
-				idempotentHint: true,
-				openWorldHint: false,
-			},
-			...toolAuthWrite,
-		},
-		async (input) => {
-			if (!hasScope(principal, WRITE_SCOPE))
-				return domainFailure("SCC Lite write permission is missing.");
-			try {
-				const handlerStartedAt = Date.now();
-				const result = await importCapturedItems(env, input, principal.sub);
-				const timing =
-					result.timing_ms &&
-					typeof result.timing_ms === "object" &&
-					!Array.isArray(result.timing_ms)
-						? (result.timing_ms as Record<string, unknown>)
-						: {};
-				const instrumented = {
-					...result,
-					timing_ms: { ...timing, mcp_handler: Date.now() - handlerStartedAt },
-				};
-				return domainResult(instrumented);
-			} catch (error) {
-				return domainFailure(
-					`SCC Lite import_captured_items failed: ${safeErrorMessage(error)}`,
-				);
-			}
-		},
-	);
-
-	registerSccTool(
-		server,
 		SCC_TOOL_NAMES.MARK_DONE,
 		{
 			description:
-				"After user confirmation, mark a school assignment, event or teacher task DONE inside SCC. Prefer the exact item_key from planning; include title/course_name for future completed_reference. linked_item_keys/linked_source_tasks record only explicitly confirmed equivalent identities. Use source_task only for a model-defined task with no returned key; keep its title/date identity unchanged on retries. Never mark an entire multi-action row for one action. No external provider writes; genuine provider submission remains separate.",
+				"Compatibility completion for item_key or a teacher fragment without a canonical work_id. When work_id is present use the canonical work status mutation for SCHOOL and college alike. After user confirmation, mark the item DONE inside SCC. Prefer the exact item_key from planning; include title/course_name for future completed_reference. linked_item_keys/linked_source_tasks record only explicitly confirmed equivalent identities. Use source_task only for a model-defined task with no returned key; keep its title/date identity unchanged on retries. Never mark an entire multi-action row for one action. No external provider writes; genuine provider submission remains separate.",
 			inputSchema: z
 				.object({
 					mutation_id: z
@@ -2524,7 +2333,7 @@ export function createServer(
 						.max(240)
 						.optional()
 						.describe(
-							"For a Schoology item, the exact item_key returned by get_context.",
+							"For a Schoology item, the exact item_key returned by the planning read.",
 						),
 					linked_item_keys: z
 						.array(z.string().min(1).max(240))
@@ -2609,7 +2418,7 @@ export function createServer(
 					.string()
 					.min(1)
 					.max(240)
-					.describe("The exact item_key returned by get_context."),
+					.describe("The exact item_key returned by the planning read."),
 				course_name: z.string().max(240).optional(),
 				title: z.string().max(500).optional(),
 				note: z.string().max(1000).optional(),
@@ -3024,7 +2833,7 @@ export function createServer(
 					.describe("Ignored; authenticated principal is the author."),
 			}),
 			annotations: {
-				title: "Set College Work Status",
+				title: "Set Canonical Work Status",
 				readOnlyHint: false,
 				destructiveHint: false,
 				idempotentHint: true,
@@ -4171,7 +3980,8 @@ export default {
 			return handleSchoolCollectorRelay(request, env);
 		if (path === "/internal/school-source-collector")
 			return handleSchoolSourceCollector(request, env);
-		if (path === "/inbox/capture") return handleInboxCapture(request, env);
+		if (path === "/capture" || path === "/inbox/capture")
+			return handleQuickCapture(request, env);
 		if (path === "/collector/google/start")
 			return handleHomeGoogleAuthorizationStart(request, env);
 		if (path === "/collector/google/callback" && request.method === "GET")

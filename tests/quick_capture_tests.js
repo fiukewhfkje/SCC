@@ -29,6 +29,7 @@ const properties = {
 };
 let fetchRequest;
 const server = loadQuickCapture({
+  Session: {getScriptTimeZone: () => 'America/New_York'},
   PropertiesService: {getScriptProperties: () => ({getProperty: (key) => properties[key] || ''})},
   UrlFetchApp: {
     fetch: (url, options) => {
@@ -37,7 +38,7 @@ const server = loadQuickCapture({
         getResponseCode: () => 201,
         getContentText: () => JSON.stringify({
           ok: true,
-          entry: {id: 'inbox:stable-id', created_at: '2026-09-02T12:00:00.000Z'},
+          task: {task_id: 'capture:stable-id', created_at: '2026-09-02T12:00:00.000Z'},
           replay: false,
         }),
       };
@@ -61,19 +62,19 @@ assert.deepStrictEqual(JSON.parse(JSON.stringify(page)), {
 const raw = '  physics worksheet page 14 due tomorrow\n';
 assert.deepStrictEqual(
   JSON.parse(JSON.stringify(server.submitQuickCapture(raw, 'capture_request_123', 'page-key'))),
-  {ok: true, id: 'inbox:stable-id', created_at: '2026-09-02T12:00:00.000Z', replay: false},
+  {ok: true, id: 'capture:stable-id', created_at: '2026-09-02T12:00:00.000Z', replay: false},
 );
-assert.strictEqual(fetchRequest.url, properties.SCC_QUICK_CAPTURE_URL);
+assert.strictEqual(fetchRequest.url, 'https://scc.example/capture');
 assert.strictEqual(fetchRequest.options.headers.Authorization, 'Bearer worker-secret');
 assert.deepStrictEqual(JSON.parse(fetchRequest.options.payload), {
   raw_text: raw,
-  source: 'chromebook-apps-script',
+  source: 'CHROMEBOOK', timezone: 'America/New_York',
   mutation_id: 'capture_request_123',
 });
 server.submitQuickCapture(raw, 'capture_request_timestamp', 'page-key', '2026-09-02T12:01:00.000Z');
 assert.deepStrictEqual(JSON.parse(fetchRequest.options.payload), {
   raw_text: raw,
-  source: 'chromebook-apps-script',
+  source: 'CHROMEBOOK', timezone: 'America/New_York',
   mutation_id: 'capture_request_timestamp',
   captured_at: '2026-09-02T12:01:00.000Z',
 });
@@ -161,7 +162,7 @@ assert.strictEqual(calls.length, 1, 'repeated clicks while pending must not dupl
 assert.deepStrictEqual(calls[0].slice(0, 3), [raw, 'capture_11111111_2222_4333_8444_555555555555', 'page-key']);
 assert.match(calls[0][3], /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
 assert.strictEqual(sessionValues.get('sccCaptureCapturedAt'), calls[0][3]);
-successHandler({ok: true, id: 'inbox:stable-id'});
+successHandler({ok: true, id: 'capture:stable-id'});
 assert.strictEqual(elements.captureText.value, '');
 assert.strictEqual(elements.status.textContent, 'Saved. Ready for another capture.');
 assert.ok(elements.captureText.focused);

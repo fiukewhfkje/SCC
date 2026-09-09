@@ -173,7 +173,12 @@ for (const name of Object.values(SCC_TOOL_NAMES)) {
 			assert.equal(listed.outputSchema.type, "object");
 			const result = await client.callTool({ name, arguments: {} });
 			assert.notEqual(result.isError, true, JSON.stringify(result));
-			assert.deepEqual(result.structuredContent.data, fixtures[name]);
+			assert.deepEqual(
+				result.structuredContent.data,
+				Object.fromEntries(
+					Object.entries(fixtures[name]).filter(([key]) => key !== "generation"),
+				),
+			);
 			assert.ok(outputSchemas[name].safeParse(result.structuredContent).success);
 			assert.throws(() => JSON.parse(result.content[0].text));
 			const failure = formatToolResult(name, {
@@ -187,7 +192,7 @@ for (const name of Object.values(SCC_TOOL_NAMES)) {
 		}
 	});
 }
-test("actual server registers all 19 output schemas with unchanged inventory", async () => {
+test("actual server registers all 16 output schemas without retired capture staging tools", async () => {
 	const server = createServer({}, { sub: "test", scope: "" });
 	const client = new Client({ name: "inventory", version: "1" });
 	const [a, b] = InMemoryTransport.createLinkedPair();
@@ -196,7 +201,7 @@ test("actual server registers all 19 output schemas with unchanged inventory", a
 		await client.connect(b);
 		const { tools } = await client.listTools();
 		assert.deepEqual(tools.map((t) => t.name).sort(), Object.values(SCC_TOOL_NAMES).sort());
-		assert.equal(tools.filter((t) => t.outputSchema).length, 19);
+		assert.equal(tools.filter((t) => t.outputSchema).length, 16);
 	} finally {
 		await client.close();
 		await server.close();
@@ -218,4 +223,79 @@ test("malformed domain output cannot become a successful MCP response", () => {
 	assert.equal(result.isError, true);
 	assert.equal(result.structuredContent.mutation.mutation_id, "uncertain-001");
 	assert.equal(result.structuredContent.mutation.applied, null);
+});
+
+test("public discovery names are isolated and detailed/link inputs are advertised and callable", async () => {
+	const server = createServer({}, { sub: "inventory", scope: "" });
+	const client = new Client({ name: "contract", version: "1" });
+	const [a, b] = InMemoryTransport.createLinkedPair();
+	try {
+		await server.connect(a);
+		await client.connect(b);
+		const { tools } = await client.listTools();
+		for (const target of tools) {
+			const query = new RegExp(`(?<![A-Za-z0-9_])${target.name}(?![A-Za-z0-9_])`);
+			assert.deepEqual(
+				tools.filter((t) => query.test(`${t.name} ${t.description}`)).map((t) => t.name),
+				[target.name],
+			);
+		}
+		const context = tools.find((t) => t.name === "get_context").inputSchema.properties;
+		assert.ok(context.view);
+		assert.ok(context.include_history);
+		const done = tools.find((t) => t.name === "mark_done").inputSchema.properties;
+		assert.ok(done.linked_item_keys);
+		assert.ok(done.linked_source_tasks);
+		// Valid inputs reach domain permission handling, rather than failing schema validation.
+		for (const [name, args] of [
+			["get_context", { view: "detailed", include_history: true }],
+			[
+				"mark_done",
+				{
+					item_key: "key",
+					linked_item_keys: ["other"],
+					linked_source_tasks: [{ section_id: "csa", title: "Read" }],
+				},
+			],
+		]) {
+			const result = await client.callTool({ name, arguments: args });
+			assert.equal(result.structuredContent.issues[0].code, "PERMISSION_DENIED");
+		}
+	} finally {
+		await client.close();
+		await server.close();
+	}
+});
+test("mutation success omits operational telemetry while preserving canonical receipt and errors", () => {
+	const result = formatToolResult("mark_done", {
+		data: {
+			...fixtures.mark_done,
+			writes: { application_rows: 1 },
+			write_budget: { used_rows: 100 },
+			phase6_status: { generation: 2 },
+			delivery_scheduling: { alarm_rows: 1 },
+			google_mirror: { status: "QUEUED_DURABLE" },
+			timing_ms: { worker_total: 10 },
+		},
+	});
+	assert.notEqual(result.isError, true);
+	for (const key of [
+		"writes",
+		"write_budget",
+		"phase6_status",
+		"delivery_scheduling",
+		"google_mirror",
+		"timing_ms",
+		"generation",
+	])
+		assert.equal(result.structuredContent.data[key], undefined);
+	assert.equal(result.structuredContent.data.entity_version, 1);
+	assert.equal(result.structuredContent.mutation.mutation_id, receipt.mutation_id);
+	const failure = formatToolResult(
+		"mark_done",
+		{ error: "WRITE_BUDGET_EXCEEDED" },
+		{ mutation_id: "budget-001" },
+	);
+	assert.equal(failure.isError, true);
+	assert.equal(failure.structuredContent.mutation.applied, null);
 });

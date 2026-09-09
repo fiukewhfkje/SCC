@@ -101,6 +101,7 @@ describe("ManualTask schema and canonical mutations", () => {
 			state.storage.sql.exec("DROP INDEX manual_tasks_status_due");
 			state.storage.sql.exec("DROP TABLE manual_tasks");
 			state.storage.sql.exec("DROP TABLE completion_aliases");
+			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 15");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 14");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 13");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 12");
@@ -156,6 +157,7 @@ describe("ManualTask schema and canonical mutations", () => {
 				.toArray()
 				.map((row) => row.name);
 			expect(indexes).toEqual([
+				"manual_tasks_capture_id",
 				"manual_tasks_section_status_due",
 				"manual_tasks_status_due",
 				"sqlite_autoindex_manual_tasks_1",
@@ -690,11 +692,12 @@ describe("ManualTask context and integrity", () => {
 				new Date("2026-08-30T04:30:00.000Z"),
 			).context as Record<string, any>;
 			expect(context.manual_tasks.map((task: any) => task.title)).toEqual([
+				"Old overdue",
 				"Recently overdue",
 				"Outline 1.0-1.4",
 				"Bring lab notebook",
 			]);
-			expect(context.manual_tasks[1]).toMatchObject({
+			expect(context.manual_tasks[2]).toMatchObject({
 				task_id: (active.task as Record<string, unknown>).task_id,
 				task_scope: "SCHOOL",
 				section_id: "section:stats",
@@ -724,7 +727,7 @@ describe("ManualTask context and integrity", () => {
 			).toMatchObject([{ title: "Outline 1.0-1.4" }]);
 			expect(context.college.work_items).toHaveLength(1);
 			expect(context.college.work_items[0].title).toBe("Outline 1.0-1.4");
-			expect(context.manual_tasks).toHaveLength(3);
+			expect(context.manual_tasks).toHaveLength(4);
 			expect(context.todos).toHaveLength(1);
 			expect(context.todos[0]).toMatchObject({
 				task_scope: "GENERAL",

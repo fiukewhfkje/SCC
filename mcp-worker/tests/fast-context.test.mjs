@@ -118,12 +118,7 @@ test("compact planning preserves independent manual authority and exact partial 
 	}
 	assert.equal(result.coverage_warnings[0].warning_code, "UNAVAILABLE");
 	assert.equal(result.source_context, undefined);
-	assert.deepEqual(result.detail_access.arguments, {
-		view: "detailed",
-		include_history: true,
-		from: "2026-09-01",
-		to: "2026-09-14",
-	});
+	assert.equal(result.detail_access, undefined);
 	assert.equal(JSON.stringify(detailed), before, "projection must not mutate retained detail");
 });
 test("structure compaction removes only exact redundant text and retains useful headers and links", () => {
@@ -237,7 +232,13 @@ test("readable column compaction preserves exact flattened text, headers and amb
 		const row =
 			fastPlanningContext(detail).planning_evidence.courses[0].teacher_sources[0].rows[0];
 		assert.equal(
-			row.text ?? Object.values(row.columns).filter(Boolean).join(" | "),
+			row.text ??
+				(row.columns
+					? Object.values(row.columns)
+					: row.structure.cells.map((cell) => cell.text)
+				)
+					.filter(Boolean)
+					.join(" | "),
 			"Read | Write",
 		);
 		if (cells[0].header !== cells[1].header)
@@ -251,4 +252,111 @@ test("readable column compaction preserves exact flattened text, headers and amb
 		assert.equal(row.source_ref, "ref");
 		assert.equal(JSON.stringify(detail), before);
 	}
+});
+
+test("derived text is removed with collector whitespace normalization, preserving ambiguous cells and notes", async () => {
+	for (const cells of [
+		[
+			{ header: "Work", text: "Read  chapter" },
+			{ header: "Work", text: "Write\nsummary" },
+			{ text: "Extra" },
+		],
+		[
+			{ header: "Class", text: "Read  chapter" },
+			{ header: "Homework", text: "Write\nsummary" },
+			{ header: "Other", text: "Extra" },
+		],
+	]) {
+		const structure = { kind: "TABLE_ROW", cells };
+		const input = {
+			source_context: [
+				{
+					source_ref: "ref",
+					section_id: "csa",
+					text: "Read chapter | Write\nsummary | Extra",
+					structure,
+					manual_note: "Bring book",
+				},
+			],
+		};
+		const detail = await planningContext(input);
+		const row =
+			fastPlanningContext(detail).planning_evidence.courses[0].teacher_sources[0].rows[0];
+		assert.equal(row.text, undefined);
+		assert.deepEqual(
+			row.columns ? Object.values(row.columns) : row.structure.cells.map((c) => c.text),
+			cells.map((c) => c.text),
+		);
+		assert.equal(row.manual_note, "Bring book");
+		assert.equal(row.item_key, undefined);
+		assert.deepEqual(detail.source_context[0].structure, structure);
+	}
+});
+test("single mechanically segmented prose row never claims to be one completable action", async () => {
+	const detail = await planningContext({
+		source_context: [
+			{ source_ref: "ref", section_id: "csa", text: "Read chapter and submit worksheet" },
+		],
+	});
+	assert.equal(detail.source_context[0].planning_tasks.length, 1);
+	assert.equal(
+		fastPlanningContext(detail).planning_evidence.courses[0].teacher_sources[0].rows[0]
+			.item_key,
+		undefined,
+	);
+});
+test("identical completion effects deduplicate without removing unfinished text", async () => {
+	const title = "Read chapter";
+	const item_key = await sourceTaskItemKey({ section_id: "csa", title });
+	const detail = await planningContext({
+		manual_done: [{ item_key, title, done: true }],
+		source_context: [
+			{ source_ref: "ref", section_id: "csa", text: `${title}; ${title}; Submit worksheet` },
+		],
+	});
+	const row = fastPlanningContext(detail).planning_evidence.courses[0].teacher_sources[0].rows[0];
+	assert.equal(row.completion_effects.length, 1);
+	assert.match(row.text, /Submit worksheet/);
+});
+
+test("implicit published/available defaults never turn unknown provider state into true", async () => {
+	for (const fields of [
+		{ published: null, available: null },
+		{ published: 0, available: 0 },
+		{ published: 1, available: 1 },
+		{},
+	]) {
+		const detail = await planningContext({
+			schoology: {
+				courses: [
+					{
+						section_id: "csa",
+						assignments: [{ item_key: "assignment", title: "Read", ...fields }],
+					},
+				],
+			},
+		});
+		const item = fastPlanningContext(detail).planning_evidence.courses[0].assignments[0];
+		for (const key of ["published", "available"])
+			assert.equal(item[key] === undefined ? 1 : item[key], fields[key] ?? null);
+	}
+});
+test("numeric teacher headers retain cell order rather than JavaScript object-key sorting", async () => {
+	const cells = [
+		{ header: "2", text: "First" },
+		{ header: "1", text: "Second" },
+	];
+	const detail = await planningContext({
+		source_context: [
+			{
+				source_ref: "ref",
+				section_id: "csa",
+				text: "First | Second",
+				structure: { kind: "TABLE_ROW", cells },
+			},
+		],
+	});
+	const row = fastPlanningContext(detail).planning_evidence.courses[0].teacher_sources[0].rows[0];
+	assert.equal(row.columns, undefined);
+	assert.deepEqual(row.structure.cells, cells);
 });

@@ -1115,3 +1115,51 @@ test("scheduled SCHOOL collection must use the authenticated self-relay, never A
 	for (const provider of ["HOME_GOOGLE", "SCHOOLOGY", "BLACKBOARD_ICS"])
 		assert.equal(scheduledBody.match(new RegExp(`"${provider}"`, "g"))?.length, 1);
 });
+
+test("production assembly preserves canonical SCHOOL ManualState through planning", async () => {
+	const canonical = {
+		work_id: "stats-book",
+		section_id: "section",
+		course_name: "Stats",
+		title: "Book HW",
+		provider_keys: ["schoology:event:book"],
+		manual_state: { status: "DONE", status_set_at: "2026-08-29T12:00:00Z" },
+	};
+	const result = await getProductionContext(
+		{
+			...workerEnv,
+			SCC_SQLITE: sqliteNamespace(async () =>
+				json(
+					eligibleSqliteContext({
+						context: {
+							school_work: [canonical],
+							schoology: {
+								courses: [
+									{
+										section_id: "section",
+										course_name: "Stats",
+										assignments: [],
+										events: [
+											{
+												item_key: "schoology:event:book",
+												event_id: "book",
+												title: "Book HW",
+												start: "2026-08-29",
+												end: "2026-08-29",
+												type: "event",
+											},
+										],
+									},
+								],
+							},
+						},
+					}),
+				),
+			),
+		},
+		"2026-08-21",
+		"2026-09-04",
+	);
+	assert.equal(result.school_work[0].work_id, "stats-book");
+	assert.equal(result.planning_evidence.schoology_events[0].completion_state, "DONE");
+});

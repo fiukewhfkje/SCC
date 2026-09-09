@@ -1,4 +1,8 @@
-import { sourceTaskItemKey, canonicalCompletionKey } from "./manual-done.ts";
+import {
+	sourceTaskItemKey,
+	canonicalCompletionKey,
+	schoologyCompletionIdentities,
+} from "./manual-done.ts";
 type Row = Record<string, unknown>;
 const record = (value: unknown): Row =>
 	value && typeof value === "object" && !Array.isArray(value) ? (value as Row) : {};
@@ -33,6 +37,28 @@ export function planningCalendarDate(value: unknown): string | null {
 	return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === candidate
 		? candidate
 		: null;
+}
+// Explicit instants are rendered in Eastern time. Naive provider clocks stay
+// offset-free ISO local values: the source supplied no timezone to convert.
+const planningClock = new Intl.DateTimeFormat("en-US", {
+	timeZone: "America/New_York",
+	year: "numeric",
+	month: "2-digit",
+	day: "2-digit",
+	hour: "2-digit",
+	minute: "2-digit",
+	second: "2-digit",
+	hourCycle: "h23",
+	timeZoneName: "longOffset",
+});
+export function planningTime(value: string): string {
+	const at = instant(value);
+	if (!at) return value.replace(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2})$/, "$1T$2");
+	const parts = Object.fromEntries(
+		planningClock.formatToParts(new Date(at)).map((p) => [p.type, p.value]),
+	);
+	const fraction = at.slice(19, 23) === ".000" ? "" : at.slice(19, 23);
+	return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}${fraction}${parts.timeZoneName.replace("GMT", "") || "+00:00"}`;
 }
 export function resolvedAssignment(assignment: Row, overlay: Row | undefined) {
 	const submitted =
@@ -127,6 +153,27 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 	const manualTasks = activeManualTasks(input.manual_tasks);
 	const todos = activeManualTasks(input.todos);
 
+	const canonicalWorks = rows(input.school_work);
+	const identity = schoologyCompletionIdentities([
+		...canonicalWorks.flatMap((work) => rows(work.provider_events)),
+		...rows(record(input.schoology).courses).flatMap((course) =>
+			rows(course.events).map((event) => ({ ...event, section_id: course.section_id })),
+		),
+	]);
+	const workByKey = new Map<string, Row>();
+	for (const work of canonicalWorks)
+		for (const key of Array.isArray(work.provider_keys) ? work.provider_keys : []) {
+			const canonical = identity.canonical(String(key));
+			const previous = workByKey.get(canonical);
+			const at = text(record(work.manual_state).status_set_at);
+			if (
+				!previous ||
+				at > text(record(previous.manual_state).status_set_at) ||
+				(at === text(record(previous.manual_state).status_set_at) &&
+					text(work.work_id) < text(previous.work_id))
+			)
+				workByKey.set(canonical, work);
+		}
 	const done = new Map<string, Row>();
 	// Latest explicit transition wins across provider key versions. Stable sorting makes
 	// equal/missing timestamps deterministic while retaining the original ledger in detail.
@@ -135,15 +182,36 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 			text(a.marked_at).localeCompare(text(b.marked_at)) ||
 			text(a.item_key).localeCompare(text(b.item_key)),
 	)) {
-		const key = canonicalCompletionKey(text(row.item_key));
+		const key = identity.canonical(text(row.item_key));
 		done.set(key, { ...row, item_key: key });
+	}
+	// Canonical WorkItem user state is projected for SCHOOL too. During compatibility,
+	// the latest explicit user transition wins; provider observations never participate.
+	const legacyTransitions = new Map(done);
+	for (const [key, work] of workByKey) {
+		const linkedTransitions = (Array.isArray(work.provider_keys) ? work.provider_keys : [])
+			.map((providerKey) => legacyTransitions.get(identity.canonical(String(providerKey))))
+			.filter(Boolean) as Row[];
+		linkedTransitions.sort((a, b) => text(b.marked_at).localeCompare(text(a.marked_at)));
+		const legacy = linkedTransitions[0] ?? done.get(key);
+		if (legacy) done.set(key, { ...legacy, item_key: key, work_id: work.work_id });
+		const state = record(work.manual_state);
+		if (state.status && (!legacy || text(state.status_set_at) >= text(legacy.marked_at)))
+			done.set(key, {
+				item_key: key,
+				work_id: work.work_id,
+				title: work.title,
+				course_name: work.course_name,
+				done: state.status === "DONE",
+				marked_at: state.status_set_at,
+			});
 	}
 	// Relationships are explicit persisted identities; no title matching is used.
 	const canonicalDone = new Map(done);
 	for (const link of rows(input.completion_aliases)) {
-		const completion = canonicalDone.get(canonicalCompletionKey(text(link.item_key)));
+		const completion = canonicalDone.get(identity.canonical(text(link.item_key)));
 		if (completion)
-			done.set(canonicalCompletionKey(text(link.alias_key)), {
+			done.set(identity.canonical(text(link.alias_key)), {
 				...completion,
 				item_key: link.alias_key,
 				canonical_item_key: link.item_key,
@@ -202,20 +270,43 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 		section_id: text(course.section_id),
 		course_name: text(course.course_name),
 		events: rows(course.events).map((event) => {
-			const item_key =
-				text(event.item_key) || (event.event_id ? `schoology:event:${event.event_id}` : "");
-			relevantKeys.add(canonicalCompletionKey(item_key));
+			const item_key = identity.canonical(
+				text(event.item_key) || (event.event_id ? `schoology:event:${event.event_id}` : ""),
+			);
+			relevantKeys.add(identity.canonical(item_key));
+			const providerAssignment = rows(course.assignments).find(
+				(assignment) => identity.canonical(text(assignment.item_key)) === item_key,
+			);
 			return resolvedAssignment(
-				{ ...event, item_key },
-				done.get(canonicalCompletionKey(item_key)),
+				{
+					...event,
+					item_key,
+					...(workByKey.get(item_key)
+						? { work_id: workByKey.get(item_key)!.work_id }
+						: {}),
+					...(providerAssignment
+						? {
+								submission_state: providerAssignment.submission_state,
+								submitted: providerAssignment.submitted,
+								submitted_at: providerAssignment.submitted_at,
+							}
+						: {}),
+				},
+				done.get(identity.canonical(item_key)),
 			);
 		}),
 		assignments: rows(course.assignments).map((assignment) => {
-			const item_key = text(assignment.item_key);
-			relevantKeys.add(canonicalCompletionKey(item_key));
+			const item_key = identity.canonical(text(assignment.item_key));
+			relevantKeys.add(identity.canonical(item_key));
 			const result: Row = resolvedAssignment(
-				assignment,
-				done.get(canonicalCompletionKey(item_key)),
+				{
+					...assignment,
+					item_key,
+					...(workByKey.get(item_key)
+						? { work_id: workByKey.get(item_key)!.work_id }
+						: {}),
+				},
+				done.get(identity.canonical(item_key)),
 			);
 			const provider_metadata: Row = { ...record(assignment.provider_metadata) };
 			for (const key of secondary) {
@@ -229,6 +320,10 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 			return {
 				...result,
 				due_at: instant(assignment.due),
+				...(!instant(assignment.due) &&
+				/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(text(assignment.due))
+					? { due_local: planningTime(text(assignment.due)) }
+					: {}),
 				due_date: planningCalendarDate(assignment.due),
 				due_timezone_state: instant(assignment.due) ? "EXPLICIT" : "UNKNOWN",
 				provider_metadata,
@@ -300,7 +395,7 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 			(row) =>
 				includeHistory ||
 				relevantKeys.has(text(row.item_key)) ||
-				relevantKeys.has(canonicalCompletionKey(text(row.item_key))),
+				relevantKeys.has(identity.canonical(text(row.item_key))),
 		),
 		...(includeHistory ? { historical_operational_state: source_system } : {}),
 		history_access: {
@@ -325,7 +420,13 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 	};
 	const events = courses.flatMap((course) =>
 		rows(course.events).flatMap((event) => {
-			const mode = selection(event.start, event.end);
+			const mode =
+				selection(event.start, event.end) ||
+				(event.completion_state !== "DONE" &&
+				date(event.start) &&
+				date(event.start)! < text(range.from)
+					? "OVERDUE"
+					: null);
 			return mode
 				? [
 						{
@@ -341,7 +442,13 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 	);
 	const assignments = courses.flatMap((course) =>
 		course.assignments.flatMap((assignment) => {
-			const mode = selection(assignment.due_date, assignment.due_date);
+			const mode =
+				selection(assignment.due_date, assignment.due_date) ||
+				(record(assignment).completion_state !== "DONE" &&
+				assignment.due_date &&
+				assignment.due_date < text(range.from)
+					? "OVERDUE"
+					: null);
 			return mode
 				? [
 						{
@@ -354,6 +461,62 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 				: [];
 		}),
 	);
+	// Canonical SCHOOL work survives provider cache rotation. Only exact identities
+	// already projected above suppress this fallback; unfinished work never ages out.
+	const representedWorkIds = new Set(
+		[...assignments, ...events].map((item) => text(record(item).work_id)),
+	);
+	const representedKeys = new Set(
+		[...assignments, ...events].map((item) => identity.canonical(text(record(item).item_key))),
+	);
+	const school_work = canonicalWorks
+		.filter(
+			(work) =>
+				(!Array.isArray(work.provider_keys) ||
+					!work.provider_keys.length ||
+					work.provider_keys.some(
+						(key) =>
+							workByKey.get(identity.canonical(String(key)))?.work_id ===
+							work.work_id,
+					)) &&
+				!representedWorkIds.has(text(work.work_id)) &&
+				!(
+					Array.isArray(work.provider_keys) &&
+					work.provider_keys.some((key) =>
+						representedKeys.has(identity.canonical(String(key))),
+					)
+				),
+		)
+		.map((work) => {
+			const keys = Array.isArray(work.provider_keys) ? work.provider_keys.map(String) : [];
+			const state = record(work.manual_state);
+			const transitions = keys
+				.map((key) => done.get(identity.canonical(key)))
+				.filter(Boolean) as Row[];
+			transitions.sort((a, b) => text(b.marked_at).localeCompare(text(a.marked_at)));
+			const completed = transitions[0]
+				? transitions[0].done === true
+				: state.status === "DONE";
+			return {
+				work_id: work.work_id,
+				section_id: work.section_id,
+				course_name: work.course_name,
+				title: work.title,
+				due_at: work.due_at,
+				provider_keys: keys,
+				completion_state: completed ? "DONE" : "NOT_DONE",
+				actionability: completed
+					? "COMPLETED"
+					: work.has_conflict
+						? "AMBIGUOUS"
+						: "ACTIONABLE",
+				has_conflict: work.has_conflict,
+				completed_at: state.status_set_at,
+				record_state: work.canonical_status,
+				manual_note: state.manual_note,
+			};
+		})
+		.filter((work) => work.completion_state !== "DONE" || work.has_conflict);
 	const from = planningCalendarDate(range.from),
 		to = planningCalendarDate(range.to);
 	const cutoff = from
@@ -362,7 +525,7 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 	const identityMetadata = new Map<string, Row>();
 	for (const course of courses)
 		for (const item of rows([...course.assignments, ...course.events]))
-			identityMetadata.set(canonicalCompletionKey(text(item.item_key)), {
+			identityMetadata.set(identity.canonical(text(item.item_key)), {
 				...item,
 				section_id: course.section_id,
 				course_name: course.course_name,
@@ -373,6 +536,8 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 			const day = planningCalendarDate(row.marked_at);
 			return (
 				relevantKeys.has(text(row.item_key)) ||
+				(text(row.title).length > 0 &&
+					sourceRows.some((source) => source.text.includes(text(row.title)))) ||
 				(!!day && !!cutoff && day >= cutoff && (!to || day <= to))
 			);
 		})
@@ -387,6 +552,7 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 				courses.find((course) => course.course_name === row.course_name)?.section_id;
 			return {
 				item_key: row.item_key,
+				...(row.work_id ? { work_id: row.work_id } : {}),
 				title: row.title || meta.title || row.item_key,
 				section_id: section || null,
 				course_name: row.course_name || meta.course_name || null,
@@ -394,9 +560,11 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 			};
 		});
 	return {
+		...result,
 		completed_reference,
 		planning_evidence: {
 			manual_school_tasks: manualTasks,
+			school_work,
 			general_todos: todos,
 			schoology_assignments: assignments.map(
 				({
@@ -434,7 +602,6 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 				}),
 			),
 		},
-		...result,
 		schoology: {
 			...result.schoology,
 			courses: courses.map((course) => ({

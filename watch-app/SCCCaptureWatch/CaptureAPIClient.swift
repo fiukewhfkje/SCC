@@ -35,7 +35,8 @@ struct CaptureAPIClient: CaptureUploading {
 				throw CaptureUploadError.server(status: http.statusCode)
 			}
 			let acknowledgement = try JSONDecoder().decode(CaptureAcknowledgement.self, from: data)
-			guard acknowledgement.ok, let id = acknowledgement.entry?.id, !id.isEmpty else {
+			let id = acknowledgement.task?.task_id ?? (acknowledgement.legacy_processed == true ? acknowledgement.entry?.id : nil)
+ guard acknowledgement.ok, let id, !id.isEmpty else {
 				throw CaptureUploadError.invalidResponse
 			}
 		} catch let error as CaptureUploadError {

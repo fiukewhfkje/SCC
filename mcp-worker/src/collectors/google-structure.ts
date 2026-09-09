@@ -43,12 +43,14 @@ const WEEKDAY =
 	/(?:Monday|Mon|Tuesday|Tue|Tues|Tu|Wednesday|Wed|W|Thursday|Thu|Thur|Th|Friday|Fri|F|Saturday|Sat|Sunday|Sun)/i;
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
-function clean(value: unknown): string {
+export function normalizedGoogleText(value: unknown): string {
 	return String(value ?? "")
 		.replace(/\r\n/g, "\n")
 		.replace(/[ \t]+/g, " ")
 		.trim();
 }
+
+const clean = normalizedGoogleText;
 
 function literal(value: unknown): string {
 	return String(value ?? "")

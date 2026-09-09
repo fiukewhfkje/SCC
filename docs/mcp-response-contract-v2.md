@@ -1,7 +1,7 @@
 # SCC MCP response contract v2
 
 This supersedes the response-contract status in `mcp-audit-checkpoint-2026-09-07.md`.
-All 19 existing tools advertise a domain-specific `outputSchema` and return
+All 16 current tools advertise a domain-specific `outputSchema` and return
 `structuredContent`. Names, authentication scopes, SQLite authority, and write
 receipts remain compatible. The response shape is intentionally versioned: clients
 must read `structuredContent.data`, not parse JSON from text content. `benchmark`
@@ -40,9 +40,6 @@ not a duplicate serialized response.
 | diagnose_system | Detailed operational categories, identity availability, normalized findings |
 | check_integrity | Full database audit, detailed integrity categories; `audit_scope: DATABASE` |
 | query_database_readonly | Rows, columns, limits, truncation, actual rows read and timing |
-| get_inbox_entries | Entries, count and `has_more` (one lookahead row, no count scan) |
-| resolve_inbox_entries | Canonical mutation receipt and resulting entry states |
-| import_captured_items | Receipt and raw entries; `canonical_writes_applied: false`, `RETURNED_FOR_PROCESSING` |
 | mark_done | Exact item key, done=true, completion timestamp and receipt |
 | unmark_done | Exact item key, done=false, completion timestamp and receipt |
 | set_manual_note | Opaque source reference, resulting note and receipt |
@@ -180,12 +177,7 @@ stale-version regressions. Authenticated identity, not caller `updated_by`, auth
 college work-state mutations. Existing receipt retention is 30 days (pending outbox
 receipts are protected); this is not an infinite exactly-once guarantee.
 
-Inbox import still consumes raw captures before the model performs canonical writes.
-The explicit handoff result/issue prevents falsely claiming canonical processing.
-Use get_inbox_entries → canonical mutations → resolve_inbox_entries for safer
-multi-step processing. A lease/state-machine redesign is deferred: it requires atomic
-cross-tool completion/recovery design and client migration, not cosmetic renaming.
-Raw captures/receipts remain recoverable under their existing retention policies.
+Trusted captures now create ACTIVE GENERAL todos directly through the authenticated capture endpoint. Their stable capture IDs remain unique after mutation receipt expiry. Staging MCP tools are retired; schema 15 preserves and drains pending legacy captures exactly once.
 
 Course-plan proposals still require preview/revalidation; eliminating proposal
 retransmission requires server-held proposal persistence and is deferred. The exact
@@ -215,7 +207,7 @@ coverage is verified after Durable Object promotion.
 
 ## Wire schema compaction
 
-All 19 output schemas remain validated by the original Zod schemas. The advertised
+All 16 output schemas remain validated by the original Zod schemas. The advertised
 JSON Schemas use standard local definitions/$ref only when smaller than inline
 serialization. Nullable type unions and redundant JSON Schema defaults are compacted
 without weakening constraints; SDK/Ajv equivalence tests cover both forms. Clients

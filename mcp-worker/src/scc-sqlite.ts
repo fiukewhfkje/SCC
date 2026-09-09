@@ -1,4 +1,4 @@
-import { canonicalCompletionKey, completionKeyVariants } from "./manual-done.ts";
+import { canonicalCompletionKey, schoologyCompletionIdentities } from "./manual-done.ts";
 import { buildSqliteGoogleContext, explicitlySyntheticEvidence } from "./phase4-shadow.ts";
 import { signedAppsScriptRequest, type AppsScriptClientEnv } from "./apps-script-client.ts";
 import { CoursePlanImporter, type CoursePlanProposal } from "./course-plan-import.ts";
@@ -17,9 +17,8 @@ import {
 	parseSourceStructureJson,
 	serializeSourceStructure,
 } from "./source-structure.ts";
-import { normalizeClientCaptureTimestamp } from "./capture-contract.ts";
 
-export const SCC_SQLITE_SCHEMA_VERSION = 14;
+export const SCC_SQLITE_SCHEMA_VERSION = 15;
 export const SCC_SQLITE_BACKFILL_VERSION = 1;
 
 export type SccMirrorCategory =
@@ -63,25 +62,11 @@ export type ManualTaskMutationRequest = {
 	updated_by: string;
 };
 
-export type InboxCaptureMutationRequest = {
+export type CaptureMutationRequest = {
 	mutation_id: string;
 	raw_text: string;
 	source: string;
 	captured_at?: string | null;
-};
-
-export type InboxResolveMutationRequest = {
-	mutation_id: string;
-	entry_ids: string[];
-	status: "APPLIED" | "DISMISSED";
-	processing_note?: string;
-	updated_by: string;
-};
-
-export type InboxImportMutationRequest = {
-	mutation_id: string;
-	limit: number;
-	updated_by: string;
 };
 
 export type SccCoursePlanMutationRequest = {
@@ -620,6 +605,24 @@ const MIGRATIONS: readonly Migration[] = [
 		statements: [
 			`CREATE TABLE completion_aliases (alias_key TEXT PRIMARY KEY, item_key TEXT NOT NULL REFERENCES legacy_manual_done(item_key), created_at TEXT NOT NULL, CHECK(alias_key <> item_key))`,
 			"CREATE INDEX completion_aliases_target ON completion_aliases(item_key)",
+		],
+	},
+	{
+		version: 15,
+		name: "direct_general_capture",
+		statements: [
+			"ALTER TABLE manual_tasks ADD COLUMN capture_id TEXT",
+			"ALTER TABLE manual_tasks ADD COLUMN capture_json TEXT",
+			"CREATE UNIQUE INDEX manual_tasks_capture_id ON manual_tasks(capture_id) WHERE capture_id IS NOT NULL",
+			"ALTER TABLE inbox_entries ADD COLUMN capture_id TEXT",
+			"CREATE UNIQUE INDEX legacy_capture_id ON inbox_entries(capture_id) WHERE capture_id IS NOT NULL",
+			`UPDATE inbox_entries SET capture_id=(SELECT mutation_id FROM mutation_receipts WHERE operation='capture_inbox_entry' AND json_extract(result_json,'$.entry.id')=inbox_entries.id LIMIT 1)`,
+			`INSERT INTO manual_tasks(task_id,task_scope,section_id,course_name,title,due_at,status,note,origin,created_at,updated_at,capture_id,capture_json)
+			 SELECT 'capture-legacy:' || id,'GENERAL',NULL,NULL,substr(trim(raw_text),1,500),NULL,'ACTIVE',NULL,'USER',created_at,created_at,
+			 COALESCE(capture_id, 'legacy:' || id),
+			 json_object('raw_text',raw_text,'source',source,'captured_at',captured_at,'received_at',created_at,'legacy_inbox_id',id)
+			 FROM inbox_entries WHERE status='NEW'`,
+			`UPDATE inbox_entries SET status='APPLIED',processed_at=COALESCE(processed_at,created_at),processing_note='Migrated exactly once to canonical GENERAL todo (schema 15)' WHERE status='NEW'`,
 		],
 	},
 ];
@@ -3504,309 +3507,147 @@ export class SccRepository {
 		);
 	}
 
-	private inboxEntryResult(row: SqlRow): JsonRecord {
-		return {
-			id: textValue(row.id),
-			created_at: textValue(row.created_at),
-			received_at: textValue(row.created_at),
-			captured_at: row.captured_at === null ? null : textValue(row.captured_at),
-			raw_text: textValue(row.raw_text),
-			source: textValue(row.source),
-			status: textValue(row.status),
-			processed_at: row.processed_at === null ? null : textValue(row.processed_at),
-			processing_note: row.processing_note === null ? null : textValue(row.processing_note),
-		};
-	}
-
-	getInboxEntries(limit = 50): { entries: JsonRecord[]; count: number; has_more: boolean } {
-		if (!Number.isInteger(limit) || limit < 1 || limit > 100)
-			throw new Error("inbox limit must be between 1 and 100");
-		const candidates = this.sql
-			.exec<SqlRow>(
-				`SELECT id, created_at, captured_at, raw_text, source, status, processed_at, processing_note
-			 FROM inbox_entries WHERE status = 'NEW' ORDER BY created_at, id LIMIT ?`,
-				limit + 1,
-			)
-			.toArray();
-		const entries = candidates.slice(0, limit).map((row) => this.inboxEntryResult(row));
-		return { entries, count: entries.length, has_more: candidates.length > limit };
-	}
-
-	private cleanupExpiredInbox(committedAt: string): { writes: number; purged: number } {
-		const lastCleanup = this.systemStateValue("inbox:last_cleanup_at");
-		if (
-			lastCleanup &&
-			Number.isFinite(Date.parse(lastCleanup)) &&
-			Date.parse(committedAt) - Date.parse(lastCleanup) < 86_400_000
-		)
-			return { writes: 0, purged: 0 };
-		const cutoff = new Date(Date.parse(committedAt) - 7 * 86_400_000).toISOString();
-		const expiredIds = this.sql
-			.exec<{ id: string }>(
-				`SELECT id FROM inbox_entries
-				 WHERE status IN ('APPLIED', 'DISMISSED') AND processed_at < ?
-				 ORDER BY processed_at, id LIMIT 25`,
-				cutoff,
-			)
-			.toArray()
-			.map((row) => row.id);
-		for (const id of expiredIds)
-			this.sql.exec(
-				"DELETE FROM inbox_entries WHERE id = ? AND status IN ('APPLIED', 'DISMISSED') AND processed_at < ?",
-				id,
-				cutoff,
-			);
-		this.putSystemState("inbox:last_cleanup_at", committedAt, committedAt);
-		return { writes: expiredIds.length + 1, purged: expiredIds.length };
-	}
-
-	mutateInboxCapture(
-		request: InboxCaptureMutationRequest,
+	captureTodo(
+		request: CaptureMutationRequest & { timezone?: string; due_at?: string },
 		now = () => new Date().toISOString(),
 	): Record<string, unknown> {
 		if (this.writeBudget && !this.writeBudget.inMutationScope)
 			return this.budgeted(
-				"inbox_capture_mutation",
+				"direct_capture",
 				"ESSENTIAL",
-				96,
-				() => this.mutateInboxCapture(request, now),
+				32,
+				() => this.captureTodo(request, now),
 				request.source,
 			);
-		const mutationId = boundedText(request.mutation_id, "mutation_id", 160, true);
-		if (!/^[A-Za-z0-9_-]{8,160}$/.test(mutationId)) throw new Error("mutation_id is invalid");
-		if (typeof request.raw_text !== "string" || !request.raw_text.trim())
-			throw new Error("raw_text is required");
-		if (request.raw_text.length > 5000) throw new Error("raw_text is too long");
+		const captureId = boundedText(request.mutation_id, "mutation_id", 160, true);
+		if (!/^[A-Za-z0-9_-]{8,160}$/.test(captureId)) throw new Error("mutation_id is invalid");
+		if (
+			typeof request.raw_text !== "string" ||
+			!request.raw_text.trim() ||
+			request.raw_text.length > 5000
+		)
+			throw new Error("raw_text must contain 1–5000 characters");
 		const source = boundedText(request.source, "source", 80, true);
-		const committedAt = now();
-		const capturedAt = normalizeClientCaptureTimestamp(request.captured_at, committedAt);
-		const requestHash = stableJson({
+		const timezone =
+			request.timezone === undefined
+				? null
+				: boundedText(request.timezone, "timezone", 80, true);
+		if (timezone) new Intl.DateTimeFormat("en-US", { timeZone: timezone }).format();
+		const due =
+			request.due_at === undefined ? null : exactIsoTimestamp(request.due_at, "due_at");
+		const received = now();
+		const captured =
+			request.captured_at == null
+				? null
+				: exactIsoTimestamp(request.captured_at, "captured_at");
+		const metadata = {
 			raw_text: request.raw_text,
 			source,
-			captured_at: capturedAt,
-		});
+			captured_at: captured,
+			timezone,
+			due_at: due,
+		};
+		const sameSource = (prior: unknown) =>
+			prior === source ||
+			(prior === "chromebook-apps-script" && source === "CHROMEBOOK") ||
+			(prior === "apple-watch" && source === "WATCHOS");
+		const existing = one(
+			this.sql.exec<SqlRow>("SELECT * FROM manual_tasks WHERE capture_id = ?", captureId),
+		);
+		if (existing) {
+			const prior = jsonRecord(existing.capture_json);
+			if (
+				prior.raw_text !== metadata.raw_text ||
+				!sameSource(prior.source) ||
+				(prior.captured_at ?? null) !== captured ||
+				(!prior.legacy_inbox_id && (prior.timezone ?? null) !== timezone) ||
+				(prior.due_at ?? null) !== due
+			)
+				throw new Error("Idempotency conflict: capture ID reused with different content");
+			return {
+				task: this.manualTaskResult(existing),
+				mutation_id: captureId,
+				changed: false,
+				replay: true,
+				entity_version: this.entityVersion(`manual_task:${existing.task_id}`, null),
+			};
+		}
+		// An old already-processed receipt must never create another task after rollout.
+		const archived = one(
+			this.sql.exec<SqlRow>("SELECT * FROM inbox_entries WHERE capture_id = ?", captureId),
+		);
+		if (archived) {
+			if (
+				archived.raw_text !== request.raw_text ||
+				!sameSource(archived.source) ||
+				(archived.captured_at ?? null) !== captured
+			)
+				throw new Error(
+					"Idempotency conflict: legacy capture ID reused with different content",
+				);
+			return {
+				mutation_id: captureId,
+				replay: true,
+				changed: false,
+				legacy_processed: true,
+				entry: { id: archived.id, created_at: archived.created_at },
+			};
+		}
+		const oldReceipt = one(
+			this.sql.exec<SqlRow>(
+				"SELECT result_json FROM mutation_receipts WHERE mutation_id = ? AND operation='capture_inbox_entry'",
+				captureId,
+			),
+		);
+		if (oldReceipt) {
+			const saved = jsonRecord(oldReceipt.result_json),
+				entry = saved.entry as JsonRecord | undefined;
+			if (
+				!entry ||
+				entry.raw_text !== request.raw_text ||
+				!sameSource(entry.source) ||
+				(entry.captured_at ?? null) !== captured
+			)
+				throw new Error(
+					"Idempotency conflict: legacy capture ID reused with different content",
+				);
+			return { ...saved, replay: true, legacy_processed: true };
+		}
 		return this.commitCanonicalMutation(
-			mutationId,
-			"capture_inbox_entry",
-			requestHash,
-			committedAt,
+			captureId,
+			"capture_todo",
+			stableJson(metadata),
+			received,
 			() => {
-				const id = `inbox:${crypto.randomUUID()}`;
+				const taskId = `capture:${captureId}`;
 				this.sql.exec(
-					`INSERT INTO inbox_entries
-					 (id, created_at, captured_at, raw_text, source, status, processed_at, processing_note)
-					 VALUES (?, ?, ?, ?, ?, 'NEW', NULL, NULL)`,
-					id,
-					committedAt,
-					capturedAt,
-					request.raw_text,
-					source,
+					`INSERT INTO manual_tasks(task_id,task_scope,title,status,origin,created_at,updated_at,capture_id,capture_json,due_at)
+			 VALUES (?,'GENERAL',?,'ACTIVE','USER',?,?,?,?,?)`,
+					taskId,
+					request.raw_text.trim().slice(0, 500),
+					received,
+					received,
+					captureId,
+					stableJson({ ...metadata, received_at: received }),
+					due,
 				);
-				const cleanup = this.cleanupExpiredInbox(committedAt);
-				const entry = one(
-					this.sql.exec<SqlRow>("SELECT * FROM inbox_entries WHERE id = ?", id),
-				);
-				if (!entry) throw new Error("inbox capture failed");
+				const task = one(
+					this.sql.exec<SqlRow>("SELECT * FROM manual_tasks WHERE task_id=?", taskId),
+				)!;
 				return {
 					changed: true,
-					applicationRows: 1 + cleanup.writes,
-					entityKey: id,
-					domain: "inbox_entry",
-					recordKey: id,
+					applicationRows: 1,
+					entityKey: `manual_task:${taskId}`,
+					domain: "manual_tasks",
+					recordKey: taskId,
 					priorEntityVersion: 0,
-					result: { entry: this.inboxEntryResult(entry), purged_entries: cleanup.purged },
+					result: { task: this.manualTaskResult(task) },
 					outboxInput: {},
 				};
 			},
 			{},
-			{ enqueueGoogleOutbox: false, generationStateKey: "inbox:authority_generation" },
+			{ enqueueGoogleOutbox: false, generationStateKey: "manual_tasks:authority_generation" },
 		);
-	}
-
-	mutateInboxResolution(
-		request: InboxResolveMutationRequest,
-		now = () => new Date().toISOString(),
-	): Record<string, unknown> {
-		if (this.writeBudget && !this.writeBudget.inMutationScope)
-			return this.budgeted(
-				"inbox_resolution_mutation",
-				"ESSENTIAL",
-				384,
-				() => this.mutateInboxResolution(request, now),
-				request.status,
-			);
-		const mutationId = boundedText(request.mutation_id, "mutation_id", 160, true);
-		if (!/^[A-Za-z0-9_-]{8,160}$/.test(mutationId)) throw new Error("mutation_id is invalid");
-		if (request.status !== "APPLIED" && request.status !== "DISMISSED")
-			throw new Error("inbox resolution status is invalid");
-		if (!Array.isArray(request.entry_ids)) throw new Error("entry_ids is required");
-		const entryIds = [
-			...new Set(request.entry_ids.map((id) => boundedText(id, "entry_id", 200, true))),
-		];
-		if (entryIds.length < 1 || entryIds.length > 100)
-			throw new Error("entry_ids must contain between 1 and 100 unique IDs");
-		const processingNote =
-			boundedText(request.processing_note, "processing_note", 1000) || null;
-		const updatedBy = boundedText(request.updated_by || "chatgpt", "updated_by", 120, true);
-		const committedAt = now();
-		const requestHash = stableJson({
-			entry_ids: entryIds,
-			status: request.status,
-			processing_note: processingNote,
-			updated_by: updatedBy,
-		});
-		return this.commitCanonicalMutation(
-			mutationId,
-			"resolve_inbox_entries",
-			requestHash,
-			committedAt,
-			() => {
-				const placeholders = entryIds.map(() => "?").join(", ");
-				const existing = this.sql
-					.exec<SqlRow>(
-						`SELECT * FROM inbox_entries WHERE id IN (${placeholders}) ORDER BY created_at, id`,
-						...entryIds,
-					)
-					.toArray();
-				const found = new Set(existing.map((row) => textValue(row.id)));
-				const missing = entryIds.filter((id) => !found.has(id));
-				if (missing.length)
-					throw new Error(`Unknown inbox entry IDs: ${missing.join(", ")}`);
-				const newIds = existing
-					.filter((row) => textValue(row.status) === "NEW")
-					.map((row) => textValue(row.id));
-				let resolvedWriteRows = 0;
-				if (newIds.length) {
-					const newPlaceholders = newIds.map(() => "?").join(", ");
-					resolvedWriteRows = Number(
-						this.sql.exec(
-							`UPDATE inbox_entries SET status = ?, processed_at = ?, processing_note = ?
-							 WHERE status = 'NEW' AND id IN (${newPlaceholders})`,
-							request.status,
-							committedAt,
-							processingNote,
-							...newIds,
-						).rowsWritten || 0,
-					);
-				}
-				const cleanup = this.cleanupExpiredInbox(committedAt);
-				const entries = this.sql
-					.exec<SqlRow>(
-						`SELECT * FROM inbox_entries WHERE id IN (${placeholders}) ORDER BY created_at, id`,
-						...entryIds,
-					)
-					.toArray()
-					.map((row) => this.inboxEntryResult(row));
-				return {
-					changed: newIds.length > 0,
-					applicationRows: resolvedWriteRows + cleanup.writes,
-					entityKey: `inbox-resolution:${mutationId}`,
-					domain: "inbox_resolution",
-					recordKey: mutationId,
-					priorEntityVersion: 0,
-					result: {
-						entries,
-						resolved_count: newIds.length,
-						already_resolved_count: entryIds.length - newIds.length,
-						purged_entries: cleanup.purged,
-					},
-					outboxInput: {},
-				};
-			},
-			{},
-			{ enqueueGoogleOutbox: false, generationStateKey: "inbox:authority_generation" },
-		);
-	}
-
-	mutateInboxImport(
-		request: InboxImportMutationRequest,
-		now = () => new Date().toISOString(),
-	): Record<string, unknown> {
-		if (this.writeBudget && !this.writeBudget.inMutationScope)
-			return this.budgeted(
-				"inbox_import_mutation",
-				"ESSENTIAL",
-				384,
-				() => this.mutateInboxImport(request, now),
-				"explicit-chatgpt-import",
-			);
-		const mutationId = boundedText(request.mutation_id, "mutation_id", 160, true);
-		if (!/^[A-Za-z0-9_-]{8,160}$/.test(mutationId)) throw new Error("mutation_id is invalid");
-		if (!Number.isInteger(request.limit) || request.limit < 1 || request.limit > 100)
-			throw new Error("inbox limit must be between 1 and 100");
-		const updatedBy = boundedText(request.updated_by || "chatgpt", "updated_by", 120, true);
-		const committedAt = now();
-		const requestHash = stableJson({ limit: request.limit, updated_by: updatedBy });
-		const transactionStartedAt = Date.now();
-		let applyMs: number | null = null;
-		const result = this.commitCanonicalMutation(
-			mutationId,
-			"import_captured_items",
-			requestHash,
-			committedAt,
-			() => {
-				const applyStartedAt = Date.now();
-				const pending = this.sql
-					.exec<SqlRow>(
-						`SELECT id, created_at, captured_at, raw_text, source FROM inbox_entries WHERE status = 'NEW'
-						 ORDER BY created_at, id LIMIT ?`,
-						request.limit,
-					)
-					.toArray();
-				const ids = pending.map((row) => textValue(row.id));
-				let importedRows = 0;
-				if (ids.length) {
-					const placeholders = ids.map(() => "?").join(", ");
-					importedRows = Number(
-						this.sql.exec(
-							`UPDATE inbox_entries SET status = 'APPLIED', processed_at = ?,
-							 processing_note = 'Explicit on-demand ChatGPT import; raw text returned without interpretation.'
-							 WHERE status = 'NEW' AND id IN (${placeholders})`,
-							committedAt,
-							...ids,
-						).rowsWritten || 0,
-					);
-				}
-				const remaining = this.sql
-					.exec<{ count: number }>(
-						"SELECT COUNT(*) AS count FROM inbox_entries WHERE status = 'NEW'",
-					)
-					.one().count;
-				const applied = {
-					changed: importedRows > 0,
-					applicationRows: importedRows,
-					entityKey: `inbox-import:${mutationId}`,
-					domain: "inbox_import",
-					recordKey: mutationId,
-					priorEntityVersion: 0,
-					result: {
-						entries: pending.map((row) => ({
-							id: textValue(row.id),
-							created_at: textValue(row.created_at),
-							received_at: textValue(row.created_at),
-							captured_at:
-								row.captured_at === null ? null : textValue(row.captured_at),
-							raw_text: textValue(row.raw_text),
-							source: textValue(row.source),
-						})),
-						imported_count: ids.length,
-						remaining_count: Number(remaining),
-					},
-					outboxInput: {},
-				};
-				applyMs = Date.now() - applyStartedAt;
-				return applied;
-			},
-			{},
-			{ enqueueGoogleOutbox: false, generationStateKey: "inbox:authority_generation" },
-		);
-		return {
-			...result,
-			timing_ms: {
-				sqlite_transaction: Date.now() - transactionStartedAt,
-				sqlite_apply: applyMs,
-			},
-		};
 	}
 
 	mutateManual(
@@ -3819,6 +3660,7 @@ export class SccRepository {
 				"manual_canonical_mutation",
 				"ESSENTIAL",
 				64 +
+					(["mark_done", "unmark_done"].includes(request.operation) ? 120 : 0) +
 					(Array.isArray(request.input?.linked_item_keys)
 						? request.input.linked_item_keys.length * 3
 						: 0),
@@ -3893,6 +3735,7 @@ export class SccRepository {
 			status: textValue(row.status),
 			note: row.note === null ? null : textValue(row.note),
 			origin: textValue(row.origin),
+			...(row.capture_json ? { capture: jsonRecord(row.capture_json) } : {}),
 			created_at: textValue(row.created_at),
 			updated_at: textValue(row.updated_at),
 		};
@@ -4168,6 +4011,36 @@ export class SccRepository {
 		};
 	}
 
+	private completionIdentities() {
+		// Rare completion writes consult exact provider links already in SQLite. No provider call.
+		const events = this.sql
+			.exec<SqlRow>(
+				`SELECT json_extract(item.value, '$.content') AS content
+			 FROM collector_state, json_each(collector_state.result_json, '$.items') AS item
+			 WHERE collector_state.provider = 'SCHOOLOGY'
+			 AND json_extract(item.value, '$.kind') = 'SCHOOLOGY_EVENT'
+			 AND json_extract(item.value, '$.content.type') = 'assignment'`,
+			)
+			.toArray()
+			.map((row) => jsonRecord(row.content));
+		const retained = this.sql
+			.exec<SqlRow>(
+				`SELECT e.source_item_id, e.source_text, c.metadata_json FROM work_evidence e JOIN courses c ON c.course_id=e.course_id WHERE e.source_item_id LIKE 'schoology:event:%'`,
+			)
+			.toArray()
+			.map((row) => {
+				const parsed = jsonRecord(row.source_text);
+				return {
+					...(parsed.provider_facts
+						? jsonRecord(JSON.stringify(parsed.provider_facts))
+						: parsed),
+					section_id: jsonRecord(row.metadata_json).section_id,
+					event_id: String(row.source_item_id).slice("schoology:event:".length),
+				};
+			});
+		return schoologyCompletionIdentities([...retained, ...events]);
+	}
+
 	private applyManualMutation(
 		operation: SccManualMutationOperation,
 		input: JsonRecord,
@@ -4184,7 +4057,8 @@ export class SccRepository {
 	} {
 		if (operation === "mark_done" || operation === "unmark_done") {
 			const requestedKey = boundedText(input.item_key, "item_key", 240, true);
-			const variants = completionKeyVariants(requestedKey);
+			const identity = this.completionIdentities();
+			const variants = identity.variants(requestedKey);
 			const placeholders = variants.map(() => "?").join(",");
 			const linked = one(
 				this.sql.exec<{ item_key: string }>(
@@ -4199,7 +4073,7 @@ export class SccRepository {
 				),
 			);
 			const itemKey =
-				linked?.item_key ?? existing?.item_key ?? canonicalCompletionKey(requestedKey);
+				linked?.item_key ?? existing?.item_key ?? identity.canonical(requestedKey);
 			const aliases = input.linked_item_keys === undefined ? [] : input.linked_item_keys;
 			if (
 				!Array.isArray(aliases) ||
@@ -4215,9 +4089,9 @@ export class SccRepository {
 					boundedText(raw, "linked_item_key", 240, true),
 				);
 				if (newAliases.includes(alias)) continue;
-				const aliasVariants = completionKeyVariants(alias);
+				const aliasVariants = identity.variants(alias);
 				const aliasPlaceholders = aliasVariants.map(() => "?").join(",");
-				if (canonicalCompletionKey(alias) === canonicalCompletionKey(itemKey)) continue;
+				if (identity.canonical(alias) === identity.canonical(itemKey)) continue;
 				const existing = one(
 					this.sql.exec<{ item_key: string }>(
 						`SELECT item_key FROM completion_aliases WHERE alias_key IN (${aliasPlaceholders}) LIMIT 1`,
@@ -4237,6 +4111,40 @@ export class SccRepository {
 					throw new Error(
 						"COMPLETION_LINK_CONFLICT: identity already has independent state; do not merge implicitly",
 					);
+				newAliases.push(alias);
+			}
+			// Persist exact provider counterparts in the existing alias table so ordinary
+			// cache rotation cannot discard identity learned during this transition.
+			const providerAliases = [
+				...new Set([...variants, ...aliases.map((key) => identity.canonical(String(key)))]),
+			].filter((key) => canonicalCompletionKey(key) !== canonicalCompletionKey(itemKey));
+			if (providerAliases.length > 40)
+				throw new Error("Too many provider completion relationships");
+			for (const key of providerAliases) {
+				const alias = canonicalCompletionKey(key);
+				if (newAliases.includes(alias)) continue;
+				const linked = one(
+					this.sql.exec<{ item_key: string }>(
+						"SELECT item_key FROM completion_aliases WHERE alias_key = ?",
+						alias,
+					),
+				);
+				if (linked?.item_key === itemKey) continue;
+				if (linked)
+					throw new Error(
+						"COMPLETION_LINK_CONFLICT: provider identity has independent linked state",
+					);
+				// Historical physical rows retain their own receipts; latest explicit
+				// transition is selected above, as with legacy/current assignment keys.
+				if (
+					one(
+						this.sql.exec(
+							"SELECT item_key FROM legacy_manual_done WHERE item_key = ?",
+							alias,
+						),
+					)
+				)
+					continue;
 				newAliases.push(alias);
 			}
 			const entityKey = `legacy_manual_done:${itemKey}`;
@@ -4386,17 +4294,60 @@ export class SccRepository {
 				this.sql.exec<SqlRow>("SELECT * FROM manual_state WHERE work_id = ?", workId),
 			);
 			const priorStatus = textValue(prior?.status) || "NOT_DONE";
+			// A newer compatibility transition or exact provider counterpart may have
+			// changed the effective state since this WorkItem's own override was stored.
+			const identity = this.completionIdentities();
+			const keys = new Set(
+				this.sql
+					.exec<SqlRow>(
+						"SELECT source_item_id FROM work_evidence WHERE work_id = ?",
+						workId,
+					)
+					.toArray()
+					.map((row) => identity.canonical(textValue(row.source_item_id))),
+			);
+			const transitions = this.sql
+				.exec<SqlRow>(
+					"SELECT e.source_item_id, m.status, m.status_set_at FROM work_evidence e JOIN manual_state m ON m.work_id=e.work_id",
+				)
+				.toArray()
+				.filter((row) => keys.has(identity.canonical(textValue(row.source_item_id))))
+				.map((row) => ({ status: row.status, at: textValue(row.status_set_at) }));
+			for (const row of this.sql
+				.exec<SqlRow>("SELECT item_key,done,marked_at FROM legacy_manual_done")
+				.toArray())
+				if (keys.has(identity.canonical(textValue(row.item_key))))
+					transitions.push({
+						status: Number(row.done) === 1 ? "DONE" : "NOT_DONE",
+						at: textValue(row.marked_at),
+					});
+			transitions.sort((a, b) => b.at.localeCompare(a.at));
+			const effectiveStatus = transitions[0]?.status ?? priorStatus;
 			const dueOverride = isoTimestamp(
-				input.due_override_at == null ? null : String(input.due_override_at),
+				input.due_override_at === undefined
+					? textValue(prior?.due_override_at) || null
+					: input.due_override_at === null
+						? null
+						: String(input.due_override_at),
 				"due_override_at",
 			);
-			const requirement = boundedText(input.requirement_override, "requirement_override", 40);
+			const requirement = boundedText(
+				input.requirement_override === undefined
+					? prior?.requirement_override
+					: input.requirement_override,
+				"requirement_override",
+				40,
+			);
 			if (
 				requirement &&
 				!new Set(["REQUIRED", "OPTIONAL", "CONDITIONAL", "CATCH_UP"]).has(requirement)
 			)
 				throw new Error("requirement_override is invalid");
-			const titleOverride = boundedText(input.title_override, "title_override", 500);
+			const titleOverride = boundedText(
+				input.title_override === undefined ? prior?.title_override : input.title_override,
+				"title_override",
+				500,
+			);
 			const append = input.manual_note_append
 				? normalizeLine(input.manual_note_append, "manual_note_append", 1000)
 				: "";
@@ -4404,12 +4355,15 @@ export class SccRepository {
 			const changed =
 				!prior ||
 				priorStatus !== status ||
+				effectiveStatus !== status ||
 				textValue(prior.due_override_at) !== (dueOverride || "") ||
 				textValue(prior.requirement_override) !== requirement ||
 				textValue(prior.title_override) !== titleOverride ||
 				textValue(prior.manual_note) !== manualNote;
 			const statusSetAt =
-				changed && priorStatus !== status ? now : textValue(prior?.status_set_at);
+				changed && (priorStatus !== status || effectiveStatus !== status)
+					? now
+					: textValue(prior?.status_set_at);
 			if (changed)
 				this.setManualState({
 					work_id: workId,
@@ -5344,14 +5298,19 @@ export class SccDurableObject {
 				});
 			}
 			if (
-				(path === "/phase6/mutate" || path === "/phase6/completion-mutate") &&
+				[
+					"/phase6/mutate",
+					"/phase6/completion-mutate",
+					"/phase6/completion-mutate-v2",
+				].includes(path) &&
 				request.method === "POST"
 			) {
 				const body = await request.json<SccManualMutationRequest>();
 				if (
-					path === "/phase6/completion-mutate" &&
+					path !== "/phase6/mutate" &&
 					body.operation !== "mark_done" &&
-					body.operation !== "unmark_done"
+					body.operation !== "unmark_done" &&
+					body.operation !== "set_work_status"
 				)
 					return Response.json(
 						{ ok: false, error: "Completion operation required" },
@@ -5380,29 +5339,21 @@ export class SccDurableObject {
 				const body = await request.json<ManualTaskMutationRequest>();
 				return Response.json({ ok: true, result: this.repository.mutateManualTask(body) });
 			}
-			if (path === "/inbox/entries" && request.method === "GET") {
-				const limit = Number(new URL(request.url).searchParams.get("limit") || 50);
-				return Response.json({ ok: true, ...this.repository.getInboxEntries(limit) });
-			}
-			if (path === "/inbox/capture" && request.method === "POST") {
-				const body = await request.json<InboxCaptureMutationRequest>();
+			if (
+				(path === "/capture/todo" || path === "/inbox/capture") &&
+				request.method === "POST"
+			) {
+				const body = await request.json<CaptureMutationRequest>();
+				const result = this.repository.captureTodo(body);
+				const task = result.task as JsonRecord | undefined;
 				return Response.json({
 					ok: true,
-					result: this.repository.mutateInboxCapture(body),
-				});
-			}
-			if (path === "/inbox/resolve" && request.method === "POST") {
-				const body = await request.json<InboxResolveMutationRequest>();
-				return Response.json({
-					ok: true,
-					result: this.repository.mutateInboxResolution(body),
-				});
-			}
-			if (path === "/inbox/import" && request.method === "POST") {
-				const body = await request.json<InboxImportMutationRequest>();
-				return Response.json({
-					ok: true,
-					result: this.repository.mutateInboxImport(body),
+					result: {
+						...result,
+						...(path === "/inbox/capture" && task
+							? { entry: { id: task.task_id, created_at: task.created_at } }
+							: {}),
+					},
 				});
 			}
 			if (path === "/phase6/outbox/next" && request.method === "GET") {

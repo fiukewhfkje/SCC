@@ -170,7 +170,6 @@ it("real SQLite MCP contracts preserve IDs, receipts, history and manual authori
 		).toHaveLength(2);
 		expect((await call("check_integrity")).data.ok).toBe(true);
 		await call("diagnose_system");
-		await call("get_inbox_entries");
 		const captured = await stub.fetch("https://test.invalid/inbox/capture", {
 			method: "POST",
 			headers: { "content-type": "application/json" },
@@ -181,13 +180,12 @@ it("real SQLite MCP contracts preserve IDs, receipts, history and manual authori
 			}),
 		});
 		expect(captured.ok).toBe(true);
-		const inbox = await call("get_inbox_entries");
-		await call("resolve_inbox_entries", {
-			entry_ids: [inbox.data.entries[0].id],
-			status: "DISMISSED",
-			mutation_id: "worker_resolve_01",
-		});
-		await call("import_captured_items", { mutation_id: "worker_import_01" });
+		const afterCapture = await call("get_context");
+		expect(
+			afterCapture.data.planning_evidence.general_todos.some(
+				(task: any) => task.capture?.raw_text === "Read notes",
+			),
+		).toBe(true);
 		const proposal = {
 			course: {
 				course_id: "college:contract",

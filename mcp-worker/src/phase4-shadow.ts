@@ -605,10 +605,7 @@ export function buildSqliteGoogleContext(
 	const broadRangeEnd = new Date(`${to}T00:00:00.000Z`).getTime() + 38 * 60 * 60 * 1000;
 	const includeRecentOverdue = today >= from && today <= to;
 	const manualTaskLowerBound = new Date(
-		Math.min(
-			broadRangeStart,
-			includeRecentOverdue ? now.getTime() - 86_400_000 : broadRangeStart,
-		),
+		Math.min(broadRangeStart, includeRecentOverdue ? 0 : broadRangeStart),
 	).toISOString();
 	const activeManualTaskQuery = `SELECT manual_tasks.*, COALESCE(versions.entity_version, 0) AS entity_version
  FROM manual_tasks LEFT JOIN manual_entity_versions versions ON versions.entity_key = 'manual_task:' || manual_tasks.task_id
@@ -797,10 +794,7 @@ export function buildSqliteGoogleContext(
 		const dueAt = row.due_at === null ? null : text(row.due_at);
 		const dueDate = dueAt ? dateInNewYork(dueAt) : "";
 		const recentlyOverdue =
-			Boolean(dueAt) &&
-			includeRecentOverdue &&
-			Date.parse(dueAt || "") >= now.getTime() - 86_400_000 &&
-			Date.parse(dueAt || "") < now.getTime();
+			Boolean(dueAt) && includeRecentOverdue && Date.parse(dueAt || "") < now.getTime();
 		if (dueAt && !(dueDate >= from && dueDate <= to) && !recentlyOverdue) return null;
 		return {
 			task_id: text(row.task_id),
@@ -817,6 +811,7 @@ export function buildSqliteGoogleContext(
 			possible_duplicates: [] as Json[],
 			note: row.note === null ? null : text(row.note),
 			origin: text(row.origin),
+			...(row.capture_json ? { capture: json(row.capture_json) } : {}),
 			created_at: text(row.created_at),
 			updated_at: text(row.updated_at),
 			selection_mode: dueAt
@@ -1068,6 +1063,22 @@ export function buildSqliteGoogleContext(
 					next_due_at: selected[0].item.due_at,
 				});
 		}
+		const retained = candidates.filter(
+			(candidate) =>
+				!selected.includes(candidate) &&
+				((includeRecentOverdue &&
+					candidate.item.status !== "DONE" &&
+					(!(candidate.due_key || candidate.assessment_key) ||
+						(candidate.due_key || candidate.assessment_key) < from)) ||
+					candidate.item.has_conflict === true),
+		);
+		for (const candidate of retained) {
+			candidate.item.selection_mode = candidate.item.has_conflict
+				? "UNRESOLVED_CONFLICT"
+				: "OVERDUE_OR_UNDATED";
+			workItems.push(candidate.item);
+			returnedWorkIds.add(text(candidate.item.work_id));
+		}
 		for (const candidate of selected) {
 			candidate.item.selection_mode =
 				selectionMode === "REQUESTED_RANGE" &&
@@ -1148,6 +1159,43 @@ export function buildSqliteGoogleContext(
 		),
 		manual_done: manualDone,
 		completion_aliases: completionAliases,
+		school_work: works.flatMap((work) => {
+			const course = legacyCourses.find((course) => course.course_id === work.course_id);
+			if (!course) return [];
+			const manual = manualByWork.get(text(work.work_id));
+			return [
+				{
+					...work,
+					section_id: text(json(course.metadata_json).section_id),
+					course_name: text(course.course_name),
+					provider_keys: evidences
+						.filter((evidence) => evidence.work_id === work.work_id)
+						.map((evidence) => text(evidence.source_item_id)),
+					provider_events: evidences
+						.filter(
+							(evidence) =>
+								evidence.work_id === work.work_id &&
+								text(evidence.source_item_id).startsWith("schoology:event:"),
+						)
+						.map((evidence) => {
+							const parsed = json(evidence.source_text);
+							return {
+								...(parsed.provider_facts
+									? json(JSON.stringify(parsed.provider_facts))
+									: parsed),
+								section_id: text(json(course.metadata_json).section_id),
+								event_id: text(evidence.source_item_id).slice(
+									"schoology:event:".length,
+								),
+							};
+						}),
+					manual_state: manual ?? null,
+					has_conflict: issues.some(
+						(issue) => issue.work_id === work.work_id && issue.status !== "RESOLVED",
+					),
+				},
+			];
+		}),
 		configured_courses: configuredCourses,
 		course_coverage: courseCoverage,
 		configured_courses_error: "",

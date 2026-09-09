@@ -32,3 +32,16 @@ test("wire compaction preserves nullable constraints, local references and origi
 	};
 	assert.deepEqual(compactNullableSchema(constrained), constrained);
 });
+test("primitive enum type removal is equivalent and preserves contradictory constraints", () => {
+	for (const node of [
+		{ type: "string", const: "A" },
+		{ type: "integer", enum: [0, 1] },
+		{ type: "string", enum: ["A", null] },
+		{ type: "integer", enum: [0, 1.5] },
+	]) {
+		const original = validator.getValidator(node),
+			compact = validator.getValidator(compactNullableSchema(node));
+		for (const value of ["A", "B", 0, 1, 1.5, true, null, [], {}])
+			assert.equal(compact(value).valid, original(value).valid);
+	}
+});

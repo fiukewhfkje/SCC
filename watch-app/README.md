@@ -1,11 +1,11 @@
 # SCC Capture for Apple Watch
 
 This native watchOS app is a narrow raw-text capture client for the existing SCC Lite
-`POST /inbox/capture` route. It shows the complete draft in a scrollable multi-line preview;
+`POST /capture` route. It shows the complete draft in a scrollable multi-line preview;
 tapping that preview opens Watch’s native text-input controller directly. Clear discards only the
 current unsaved draft, while Save is the explicit capture/sync action. The app saves exact text
-locally before networking and retries queued captures until the Worker confirms a non-empty inbox
-entry ID.
+locally before networking and retries queued captures until the Worker confirms a non-empty canonical todo
+ID.
 It does not browse tasks, choose a course, classify the text, or call ChatGPT.
 
 The `SCCCaptureComplication` target is a minimal WidgetKit complication extension. It uses a
@@ -37,11 +37,11 @@ installed watchOS simulator runtime when available.
 3. Install and open the Watch app, enter the secret at the one-time credential screen, and save
    it. The app stores it in the Watch Keychain (`WhenUnlockedThisDeviceOnly`).
 4. Type a short note and tap Save. The note is marked `Captured` immediately and becomes
-   `Captured · synced` only after the Worker returns a confirmed entry ID.
+   `Captured · synced` only after the Worker returns a confirmed todo ID.
 
 The endpoint is configured in `SCCCaptureWatch/Configuration.swift` and points at the existing
 production Worker capture route. The Chromebook and Watch clients therefore share the same
-server-side inbox, idempotency, retention, and explicit-import behavior.
+direct ACTIVE GENERAL todo creation and stable-ID retry behavior. Full capture text and provenance are retained; no import step is required.
 
 ## Signing and launch
 
@@ -58,5 +58,4 @@ Xcode signing settings or the repository.
 Open `SCCCaptureWatch.xcodeproj` in Xcode, select the shared `SCCCaptureWatch` scheme, choose the
 paired Watch when it is available, and Run. On first launch, enter the existing capture-only
 credential in the secure setup field and save it; it is stored only in the Watch Keychain.
-Confirm one capture appears through the existing `get_inbox_entries` preview before importing it
-explicitly.
+Confirm one capture appears immediately in ordinary planning as a GENERAL todo.

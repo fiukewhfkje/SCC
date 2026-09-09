@@ -131,3 +131,142 @@ it("alias links cannot bypass independent state using a different provider key v
 		).toThrow("COMPLETION_LINK_CONFLICT");
 	});
 });
+
+it("provider event links preserve legacy state, atomic undo, versions, replay and independent alias conflicts", async () => {
+	const stub = env.SCC_SQLITE.getByName("completion-provider-event");
+	await stub.fetch("https://test.invalid/init");
+	await runInDurableObject(stub, (object: SccDurableObject, state) => {
+		const repo = object.repository,
+			now = "2026-09-08T00:00:00Z";
+		state.storage.sql.exec(
+			"INSERT INTO courses(course_id,institution,course_code,course_name,term,lms,timezone,active,created_at,updated_at) VALUES ('csa','School','CSA','CSA','2026','SCHOOLOGY','America/New_York',1,?,?)",
+			now,
+			now,
+		);
+		state.storage.sql.exec(
+			"INSERT INTO sources(source_id,course_id,source_type,owner,active,created_at,updated_at) VALUES ('provider','csa','SCHOOLOGY_API','HOME',1,?,?)",
+			now,
+			now,
+		);
+		state.storage.sql.exec(
+			"INSERT INTO collector_state(source_id,provider,last_observed_at,result_json,updated_at) VALUES ('provider','SCHOOLOGY',?,?,?)",
+			now,
+			JSON.stringify({
+				items: [
+					{
+						kind: "SCHOOLOGY_EVENT",
+						content: {
+							id: "event",
+							assignment_id: "assignment",
+							section_id: "csa",
+							type: "assignment",
+						},
+					},
+				],
+			}),
+			now,
+		);
+		const event = "schoology:event:event",
+			assignment = "schoology:assignment:csa:assignment";
+		state.storage.sql.exec(
+			"INSERT INTO legacy_manual_done(item_key,done,marked_at,note,course_name,title,updated_at) VALUES (?,1,?,'','CSA','AP Classroom',?)",
+			event,
+			now,
+			now,
+		);
+		const request = {
+			mutation_id: "provider_undo_001",
+			operation: "unmark_done" as const,
+			input: { item_key: assignment },
+			updated_by: "test",
+		};
+		const undo = repo.mutateManual(request);
+		expect(undo.item_key).toBe(event);
+		expect(undo.done).toBe(false);
+		expect(undo.linked_item_keys).toContain(assignment);
+		state.storage.sql.exec(
+			"UPDATE collector_state SET result_json = ?",
+			JSON.stringify({ items: [] }),
+		);
+		expect(repo.mutateManual(request).replay).toBe(true);
+		const mark = repo.mutateManual({
+			mutation_id: "provider_mark_001",
+			operation: "mark_done",
+			input: { item_key: assignment, expected_version: undo.entity_version },
+			updated_by: "test",
+		});
+		expect(mark.item_key).toBe(event);
+		expect(mark.done).toBe(true);
+		expect(() =>
+			repo.mutateManual({
+				mutation_id: "provider_conflict_001",
+				operation: "mark_done",
+				input: { item_key: "independent", linked_item_keys: [assignment] },
+				updated_by: "test",
+			}),
+		).toThrow("COMPLETION_LINK_CONFLICT");
+		expect(state.storage.sql.exec("SELECT COUNT(*) AS n FROM legacy_manual_done").one().n).toBe(
+			1,
+		);
+	});
+});
+
+it("explicit event aliases retain both exact handles after provider cache rotation", async () => {
+	const stub = env.SCC_SQLITE.getByName("completion-provider-explicit");
+	await stub.fetch("https://test.invalid/init");
+	await runInDurableObject(stub, (object: SccDurableObject, state) => {
+		const repo = object.repository,
+			now = "2026-09-08T00:00:00Z";
+		state.storage.sql.exec(
+			"INSERT INTO courses(course_id,institution,course_code,course_name,term,lms,timezone,active,created_at,updated_at) VALUES ('csa','School','CSA','CSA','2026','SCHOOLOGY','America/New_York',1,?,?)",
+			now,
+			now,
+		);
+		state.storage.sql.exec(
+			"INSERT INTO sources(source_id,course_id,source_type,owner,active,created_at,updated_at) VALUES ('provider','csa','SCHOOLOGY_API','HOME',1,?,?)",
+			now,
+			now,
+		);
+		state.storage.sql.exec(
+			"INSERT INTO collector_state(source_id,provider,last_observed_at,result_json,updated_at) VALUES ('provider','SCHOOLOGY',?,?,?)",
+			now,
+			JSON.stringify({
+				items: [
+					{
+						kind: "SCHOOLOGY_EVENT",
+						content: {
+							id: "event",
+							assignment_id: "assignment",
+							section_id: "csa",
+							type: "assignment",
+						},
+					},
+				],
+			}),
+			now,
+		);
+		const event = "schoology:event:event",
+			assignment = "schoology:assignment:csa:assignment";
+		const done = repo.mutateManual({
+			mutation_id: "explicit_provider_01",
+			operation: "mark_done",
+			input: { item_key: "source:task", linked_item_keys: [event] },
+			updated_by: "test",
+		});
+		expect(done.linked_item_keys).toEqual([assignment, event]);
+		state.storage.sql.exec(
+			"UPDATE collector_state SET result_json = ?",
+			JSON.stringify({ items: [] }),
+		);
+		for (const [index, key] of [event, assignment].entries()) {
+			const undo = repo.mutateManual({
+				mutation_id: `explicit_provider_undo_${index}`,
+				operation: "unmark_done",
+				input: { item_key: key },
+				updated_by: "test",
+			});
+			expect(undo.item_key).toBe("source:task");
+			expect(undo.done).toBe(false);
+		}
+	});
+});

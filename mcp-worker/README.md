@@ -7,52 +7,16 @@ This Worker exposes the existing school tools plus additive college LMS tools:
 - `unmark_done` — authenticated `ManualDone=false` overlay.
 - `set_manual_note` — authenticated, idempotent append to the `ManualNote` cell identified by a stable `source_ref` from `get_context`.
 - `import_course_plan` — preview or atomically commit ChatGPT-interpreted course-plan records through the Phase 6 SQLite-authoritative mutation envelope. Preview is non-mutating; commit requires the exact proposal token, replans current conflicts, supports mutation receipts and optimistic entity versions, performs bounded differential writes, and creates a durable Google outbox obligation only when canonical state changes.
-- `set_work_status` — set `DONE`/`NOT_DONE` and optional manual overrides on one stable college `work_id` in `ManualState`.
+- `set_work_status` — set `DONE`/`NOT_DONE` and optional manual overrides on one stable SCHOOL or college `work_id` in `ManualState`.
 - `check_integrity` — read-only audit of duplicates, orphaned state, conflicts, unresolved reconciliation, and stale sources.
 - `refresh_blackboard_ics` — fetch the private ICS only from the Worker secret, parse structured events, and synchronize evidence.
-- `get_inbox_entries` — preview a bounded chronological list of raw `NEW` staging entries without consuming or cleanup. Rows may include a non-authoritative `schedule_hint` derived from capture/received time.
-- `import_captured_items` — only on an explicit user request to import/process/clean the capture inbox, atomically return and consume a bounded batch. A required caller-generated `mutation_id` makes uncertain retries replay the exact batch; returned rows may include the same contextual schedule hint.
-- `resolve_inbox_entries` — mark explicit staging IDs `APPLIED` or `DISMISSED` only after their canonical SCC writes succeed.
+- `create_manual_task`, `create_todo`, `update_manual_task`, `set_manual_task_status`, and `delete_manual_task` manage independent SCHOOL tasks and GENERAL todos.
 
-`POST /inbox/capture` is a separate server-to-server JSON capture route for school-safe
-frontends. It accepts `raw_text`, an optional `source`, an optional `mutation_id` (or
-`X-Idempotency-Key`), and an optional client `captured_at` ISO timestamp. It authenticates with
-the isolated `SCC_INBOX_CAPTURE_SECRET`, stores the submitted text without semantic parsing,
-and records server `created_at`/`received_at` plus the client timestamp only when it is sane
-(within 90 days in the past and 15 minutes in the future). Resolved history is retained for
-seven days; a bounded cleanup of up to 25 expired rows runs at most once per 24 hours inside a
-later inbox mutation. Reads never run cleanup.
+Trusted Watch and Chromebook captures use authenticated `POST /capture` with exact `raw_text`, a required stable `mutation_id`, source, and optional explicit `captured_at`, timezone, and due time. Each capture immediately creates one ACTIVE GENERAL todo. Its full original text and provenance remain in `capture`, even when the display title is shortened to 500 characters. Retry IDs remain unique after ordinary mutation receipts expire. DONE and DELETED captures are never recreated by retries.
 
-No schedule, startup path, polling loop, collector, `get_context`, or unrelated MCP call imports
-or consumes captured entries. They remain `NEW` until `import_captured_items` is explicitly called
-or their IDs are explicitly passed to `resolve_inbox_entries` after successful downstream work.
-The import mutation selects a chronological batch and updates only those stable IDs inside the
-same Durable Object transaction. New concurrent entries remain pending. The mutation receipt
-stores the exact returned raw batch so retrying the same required `mutation_id` cannot lose or
-substitute captures after an uncertain response.
-Successful import responses also expose `timing_ms.sqlite_apply`, `timing_ms.sqlite_transaction`,
-`timing_ms.sqlite_round_trip`, `timing_ms.worker_total`, and `timing_ms.mcp_handler`. These are
-SCC Lite server-side timings and do not include ChatGPT connector or model wait time.
+The former `/inbox/capture` URL is a compatibility adapter to the same creation path for installed clients. Staging tools and mutations are retired. Schema 15 migrates pending captures exactly once; processed capture records remain as a read-only provenance and deduplication archive. No later import is necessary.
 
-### Schedule context for short captures
-
-The attached school schedule is committed as the human-readable source at
-[`../context/school-schedule-2026-2027.md`](../context/school-schedule-2026-2027.md). Its
-machine-readable projection at
-[`../context/school-schedule-2026-2027.json`](../context/school-schedule-2026-2027.json) is
-used by `src/schedule-context.ts` for deterministic runtime resolution. The projection keeps
-Semester 2 as mod-order-only because the source does not provide verified clock times; it does
-not invent them. Semester 1's runtime date window is deliberately conservative (`2026-08-01`
-through `2026-12-31`) because the source labels Fall 2026 but does not state exact semester
-boundary dates.
-
-Schedule hints are added only when `get_inbox_entries` or `import_captured_items` returns rows.
-The resolver uses a sane client `captured_at` first and falls back to server `received_at`,
-converts through `America/New_York`, treats period ends as exclusive, and returns no hint for
-gaps, weekends, out-of-window dates, or Semester 2 clockless mod entries. Each hint is marked
-`confidence: "contextual_only"` and `authoritative: false`; it never selects a class, scope,
-type, or due date and must never override explicit capture text. Capture acknowledgement and
-all write paths remain schedule-free.
+Canonical SCHOOL and college work use `set_work_status` with the exact `work_id`. Provider refresh never replaces explicit ManualState. `mark_done`/`unmark_done` remain for source fragments and legacy identities without a canonical WorkItem. Exact provider assignment/event links share completion; no English matching is added. Completed work leaves actionable planning branches, with recent/relevant completion references retained. Historical data remains in detailed/history reads and SQL; unfinished canonical work does not age out.
 
 Schoology stays GET-only. The Worker owns routine source discovery, scheduling, and canonical
 ingestion. Its scheduled handler uses a secret-authenticated self-relay into the Worker fetch
@@ -146,13 +110,13 @@ npx wrangler secret put SCC_WRITE_BUDGET_RECOVERY_SECRET
 npx wrangler secret put SCC_INBOX_CAPTURE_SECRET
 ```
 
-`SCC_INBOX_CAPTURE_SECRET` protects only `POST /inbox/capture`; it does not grant MCP access
+`SCC_INBOX_CAPTURE_SECRET` protects only the direct capture route; it does not grant MCP access
 and is stored only in the Quick Capture Apps Script's `SCC_QUICK_CAPTURE_SECRET` Script Property. If it is unset, the route returns
 `404`.
 
 The standalone Apps Script Quick Capture page also requires these Script Properties:
 
-- `SCC_QUICK_CAPTURE_URL` — the exact HTTPS Worker URL ending in `/inbox/capture`.
+- `SCC_QUICK_CAPTURE_URL` — the exact HTTPS Worker URL ending in `/capture`.
 - `SCC_QUICK_CAPTURE_SECRET` — the same isolated value as the Worker secret above.
 - `SCC_QUICK_CAPTURE_ACCESS_KEY` — a separate, capture-only passphrase entered by the user; it is
   never embedded in the served HTML. After a successful capture, the page remembers it in browser
@@ -194,12 +158,7 @@ against the current version; requires all critical bindings including the
 `SCHOOL_BRIDGE_SECRET` secret binding; preserves the current version at 100%; and sends an
 OAuth-protected request pinned to the 0% candidate with Cloudflare's version-override
 header. The candidate must return its own `CF_VERSION_METADATA` ID and prove that the existing
-shared secret plus every active SCHOOL Google source are configured for the outbound push
-contract. This pre-traffic request never calls `script.google.com`; source access is proved
-separately by the Apps Script collection execution before rollout is declared healthy. Any
-inspection, OAuth, routing, version-identity, push-readiness, or configuration failure exits
-nonzero and leaves production at 100% current / 0% candidate. Only after `SCHOOL outbound
-collector pre-traffic gate: PASS` may an operator promote the exact candidate version.
+shared secret authenticates and every active SCHOOL Google source is accessible through the existing bridge. Any inspection, OAuth, routing, version-identity, authentication, source-access, or configuration failure leaves production at 100% current / 0% candidate. Only after the gate reports PASS may the exact candidate be promoted.
 
 Upload tooling must supply the candidate's existing secret bindings through the normal
 secure deployment channel. The gate verifies secret presence/type and behavior; it never

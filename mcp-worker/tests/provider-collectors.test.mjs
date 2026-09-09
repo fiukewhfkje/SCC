@@ -138,6 +138,8 @@ test("Schoology normalizes users, sections, assignments, and events", async () =
 					event: [
 						{
 							id: "601",
+							assignment_id: "501",
+							type: "assignment",
 							title: "Exam",
 							start: "2026-09-02 10:00:00",
 							section_id: "101",
@@ -158,6 +160,10 @@ test("Schoology normalizes users, sections, assignments, and events", async () =
 		"SCHOOLOGY_USER",
 	]);
 	assert.equal(calls.length, 4);
+	assert.equal(
+		result.items.find((item) => item.kind === "SCHOOLOGY_EVENT").content.assignment_id,
+		"501",
+	);
 });
 
 test("Schoology throttling is structured and one failed subroute yields PARTIAL", async () => {

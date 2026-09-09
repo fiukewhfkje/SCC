@@ -405,6 +405,7 @@ export async function collectSchoology(input: SchoologyCollectorInput): Promise<
 				...events.map((event) =>
 					normalizedItem("event", event, [
 						"id",
+						"assignment_id",
 						"title",
 						"start",
 						"end",

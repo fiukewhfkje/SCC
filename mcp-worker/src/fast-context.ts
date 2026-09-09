@@ -1,3 +1,5 @@
+import { normalizedGoogleText } from "./collectors/google-structure.ts";
+import { planningTime } from "./planning-context.ts";
 type Row = Record<string, unknown>;
 const record = (value: unknown): Row =>
 	value && typeof value === "object" && !Array.isArray(value) ? (value as Row) : {};
@@ -37,6 +39,7 @@ export function flatPlanningContext(input: Row) {
 				"actionability",
 				"resolution_basis",
 				"possible_duplicates",
+				"capture",
 			]),
 		);
 	const college = rows(record(input.college).work_items);
@@ -48,42 +51,34 @@ export function flatPlanningContext(input: Row) {
 			manual_school_tasks: manual(evidence.manual_school_tasks),
 			general_todos: manual(evidence.general_todos),
 			schoology_assignments: rows(evidence.schoology_assignments).map((item) =>
-				pick(item, [
-					"item_key",
-					"assignment_id",
-					"section_id",
-					"course_name",
-					"title",
-					"description",
-					"due_at",
-					"due_date",
-					"due_timezone_state",
-					"published",
-					"available",
-					"submission_state",
-					"manual_completion_state",
-					"completion_state",
-					"actionability",
-					"resolution_basis",
-					"selection_mode",
-				]),
-			),
-			schoology_events: rows(evidence.schoology_events).map((item) =>
-				pick(item, [
-					"item_key",
-					"event_id",
-					"section_id",
-					"course_name",
-					"title",
-					"description",
-					"start",
-					"end",
-					"type",
-					"all_day",
-					"has_end",
-					"selection_mode",
-					"interpretation",
-				]),
+				pick(
+					{
+						...item,
+						published: item.published ?? null,
+						available: item.available ?? null,
+					},
+					[
+						"item_key",
+						"assignment_id",
+						"work_id",
+						"section_id",
+						"course_name",
+						"title",
+						"description",
+						"due_at",
+						"due_date",
+						"due_timezone_state",
+						"due_local",
+						"published",
+						"available",
+						"submission_state",
+						"manual_completion_state",
+						"completion_state",
+						"actionability",
+						"resolution_basis",
+						"selection_mode",
+					],
+				),
 			),
 			teacher_rows: rows(input.source_context).map((row) => ({
 				...pick(row, [
@@ -170,15 +165,6 @@ export function flatPlanningContext(input: Row) {
 		coverage_state: input.coverage_state,
 		system_health: input.system_health,
 		coverage_warnings: record(input.source_health_summary).warnings ?? [],
-		detail_access: {
-			tool: "get_context",
-			arguments: {
-				view: "detailed",
-				include_history: true,
-				...record(record(input.target).requested_range),
-			},
-			database_tool: "query_database_readonly",
-		},
 	};
 }
 export function fastDiagnostic(input: Row) {
@@ -278,7 +264,28 @@ export function fastPlanningContext(input: Row) {
 			delete item.event_id;
 			delete item.id;
 		}
-		if (item.has_end === Boolean(item.end)) delete item.has_end;
+		if (item.has_end === Boolean(item.end) || item.has_end === Number(Boolean(item.end)))
+			delete item.has_end;
+		for (const field of [
+			"due_at",
+			"start",
+			"end",
+			"assessment_date",
+			"available_from",
+			"available_until",
+			"late_until",
+		])
+			if (typeof item[field] === "string") item[field] = planningTime(item[field]);
+		for (const [field, value] of Object.entries({
+			published: 1,
+			available: 1,
+			has_conflict: false,
+			record_state: "ACTIVE",
+			due_mode: "DUE",
+		}))
+			if (item[field] === value) delete item[field];
+		for (const field of ["published", "available", "has_conflict", "record_state", "due_mode"])
+			if (row[field] === null) item[field] = null;
 
 		return item;
 	};
@@ -301,6 +308,7 @@ export function fastPlanningContext(input: Row) {
 				]),
 				kind: college ? "COLLEGE" : "SCHOOL",
 				manual_tasks: [],
+				school_work: [],
 				assignments: [],
 				events: [],
 				teacher_sources: [],
@@ -319,6 +327,7 @@ export function fastPlanningContext(input: Row) {
 		for (const row of rows(value)) (course(row, college)[name] as Row[]).push(cleanItem(row));
 	};
 	add("manual_tasks", evidence.manual_school_tasks);
+	add("school_work", record(input.planning_evidence).school_work);
 	add("assignments", evidence.schoology_assignments);
 	// Include explicit overlay state on events, which was absent in the old flat projection.
 	add(
@@ -329,6 +338,31 @@ export function fastPlanningContext(input: Row) {
 			course_name: row.course_name,
 		})),
 	);
+	for (const group of groups.values()) {
+		const assignments = new Map(rows(group.assignments).map((item) => [item.item_key, item]));
+		group.events = rows(group.events).filter((event) => {
+			const assignment = assignments.get(event.item_key);
+			if (!assignment || event.type !== "assignment") return true;
+			// Preserve unique timing/metadata, without repeating identity/title/default completion.
+			const extra = Object.fromEntries(
+				Object.entries(event).filter(
+					([key, value]) =>
+						![
+							"item_key",
+							"type",
+							"assignment_id",
+							"manual_completion_state",
+							"completion_state",
+							"actionability",
+							"resolution_basis",
+						].includes(key) &&
+						JSON.stringify(assignment[key]) !== JSON.stringify(value),
+				),
+			);
+			if (Object.keys(extra).length) assignment.event = extra;
+			return false;
+		});
+	}
 	add("college_work", evidence.college_work, true);
 	const represented = new Set(
 		[
@@ -371,23 +405,33 @@ export function fastPlanningContext(input: Row) {
 				),
 			};
 		if (Array.isArray(item.completion_effects))
-			item.completion_effects = rows(item.completion_effects).map(cleanItem);
+			item.completion_effects = [
+				...new Map(
+					rows(item.completion_effects)
+						.map(cleanItem)
+						.map((effect) => [JSON.stringify(effect), effect]),
+				).values(),
+			];
 		if (Array.isArray(item.completion_effects) && !item.completion_effects.length)
 			delete item.completion_effects;
-		const original = rows(input.source_context).find(
-			(original) => original.source_ref === row.source_ref,
-		);
-		const tasks = rows(original?.planning_tasks);
-		if (tasks.length === 1 && tasks[0].title === row.text && tasks[0].item_key)
-			item.item_key = tasks[0].item_key;
 		// Multi-action prose stays whole; known exact completion effects carry their stable keys.
 		const cells = rows(record(item.structure).cells);
+		if (
+			cells.length &&
+			cells.every((cell) => typeof cell.text === "string") &&
+			cells
+				.map((cell) => normalizedGoogleText(cell.text))
+				.filter(Boolean)
+				.join(" | ") === item.text
+		)
+			delete item.text;
 		if (
 			cells.length > 1 &&
 			cells.every(
 				(cell) =>
 					typeof cell.header === "string" &&
 					cell.header &&
+					!/^\d+$/.test(cell.header) &&
 					typeof cell.text === "string" &&
 					Object.keys(cell).every((key) => ["header", "text"].includes(key)),
 			) &&
@@ -410,6 +454,23 @@ export function fastPlanningContext(input: Row) {
 		(source[destination] as Row[]).push(item);
 	}
 	for (const group of groups.values()) {
+		for (const field of ["assignments", "events"]) {
+			group[field] = rows(group[field]).filter((item) => {
+				if (item.completion_state !== "DONE" || item.has_conflict) return true;
+				(group.completed_reference as Row[]).push(
+					pick(item, ["work_id", "item_key", "title"]),
+				);
+				return false;
+			});
+		}
+		group.completed_reference = [
+			...new Map(
+				rows(group.completed_reference).map((item) => [
+					String(item.work_id || item.item_key),
+					item,
+				]),
+			).values(),
+		];
 		for (const done of rows(group.completed_reference)) {
 			delete done.completion_state;
 			delete done.actionability;
@@ -429,6 +490,7 @@ export function fastPlanningContext(input: Row) {
 
 		for (const key of [
 			"manual_tasks",
+			"school_work",
 			"assignments",
 			"events",
 			"teacher_sources",
@@ -442,6 +504,7 @@ export function fastPlanningContext(input: Row) {
 	}
 	return {
 		view: "planning",
+		timezone: "America/New_York",
 		target: flat.target,
 		planning_evidence: {
 			courses: [...groups.values()],
@@ -450,6 +513,5 @@ export function fastPlanningContext(input: Row) {
 		coverage_state: flat.coverage_state,
 		system_health: flat.system_health,
 		coverage_warnings: flat.coverage_warnings,
-		detail_access: flat.detail_access,
 	};
 }

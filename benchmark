@@ -393,8 +393,8 @@ async function main() {
 	if (args.includes("--self-test")) return selfTest();
 	const operationIndex = args.indexOf("--operation");
 	const operation = operationIndex === -1 ? "context" : args[operationIndex + 1];
-	if (!["context", "mark_done", "unmark_done", "set_manual_note", "import_course_plan", "resolve_blackboard_due_conflict", "check_integrity", "diagnose_system", "refresh_blackboard_ics", "get_inbox_entries", "import_captured_items", "tools", "verify"].includes(operation)) {
-		throw new Error("Operation must be context, mark_done, unmark_done, set_manual_note, import_course_plan, resolve_blackboard_due_conflict, check_integrity, diagnose_system, refresh_blackboard_ics, get_inbox_entries, import_captured_items, tools, or verify");
+	if (!["context", "mark_done", "unmark_done", "set_manual_note", "import_course_plan", "resolve_blackboard_due_conflict", "check_integrity", "diagnose_system", "refresh_blackboard_ics", "tools", "verify"].includes(operation)) {
+		throw new Error("Operation must be context, mark_done, unmark_done, set_manual_note, import_course_plan, resolve_blackboard_due_conflict, check_integrity, diagnose_system, refresh_blackboard_ics, tools, or verify");
 	}
 	const samplesIndex = args.indexOf("--samples");
 	const inputIndex = args.indexOf("--input");
@@ -427,7 +427,7 @@ async function main() {
 		console.log((tools?.tools ?? []).map((tool) => tool.name).sort().join("\n"));
 		return;
 	}
-	if (inputIndex !== -1 || ["import_course_plan", "resolve_blackboard_due_conflict", "import_captured_items"].includes(operation)) {
+	if (inputIndex !== -1 || ["import_course_plan", "resolve_blackboard_due_conflict"].includes(operation)) {
 		if (inputIndex === -1 || !args[inputIndex + 1]) throw new Error(`${operation} requires --input PATH`);
 		if (["context", "check_integrity", "diagnose_system", "refresh_blackboard_ics", "tools", "verify"].includes(operation)) {
 			throw new Error(`${operation} does not accept --input`);
@@ -456,11 +456,6 @@ async function main() {
 	}
 	if (operation === "refresh_blackboard_ics") {
 		const result = mutationFromToolResult(await client.callTool(operation, { force: args.includes("--force") }), operation);
-		console.log(JSON.stringify(result, null, 2));
-		return;
-	}
-	if (operation === "get_inbox_entries") {
-		const result = mutationFromToolResult(await client.callTool(operation, {}), operation);
 		console.log(JSON.stringify(result, null, 2));
 		return;
 	}

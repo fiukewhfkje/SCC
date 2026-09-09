@@ -93,3 +93,43 @@ export function completionKeyVariants(key: string): string[] {
 	const scoped = canonical.match(/^schoology:assignment:([^:]+):([^:]+)$/);
 	return scoped ? [canonical, `section:${scoped[1]}:assignment:${scoped[2]}`] : [canonical];
 }
+
+// Only a provider-supplied assignment_id establishes an event relationship.
+// Event IDs and assignment IDs are different; titles and dates are never identity.
+export function schoologyCompletionIdentities(events: Record<string, unknown>[]) {
+	const links = new Map<string, Set<string>>();
+	for (const event of events) {
+		if (event.type !== "assignment") continue;
+		const scalarId = (value: unknown) =>
+			typeof value === "string"
+				? value
+				: typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+					? String(value)
+					: "";
+		const section = scalarId(event.section_id);
+		const assignment = scalarId(event.assignment_id);
+		const eventId = scalarId(event.event_id ?? event.id);
+		if (![section, assignment, eventId].every((id) => /^[A-Za-z0-9_-]{1,120}$/.test(id)))
+			continue;
+		const key = `schoology:event:${eventId}`;
+		const targets = links.get(key) ?? new Set<string>();
+		targets.add(`schoology:assignment:${section}:${assignment}`);
+		links.set(key, targets);
+	}
+	const canonical = (key: string) => {
+		const targets = links.get(key);
+		return targets?.size === 1 ? [...targets][0] : canonicalCompletionKey(key);
+	};
+	return {
+		canonical,
+		variants(key: string) {
+			const target = canonical(key);
+			return [
+				...new Set([
+					...completionKeyVariants(target),
+					...[...links.keys()].filter((event) => canonical(event) === target),
+				]),
+			];
+		},
+	};
+}

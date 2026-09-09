@@ -248,3 +248,20 @@ test("compact planning evidence preserves raw text and completion while retainin
 	assert.equal(card.structure, undefined);
 	assert.deepEqual(result.source_context[0].structure, source.structure);
 });
+
+test("planning clocks preserve instants across midnight, DST overlap/gap, and naive source times", async () => {
+	const { planningTime } = await import("../src/planning-context.ts");
+	for (const [input, expected] of [
+		["2026-09-14T03:59:00.000Z", "2026-09-13T23:59:00-04:00"],
+		["2026-03-08T06:59:00Z", "2026-03-08T01:59:00-05:00"],
+		["2026-03-08T07:00:00Z", "2026-03-08T03:00:00-04:00"],
+		["2026-11-01T05:30:00Z", "2026-11-01T01:30:00-04:00"],
+		["2026-11-01T06:30:00Z", "2026-11-01T01:30:00-05:00"],
+		["2026-09-08T04:00:00.123Z", "2026-09-08T00:00:00.123-04:00"],
+	]) {
+		assert.equal(planningTime(input), expected);
+		assert.equal(Date.parse(planningTime(input)), Date.parse(input));
+	}
+	assert.equal(planningTime("2026-09-08"), "2026-09-08");
+	assert.equal(planningTime("2026-11-01 01:30:00"), "2026-11-01T01:30:00");
+});
