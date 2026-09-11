@@ -220,6 +220,8 @@ export async function parseSchoolBridgePayload(
 	const safe = safeItems(payload.items);
 	let items = safe.items;
 	const metadata = isRecord(payload.provider_metadata) ? payload.provider_metadata : {};
+	if (metadata.file_id !== undefined && metadata.file_id !== input.target.file_id)
+		throw new Error("malformed_bridge_response");
 	const structuralRows: StructuralRow[] = items.flatMap((item, index) => {
 		const cells = Array.isArray(item.content.cells)
 			? item.content.cells.map((cell) => String(cell ?? ""))

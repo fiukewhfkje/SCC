@@ -1,3 +1,4 @@
+import { canonicalGoogleUrl, currentness } from "./rotating-source.ts";
 import type { SccSqlStorage } from "../scc-sqlite.ts";
 import { WriteBudgetGuard, type WriteBudgetReport } from "../write-budget.ts";
 import { exactNormalizedWorkTitle, mechanicalWorkTitleKey } from "../work-identity.ts";
@@ -317,17 +318,37 @@ export class CollectorIngestor {
 			reconciliation: 0,
 		};
 		const owner = ownerFor(result.source.provider);
-		const semanticNoChange =
+		let semanticNoChange =
 			result.changed === false ||
 			(Boolean(result.semantic_fingerprint) &&
 				result.semantic_fingerprint === text(state?.semantic_fingerprint));
 		const configuredSource = one(
 			this.sql.exec<SqlRow>(
-				"SELECT source_id FROM sources WHERE source_id = ?",
+				"SELECT * FROM sources WHERE source_id = ?",
 				result.source.source_id,
 			),
 		);
+		const google = ["HOME_GOOGLE", "SCHOOL_GOOGLE_BRIDGE"].includes(result.source.provider);
+		if (google && result.complete && result.provider_metadata.file_id) {
+			result.provider_metadata.source_url = canonicalGoogleUrl(
+				String(result.provider_metadata.file_id),
+				result.source.source_type,
+			);
+			if (
+				json(configuredSource?.metadata_json).file_id !==
+					result.provider_metadata.file_id ||
+				configuredSource?.source_type !== result.source.source_type
+			)
+				semanticNoChange = false;
+		}
 		if (!configuredSource) this.upsertSource(result, owner, counters);
+		if (
+			configuredSource &&
+			result.complete &&
+			semanticNoChange &&
+			result.provider_metadata.rotation
+		)
+			this.upsertSource(result, owner, counters);
 
 		if (result.complete && !semanticNoChange) {
 			if (configuredSource) this.upsertSource(result, owner, counters);
@@ -400,12 +421,24 @@ export class CollectorIngestor {
 			),
 		);
 		const courseId = text(prior?.course_id) || this.courseForScope(result.source.scope_id);
-		const metadata = {
+		const metadata: Record<string, any> = {
 			...json(prior?.metadata_json),
 			collector_provider: result.source.provider,
 			collector_scope_id: result.source.scope_id,
 			...result.provider_metadata,
 		};
+		if (
+			["HOME_GOOGLE", "SCHOOL_GOOGLE_BRIDGE"].includes(result.source.provider) &&
+			metadata.file_id
+		) {
+			metadata.source_url = canonicalGoogleUrl(
+				String(metadata.file_id),
+				result.source.source_type,
+			);
+			const rotation = metadata.rotation as Record<string, any> | undefined;
+			if (rotation?.selected && rotation.selected.file_id !== metadata.file_id)
+				metadata.rotation = { ...rotation, selected: null, currentness: "UNKNOWN" };
+		}
 		const next: Record<string, SqlValue> = {
 			source_id: result.source.source_id,
 			course_id: courseId || null,
@@ -1101,6 +1134,12 @@ export class CollectorIngestor {
 		);
 		const success = result.complete && ["HEALTHY", "UNCHANGED"].includes(result.health.status);
 		const lastSuccess = success ? result.observed_at : text(prior?.last_success_at) || null;
+		const rotationState = currentness(
+			result.provider_metadata.rotation as Record<string, any> | undefined,
+			new Date(result.observed_at),
+		);
+		const rotationDegraded =
+			success && !["VALID", "UPCOMING", "NOT_APPLICABLE"].includes(rotationState);
 		const retryAfterAt = result.health.retry_after_seconds
 			? new Date(
 					Date.parse(result.observed_at) + result.health.retry_after_seconds * 1_000,
@@ -1122,8 +1161,9 @@ export class CollectorIngestor {
 			result.source.source_id,
 			owner,
 			result.source.scope_id,
-			result.complete ? result.health.status : "INCOMPLETE",
-			result.health.errors[0]?.code ?? "",
+			result.complete ? (rotationDegraded ? "DEGRADED" : result.health.status) : "INCOMPLETE",
+			result.health.errors[0]?.code ??
+				(rotationDegraded ? `SOURCE_CURRENTNESS_${rotationState}` : ""),
 			result.observed_at,
 			lastSuccess,
 			healthError(result),
@@ -1146,6 +1186,8 @@ export class CollectorIngestor {
 				last_modified: result.health.last_modified,
 				prior_complete_at: state?.last_complete_at ?? null,
 				structural_diagnostic: result.provider_metadata.structural_diagnostic ?? null,
+				rotation: result.provider_metadata.rotation ?? null,
+				collection_status: result.health.status,
 			}),
 			result.observed_at,
 		);

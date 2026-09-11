@@ -1,3 +1,4 @@
+import { configuredGoogleFileId, discoverRotatingSource } from "./collectors/rotating-source.ts";
 import { compactPlanningPayload } from "./planning-payload.ts";
 import { fastPlanningContext, fastDiagnostic } from "./fast-context.ts";
 import { discoverInitialSchoolSources } from "./collectors/initial-source-discovery.ts";
@@ -19,13 +20,10 @@ import {
 	probeSchoolBridgeSourceAccess,
 	collectSchoology,
 	collectorError,
-	discoverSchoologyGoogleSources,
 	collectorDue,
 	encryptCredential,
 	HOME_GOOGLE_SCOPES,
 	createCollectorResult,
-	selectRotatingGoogleSource,
-	sourceDateRange,
 	type CollectorProvider,
 	type CollectorResult,
 	type EncryptedGoogleGrant,
@@ -3108,7 +3106,7 @@ function configuredSchoolBridgeTargets(configuration: CollectorConfiguration): {
 		if (String(source.owner || "").toUpperCase() !== "SCHOOL") return [];
 		const sourceType = googleSourceType(source.source_type);
 		const metadata = configurationJson(source.metadata_json);
-		const fileId = googleFileId(metadata.file_id || metadata.source_url);
+		const fileId = configuredGoogleFileId(metadata.file_id);
 		const sourceId = String(source.source_id || "");
 		const sectionId = sourceSectionId(configuration, source, metadata);
 		if (!sourceType) return [];
@@ -3201,31 +3199,26 @@ async function selectedSchoolCollectorTargets(
 		const source = configuration.sources.find(
 			(candidate) => String(candidate.source_id || "") === target.source_id,
 		);
-		let selected = target;
-		if (
-			sourceDateRange(String(source?.source_title || ""), now) &&
-			env.SCHOOLOGY_CONSUMER_KEY &&
-			env.SCHOOLOGY_CONSUMER_SECRET
-		) {
-			const candidates = await discoverSchoologyGoogleSources({
-				sectionId: target.section_id,
-				credentials: {
-					consumer_key: env.SCHOOLOGY_CONSUMER_KEY,
-					consumer_secret: env.SCHOOLOGY_CONSUMER_SECRET,
-				},
-				fetch_impl: fetchImpl,
-			});
-			const rotated = selectRotatingGoogleSource(candidates, target.file_id, now);
-			if (rotated)
-				selected = {
+		const discovery = await discoverRotatingSource({
+			source: source!,
+			course: configuration.courses.find((c) => c.course_id === source?.course_id),
+			fileId: target.file_id,
+			sectionId: target.section_id,
+			now,
+			key: env.SCHOOLOGY_CONSUMER_KEY,
+			secret: env.SCHOOLOGY_CONSUMER_SECRET,
+			fetch_impl: fetchImpl,
+		});
+		const rotated = discovery.candidate;
+		const selected = rotated
+			? {
 					...target,
 					file_id: rotated.fileId,
 					source_type: rotated.sourceType,
-					...(rotated.sourceType === "SHEET"
-						? { sheet_range: target.sheet_range || "A:ZZ" }
-						: { sheet_range: undefined }),
-				};
-		}
+					sheet_range:
+						rotated.sourceType === "SHEET" ? target.sheet_range || "A:ZZ" : undefined,
+				}
+			: target;
 		targets.push(selected);
 	}
 	return targets;
@@ -3319,6 +3312,20 @@ export async function handleSchoolSourceCollector(
 			previous_item_count: prior.itemCount,
 			freshness_target_seconds: ENABLED_COLLECTOR_SLOT_SECONDS,
 		});
+		const source = configuration.sources.find((row) => row.source_id === target.source_id)!;
+		const discovery = await discoverRotatingSource({
+			source,
+			course: configuration.courses.find((row) => row.course_id === source.course_id),
+			fileId: configuredTarget.file_id,
+			sectionId: target.section_id,
+			now,
+			key: env.SCHOOLOGY_CONSUMER_KEY,
+			secret: env.SCHOOLOGY_CONSUMER_SECRET,
+			fetch_impl: fetchImpl,
+		});
+		if (target.file_id !== (discovery.candidate?.fileId || configuredTarget.file_id))
+			return jsonResponse({ ok: false, code: "SCHOOL_COLLECTOR_TARGET_INVALID" }, 400);
+		collected.provider_metadata.rotation = discovery.state;
 		return jsonResponse({
 			ok: true,
 			contract_version: 1,
@@ -3452,73 +3459,35 @@ export async function runConfiguredCollectors(
 			const provider: CollectorProvider =
 				owner === "HOME" ? "HOME_GOOGLE" : "SCHOOL_GOOGLE_BRIDGE";
 			if (!shouldRun(provider, sourceId, ENABLED_COLLECTOR_SLOT_SECONDS)) continue;
-			const fileId = googleFileId(metadata.file_id || metadata.source_url);
+			const fileId =
+				owner === "HOME"
+					? googleFileId(metadata.file_id || metadata.source_url)
+					: configuredGoogleFileId(metadata.file_id);
 			if (!fileId) continue;
 			const sectionId = sourceSectionId(configuration, source, metadata);
 			if (!sectionId) continue;
 			let selectedFileId = fileId;
 			let selectedWorkspaceType = workspaceType;
-			let discoveryFailure: string | null = null;
-			if (
-				provider === "SCHOOL_GOOGLE_BRIDGE" &&
-				sourceDateRange(String(source.source_title || ""), now) &&
-				env.SCHOOLOGY_CONSUMER_KEY &&
-				env.SCHOOLOGY_CONSUMER_SECRET
-			) {
-				try {
-					const candidates = await discoverSchoologyGoogleSources({
-						sectionId,
-						credentials: {
-							consumer_key: env.SCHOOLOGY_CONSUMER_KEY,
-							consumer_secret: env.SCHOOLOGY_CONSUMER_SECRET,
-						},
-					});
-					const selected = selectRotatingGoogleSource(candidates, fileId, now);
-					if (selected) {
-						selectedFileId = selected.fileId;
-						selectedWorkspaceType = selected.sourceType;
-					}
-				} catch (error) {
-					discoveryFailure =
-						error instanceof Error ? error.message.slice(0, 80) : "provider_error";
-					console.warn("SCHOOL_SOURCE_DISCOVERY_FAILED", {
-						source_id: sourceId,
-						section_id: sectionId,
-						code: discoveryFailure,
-					});
-				}
+			const discovery =
+				provider === "SCHOOL_GOOGLE_BRIDGE"
+					? await discoverRotatingSource({
+							source,
+							course: configuration.courses.find(
+								(c) => c.course_id === source.course_id,
+							),
+							fileId,
+							sectionId,
+							now,
+							key: env.SCHOOLOGY_CONSUMER_KEY,
+							secret: env.SCHOOLOGY_CONSUMER_SECRET,
+						})
+					: null;
+			if (discovery?.candidate) {
+				selectedFileId = discovery.candidate.fileId;
+				selectedWorkspaceType = discovery.candidate.sourceType;
 			}
 			let collected: CollectorResult;
-			if (discoveryFailure) {
-				const observedAt = new Date().toISOString();
-				collected = await createCollectorResult({
-					source: {
-						provider: "SCHOOL_GOOGLE_BRIDGE",
-						source_id: sourceId,
-						scope_id: sectionId,
-						source_type: selectedWorkspaceType,
-					},
-					observed_at: observedAt,
-					complete: false,
-					disappeared: false,
-					items: [],
-					provider_metadata: {
-						file_id: fileId,
-						discovery_attempted: true,
-					},
-					health: {
-						status: "PROVIDER_UNAVAILABLE",
-						observed_at: observedAt,
-						fresh_until: null,
-						last_modified: null,
-						etag: null,
-						retry_after_seconds: null,
-						errors: [
-							collectorError("SOURCE_DISCOVERY_FAILED", null, true, discoveryFailure),
-						],
-					},
-				});
-			} else if (provider === "HOME_GOOGLE") {
+			if (provider === "HOME_GOOGLE") {
 				collected = await collectHomeGoogle({
 					target: {
 						source_id: sourceId,
@@ -3539,6 +3508,7 @@ export async function runConfiguredCollectors(
 				});
 			} else {
 				collected = await collectSchoolGoogleBridge({
+					observed_at: now.toISOString(),
 					bridge_url: env.SCHOOL_BRIDGE_URL,
 					bridge_secret: env.SCHOOL_BRIDGE_SECRET,
 					target: {
@@ -3555,6 +3525,8 @@ export async function runConfiguredCollectors(
 					freshness_target_seconds: ENABLED_COLLECTOR_SLOT_SECONDS,
 				});
 			}
+			if (discovery) collected.provider_metadata.rotation = discovery.state;
+
 			results.push({
 				provider,
 				source_id: sourceId,

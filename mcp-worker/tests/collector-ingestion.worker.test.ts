@@ -123,6 +123,53 @@ async function schoolContextResult(
 }
 
 describe("collector to canonical SQLite ingestion", () => {
+	it("replaces Google identity and locators despite an identical semantic fingerprint", async () => {
+		await inObject("identity-only-rollover", async (object, repository) => {
+			repository.insertCourse({
+				course_id: "schoology:calc-bc",
+				course_name: "AP Calculus BC",
+				lms: "SCHOOLOGY",
+				timezone: "America/New_York",
+				active: true,
+				metadata_json: JSON.stringify({ section_id: "1000000003" }),
+				created_at: NOW,
+				updated_at: NOW,
+			});
+			const old = await schoolContextResult("BC Week 3", "old-google-file", NOW, [
+				{ date: "2026-09-04", text: "Same text" },
+			]);
+			object.collectorIngestor.ingest(old);
+			const next = await schoolContextResult("BC Week 4", "new-google-file", LATER, [
+				{ date: "2026-09-04", text: "Same text" },
+			]);
+			next.semantic_fingerprint = old.semantic_fingerprint;
+			next.changed = false;
+			next.provider_metadata.source_url =
+				"https://docs.google.com/document/d/old-google-file/edit";
+			expect(object.collectorIngestor.ingest(next)).toMatchObject({
+				status: "APPLIED",
+				upserted_context: 1,
+			});
+			const source = repository
+				.collectorConfigurations()
+				.sources.find((row) => row.source_id === next.source.source_id)!;
+			expect(JSON.parse(String(source.metadata_json))).toMatchObject({
+				file_id: "new-google-file",
+				source_url: "https://docs.google.com/document/d/new-google-file/edit",
+			});
+			expect(
+				JSON.stringify(
+					repository.phase4Context(
+						"2026-09-04",
+						"2026-09-04",
+						"2026-09-04",
+						new Date(LATER),
+					).context,
+				),
+			).toContain("new-google-file");
+		});
+	});
+
 	it("accounts a delayed prior-period observation in the current processing period", async () => {
 		await inObject("delayed-prior-period", async (object, repository) => {
 			seed(repository);

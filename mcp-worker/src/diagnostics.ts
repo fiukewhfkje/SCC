@@ -1,3 +1,4 @@
+import { currentness, rotatingPolicy } from "./collectors/rotating-source.ts";
 import { courseSourcePolicy, courseCoverage } from "./course-source-policy.ts";
 import type { WriteBudgetStatus } from "./write-budget.ts";
 
@@ -15,6 +16,7 @@ export type SqliteDiagnosticSnapshot = {
 	sources: Json[];
 	collector_state: Json[];
 	source_health: Json[];
+	source_coverage?: Json[];
 	reconciliation: {
 		unresolved: number;
 		resolved: number;
@@ -184,10 +186,12 @@ function collectorSections(snapshot: SqliteDiagnosticSnapshot, now: Date) {
 				const type = text(source.source_type).toUpperCase();
 				return (
 					stateIds.has(text(source.source_id)) ||
-					(provider === "HOME_GOOGLE" && owner === "HOME" && type.includes("GOOGLE")) ||
+					(provider === "HOME_GOOGLE" &&
+						owner === "HOME" &&
+						["DOC", "SHEET", "GOOGLE_DOC", "GOOGLE_SHEET"].includes(type)) ||
 					(provider === "SCHOOL_GOOGLE_BRIDGE" &&
 						owner === "SCHOOL" &&
-						type.includes("GOOGLE")) ||
+						["DOC", "SHEET", "GOOGLE_DOC", "GOOGLE_SHEET"].includes(type)) ||
 					(provider === "BLACKBOARD_ICS" && type === "BLACKBOARD_ICS")
 				);
 			});
@@ -244,10 +248,12 @@ function collectorSections(snapshot: SqliteDiagnosticSnapshot, now: Date) {
 						: health.status || resultHealth.status,
 				);
 				const changed = result.changed;
+				const collectionStatus =
+					text(parseJson(health.metadata_json).collection_status) || healthStatus;
 				const semanticResult =
 					result.complete === false ||
 					(currentAttemptHealth &&
-						!["HEALTHY", "UNCHANGED", "FRESH", "OK"].includes(healthStatus))
+						!["HEALTHY", "UNCHANGED", "FRESH", "OK"].includes(collectionStatus))
 						? "FAILED"
 						: changed === false || healthStatus === "UNCHANGED"
 							? "UNCHANGED"
@@ -256,18 +262,45 @@ function collectorSections(snapshot: SqliteDiagnosticSnapshot, now: Date) {
 								: lastAttempt
 									? "UNKNOWN"
 									: "NOT_RUN";
+				const course =
+					snapshot.courses?.find((row) => row.course_id === source.course_id) ?? {};
+				const rotation = {
+					...record(parseJson(health.metadata_json).rotation),
+					...rotatingPolicy(source, course),
+				};
+				const rotatingState = currentness(rotation, now);
+				const rotationDegraded =
+					provider === "SCHOOL_GOOGLE_BRIDGE" &&
+					!["VALID", "UPCOMING", "NOT_APPLICABLE"].includes(rotatingState);
 				return {
+					rotation:
+						provider === "SCHOOL_GOOGLE_BRIDGE"
+							? {
+									...rotation,
+									currentness: rotatingState,
+									active_identity:
+										parseJson(source.metadata_json).rotation ?? null,
+									active_coverage:
+										snapshot.source_coverage?.find(
+											(row) => row.source_id === sourceId,
+										) ?? null,
+								}
+							: null,
 					source_id: sourceId,
 					source_name: text(source.source_title) || null,
 					source_type: text(source.source_type) || null,
 					enabled: number(source.active) === 1 || provider === "SCHOOLOGY",
 					mode: "PT10M_NATURAL_SLOT",
 					configured_refresh_hint: text(source.refresh_mode) || null,
-					status: statusFromHealth(
-						healthStatus,
-						stale,
-						number(source.active) === 1 || provider === "SCHOOLOGY",
-					),
+					status:
+						rotationDegraded &&
+						["HEALTHY", "UNCHANGED", "DEGRADED"].includes(healthStatus)
+							? "STALE_DEGRADED"
+							: statusFromHealth(
+									healthStatus,
+									stale,
+									number(source.active) === 1 || provider === "SCHOOLOGY",
+								),
 					health: healthStatus || "NOT_RUN",
 					last_attempt_at: lastAttempt,
 					last_success_at: lastSuccess,

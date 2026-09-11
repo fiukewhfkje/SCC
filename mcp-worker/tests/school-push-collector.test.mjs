@@ -140,7 +140,20 @@ test("authenticated Apps Script payload is parsed and ingested with server obser
 		environment((result) => {
 			ingested = result;
 		}),
-		fetch,
+		async (input) => {
+			const path = new URL(String(input)).pathname;
+			if (path.endsWith("/folder/0"))
+				return Response.json({
+					"folder-item": [
+						{
+							type: "link",
+							title: "Calculus 9/7-9/11",
+							description: `https://docs.google.com/document/d/${NEW_FILE}/edit`,
+						},
+					],
+				});
+			return Response.json({ document: [], page: [] });
+		},
 		NOW,
 	);
 	assert.equal(response.status, 200);

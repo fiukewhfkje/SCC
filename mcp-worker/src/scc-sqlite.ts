@@ -1870,13 +1870,19 @@ export class SccRepository {
 			invariants: this.verifyHistoricalConflicts(),
 			courses: this.sql
 				.exec<SqlRow>(
-					"SELECT course_id, course_name, metadata_json FROM courses WHERE active = 1 AND UPPER(lms) = 'SCHOOLOGY' ORDER BY course_id",
+					"SELECT course_id, course_name, timezone, metadata_json FROM courses WHERE active = 1 AND UPPER(lms) = 'SCHOOLOGY' ORDER BY course_id",
 				)
 				.toArray(),
 			sources: this.sql
 				.exec<SqlRow>(
 					`SELECT source_id, course_id, source_type, source_title, owner, refresh_mode,
-					 last_checked_at, last_imported_at, active FROM sources ORDER BY source_id`,
+					 last_checked_at, last_imported_at, active,
+                     json_object('rotation', json_extract(metadata_json, '$.rotation'), 'source_policy', json_extract(metadata_json, '$.source_policy'), 'file_id', json_extract(metadata_json, '$.file_id'), 'source_url', json_extract(metadata_json, '$.source_url')) AS metadata_json FROM sources ORDER BY source_id`,
+				)
+				.toArray(),
+			source_coverage: this.sql
+				.exec<SqlRow>(
+					"SELECT source_id, MIN(context_date) AS from_date, MAX(context_date) AS through_date, COUNT(*) AS row_count FROM source_context WHERE active = 1 GROUP BY source_id ORDER BY source_id",
 				)
 				.toArray(),
 			collector_state: states,
@@ -1884,7 +1890,8 @@ export class SccRepository {
 				.exec<SqlRow>(
 					`SELECT source_id, owner, section_id, status, warning_code, last_attempt_at,
 					 last_success_at, last_error, last_known_good_at, has_last_known_good,
-					 ttl_seconds, refresh_after_at, updated_at FROM source_health ORDER BY health_id`,
+					 ttl_seconds, refresh_after_at, updated_at,
+                     json_object('rotation', json_extract(metadata_json, '$.rotation'), 'collection_status', json_extract(metadata_json, '$.collection_status')) AS metadata_json FROM source_health ORDER BY health_id`,
 				)
 				.toArray(),
 			reconciliation: {

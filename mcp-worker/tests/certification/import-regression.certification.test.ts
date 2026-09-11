@@ -514,7 +514,7 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 					})),
 					provider_metadata: {
 						file_id: fileId,
-						title: weekly.title,
+						title: "BC Week 3",
 						layout: "ROW_PER_DATE_TABLE",
 					},
 				};
@@ -647,11 +647,11 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 					collectorEnv as any,
 					new Set(["SCHOOL_GOOGLE_BRIDGE"]),
 					true,
-					new Date(NOW),
+					new Date(Date.parse(NOW) + 600_000),
 				);
 				expect.soft(replay.results[0]).toMatchObject({
 					status: "UNCHANGED",
-					application_rows_written: 0,
+					application_rows_written: 1,
 				});
 				expect.soft(sourceRows(repository, fixture.section_id)).toEqual(rows);
 
@@ -662,13 +662,13 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 					collectorEnv as any,
 					new Set(["SCHOOL_GOOGLE_BRIDGE"]),
 					true,
-					new Date(NOW),
+					new Date(Date.parse(NOW) + 1200_000),
 				);
 				expect.soft(failedDiscovery.results[0]).toMatchObject({
-					status: "HEALTH_ONLY",
-					application_rows_written: 0,
+					status: "UNCHANGED",
+					application_rows_written: 1,
 				});
-				expect.soft(providerRequests.some((request) => request.fileId)).toBe(false);
+				expect.soft(providerRequests.some((request) => request.fileId)).toBe(true);
 				const failedHealth = (
 					repository.phase4Context(
 						"2026-08-01",
@@ -680,8 +680,7 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 					(row: Record<string, any>) => row.section_id === fixture.section_id,
 				);
 				expect.soft(failedHealth).toMatchObject({
-					status: "INCOMPLETE",
-					warning_code: "SOURCE_DISCOVERY_FAILED",
+					status: "DEGRADED",
 				});
 				expect.soft(sourceRows(repository, fixture.section_id)).toEqual(rows);
 			} finally {

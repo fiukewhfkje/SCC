@@ -581,3 +581,53 @@ test("a failed latest attempt cannot inherit HEALTHY from retained last-known-go
 	assert.equal(report.collectors.schoology.sources[0].last_known_good_available, true);
 	assert.notEqual(report.overall.status, "HEALTHY");
 });
+
+test("rotating diagnostics separate successful collection from stale currentness", () => {
+	const snapshot = healthySnapshot();
+	snapshot.sources.push({
+		source_id: "calc",
+		course_id: "calc",
+		owner: "SCHOOL",
+		source_type: "DOC",
+		source_title: "BC Week 3",
+		active: 1,
+	});
+	snapshot.source_health.push({
+		source_id: "calc",
+		status: "DEGRADED",
+		last_attempt_at: NOW.toISOString(),
+		last_success_at: NOW.toISOString(),
+		ttl_seconds: 600,
+		metadata_json: JSON.stringify({
+			collection_status: "UNCHANGED",
+			rotation: {
+				enabled: true,
+				timezone: "America/New_York",
+				outcome: "FAILED",
+				attempted_at: NOW.toISOString(),
+				selected: {
+					file_id: "old-document",
+					period: { start: "2026-08-17", end: "2026-08-21" },
+				},
+			},
+		}),
+	});
+	snapshot.source_coverage = [{ source_id: "calc", through_date: "2026-08-21", row_count: 5 }];
+	const source = diagnose(snapshot).collectors.school_google_bridge.sources.find(
+		(row) => row.source_id === "calc",
+	);
+	assert.equal(source.status, "STALE_DEGRADED");
+	assert.equal(source.rotation.currentness, "STALE");
+	assert.equal(source.rotation.active_coverage.through_date, "2026-08-21");
+	assert.notEqual(source.semantic_result, "FAILED");
+	for (const source_policy of [{ discovery: "DISABLED" }, { teacher_source_mode: "STATIC" }]) {
+		snapshot.sources.at(-1).metadata_json = JSON.stringify({ source_policy });
+		snapshot.source_health.at(-1).metadata_json = "{}";
+		snapshot.source_health.at(-1).status = "UNCHANGED";
+		const staticSource = diagnose(snapshot).collectors.school_google_bridge.sources.find(
+			(row) => row.source_id === "calc",
+		);
+		assert.equal(staticSource.rotation.currentness, "NOT_APPLICABLE");
+		assert.equal(staticSource.status, "HEALTHY");
+	}
+});

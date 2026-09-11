@@ -2,7 +2,7 @@ type Row = Record<string, unknown>;
 export type CourseSourcePolicy = {
 	schoology: "REQUIRED";
 	teacher_document: "REQUIRED" | "OPTIONAL";
-	discovery: "ENABLED";
+	discovery: "ENABLED" | "DISABLED";
 };
 // Deployment configuration keyed by stable Schoology section identity. Course metadata
 // may override the document expectation without changing collection or discovery.
@@ -20,7 +20,7 @@ export function courseSourcePolicy(sectionId: string, metadata: Row = {}): Cours
 				: configured?.teacher_document === "REQUIRED"
 					? "REQUIRED"
 					: fallback,
-		discovery: "ENABLED",
+		discovery: configured?.discovery === "DISABLED" ? "DISABLED" : "ENABLED",
 	};
 }
 export function planningSourceState(health: Row | undefined, now: Date): string {
@@ -55,6 +55,6 @@ export function courseCoverage(
 			expectation: course.source_policy.teacher_document,
 			status: teacherState,
 		},
-		discovery: "ENABLED",
+		discovery: course.source_policy.discovery,
 	};
 }
