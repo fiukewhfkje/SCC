@@ -38,6 +38,7 @@ describe("SCHOOL bridge authentication failure isolation", () => {
 					{
 						item_id: "fixture-row",
 						kind: "GOOGLE_STRUCTURED_DATE_UNIT",
+						source_order: [0],
 						content: { date: "2026-08-31", text: "Last-known-good work" },
 					},
 				],
@@ -119,6 +120,65 @@ describe("SCHOOL bridge authentication failure isolation", () => {
 					"SELECT source_ref, context_text, structure_json FROM source_context ORDER BY source_ref",
 				).rows,
 			).toEqual(before);
+			const failedHealth = repository.queryDatabaseReadonly(
+				`SELECT metadata_json FROM source_health WHERE source_id = '${SOURCE_ID}'`,
+			).rows[0];
+			const failureDiagnostic = JSON.parse(
+				String(failedHealth.metadata_json),
+			).bridge_request_diagnostic;
+			expect(failureDiagnostic.failure_streak).toMatchObject({
+				consecutive_failures: 2,
+				current_streak_first_at: "2026-08-31T12:10:00.000Z",
+				last_failure_at: "2026-08-31T12:20:00.000Z",
+				last_failure_code: "bridge_http_403",
+				last_failure_status: 403,
+			});
+
+			const recovered = await collectSchoolGoogleBridge({
+				bridge_url: "https://bridge.example/exec",
+				bridge_secret: "configured-secret",
+				target: {
+					source_id: SOURCE_ID,
+					section_id: SECTION_ID,
+					file_id: "fixture-document-id",
+					source_type: "DOC",
+				},
+				observed_at: "2026-08-31T12:30:00.000Z",
+				previous_fingerprint: healthy.semantic_fingerprint,
+				previous_item_count: 1,
+				fetch_impl: async () =>
+					Response.json({
+						ok: true,
+						contract_version: 1,
+						items: [
+							{
+								item_id: "fixture-row",
+								kind: "GOOGLE_STRUCTURED_DATE_UNIT",
+								content: { date: "2026-08-31", text: "Last-known-good work" },
+							},
+						],
+						provider_metadata: { file_id: "fixture-document-id" },
+					}),
+			});
+			expect(object.collectorIngestor.ingest(recovered)).toMatchObject({
+				status: "UNCHANGED",
+				upserted_context: 0,
+				inactivated_context: 0,
+			});
+			const recoveredHealth = repository.queryDatabaseReadonly(
+				`SELECT metadata_json FROM source_health WHERE source_id = '${SOURCE_ID}'`,
+			).rows[0];
+			expect(
+				JSON.parse(String(recoveredHealth.metadata_json)).bridge_request_diagnostic,
+			).toMatchObject({
+				failure_streak: {
+					consecutive_failures: 0,
+					current_streak_first_at: null,
+					last_failure_at: "2026-08-31T12:20:00.000Z",
+					last_failure_code: "bridge_http_403",
+					last_failure_status: 403,
+				},
+			});
 		});
 	});
 });

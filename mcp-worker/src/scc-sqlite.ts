@@ -1889,9 +1889,9 @@ export class SccRepository {
 			source_health: this.sql
 				.exec<SqlRow>(
 					`SELECT source_id, owner, section_id, status, warning_code, last_attempt_at,
-					 last_success_at, last_error, last_known_good_at, has_last_known_good,
-					 ttl_seconds, refresh_after_at, updated_at,
-                     json_object('rotation', json_extract(metadata_json, '$.rotation'), 'collection_status', json_extract(metadata_json, '$.collection_status')) AS metadata_json FROM source_health ORDER BY health_id`,
+						 last_success_at, last_error, last_known_good_at, has_last_known_good,
+						 ttl_seconds, refresh_after_at, updated_at,
+	                    json_object('rotation', json_extract(metadata_json, '$.rotation'), 'collection_status', json_extract(metadata_json, '$.collection_status'), 'bridge_request_diagnostic', json_extract(metadata_json, '$.bridge_request_diagnostic')) AS metadata_json FROM source_health ORDER BY health_id`,
 				)
 				.toArray(),
 			reconciliation: {

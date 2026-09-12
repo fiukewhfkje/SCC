@@ -40,6 +40,247 @@ function json(value, status = 200) {
 	});
 }
 
+const BRIDGE_URL = "https://script.google.com/macros/s/fixture/exec";
+const REDIRECTED_BRIDGE_URL =
+	"https://script.googleusercontent.com/macros/echo?user_content_key=fixture";
+
+function withResponseDetails(response, { redirected, url }) {
+	Object.defineProperties(response, {
+		redirected: { value: redirected },
+		url: { value: url },
+	});
+	return response;
+}
+
+function redirectedGoogleHtml404() {
+	return withResponseDetails(
+		new Response("<!doctype html><html><body>Not found</body></html>", {
+			status: 404,
+			headers: { "content-type": "text/html; charset=utf-8" },
+		}),
+		{ redirected: true, url: REDIRECTED_BRIDGE_URL },
+	);
+}
+
+function redirectedBridgeSuccess() {
+	return withResponseDetails(
+		json({
+			ok: true,
+			contract_version: 1,
+			items: [],
+			provider_metadata: { file_id: TARGET.file_id },
+		}),
+		{ redirected: true, url: REDIRECTED_BRIDGE_URL },
+	);
+}
+
+function bridgeCollectorInput(fetch_impl, overrides = {}) {
+	return {
+		bridge_url: BRIDGE_URL,
+		bridge_secret: SECRET,
+		target: TARGET,
+		observed_at: "2026-09-12T00:50:47.123Z",
+		fetch_impl,
+		...overrides,
+	};
+}
+
+test("redirected Google HTML 404 retries the original /exec request and succeeds", async () => {
+	const urls = [];
+	const bodies = [];
+	const delays = [];
+	let calls = 0;
+	const result = await collectSchoolGoogleBridge(
+		bridgeCollectorInput(
+			async (input, init) => {
+				urls.push(String(input));
+				bodies.push(JSON.parse(String(init.body)));
+				calls += 1;
+				return calls === 1 ? redirectedGoogleHtml404() : redirectedBridgeSuccess();
+			},
+			{ retry_sleep_impl: async (delay) => delays.push(delay) },
+		),
+	);
+	assert.equal(result.complete, true);
+	assert.equal(result.health.status, "HEALTHY");
+	assert.equal(calls, 2);
+	assert.deepEqual(urls, [BRIDGE_URL, BRIDGE_URL]);
+	assert.deepEqual(bodies[0], bodies[1]);
+	assert.equal(delays.length, 1);
+	assert.ok(delays[0] >= 250 && delays[0] <= 500);
+	assert.deepEqual(result.provider_metadata.bridge_request_diagnostic, {
+		attempt_count: 2,
+		transient_404_retry_occurred: true,
+		transient_404_retry_outcome: "SUCCEEDED",
+		final_host: "script.googleusercontent.com",
+		final_status: 200,
+		final_content_type: "application/json",
+		final_response_kind: "JSON",
+		final_redirected: true,
+		retry_trigger: {
+			status: 404,
+			final_host: "script.googleusercontent.com",
+			content_type: "text/html; charset=utf-8",
+			response_kind: "HTML",
+		},
+	});
+});
+
+test("redirected Google HTML 404 degrades only after the one retry also fails", async () => {
+	const urls = [];
+	const delays = [];
+	let calls = 0;
+	const result = await collectSchoolGoogleBridge(
+		bridgeCollectorInput(
+			async (input) => {
+				urls.push(String(input));
+				calls += 1;
+				return redirectedGoogleHtml404();
+			},
+			{ retry_sleep_impl: async (delay) => delays.push(delay) },
+		),
+	);
+	assert.equal(calls, 2);
+	assert.deepEqual(urls, [BRIDGE_URL, BRIDGE_URL]);
+	assert.equal(delays.length, 1);
+	assert.equal(result.complete, false);
+	assert.equal(result.health.status, "PROVIDER_UNAVAILABLE");
+	assert.equal(result.health.errors[0].code, "bridge_http_404");
+	assert.equal(result.health.errors[0].retryable, false);
+	assert.deepEqual(result.provider_metadata.bridge_request_diagnostic, {
+		attempt_count: 2,
+		transient_404_retry_occurred: true,
+		transient_404_retry_outcome: "FAILED",
+		final_host: "script.googleusercontent.com",
+		final_status: 404,
+		final_content_type: "text/html; charset=utf-8",
+		final_response_kind: "HTML",
+		final_redirected: true,
+		retry_trigger: {
+			status: 404,
+			final_host: "script.googleusercontent.com",
+			content_type: "text/html; charset=utf-8",
+			response_kind: "HTML",
+		},
+	});
+});
+
+test("bridge JSON authentication failure is not retried", async () => {
+	let calls = 0;
+	let sleeps = 0;
+	const result = await collectSchoolGoogleBridge(
+		bridgeCollectorInput(
+			async () => {
+				calls += 1;
+				return json({
+					ok: false,
+					contract_version: 1,
+					code: "BRIDGE_AUTHENTICATION_FAILED",
+				});
+			},
+			{ retry_sleep_impl: async () => (sleeps += 1) },
+		),
+	);
+	assert.equal(calls, 1);
+	assert.equal(sleeps, 0);
+	assert.equal(result.health.status, "AUTHENTICATION_UNAVAILABLE");
+	assert.equal(result.provider_metadata.bridge_request_diagnostic.attempt_count, 1);
+	assert.equal(
+		result.provider_metadata.bridge_request_diagnostic.transient_404_retry_occurred,
+		false,
+	);
+	assert.equal(
+		result.provider_metadata.bridge_request_diagnostic.transient_404_retry_outcome,
+		"NOT_ATTEMPTED",
+	);
+});
+
+test("401 and 403 responses are not retried", async () => {
+	for (const [status, health] of [
+		[401, "AUTHENTICATION_UNAVAILABLE"],
+		[403, "AUTHORIZATION_BLOCKED"],
+	]) {
+		let calls = 0;
+		const result = await collectSchoolGoogleBridge(
+			bridgeCollectorInput(async () => {
+				calls += 1;
+				return new Response("<!doctype html><html></html>", {
+					status,
+					headers: { "content-type": "text/html" },
+				});
+			}),
+		);
+		assert.equal(calls, 1);
+		assert.equal(result.health.status, health);
+		assert.equal(result.health.errors[0].code, `bridge_http_${status}`);
+		assert.equal(result.provider_metadata.bridge_request_diagnostic.attempt_count, 1);
+		assert.equal(
+			result.provider_metadata.bridge_request_diagnostic.transient_404_retry_occurred,
+			false,
+		);
+	}
+});
+
+test("an initial non-redirected /exec 404 is not retried", async () => {
+	let calls = 0;
+	const result = await collectSchoolGoogleBridge(
+		bridgeCollectorInput(async () => {
+			calls += 1;
+			return withResponseDetails(
+				new Response("<!doctype html><html><body>Not found</body></html>", {
+					status: 404,
+					headers: { "content-type": "text/html" },
+				}),
+				{ redirected: false, url: BRIDGE_URL },
+			);
+		}),
+	);
+	assert.equal(calls, 1);
+	assert.equal(result.health.errors[0].code, "bridge_http_404");
+	assert.equal(result.provider_metadata.bridge_request_diagnostic.attempt_count, 1);
+	assert.equal(
+		result.provider_metadata.bridge_request_diagnostic.final_host,
+		"script.google.com",
+	);
+	assert.equal(
+		result.provider_metadata.bridge_request_diagnostic.transient_404_retry_occurred,
+		false,
+	);
+});
+
+test("ordinary successful bridge requests remain single-attempt", async () => {
+	let calls = 0;
+	let sleepCalls = 0;
+	const result = await collectSchoolGoogleBridge(
+		bridgeCollectorInput(
+			async () => {
+				calls += 1;
+				return json({
+					ok: true,
+					contract_version: 1,
+					items: [],
+					provider_metadata: { file_id: TARGET.file_id },
+				});
+			},
+			{ retry_sleep_impl: async () => (sleepCalls += 1) },
+		),
+	);
+	assert.equal(calls, 1);
+	assert.equal(sleepCalls, 0);
+	assert.equal(result.complete, true);
+	assert.equal(result.health.status, "HEALTHY");
+	assert.deepEqual(result.provider_metadata.bridge_request_diagnostic, {
+		attempt_count: 1,
+		transient_404_retry_occurred: false,
+		transient_404_retry_outcome: "NOT_ATTEMPTED",
+		final_host: null,
+		final_status: 200,
+		final_content_type: "application/json",
+		final_response_kind: "JSON",
+		final_redirected: false,
+	});
+});
+
 test("SCHOOL auth probe fails clearly for missing and mismatched bindings without leaking secrets", async () => {
 	let calls = 0;
 	const missing = await probeSchoolBridgeAuthentication({

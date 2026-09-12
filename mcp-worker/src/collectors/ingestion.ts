@@ -137,6 +137,53 @@ function healthError(result: CollectorResult): string {
 		.slice(0, 500);
 }
 
+function healthFailureStatus(value: unknown): number | null {
+	return typeof value === "number" && value >= 100 && value <= 599 ? value : null;
+}
+
+function bridgeRequestHealthDiagnostic(
+	result: CollectorResult,
+	prior: SqlRow | null,
+	success: boolean,
+): Record<string, unknown> | null {
+	if (result.source.provider !== "SCHOOL_GOOGLE_BRIDGE") return null;
+	const current = record(result.provider_metadata.bridge_request_diagnostic);
+	const previous = record(json(prior?.metadata_json).bridge_request_diagnostic);
+	if (!Object.keys(current).length && !Object.keys(previous).length) return null;
+	const previousStreak = record(previous.failure_streak);
+	const previousCount = Number(previousStreak.consecutive_failures);
+	const previousFirst = iso(previousStreak.current_streak_first_at);
+	const previousLast = iso(previousStreak.last_failure_at);
+	const previousCode = text(previousStreak.last_failure_code) || null;
+	const previousStatus = healthFailureStatus(previousStreak.last_failure_status);
+	if (!success) {
+		const consecutiveFailures = previousCount > 0 ? previousCount + 1 : 1;
+		return {
+			...current,
+			failure_streak: {
+				consecutive_failures: consecutiveFailures,
+				current_streak_first_at:
+					consecutiveFailures > 1
+						? previousFirst || result.observed_at
+						: result.observed_at,
+				last_failure_at: result.observed_at,
+				last_failure_code: result.health.errors[0]?.code ?? null,
+				last_failure_status: result.health.errors[0]?.status ?? null,
+			},
+		};
+	}
+	return {
+		...current,
+		failure_streak: {
+			consecutive_failures: 0,
+			current_streak_first_at: null,
+			last_failure_at: previousLast,
+			last_failure_code: previousCode,
+			last_failure_status: previousStatus,
+		},
+	};
+}
+
 function dateKey(value: unknown, observedAt: string): string | null {
 	return parseStructuralDate(value, observedAt);
 }
@@ -1140,6 +1187,7 @@ export class CollectorIngestor {
 		);
 		const rotationDegraded =
 			success && !["VALID", "UPCOMING", "NOT_APPLICABLE"].includes(rotationState);
+		const bridgeRequestDiagnostic = bridgeRequestHealthDiagnostic(result, prior, success);
 		const retryAfterAt = result.health.retry_after_seconds
 			? new Date(
 					Date.parse(result.observed_at) + result.health.retry_after_seconds * 1_000,
@@ -1186,6 +1234,9 @@ export class CollectorIngestor {
 				last_modified: result.health.last_modified,
 				prior_complete_at: state?.last_complete_at ?? null,
 				structural_diagnostic: result.provider_metadata.structural_diagnostic ?? null,
+				...(bridgeRequestDiagnostic
+					? { bridge_request_diagnostic: bridgeRequestDiagnostic }
+					: {}),
 				rotation: result.provider_metadata.rotation ?? null,
 				collection_status: result.health.status,
 			}),

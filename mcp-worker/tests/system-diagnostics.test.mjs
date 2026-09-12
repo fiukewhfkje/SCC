@@ -600,6 +600,22 @@ test("rotating diagnostics separate successful collection from stale currentness
 		ttl_seconds: 600,
 		metadata_json: JSON.stringify({
 			collection_status: "UNCHANGED",
+			bridge_request_diagnostic: {
+				attempt_count: 2,
+				transient_404_retry_occurred: true,
+				transient_404_retry_outcome: "SUCCEEDED",
+				final_host: "script.googleusercontent.com",
+				final_status: 200,
+				final_content_type: "application/json",
+				final_response_kind: "JSON",
+				failure_streak: {
+					consecutive_failures: 0,
+					current_streak_first_at: null,
+					last_failure_at: "2026-08-29T14:00:00.000Z",
+					last_failure_code: "bridge_http_404",
+					last_failure_status: 404,
+				},
+			},
 			rotation: {
 				enabled: true,
 				timezone: "America/New_York",
@@ -619,6 +635,10 @@ test("rotating diagnostics separate successful collection from stale currentness
 	assert.equal(source.status, "STALE_DEGRADED");
 	assert.equal(source.rotation.currentness, "STALE");
 	assert.equal(source.rotation.active_coverage.through_date, "2026-08-21");
+	assert.equal(source.bridge_request_diagnostic.attempt_count, 2);
+	assert.equal(source.bridge_request_diagnostic.transient_404_retry_outcome, "SUCCEEDED");
+	assert.equal(source.bridge_request_diagnostic.final_host, "script.googleusercontent.com");
+	assert.equal(source.bridge_request_diagnostic.failure_streak.consecutive_failures, 0);
 	assert.notEqual(source.semantic_result, "FAILED");
 	for (const source_policy of [{ discovery: "DISABLED" }, { teacher_source_mode: "STATIC" }]) {
 		snapshot.sources.at(-1).metadata_json = JSON.stringify({ source_policy });

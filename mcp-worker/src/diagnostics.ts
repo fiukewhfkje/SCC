@@ -305,6 +305,10 @@ function collectorSections(snapshot: SqliteDiagnosticSnapshot, now: Date) {
 					last_attempt_at: lastAttempt,
 					last_success_at: lastSuccess,
 					last_error: safeDiagnosticText(health.last_error) || null,
+					bridge_request_diagnostic:
+						provider === "SCHOOL_GOOGLE_BRIDGE"
+							? (parseJson(health.metadata_json).bridge_request_diagnostic ?? null)
+							: null,
 					last_known_good_available:
 						number(health.has_last_known_good) === 1 || lastSuccess !== null,
 					ttl_seconds: ttl,
