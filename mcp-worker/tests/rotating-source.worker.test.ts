@@ -240,6 +240,66 @@ it("scheduled BC Week 2 → Week 3 → Week 4 survives display title mutations a
 	});
 });
 
+it("rolls the selected BC source from Week 4 to Week 5 when the new week begins", async () => {
+	const week4 = "calc-week-four";
+	const week5 = "calc-week-five";
+	const result = await discoverRotatingSource({
+		source: {
+			owner: "SCHOOL",
+			metadata_json: JSON.stringify({
+				rotation: {
+					enabled: true,
+					timezone: "America/New_York",
+					attempted_at: "2026-09-07T12:00:00.000Z",
+					outcome: "SELECTED",
+					selected: {
+						file_id: week4,
+						period: { start: "2026-09-07", end: "2026-09-11" },
+					},
+				},
+			}),
+		},
+		course: { timezone: "America/New_York" },
+		fileId: week4,
+		sectionId: "1000000003",
+		now: new Date("2026-09-14T12:00:00.000Z"),
+		key: "key",
+		secret: "secret",
+		fetch_impl: async (input) => {
+			const path = new URL(String(input)).pathname;
+			if (path.endsWith("/documents")) return Response.json({ document: [] });
+			if (path.endsWith("/pages")) return Response.json({ page: [] });
+			return Response.json({
+				"folder-item": [
+					{
+						id: week4,
+						type: "document",
+						title: "Week 4: 9/7 - 9/11",
+						body: canonicalGoogleUrl(week4, "DOC"),
+					},
+					{
+						id: week5,
+						type: "document",
+						title: "Week 5: 9/14 - 9/18",
+						body: canonicalGoogleUrl(week5, "DOC"),
+					},
+				],
+			});
+		},
+	});
+	expect(result.candidate?.fileId).toBe(week5);
+	expect(result.state).toMatchObject({
+		candidate_count: 2,
+		outcome: "SELECTED",
+		currentness: "VALID",
+		selected: {
+			file_id: week5,
+			title: "Week 5: 9/14 - 9/18",
+			period: { start: "2026-09-14", end: "2026-09-18" },
+		},
+	});
+});
+
 it("uses New York dates and explicit static/disabled policy", async () => {
 	const rotation = {
 		enabled: true,
