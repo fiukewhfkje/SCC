@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
 
 import {
@@ -43,6 +44,7 @@ function json(value, status = 200) {
 const BRIDGE_URL = "https://script.google.com/macros/s/fixture/exec";
 const REDIRECTED_BRIDGE_URL =
 	"https://script.googleusercontent.com/macros/echo?user_content_key=fixture";
+const REDIRECTED_HTML_404_BODY = "<!doctype html><html><body>Not found</body></html>";
 
 function withResponseDetails(response, { redirected, url }) {
 	Object.defineProperties(response, {
@@ -54,7 +56,7 @@ function withResponseDetails(response, { redirected, url }) {
 
 function redirectedGoogleHtml404() {
 	return withResponseDetails(
-		new Response("<!doctype html><html><body>Not found</body></html>", {
+		new Response(REDIRECTED_HTML_404_BODY, {
 			status: 404,
 			headers: { "content-type": "text/html; charset=utf-8" },
 		}),
@@ -85,6 +87,15 @@ function bridgeCollectorInput(fetch_impl, overrides = {}) {
 	};
 }
 
+function sha256(value) {
+	return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+function assertIsoTimestamp(value) {
+	assert.equal(typeof value, "string");
+	assert.ok(Number.isFinite(Date.parse(value)), `expected ISO timestamp, got ${value}`);
+}
+
 test("redirected Google HTML 404 retries the original /exec request and succeeds", async () => {
 	const urls = [];
 	const bodies = [];
@@ -108,10 +119,13 @@ test("redirected Google HTML 404 retries the original /exec request and succeeds
 	assert.deepEqual(bodies[0], bodies[1]);
 	assert.equal(delays.length, 1);
 	assert.ok(delays[0] >= 250 && delays[0] <= 500);
-	assert.deepEqual(result.provider_metadata.bridge_request_diagnostic, {
+	const diagnostic = result.provider_metadata.bridge_request_diagnostic;
+	assertIsoTimestamp(diagnostic.final_attempt_at);
+	assert.deepEqual(diagnostic, {
 		attempt_count: 2,
 		transient_404_retry_occurred: true,
 		transient_404_retry_outcome: "SUCCEEDED",
+		final_attempt_at: diagnostic.final_attempt_at,
 		final_host: "script.googleusercontent.com",
 		final_status: 200,
 		final_content_type: "application/json",
@@ -122,6 +136,10 @@ test("redirected Google HTML 404 retries the original /exec request and succeeds
 			final_host: "script.googleusercontent.com",
 			content_type: "text/html; charset=utf-8",
 			response_kind: "HTML",
+			response_body_bytes: new TextEncoder().encode(REDIRECTED_HTML_404_BODY).byteLength,
+			response_body_sha256: sha256(REDIRECTED_HTML_404_BODY),
+			html_title_category: null,
+			google_page_markers: ["HTML_DOCUMENT", "GOOGLE_PAGE_NOT_FOUND"],
 		},
 	});
 });
@@ -147,20 +165,32 @@ test("redirected Google HTML 404 degrades only after the one retry also fails", 
 	assert.equal(result.health.status, "PROVIDER_UNAVAILABLE");
 	assert.equal(result.health.errors[0].code, "bridge_http_404");
 	assert.equal(result.health.errors[0].retryable, false);
-	assert.deepEqual(result.provider_metadata.bridge_request_diagnostic, {
+	const diagnostic = result.provider_metadata.bridge_request_diagnostic;
+	assertIsoTimestamp(diagnostic.final_attempt_at);
+	assert.deepEqual(diagnostic, {
 		attempt_count: 2,
 		transient_404_retry_occurred: true,
 		transient_404_retry_outcome: "FAILED",
+		final_attempt_at: diagnostic.final_attempt_at,
 		final_host: "script.googleusercontent.com",
 		final_status: 404,
 		final_content_type: "text/html; charset=utf-8",
 		final_response_kind: "HTML",
 		final_redirected: true,
+		final_response_body_bytes: new TextEncoder().encode(REDIRECTED_HTML_404_BODY).byteLength,
+		final_response_body_sha256: sha256(REDIRECTED_HTML_404_BODY),
+		final_html_title_category: null,
+		final_google_page_markers: ["HTML_DOCUMENT", "GOOGLE_PAGE_NOT_FOUND"],
+		final_correlation_headers_present: [],
 		retry_trigger: {
 			status: 404,
 			final_host: "script.googleusercontent.com",
 			content_type: "text/html; charset=utf-8",
 			response_kind: "HTML",
+			response_body_bytes: new TextEncoder().encode(REDIRECTED_HTML_404_BODY).byteLength,
+			response_body_sha256: sha256(REDIRECTED_HTML_404_BODY),
+			html_title_category: null,
+			google_page_markers: ["HTML_DOCUMENT", "GOOGLE_PAGE_NOT_FOUND"],
 		},
 	});
 });
@@ -269,10 +299,13 @@ test("ordinary successful bridge requests remain single-attempt", async () => {
 	assert.equal(sleepCalls, 0);
 	assert.equal(result.complete, true);
 	assert.equal(result.health.status, "HEALTHY");
-	assert.deepEqual(result.provider_metadata.bridge_request_diagnostic, {
+	const diagnostic = result.provider_metadata.bridge_request_diagnostic;
+	assertIsoTimestamp(diagnostic.final_attempt_at);
+	assert.deepEqual(diagnostic, {
 		attempt_count: 1,
 		transient_404_retry_occurred: false,
 		transient_404_retry_outcome: "NOT_ATTEMPTED",
+		final_attempt_at: diagnostic.final_attempt_at,
 		final_host: null,
 		final_status: 200,
 		final_content_type: "application/json",
@@ -469,20 +502,30 @@ test("an upstream HTML 403 is authorization-blocked, not a shared-secret mismatc
 });
 
 test("a followed HTTP 200 HTML response is malformed and preserves last-known-good semantics", async () => {
-	const response = new Response(
-		"<!doctype html><html><head><title>Sign in</title></head><body>Not the bridge contract</body></html>",
-		{ status: 200, headers: { "content-type": "text/html; charset=utf-8" } },
-	);
+	const body = `<!doctype html><html><head><title>Sign in</title></head><body>${SECRET} private document content</body></html>`;
+	const response = new Response(body, {
+		status: 200,
+		headers: {
+			"content-type": "text/html; charset=utf-8",
+			"x-request-id": "opaque-google-request",
+		},
+	});
 	Object.defineProperties(response, {
 		redirected: { value: true },
 		url: { value: "https://script.google.com/macros/s/fixture/exec" },
 	});
+	let calls = 0;
+	let sleeps = 0;
 	const result = await collectSchoolGoogleBridge({
 		bridge_url: "https://script.google.com/macros/s/fixture/exec",
 		bridge_secret: SECRET,
 		target: TARGET,
 		previous_item_count: 61,
-		fetch_impl: async () => response,
+		fetch_impl: async () => {
+			calls += 1;
+			return response;
+		},
+		retry_sleep_impl: async () => (sleeps += 1),
 	});
 	assert.equal(result.complete, false);
 	assert.equal(result.disappeared, false);
@@ -493,15 +536,78 @@ test("a followed HTTP 200 HTML response is malformed and preserves last-known-go
 	assert.match(result.health.errors[0].detail, /HTTP 200/);
 	assert.match(result.health.errors[0].detail, /from script\.google\.com/);
 	assert.match(result.health.errors[0].detail, /response=HTML/);
-	assert.deepEqual(result.provider_metadata.structural_diagnostic, {
-		status: 200,
-		redirected: true,
-		content_type: "text/html; charset=utf-8",
-		final_host: "script.google.com",
-		response_kind: "HTML",
-		response_code: null,
-	});
+	assert.equal(calls, 1);
+	assert.equal(sleeps, 0);
+	const expectedBytes = new TextEncoder().encode(body).byteLength;
+	const structural = result.provider_metadata.structural_diagnostic;
+	assertIsoTimestamp(structural.attempt_at);
+	assert.equal(structural.status, 200);
+	assert.equal(structural.redirected, true);
+	assert.equal(structural.content_type, "text/html; charset=utf-8");
+	assert.equal(structural.final_host, "script.google.com");
+	assert.equal(structural.response_kind, "HTML");
+	assert.equal(structural.response_code, null);
+	assert.equal(structural.response_body_bytes, expectedBytes);
+	assert.equal(structural.response_body_sha256, sha256(body));
+	assert.equal(structural.html_title_category, "SIGN_IN");
+	assert.deepEqual(structural.google_page_markers, ["HTML_DOCUMENT", "GOOGLE_SIGN_IN"]);
+	assert.deepEqual(structural.correlation_headers_present, ["x-request-id"]);
+	const requestDiagnostic = result.provider_metadata.bridge_request_diagnostic;
+	assertIsoTimestamp(requestDiagnostic.final_attempt_at);
+	assert.equal(requestDiagnostic.final_response_body_bytes, expectedBytes);
+	assert.equal(requestDiagnostic.final_response_body_sha256, sha256(body));
+	assert.equal(requestDiagnostic.final_html_title_category, "SIGN_IN");
+	assert.deepEqual(requestDiagnostic.final_google_page_markers, [
+		"HTML_DOCUMENT",
+		"GOOGLE_SIGN_IN",
+	]);
+	assert.deepEqual(requestDiagnostic.final_correlation_headers_present, ["x-request-id"]);
 	assert.doesNotMatch(JSON.stringify(result), new RegExp(SECRET));
+	assert.doesNotMatch(JSON.stringify(result), /private document content/);
+});
+
+test("HTML diagnostics distinguish safe fingerprints without retaining title or body text", async () => {
+	const collectHtml = async (body) =>
+		collectSchoolGoogleBridge({
+			bridge_url: BRIDGE_URL,
+			bridge_secret: SECRET,
+			target: TARGET,
+			fetch_impl: async () =>
+				withResponseDetails(
+					new Response(body, {
+						status: 200,
+						headers: { "content-type": "text/html; charset=utf-8" },
+					}),
+					{ redirected: true, url: BRIDGE_URL },
+				),
+		});
+
+	const errorPage = await collectHtml(
+		"<!doctype html><html><head><title>Error</title></head><body>Script function not found: doGet</body></html>",
+	);
+	const unavailablePage = await collectHtml(
+		"<!doctype html><html><head><title>Service unavailable</title></head><body>Try again later</body></html>",
+	);
+	const errorDiagnostic = errorPage.provider_metadata.structural_diagnostic;
+	const unavailableDiagnostic = unavailablePage.provider_metadata.structural_diagnostic;
+	assert.notEqual(
+		errorDiagnostic.response_body_sha256,
+		unavailableDiagnostic.response_body_sha256,
+	);
+	assert.notEqual(errorDiagnostic.response_body_bytes, unavailableDiagnostic.response_body_bytes);
+	assert.equal(errorDiagnostic.html_title_category, "ERROR");
+	assert.deepEqual(errorDiagnostic.google_page_markers, [
+		"HTML_DOCUMENT",
+		"GOOGLE_SCRIPT_ERROR",
+		"GOOGLE_PAGE_NOT_FOUND",
+	]);
+	assert.equal(unavailableDiagnostic.html_title_category, "SERVICE_UNAVAILABLE");
+	assert.deepEqual(unavailableDiagnostic.google_page_markers, [
+		"HTML_DOCUMENT",
+		"GOOGLE_SERVICE_UNAVAILABLE",
+	]);
+	assert.doesNotMatch(JSON.stringify(errorPage), /Script function not found/);
+	assert.doesNotMatch(JSON.stringify(unavailablePage), /Try again later/);
 });
 
 test("a bridge-side source error remains distinct from transport authorization", async () => {

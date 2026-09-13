@@ -12,13 +12,37 @@ import {
 } from "./google-structure.ts";
 
 const MAX_BRIDGE_RESPONSE_CHARS = 2_000_000;
+const MAX_HTML_DIAGNOSTIC_SCAN_CHARS = 64_000;
 const MAX_BRIDGE_ITEMS = 2_000;
 const SCHOOL_BRIDGE_MAX_ATTEMPTS = 2;
 const SCHOOL_BRIDGE_RETRY_BASE_DELAY_MS = 250;
 const SCHOOL_BRIDGE_RETRY_JITTER_MS = 250;
+const SAFE_CORRELATION_HEADERS = [
+	"x-request-id",
+	"x-google-request-id",
+	"x-cloud-trace-context",
+	"x-apps-script-execution-id",
+] as const;
 type FetchLike = typeof fetch;
 type JsonRecord = Record<string, unknown>;
 type SchoolBridgeResponseKind = "JSON" | "HTML" | "NON_JSON" | "OVERSIZED" | null;
+type SchoolBridgeHtmlTitleCategory =
+	| "ERROR"
+	| "PAGE_NOT_FOUND"
+	| "SIGN_IN"
+	| "AUTHORIZATION"
+	| "SERVICE_UNAVAILABLE"
+	| "APPS_SCRIPT"
+	| "UNRECOGNIZED"
+	| null;
+type SchoolBridgeGooglePageMarker =
+	| "HTML_DOCUMENT"
+	| "GOOGLE_APPS_SCRIPT"
+	| "GOOGLE_SCRIPT_ERROR"
+	| "GOOGLE_PAGE_NOT_FOUND"
+	| "GOOGLE_SIGN_IN"
+	| "GOOGLE_AUTHORIZATION"
+	| "GOOGLE_SERVICE_UNAVAILABLE";
 
 export type SchoolBridgeAuthProbeResult =
 	| { ok: true; code: "SCHOOL_BRIDGE_AUTHENTICATED" }
@@ -82,39 +106,74 @@ function isRecord(value: unknown): value is JsonRecord {
 }
 
 type SchoolBridgeResponseDiagnostic = {
+	attempt_at: string | null;
 	status: number | null;
 	redirected: boolean | null;
 	content_type: string | null;
 	final_host: string | null;
 	response_kind: SchoolBridgeResponseKind;
 	response_code: string | null;
+	response_body_bytes: number | null;
+	response_body_sha256: string | null;
+	html_title_category: SchoolBridgeHtmlTitleCategory;
+	google_page_markers: SchoolBridgeGooglePageMarker[];
+	correlation_headers_present: string[];
 };
 
 type SchoolBridgeRequestDiagnostic = {
 	attempt_count: number;
 	transient_404_retry_occurred: boolean;
 	transient_404_retry_outcome: "NOT_ATTEMPTED" | "SUCCEEDED" | "FAILED";
+	final_attempt_at: string | null;
 	final_host: string | null;
 	final_status: number | null;
 	final_content_type: string | null;
 	final_response_kind: SchoolBridgeResponseKind;
 	final_redirected: boolean | null;
+	final_response_body_bytes?: number | null;
+	final_response_body_sha256?: string | null;
+	final_html_title_category?: SchoolBridgeHtmlTitleCategory;
+	final_google_page_markers?: SchoolBridgeGooglePageMarker[];
+	final_correlation_headers_present?: string[];
 	retry_trigger?: {
 		status: 404;
 		final_host: "script.googleusercontent.com";
 		content_type: string | null;
 		response_kind: "HTML";
+		response_body_bytes: number | null;
+		response_body_sha256: string | null;
+		html_title_category: SchoolBridgeHtmlTitleCategory;
+		google_page_markers: SchoolBridgeGooglePageMarker[];
 	};
 };
 
+function finalResponseFingerprintDiagnostic(
+	diagnostic: SchoolBridgeResponseDiagnostic,
+): Partial<SchoolBridgeRequestDiagnostic> {
+	if (diagnostic.response_kind === null || diagnostic.response_kind === "JSON") return {};
+	return {
+		final_response_body_bytes: diagnostic.response_body_bytes,
+		final_response_body_sha256: diagnostic.response_body_sha256,
+		final_html_title_category: diagnostic.html_title_category,
+		final_google_page_markers: diagnostic.google_page_markers,
+		final_correlation_headers_present: diagnostic.correlation_headers_present,
+	};
+}
+
 function emptyResponseDiagnostic(): SchoolBridgeResponseDiagnostic {
 	return {
+		attempt_at: null,
 		status: null,
 		redirected: null,
 		content_type: null,
 		final_host: null,
 		response_kind: null,
 		response_code: null,
+		response_body_bytes: null,
+		response_body_sha256: null,
+		html_title_category: null,
+		google_page_markers: [],
+		correlation_headers_present: [],
 	};
 }
 
@@ -126,22 +185,89 @@ function responseFinalHost(response: Response): string | null {
 	}
 }
 
-async function inspectBridgeResponse(response: Response): Promise<{
+async function sha256Hex(bytes: Uint8Array): Promise<string | null> {
+	try {
+		const digest = await crypto.subtle.digest("SHA-256", bytes);
+		return Array.from(new Uint8Array(digest), (byte) =>
+			byte.toString(16).padStart(2, "0"),
+		).join("");
+	} catch {
+		return null;
+	}
+}
+
+function correlationHeadersPresent(headers: Headers): string[] {
+	return SAFE_CORRELATION_HEADERS.filter((name) => Boolean(headers.get(name)?.trim()));
+}
+
+function htmlTitleCategory(body: string): SchoolBridgeHtmlTitleCategory {
+	const title = /<title\b[^>]*>([\s\S]*?)<\/title>/i
+		.exec(body.slice(0, MAX_HTML_DIAGNOSTIC_SCAN_CHARS))?.[1]
+		.replace(/<[^>]*>/g, " ")
+		.replace(/&(?:amp|lt|gt|quot|#39|#x27);/gi, " ")
+		.replace(/\s+/g, " ")
+		.trim()
+		.toLowerCase();
+	if (!title) return null;
+	if (/\berror\b/.test(title)) return "ERROR";
+	if (/page not found|\bnot found\b/.test(title)) return "PAGE_NOT_FOUND";
+	if (/\bsign\s*in\b|\blog\s*in\b/.test(title)) return "SIGN_IN";
+	if (/authorization|access denied|permission denied|forbidden/.test(title))
+		return "AUTHORIZATION";
+	if (/service unavailable|temporarily unavailable|try again later/.test(title))
+		return "SERVICE_UNAVAILABLE";
+	if (/apps script|script\.google/.test(title)) return "APPS_SCRIPT";
+	return "UNRECOGNIZED";
+}
+
+function googlePageMarkers(body: string): SchoolBridgeGooglePageMarker[] {
+	const scan = body.slice(0, MAX_HTML_DIAGNOSTIC_SCAN_CHARS);
+	const markers: Array<[SchoolBridgeGooglePageMarker, RegExp]> = [
+		["HTML_DOCUMENT", /<!doctype\s+html|<html\b/i],
+		["GOOGLE_APPS_SCRIPT", /(?:script\.google(?:usercontent)?\.com|apps\s+script)/i],
+		["GOOGLE_SCRIPT_ERROR", /script function not found|script error/i],
+		["GOOGLE_PAGE_NOT_FOUND", /page not found|\bnot found\b/i],
+		["GOOGLE_SIGN_IN", /\bsign\s*in\b|accounts\.google\.com/i],
+		[
+			"GOOGLE_AUTHORIZATION",
+			/authorization required|access denied|permission denied|forbidden/i,
+		],
+		[
+			"GOOGLE_SERVICE_UNAVAILABLE",
+			/service unavailable|temporarily unavailable|try again later|internal error/i,
+		],
+	];
+	return markers.filter(([, pattern]) => pattern.test(scan)).map(([marker]) => marker);
+}
+
+async function inspectBridgeResponse(
+	response: Response,
+	attemptAt: string,
+): Promise<{
 	diagnostic: SchoolBridgeResponseDiagnostic;
 	payload: unknown;
 	parsedJson: boolean;
 }> {
 	const diagnostic: SchoolBridgeResponseDiagnostic = {
+		attempt_at: attemptAt,
 		status: response.status,
 		redirected: response.redirected,
 		content_type: response.headers.get("content-type"),
 		final_host: responseFinalHost(response),
 		response_kind: null,
 		response_code: null,
+		response_body_bytes: null,
+		response_body_sha256: null,
+		html_title_category: null,
+		google_page_markers: [],
+		correlation_headers_present: correlationHeadersPresent(response.headers),
 	};
-	const body = await response.text();
+	const bodyBytes = new Uint8Array(await response.arrayBuffer());
+	const body = new TextDecoder().decode(bodyBytes);
 	if (body.length > MAX_BRIDGE_RESPONSE_CHARS) {
 		diagnostic.response_kind = "OVERSIZED";
+		diagnostic.response_body_bytes = bodyBytes.byteLength;
+		diagnostic.response_body_sha256 = await sha256Hex(bodyBytes);
 		return { diagnostic, payload: null, parsedJson: false };
 	}
 	let payload: unknown;
@@ -157,6 +283,14 @@ async function inspectBridgeResponse(response: Response): Promise<{
 		: /html/i.test(diagnostic.content_type || "") || /<html|<!doctype/i.test(body)
 			? "HTML"
 			: "NON_JSON";
+	if (diagnostic.response_kind !== "JSON") {
+		diagnostic.response_body_bytes = bodyBytes.byteLength;
+		diagnostic.response_body_sha256 = await sha256Hex(bodyBytes);
+		if (diagnostic.response_kind === "HTML") {
+			diagnostic.html_title_category = htmlTitleCategory(body);
+			diagnostic.google_page_markers = googlePageMarkers(body);
+		}
+	}
 	diagnostic.response_code =
 		isRecord(payload) &&
 		(payload.code === "BRIDGE_AUTHENTICATION_FAILED" ||
@@ -197,11 +331,13 @@ function bridgeRequestDiagnostic(
 		attempt_count: attemptCount,
 		transient_404_retry_occurred: retryOccurred,
 		transient_404_retry_outcome: retryOutcome,
+		final_attempt_at: responseDiagnostic.attempt_at,
 		final_host: responseDiagnostic.final_host,
 		final_status: responseDiagnostic.status,
 		final_content_type: responseDiagnostic.content_type,
 		final_response_kind: responseDiagnostic.response_kind,
 		final_redirected: responseDiagnostic.redirected,
+		...finalResponseFingerprintDiagnostic(responseDiagnostic),
 		...(retryTrigger ? { retry_trigger: retryTrigger } : {}),
 	};
 }
@@ -468,14 +604,15 @@ export async function collectSchoolGoogleBridge(
 		const fetchImpl = input.fetch_impl ?? fetch;
 		while (attemptCount < SCHOOL_BRIDGE_MAX_ATTEMPTS) {
 			attemptCount += 1;
-			responseDiagnostic = emptyResponseDiagnostic();
+			const attemptAt = new Date().toISOString();
+			responseDiagnostic = { ...emptyResponseDiagnostic(), attempt_at: attemptAt };
 			const response = await fetchImpl(requestUrl, {
 				method: "POST",
 				redirect: "follow",
 				headers: { Accept: "application/json", "Content-Type": "application/json" },
 				body: requestBody,
 			});
-			const inspected = await inspectBridgeResponse(response);
+			const inspected = await inspectBridgeResponse(response, attemptAt);
 			responseDiagnostic = inspected.diagnostic;
 			if (responseDiagnostic.response_kind === "OVERSIZED")
 				throw new Error("bridge_response_too_large");
@@ -487,6 +624,10 @@ export async function collectSchoolGoogleBridge(
 					final_host: "script.googleusercontent.com",
 					content_type: responseDiagnostic.content_type,
 					response_kind: "HTML",
+					response_body_bytes: responseDiagnostic.response_body_bytes,
+					response_body_sha256: responseDiagnostic.response_body_sha256,
+					html_title_category: responseDiagnostic.html_title_category,
+					google_page_markers: responseDiagnostic.google_page_markers,
 				};
 				await (input.retry_sleep_impl ?? defaultRetrySleep)(bridgeRetryDelayMs());
 				continue;
