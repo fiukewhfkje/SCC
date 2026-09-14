@@ -434,7 +434,7 @@ export class CollectorIngestor {
 					? (cached.items as CollectorItem[])
 					: null
 				: result.items;
-			if (items) this.applyWork({ ...result, items }, counters);
+			if (items) this.applyWork({ ...result, items }, counters, true);
 		}
 
 		this.upsertHealth(result, owner, state, counters);
@@ -902,6 +902,7 @@ export class CollectorIngestor {
 			inactiveEvidence: number;
 			reconciliation: number;
 		},
+		scopeReplay = false,
 	): void {
 		const source = one(
 			this.sql.exec<SqlRow>(
@@ -1058,7 +1059,12 @@ export class CollectorIngestor {
 						dueDate(work?.due_at) !== dueDate(observation.dueAt) &&
 						text(work?.primary_source_id) !== result.source.source_id)),
 			);
-			if (work && text(work.primary_source_id) === result.source.source_id && !dueConflict) {
+			if (
+				!scopeReplay &&
+				work &&
+				text(work.primary_source_id) === result.source.source_id &&
+				!dueConflict
+			) {
 				if (
 					text(work.title) !== observation.title ||
 					(iso(work.due_at) ?? null) !== observation.dueAt

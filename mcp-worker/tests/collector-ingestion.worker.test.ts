@@ -675,6 +675,47 @@ describe("Blackboard account scope regression", () => {
 			).toBe("EVENT");
 		});
 	});
+	it("scope replay preserves enriched canonical metadata and bounded restoration is guarded and idempotent", async () => {
+		await inObject("metadata-replay", async (object, repository) => {
+			seed(repository);
+			const first = await result([event()], NOW);
+			object.collectorIngestor.ingest(first);
+			const id = "work:collector:src%3Acollege%3Apsy1100%3Ablackboard:blackboard%3Aone";
+			const expected = repository.getById<Record<string, any>>("work_items", "work_id", id)!;
+			const restore = {
+				title: "Rich imported lab title",
+				work_type: "LAB",
+				due_mode: "DUE",
+				updated_at: NOW,
+			};
+			expect(() =>
+				repository.restoreBlackboardMetadata([
+					{ expected, restore: { ...restore, due_at: NOW } },
+				]),
+			).toThrow("INVALID_METADATA_REPAIR_FIELDS");
+			expect(() =>
+				repository.restoreBlackboardMetadata([
+					{ expected: { ...expected, title: "stale" }, restore },
+				]),
+			).toThrow("METADATA_REPAIR_PRECONDITION_CHANGED");
+			expect(() => repository.restoreBlackboardMetadata([{ expected, restore }, { expected, restore }])).toThrow("INVALID_METADATA_REPAIR_ID");
+			expect(repository.getById<Record<string, any>>("work_items", "work_id", id)).toEqual(expected);
+			expect(
+				repository.restoreBlackboardMetadata([{ expected, restore }]).restored_work_items,
+			).toBe(1);
+			expect(
+				repository.restoreBlackboardMetadata([{ expected, restore }]).restored_work_items,
+			).toBe(0);
+			const before = repository.getById<Record<string, any>>("work_items", "work_id", id);
+			const repeated = await result([event()], LATER, first.semantic_fingerprint);
+			repeated.changed = false;
+			expect(object.collectorIngestor.ingest(repeated).updated_work_items).toBe(0);
+			expect(repository.getById<Record<string, any>>("work_items", "work_id", id)).toEqual(
+				before,
+			);
+		});
+	});
+
 	it("inactivates existing contamination on an unchanged feed without deleting work, manual state or provenance", async () => {
 		await inObject("account-cleanup-unchanged", async (object, repository) => {
 			seed(repository);

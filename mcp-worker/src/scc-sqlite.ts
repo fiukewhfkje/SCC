@@ -2311,6 +2311,69 @@ export class SccRepository {
 		};
 	}
 
+	// Bounded compare-and-swap restoration of collector metadata from an operator backup.
+	// Full-row preconditions protect concurrent changes; IDs, dates, authority and manual state
+	// cannot be supplied as replacements. This shares the existing authenticated repair route.
+	restoreBlackboardMetadata(
+		rows: Array<{ expected: JsonRecord; restore: JsonRecord }>,
+	): Record<string, unknown> {
+		if (!Array.isArray(rows) || rows.length < 1 || rows.length > 100)
+			throw new Error("INVALID_METADATA_REPAIR_SIZE");
+		return this.budgeted(
+			"operator_blackboard_metadata_restore",
+			"RECOVERY",
+			rows.length + 5,
+			() =>
+				this.storage.transactionSync(() => {
+					const ids = new Set<string>();
+					let changed = 0;
+					for (const row of rows) {
+						const expected = row?.expected;
+						const restore = row?.restore;
+						if (
+							!expected ||
+							!restore ||
+							Object.keys(restore).sort().join(",") !==
+								"due_mode,title,updated_at,work_type" ||
+							Object.values(restore).some(
+								(value) => typeof value !== "string" || value.length > 1000,
+							)
+						)
+							throw new Error("INVALID_METADATA_REPAIR_FIELDS");
+						const id = textValue(expected.work_id);
+						if (!id || ids.has(id)) throw new Error("INVALID_METADATA_REPAIR_ID");
+						ids.add(id);
+						const current = this.sql
+							.exec<SqlRow>("SELECT * FROM work_items WHERE work_id = ?", id)
+							.toArray()[0];
+						const source = this.sql
+							.exec<SqlRow>(
+								"SELECT source_type FROM sources WHERE source_id = ?",
+								textValue(current?.primary_source_id),
+							)
+							.toArray()[0];
+						if (!current || source?.source_type !== "BLACKBOARD_ICS")
+							throw new Error("INVALID_METADATA_REPAIR_SOURCE");
+						if (stableJson(current) === stableJson({ ...expected, ...restore }))
+							continue;
+						if (stableJson(current) !== stableJson(expected))
+							throw new Error("METADATA_REPAIR_PRECONDITION_CHANGED");
+						this.sql.exec(
+							"UPDATE work_items SET title = ?, work_type = ?, due_mode = ?, updated_at = ? WHERE work_id = ?",
+							textValue(restore.title),
+							textValue(restore.work_type),
+							textValue(restore.due_mode),
+							textValue(restore.updated_at),
+							id,
+						);
+						changed++;
+					}
+					return { ok: true, restored_work_items: changed };
+				}),
+			"bounded_canonical_repair",
+		);
+	}
+
 	applyImportFidelityRepair(
 		expectedPlan: ImportFidelityRepairPlan,
 		now = new Date().toISOString(),
@@ -5410,7 +5473,14 @@ export class SccDurableObject {
 					plan: this.repository.importFidelityRepairPlan(),
 				});
 			if (path === "/operator/import-fidelity-repair/apply" && request.method === "POST") {
-				const body = await request.json<{ expected_plan?: ImportFidelityRepairPlan }>();
+				const body = await request.json<{
+					expected_plan?: ImportFidelityRepairPlan;
+					metadata_restorations?: Array<{ expected: JsonRecord; restore: JsonRecord }>;
+				}>();
+				if (body.metadata_restorations)
+					return Response.json(
+						this.repository.restoreBlackboardMetadata(body.metadata_restorations),
+					);
 				if (!body.expected_plan) throw new Error("IMPORT_FIDELITY_REPAIR_PLAN_REQUIRED");
 				return Response.json(this.repository.applyImportFidelityRepair(body.expected_plan));
 			}
