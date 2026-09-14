@@ -1,0 +1,192 @@
+{
+  "baseline": "3c63465c3788de7ebadb520dfc57201ad7de0473",
+  "environment": "Node SQLite in-memory replay; excludes MCP/network/ChatGPT, timings are local medians",
+  "ranges": {
+    "default": {
+      "before": {
+        "bytes": 120632,
+        "unfactored_bytes": 196480,
+        "approx_tokens_bytes_div4": 30158,
+        "counts": {
+          "courses": 6,
+          "school_work": 17,
+          "assignments": 13,
+          "events": 11,
+          "teacher_rows": 96,
+          "completed_reference": 54,
+          "college_work": 103,
+          "college_evidence": 140,
+          "todos": 2
+        },
+        "timing_ms": {
+          "total_local_ms": 33.15870799999999,
+          "sqlite_query_ms": 1.6649580000002402,
+          "sqlite_assembly_ms": 21.39966400000003,
+          "planning_normalization_ms": 6.488790999999992,
+          "selection_ms": 0.00016599999997879422,
+          "response_building_ms": 1.9062910000000102,
+          "evidence_factoring_ms": 1.6564169999999763,
+          "json_serialization_ms": 0.2510000000000332
+        },
+        "calc_bytes": 9093,
+        "exact_homework_rows_bytes": 623,
+        "calc_homework_present": true,
+        "detailed_bytes": 1029752
+      },
+      "after": {
+        "bytes": 47372,
+        "unfactored_bytes": 49386,
+        "approx_tokens_bytes_div4": 11843,
+        "counts": {
+          "courses": 6,
+          "school_work": 1,
+          "assignments": 13,
+          "events": 11,
+          "teacher_rows": 57,
+          "completed_reference": 56,
+          "college_work": 6,
+          "college_evidence": 9,
+          "todos": 2
+        },
+        "timing_ms": {
+          "total_local_ms": 35.433874999999944,
+          "sqlite_query_ms": 2.041793000000098,
+          "sqlite_assembly_ms": 24.624123000000054,
+          "planning_normalization_ms": 5.109332999999992,
+          "selection_ms": 0.7985000000001037,
+          "response_building_ms": 0.6440000000000055,
+          "evidence_factoring_ms": 0.33316599999989194,
+          "json_serialization_ms": 0.1320419999999558
+        },
+        "calc_bytes": 5860,
+        "exact_homework_rows_bytes": 623,
+        "calc_homework_present": true,
+        "detailed_bytes": 1045021
+      }
+    },
+    "narrow": {
+      "before": {
+        "bytes": 110766,
+        "unfactored_bytes": 185574,
+        "approx_tokens_bytes_div4": 27692,
+        "counts": {
+          "courses": 6,
+          "school_work": 18,
+          "assignments": 13,
+          "events": 10,
+          "teacher_rows": 79,
+          "completed_reference": 48,
+          "college_work": 98,
+          "college_evidence": 132,
+          "todos": 2
+        },
+        "timing_ms": {
+          "total_local_ms": 35.54512499999987,
+          "sqlite_query_ms": 1.7377519999995457,
+          "sqlite_assembly_ms": 22.445955999999796,
+          "planning_normalization_ms": 8.522459000000026,
+          "selection_ms": 0.00020900000004075991,
+          "response_building_ms": 1.415707999999995,
+          "evidence_factoring_ms": 1.6797090000000026,
+          "json_serialization_ms": 0.2533330000001115
+        },
+        "calc_bytes": 7835,
+        "exact_homework_rows_bytes": 623,
+        "calc_homework_present": true,
+        "detailed_bytes": 924568
+      },
+      "after": {
+        "bytes": 36575,
+        "unfactored_bytes": 35832,
+        "approx_tokens_bytes_div4": 9144,
+        "counts": {
+          "courses": 6,
+          "school_work": 1,
+          "assignments": 13,
+          "events": 8,
+          "teacher_rows": 35,
+          "completed_reference": 52,
+          "college_work": 1,
+          "college_evidence": 1,
+          "todos": 2
+        },
+        "timing_ms": {
+          "total_local_ms": 33.8883330000001,
+          "sqlite_query_ms": 2.0778760000007424,
+          "sqlite_assembly_ms": 25.173000000000002,
+          "planning_normalization_ms": 4.273749999999836,
+          "selection_ms": 0.5904160000000047,
+          "response_building_ms": 0.508542000000034,
+          "evidence_factoring_ms": 0.15695799999957671,
+          "json_serialization_ms": 0.04245900000000802
+        },
+        "calc_bytes": 4055,
+        "exact_homework_rows_bytes": 623,
+        "calc_homework_present": true,
+        "detailed_bytes": 938421
+      }
+    },
+    "calc": {
+      "before": {
+        "bytes": 70873,
+        "unfactored_bytes": 97953,
+        "approx_tokens_bytes_div4": 17719,
+        "counts": {
+          "courses": 6,
+          "school_work": 20,
+          "assignments": 12,
+          "events": 9,
+          "teacher_rows": 75,
+          "completed_reference": 44,
+          "college_work": 21,
+          "college_evidence": 57,
+          "todos": 2
+        },
+        "timing_ms": {
+          "total_local_ms": 30.88149999999996,
+          "sqlite_query_ms": 1.7298340000011194,
+          "sqlite_assembly_ms": 22.76683299999877,
+          "planning_normalization_ms": 4.104208000000199,
+          "selection_ms": 0.00012500000002546585,
+          "response_building_ms": 0.8686670000001868,
+          "evidence_factoring_ms": 0.8003750000002583,
+          "json_serialization_ms": 0.18979200000012497
+        },
+        "calc_bytes": 7524,
+        "exact_homework_rows_bytes": 312,
+        "calc_homework_present": true,
+        "detailed_bytes": 581228
+      },
+      "after": {
+        "bytes": 36602,
+        "unfactored_bytes": 36788,
+        "approx_tokens_bytes_div4": 9151,
+        "counts": {
+          "courses": 6,
+          "school_work": 2,
+          "assignments": 12,
+          "events": 7,
+          "teacher_rows": 31,
+          "completed_reference": 48,
+          "college_work": 3,
+          "college_evidence": 5,
+          "todos": 2
+        },
+        "timing_ms": {
+          "total_local_ms": 33.455375000000004,
+          "sqlite_query_ms": 2.002959999998893,
+          "sqlite_assembly_ms": 24.530916000000616,
+          "planning_normalization_ms": 4.967208000000028,
+          "selection_ms": 0.5617499999998472,
+          "response_building_ms": 0.5289580000003298,
+          "evidence_factoring_ms": 0.2565409999997428,
+          "json_serialization_ms": 0.11587499999995998
+        },
+        "calc_bytes": 3744,
+        "exact_homework_rows_bytes": 312,
+        "calc_homework_present": true,
+        "detailed_bytes": 584097
+      }
+    }
+  }
+}

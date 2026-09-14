@@ -50,7 +50,11 @@ function event(itemId = "blackboard:one", due = "2026-09-08T03:59:00.000Z"): Col
 		item_id: itemId,
 		kind: "BLACKBOARD_ICS_EVENT",
 		content: { title: "Chapter 1 SmartBook", due_at: due, description: "Read chapter 1." },
-		provider_metadata: { source_anchor: "VEVENT:one", uid: "one" },
+		provider_metadata: {
+			source_anchor: "VEVENT:one",
+			uid: "one",
+			course_hints: [`X-BLACKBOARD-COURSE-ID=${COURSE_ID}`],
+		},
 	};
 }
 
@@ -635,6 +639,75 @@ describe("collector to canonical SQLite ingestion", () => {
 			const applied = object.collectorIngestor.ingest(await result([event()], NOW));
 			expect(applied).toMatchObject({ upserted_reconciliation: 0, created_work_items: 0 });
 			expect(repository.count("reconciliation")).toBe(1);
+		});
+	});
+});
+
+describe("Blackboard account scope regression", () => {
+	it("rejects unrelated account events and retains verified Psych events", async () => {
+		await inObject("account-scope", async (object, repository) => {
+			seed(repository);
+			const other = event("other");
+			other.provider_metadata = { uid: "other", course_hints: ["X-COURSE-ID=old-course"] };
+			const unknown = event("unknown");
+			unknown.provider_metadata = { uid: "unknown" };
+			unknown.content.title = "Ancient writing assignment";
+			const meeting = event("meeting");
+			meeting.provider_metadata!.uid_family = "CALENDAR";
+			meeting.content.title = "Psych meeting";
+			const applied = object.collectorIngestor.ingest(
+				await result([other, unknown, event(), meeting], NOW),
+			);
+			expect(applied.created_work_items).toBe(2);
+			expect(repository.count("work_evidence")).toBe(2);
+			const stored = repository.getById<Record<string, any>>(
+				"collector_state",
+				"source_id",
+				SOURCE_ID,
+			);
+			expect(JSON.parse(String(stored?.result_json)).items).toHaveLength(4);
+			expect(
+				repository.getById<Record<string, any>>(
+					"work_items",
+					"work_id",
+					"work:collector:src%3Acollege%3Apsy1100%3Ablackboard:meeting",
+				)?.work_type,
+			).toBe("EVENT");
+		});
+	});
+	it("inactivates existing contamination on an unchanged feed without deleting work, manual state or provenance", async () => {
+		await inObject("account-cleanup-unchanged", async (object, repository) => {
+			seed(repository);
+			const verified = await result([event()], NOW);
+			object.collectorIngestor.ingest(verified);
+			const id = "work:collector:src%3Acollege%3Apsy1100%3Ablackboard:blackboard%3Aone";
+			repository.setManualState({
+				work_id: id,
+				status: "DONE",
+				status_set_at: NOW,
+				updated_at: NOW,
+				updated_by: "scope-test",
+			});
+			const raw = event();
+			raw.provider_metadata = { uid: "one" };
+			const unscoped = await result([raw], LATER, verified.semantic_fingerprint);
+			unscoped.changed = false;
+			const repaired = object.collectorIngestor.ingest(unscoped);
+			expect(repaired.inactivated_evidence).toBe(1);
+			expect(repository.count("work_items")).toBe(1);
+			expect(
+				repository.getById<Record<string, any>>("manual_state", "work_id", id)?.status,
+			).toBe("DONE");
+			expect(
+				repository.getById<Record<string, any>>(
+					"work_evidence",
+					"evidence_id",
+					"evidence:collector:src%3Acollege%3Apsy1100%3Ablackboard:blackboard%3Aone",
+				)?.active,
+			).toBe(0);
+			const repeated = await result([raw], "2026-08-29T12:20:00.000Z");
+			repeated.changed = false;
+			expect(object.collectorIngestor.ingest(repeated).application_rows_written).toBe(0);
 		});
 	});
 });

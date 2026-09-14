@@ -1,3 +1,9 @@
+import {
+	createBlackboardScopeResolver,
+	blackboardWorkScope,
+	trustedBlackboardWorks,
+	trustedBlackboardUids,
+} from "./blackboard-scope.ts";
 import { planningCalendarDate } from "./planning-context.ts";
 import {
 	courseSourcePolicy,
@@ -938,6 +944,58 @@ export function buildSqliteGoogleContext(
 				notes: text(metadata.notes),
 			};
 		});
+	const trustedCollegeWorks = trustedBlackboardWorks(works, evidences, sources);
+	const scopeResolvers = new Map(
+		sources
+			.filter((source) => source.source_type === "BLACKBOARD_ICS")
+			.map((source) => {
+				const course =
+					collegeCourses.find((course) => course.course_id === source.course_id) ?? {};
+				const trusted = trustedCollegeWorks.filter(
+					(work) => work.course_id === course.course_id,
+				);
+				return [
+					text(source.source_id),
+					createBlackboardScopeResolver(
+						course,
+						trusted,
+						trustedBlackboardUids(trusted, evidences, text(source.source_id)),
+					),
+				];
+			}),
+	);
+	const unverifiedBlackboardEvents: Json[] = [];
+	// Project only in-window event fields inside SQLite; do not materialize account caches.
+	const accountEvents = readRows(
+		`SELECT state.source_id,
+	 json_extract(CASE WHEN event.type = 'object' THEN event.value ELSE '{}' END, '$.content') AS content_json,
+	 json_extract(CASE WHEN event.type = 'object' THEN event.value ELSE '{}' END, '$.provider_metadata') AS metadata_json
+	 FROM collector_state state,
+	 json_each(CASE WHEN json_valid(state.result_json) THEN state.result_json ELSE '{}' END, '$.items') event
+	 WHERE state.provider = 'BLACKBOARD_ICS'
+	 AND substr(json_extract(CASE WHEN event.type = 'object' THEN event.value ELSE '{}' END, '$.content.due_at'), 1, 10) >= ?
+	 AND substr(json_extract(CASE WHEN event.type = 'object' THEN event.value ELSE '{}' END, '$.content.due_at'), 1, 10) <= ?`,
+		new Date(broadRangeStart).toISOString().slice(0, 10),
+		new Date(broadRangeEnd).toISOString().slice(0, 10),
+	);
+	for (const event of accountEvents) {
+		const source = sourceById.get(text(event.source_id));
+		if (!truthy(source?.active)) continue;
+		const resolveScope = scopeResolvers.get(text(event.source_id));
+		const content = json(event.content_json),
+			metadata = json(event.metadata_json);
+		const date = dateKey(content.due_at);
+		if (date < from || date > to || !resolveScope) continue;
+		if (resolveScope({ ...content, ...metadata }) !== "UNVERIFIED") continue;
+		unverifiedBlackboardEvents.push({
+			uid: text(metadata.uid),
+			title: text(content.title),
+			due_at: text(content.due_at),
+			source_id: text(event.source_id),
+			course_scope: "UNVERIFIED",
+			description: text(content.description),
+		});
+	}
 	const workCandidates: { due_key: string; assessment_key: string; item: Json }[] = [];
 	let evidenceSelectionMs = 0;
 	for (const work of works) {
@@ -955,6 +1013,16 @@ export function buildSqliteGoogleContext(
 			assessment_key: text(work.assessment_date),
 			item: {
 				work_id: text(work.work_id),
+				manual_completion_state: text(manual?.status) || "UNKNOWN",
+				blackboard_scope: blackboardWorkScope(
+					course,
+					work,
+					evidences,
+					sources,
+					trustedCollegeWorks.filter((w) => w.course_id === work.course_id),
+					(observation, sourceId) =>
+						scopeResolvers.get(sourceId)?.(observation) ?? "UNVERIFIED",
+				),
 				course_id: text(work.course_id),
 				course_code: text(course.course_code),
 				course_name: text(course.course_name),
@@ -1023,10 +1091,9 @@ export function buildSqliteGoogleContext(
 						today,
 					)),
 		);
-		let selectionMode = "REQUESTED_RANGE";
-		if (!selected.length) {
-			selectionMode = "NEAREST_UPCOMING";
-			selected = candidates
+		const fallbackSelected = new Set<(typeof candidates)[number]>();
+		if (!selected.some((candidate) => candidate.item.blackboard_scope === "VERIFIED")) {
+			const orderedUpcoming = candidates
 				.filter(
 					(candidate) =>
 						candidate.due_key &&
@@ -1037,13 +1104,24 @@ export function buildSqliteGoogleContext(
 					(left, right) =>
 						left.due_key.localeCompare(right.due_key) ||
 						text(left.item.title).localeCompare(text(right.item.title)),
-				)
-				.slice(0, 3);
-			if (selected.length)
+				);
+			// Retain the original forensic fallback while ensuring unverified account
+			// entries cannot crowd verified course work out of normal planning.
+			const upcoming = [
+				...new Set([
+					...orderedUpcoming.slice(0, 3),
+					...orderedUpcoming
+						.filter((candidate) => candidate.item.blackboard_scope === "VERIFIED")
+						.slice(0, 3),
+				]),
+			];
+			for (const candidate of upcoming) fallbackSelected.add(candidate);
+			selected = [...selected, ...upcoming];
+			if (upcoming.length)
 				upcomingFallbacks.push({
 					course_id: courseId,
-					item_count: selected.length,
-					next_due_at: selected[0].item.due_at,
+					item_count: upcoming.length,
+					next_due_at: upcoming[0].item.due_at,
 				});
 		}
 		const retained = candidates.filter(
@@ -1063,6 +1141,9 @@ export function buildSqliteGoogleContext(
 			returnedWorkIds.add(text(candidate.item.work_id));
 		}
 		for (const candidate of selected) {
+			const selectionMode = fallbackSelected.has(candidate)
+				? "NEAREST_UPCOMING"
+				: "REQUESTED_RANGE";
 			candidate.item.selection_mode =
 				selectionMode === "REQUESTED_RANGE" &&
 				candidate.assessment_key &&
@@ -1196,6 +1277,7 @@ export function buildSqliteGoogleContext(
 			})),
 			sources: collegeSources,
 			work_items: workItems,
+			unverified_account_events: unverifiedBlackboardEvents,
 			reconciliation,
 			reconciliation_summary: {
 				unresolved_count: unresolved.length,

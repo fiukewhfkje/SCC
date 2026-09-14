@@ -1,3 +1,8 @@
+import {
+	createBlackboardScopeResolver,
+	trustedBlackboardWorks,
+	trustedBlackboardUids,
+} from "../blackboard-scope.ts";
 import { canonicalGoogleUrl, currentness } from "./rotating-source.ts";
 import type { SccSqlStorage } from "../scc-sqlite.ts";
 import { WriteBudgetGuard, type WriteBudgetReport } from "../write-budget.ts";
@@ -253,8 +258,20 @@ function workObservation(
 			courseId,
 			title,
 			dueAt: iso(content.due_at),
-			workType: "ASSIGNMENT",
-			anchor: text(item.provider_metadata?.source_anchor),
+			workType:
+				provider === "BLACKBOARD_ICS" && item.provider_metadata?.uid_family === "CALENDAR"
+					? "EVENT"
+					: "ASSIGNMENT",
+			anchor:
+				provider === "BLACKBOARD_ICS" &&
+				Array.isArray(item.provider_metadata?.course_hints) &&
+				item.provider_metadata.course_hints.length
+					? stableJson({
+							original_anchor: text(item.provider_metadata.source_anchor),
+							...json(item.provider_metadata.source_anchor),
+							course_hints: item.provider_metadata.course_hints,
+						})
+					: text(item.provider_metadata?.source_anchor),
 			text: text(content.description),
 		};
 	}
@@ -408,12 +425,25 @@ export class CollectorIngestor {
 			} else this.applyWork(result, counters);
 		}
 
+		// Re-evaluate scope on unchanged feeds too: old broad ingestion must not survive
+		// indefinitely behind an ETag. Replay cached observations on 304, never an empty feed.
+		if (result.source.provider === "BLACKBOARD_ICS" && result.complete && semanticNoChange) {
+			const cached = json(state?.result_json);
+			const items = result.provider_metadata.conditional_not_modified
+				? Array.isArray(cached.items)
+					? (cached.items as CollectorItem[])
+					: null
+				: result.items;
+			if (items) this.applyWork({ ...result, items }, counters);
+		}
+
 		this.upsertHealth(result, owner, state, counters);
 		this.upsertState(result, state, counters, result.complete && !semanticNoChange);
 
 		const status: CollectorIngestionStatus = !result.complete
 			? "HEALTH_ONLY"
-			: semanticNoChange
+			: semanticNoChange &&
+				  (result.source.provider !== "BLACKBOARD_ICS" || counters.application === 0)
 				? "UNCHANGED"
 				: "APPLIED";
 		return this.response(result, status, counters);
@@ -879,8 +909,56 @@ export class CollectorIngestor {
 				result.source.source_id,
 			),
 		);
+		const blackboard = result.source.provider === "BLACKBOARD_ICS";
+		const scopeCourse = blackboard
+			? one(
+					this.sql.exec<SqlRow>(
+						"SELECT * FROM courses WHERE course_id = ?",
+						text(source?.course_id),
+					),
+				)
+			: null;
+		const trusted = blackboard
+			? trustedBlackboardWorks(
+					this.sql
+						.exec<SqlRow>(
+							"SELECT * FROM work_items WHERE course_id = ?",
+							text(source?.course_id),
+						)
+						.toArray(),
+					this.sql
+						.exec<SqlRow>(
+							"SELECT * FROM work_evidence WHERE course_id = ?",
+							text(source?.course_id),
+						)
+						.toArray(),
+					this.sql.exec<SqlRow>("SELECT * FROM sources").toArray(),
+				)
+			: [];
+		const knownUids = blackboard
+			? trustedBlackboardUids(
+					trusted,
+					this.sql
+						.exec<SqlRow>(
+							"SELECT * FROM work_evidence WHERE source_id = ?",
+							result.source.source_id,
+						)
+						.toArray(),
+					result.source.source_id,
+				)
+			: new Set<string>();
+		const resolveScope = createBlackboardScopeResolver(scopeCourse ?? {}, trusted, knownUids);
 		const expected = new Set<string>();
 		for (const item of result.items) {
+			if (
+				blackboard &&
+				resolveScope({
+					...item.content,
+					course_hints: item.provider_metadata?.course_hints,
+					uid: item.provider_metadata?.uid,
+				}) !== "VERIFIED"
+			)
+				continue;
 			const sectionId = text(item.provider_metadata?.section_id || item.content.section_id);
 			const courseId = sectionId
 				? this.courseForScope(sectionId)

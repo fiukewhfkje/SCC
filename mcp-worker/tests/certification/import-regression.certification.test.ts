@@ -831,7 +831,11 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 					item_id: `blackboard:${item.uid}`,
 					kind: "BLACKBOARD_ICS_EVENT",
 					content: { title: item.title, due_at: item.due_at },
-					provider_metadata: { uid: item.uid, source_anchor: `VEVENT:${item.uid}` },
+					provider_metadata: {
+						uid: item.uid,
+						source_anchor: `VEVENT:${item.uid}`,
+						course_hints: [`X-COURSE-ID=${courseId}`],
+					},
 				})),
 				provider_metadata: {},
 				health: {

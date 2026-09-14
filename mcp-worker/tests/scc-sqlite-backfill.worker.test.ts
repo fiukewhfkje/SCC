@@ -380,7 +380,10 @@ describe("SCC SQLite Phase 3 Google-authoritative mirroring", () => {
 							title: "Live collector item",
 							due_at: "2026-09-08T03:59:00.000Z",
 						},
-						provider_metadata: { source_anchor: "VEVENT:new" },
+						provider_metadata: {
+							source_anchor: "VEVENT:new",
+							course_hints: [`X-BLACKBOARD-COURSE-ID=${COURSE_ID}`],
+						},
 					},
 				],
 				provider_metadata: { ttl_seconds: 14_400 },

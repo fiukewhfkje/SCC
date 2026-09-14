@@ -191,6 +191,27 @@ function extractCourseHints(
 		const labeledHint = hint ? `${propertyName}=${hint}` : "";
 		if (labeledHint && !hints.includes(labeledHint)) hints.push(labeledHint);
 	}
+	// Retain explicit course identifiers from links, never bearer URLs or tokens.
+	for (const property of [current.URL, current.DESCRIPTION]) {
+		for (const match of unescapeIcsText(property?.value || "").matchAll(
+			/https?:\/\/[^\s<>"']+/g,
+		)) {
+			try {
+				const url = new URL(match[0].replace(/&amp;/g, "&"));
+				for (const [key, value] of url.searchParams) {
+					if (
+						!/^(course_id|courseId)$/i.test(key) ||
+						!/^[a-zA-Z0-9_:.-]{1,120}$/.test(value)
+					)
+						continue;
+					const hint = `URL_COURSE_ID=${value}`;
+					if (!hints.includes(hint)) hints.push(hint);
+				}
+			} catch {
+				/* Non-URL descriptions remain ordinary provider text. */
+			}
+		}
+	}
 	return hints;
 }
 
@@ -251,6 +272,7 @@ export function parseBlackboardIcs(
 				location,
 				source_anchor: JSON.stringify({
 					uid_family: inferUidFamily(uid),
+					course_hints: extractCourseHints(current),
 					time_zone: start.timeZone,
 					all_day: start.allDay,
 					end_at: end?.value || "",
