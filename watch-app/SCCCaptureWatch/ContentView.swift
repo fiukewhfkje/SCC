@@ -4,6 +4,7 @@ import WatchKit
 struct ContentView: View {
 	@Environment(\.scenePhase) private var scenePhase
 	@StateObject private var model = CaptureViewModel()
+	@State private var inputUnavailable = false
 
 	var body: some View {
 		Group {
@@ -12,6 +13,11 @@ struct ContentView: View {
 			} else {
 				credentialView
 			}
+		}
+		.alert("Text input unavailable", isPresented: $inputUnavailable) {
+			Button("OK", role: .cancel) {}
+		} message: {
+			Text("Close and reopen SCC Capture, then try again.")
 		}
 		.onAppear {
 			model.start()
@@ -33,24 +39,30 @@ struct ContentView: View {
 						Text("\(model.pendingCount) pending").font(.caption2)
 					}
 				}
-				// Keep the real field underneath for one-tap editing, but paint the
-				// multiline preview last so watchOS's single-line field chrome/text
-				// cannot appear as a second ellipsis-rendered control.
+				// Keep the native editor bound to the draft for one-tap editing, but
+				// render the draft separately so watchOS cannot ellipsize the field.
+				// The editor is transparent and remains the only hit target; the preview
+				// is non-interactive, so the two layers never compete for a tap.
 				ZStack(alignment: .topLeading) {
-					TextField("", text: $model.draft, axis: .vertical)
-						.frame(maxWidth: .infinity, minHeight: 82, alignment: .topLeading)
-						.accessibilityLabel(model.draft.isEmpty ? "Tap to type" : model.draft)
-						.accessibilityHint("Opens Watch text input for editing")
 					Text(model.draft.isEmpty ? "Tap to type" : model.draft)
+						.font(.body)
 						.frame(maxWidth: .infinity, alignment: .topLeading)
 						.fixedSize(horizontal: false, vertical: true)
 						.lineLimit(nil)
 						.multilineTextAlignment(.leading)
 						.padding(6)
 						.frame(maxWidth: .infinity, minHeight: 82, alignment: .topLeading)
-						.background(Color(red: 0.14, green: 0.14, blue: 0.15))
 						.allowsHitTesting(false)
+						.accessibilityHidden(true)
+					TextField("", text: $model.draft, axis: .vertical)
+						.frame(maxWidth: .infinity, minHeight: 82, alignment: .topLeading)
+						.foregroundStyle(.clear)
+						.tint(.clear)
+						.accessibilityLabel(model.draft.isEmpty ? "Tap to type" : model.draft)
+						.accessibilityHint("Opens Watch text input for editing")
 				}
+				.frame(maxWidth: .infinity, minHeight: 82, alignment: .topLeading)
+				.background(Color(red: 0.14, green: 0.14, blue: 0.15))
 				.clipShape(RoundedRectangle(cornerRadius: 8))
 				.contentShape(RoundedRectangle(cornerRadius: 8))
 				HStack(spacing: 8) {
@@ -87,19 +99,14 @@ struct ContentView: View {
 	}
 
 	private func presentCredentialInput() {
-		guard let controller = WKExtension.shared().visibleInterfaceController else { return }
+		guard let controller = WKExtension.shared().visibleInterfaceController else {
+			inputUnavailable = true
+			return
+		}
 		controller.presentTextInputController(withSuggestions: nil, allowedInputMode: .plain) { results in
 			let value = Self.firstTextResult(from: results)
 			guard let value, !value.isEmpty else { return }
 			model.saveCredential(value)
-		}
-	}
-
-	private func presentCaptureInput() {
-		guard let controller = WKExtension.shared().visibleInterfaceController else { return }
-		controller.presentTextInputController(withSuggestions: nil, allowedInputMode: .plain) { results in
-			guard let value = Self.firstTextResult(from: results), !value.isEmpty else { return }
-			model.draft = value
 		}
 	}
 

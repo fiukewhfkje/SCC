@@ -2,7 +2,10 @@
 
 This native watchOS app is a narrow raw-text capture client for the existing SCC Lite
 `POST /capture` route. It shows the complete draft in a scrollable multi-line preview;
-tapping that preview opens Watch’s native text-input controller directly. Clear discards only the
+tapping the draft opens the native editor with the existing text, for Scribble/dictation or the
+input methods available on that Watch. Finishing text entry updates the draft without uploading
+it. The native bound editor remains the hit target while a separate non-interactive multiline
+preview renders the full draft without ellipsizing. Clear discards only the
 current unsaved draft, while Save is the explicit capture/sync action. The app saves exact text
 locally before networking and retries queued captures until the Worker confirms a non-empty canonical todo
 ID.
@@ -57,5 +60,24 @@ Xcode signing settings or the repository.
 
 Open `SCCCaptureWatch.xcodeproj` in Xcode, select the shared `SCCCaptureWatch` scheme, choose the
 paired Watch when it is available, and Run. On first launch, enter the existing capture-only
-credential in the secure setup field and save it; it is stored only in the Watch Keychain.
+credential through Enter credential; it is stored only in the Watch Keychain.
 Confirm one capture appears immediately in ordinary planning as a GENERAL todo.
+
+## Interaction regression verification
+
+The September 14 audit and recovered intermediate history are recorded in
+[`docs/watch-interaction-audit-2026-09-14.md`](../docs/watch-interaction-audit-2026-09-14.md).
+The interaction patch still needs confirmation on the affected physical Watch; passing model
+tests or opening input on a Series 11 simulator does not establish that it works on a Watch SE.
+
+On the affected Watch, verify one tap opens Scribble/dictation from both an empty preview and
+an existing multiline draft. Append text, finish input, and confirm the entire draft is shown
+with no duplicate field or ellipsis. Cancelling input must preserve the previous draft.
+Save must queue the exact text and clear the draft; Clear must affect only the unsaved draft.
+Check offline Save, retry after reconnecting, credential retention after relaunch, and launch
+from the existing complication. Do not uninstall the app to test an update: keep its identity,
+Keychain and pending queue intact.
+
+Native text entry may offer the paired iPhone's system continuity keyboard. SCC sends no
+keyboard notification, and its Watch input APIs expose no notification-suppression setting.
+See [Apple's text-entry guide](https://support.apple.com/en-euro/guide/watch/apdaf7837856/watchos).

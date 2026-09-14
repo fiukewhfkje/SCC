@@ -32,6 +32,41 @@ final class CaptureViewModelTests: XCTestCase {
 		XCTAssertTrue(try store.all().isEmpty)
 	}
 
+	func testEditingDoesNotQueueUntilExplicitSaveAndPreservesMultilineText() throws {
+		let store = InMemoryCaptureQueueStore()
+		let credentials = TestCredentialStore()
+		credentials.value = "capture-secret"
+		let model = CaptureViewModel(queue: store, credentialStore: credentials)
+		model.draft = " first line\nsecond line "
+		model.draft += " appended"
+		XCTAssertTrue(try store.all().isEmpty)
+		let expected = model.draft
+		model.capture()
+		XCTAssertEqual(try store.all().map(\.rawText), [expected])
+		XCTAssertEqual(model.draft, "")
+		XCTAssertEqual(model.status, .captured)
+	}
+
+	func testClearDoesNotRemovePreviouslyQueuedCapture() throws {
+		let store = InMemoryCaptureQueueStore()
+		let model = CaptureViewModel(queue: store, credentialStore: TestCredentialStore())
+		model.draft = "already saved"
+		model.capture()
+		model.draft = "unsaved edit"
+		model.draft = ""
+		XCTAssertEqual(try store.all().map(\.rawText), ["already saved"])
+	}
+
+	func testLocalSaveFailureRetainsDraftForRetry() {
+		let store = InMemoryCaptureQueueStore()
+		store.failEnqueue = true
+		let model = CaptureViewModel(queue: store, credentialStore: TestCredentialStore())
+		model.draft = "first line\nsecond line"
+		model.capture()
+		XCTAssertEqual(model.draft, "first line\nsecond line")
+		XCTAssertEqual(model.status, .localSaveFailed)
+	}
+
 	func testFailedUploadKeepsLocalCapture() async throws {
 		let store = InMemoryCaptureQueueStore()
 		let credentials = TestCredentialStore()
@@ -78,8 +113,12 @@ final class CaptureViewModelTests: XCTestCase {
 
 private final class InMemoryCaptureQueueStore: CaptureQueueStoring {
 	private var captures: [QueuedCapture] = []
+	var failEnqueue = false
 
 	func all() throws -> [QueuedCapture] { captures }
-	func enqueue(_ capture: QueuedCapture) throws { captures.append(capture) }
+	func enqueue(_ capture: QueuedCapture) throws {
+		if failEnqueue { throw CaptureQueueError.notPersisted }
+		captures.append(capture)
+	}
 	func remove(id: UUID) throws { captures.removeAll { $0.id == id } }
 }
