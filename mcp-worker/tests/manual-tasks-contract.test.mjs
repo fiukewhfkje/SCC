@@ -55,7 +55,10 @@ test("the first-class ManualTask MCP tools expose the intended contract", () => 
 	assert.match(DELETE_MANUAL_TASK_TOOL_DESCRIPTION, /soft-delete/i);
 	assert.match(GET_CONTEXT_TOOL_DESCRIPTION, /SCHOOL manual tasks/i);
 	assert.match(GET_CONTEXT_TOOL_DESCRIPTION, /GENERAL todos stay separate/i);
-	assert.match(GET_CONTEXT_TOOL_DESCRIPTION, /regardless of source availability or similar imported titles/i);
+	assert.match(
+		GET_CONTEXT_TOOL_DESCRIPTION,
+		/regardless of source availability or similar imported titles/i,
+	);
 	assert.equal(CONTEXT_SEMANTICS.manual_tasks_are_first_class_work, true);
 	assert.equal(CONTEXT_SEMANTICS.manual_tasks_are_user_authority, true);
 	assert.equal(CONTEXT_SEMANTICS.general_todos_are_first_class_manual_tasks, true);
@@ -117,7 +120,7 @@ test("the ManualTask fast path makes one local Durable Object call and no downst
 			"test-user",
 		);
 		assert.equal(calls.length, 1);
-		assert.match(calls[0].url, /\/manual-tasks\/mutate$/);
+		assert.match(calls[0].url, /\/manual-tasks\/mutate-v2$/);
 		assert.equal(calls[0].body.input.title, "Task");
 		assert.equal(result.downstream_mirror.status, "NOT_CONFIGURED_NOT_REQUIRED");
 	} finally {

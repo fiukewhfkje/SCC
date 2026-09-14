@@ -103,6 +103,8 @@ it("schema 15 drains only pending legacy captures once, retaining the archive an
 		sql.exec("DROP INDEX manual_tasks_capture_id");
 		sql.exec("ALTER TABLE manual_tasks DROP COLUMN capture_id");
 		sql.exec("ALTER TABLE manual_tasks DROP COLUMN capture_json");
+		sql.exec("ALTER TABLE manual_tasks DROP COLUMN activate_at");
+		sql.exec("DELETE FROM _sql_schema_migrations WHERE version=16");
 		sql.exec("DELETE FROM _sql_schema_migrations WHERE version=15");
 		for (const [id, status] of [
 			["pending", "NEW"],
@@ -134,8 +136,8 @@ it("schema 15 drains only pending legacy captures once, retaining the archive an
 			now,
 			1,
 		);
-		expect(applySccMigrations(state.storage)).toBe(15);
-		expect(applySccMigrations(state.storage)).toBe(15);
+		expect(applySccMigrations(state.storage, 15)).toBe(15);
+		expect(applySccMigrations(state.storage, 15)).toBe(15);
 		expect(sql.exec("SELECT COUNT(*) n FROM manual_tasks").one().n).toBe(1);
 		expect(sql.exec("SELECT COUNT(*) n FROM inbox_entries").one().n).toBe(3);
 		expect(sql.exec("SELECT COUNT(*) n FROM inbox_entries WHERE status='NEW'").one().n).toBe(0);

@@ -285,13 +285,13 @@ export const CREATE_MANUAL_TASK_TOOL_DESCRIPTION =
 	"Create one first-class manual school task for an exact canonical high-school section_id. Send a concise title and optional exact ISO due_at with a timezone; the Worker stores structured time and does not parse natural-language dates. ChatGPT/caller must interpret day/date language before calling. When a due day is clear but no clock time is given, the caller convention is 11:59 PM America/New_York on that date; use a clearly stated time exactly when one is given. Supply the same mutation_id when retrying the same logical create so the retry is idempotent and returns the same task; different mutation IDs intentionally allow identical tasks.";
 
 export const CREATE_TODO_TOOL_DESCRIPTION =
-	"Create one first-class GENERAL personal todo in manual_tasks with no school section or course association. Send a concise title and optional exact ISO due_at with a timezone and optional note; the Worker stores structured time and does not parse natural-language dates. ChatGPT/caller must interpret day/date language before calling. When a due day is clear but no clock time is given, the caller convention is 11:59 PM America/New_York on that date; use a clearly stated time exactly when one is given. Todos use the same ACTIVE/DONE/DELETED lifecycle and mutation_id idempotency as manual school tasks and are not reminders.";
+	"Create one first-class GENERAL personal todo in manual_tasks with no school section or course association. Send a concise title and optional exact ISO due_at with a timezone and optional note; the Worker stores structured time and does not parse natural-language dates. ChatGPT/caller must interpret day/date language before calling. When a due day is clear but no clock time is given, the caller convention is 11:59 PM America/New_York on that date; use a clearly stated time exactly when one is given. Todos are not reminders and do not send notifications. Defaults to ACTIVE. For future GENERAL work send status PENDING and exact activate_at; it is hidden from planning until that instant, then automatically ACTIVE. activate_at is when to act, independent of due_at. ChatGPT on website/phone resolves all timing; capture/import paths do not infer timing. Reuse mutation_id for idempotent retries.";
 
 export const UPDATE_MANUAL_TASK_TOOL_DESCRIPTION =
-	"Update one first-class manual task by task_id. Only supplied fields change. Send due_at as an exact ISO timestamp with a timezone; ChatGPT/caller interprets dates, using 11:59 PM America/New_York when only a day/date is given, because the Worker does not parse natural-language dates. Pass null to explicitly clear due_at or note; omission leaves the field unchanged. A SCHOOL task's supplied section_id is re-resolved to its canonical course name; a GENERAL todo cannot acquire a section or course. Reuse mutation_id for an idempotent retry.";
+	"Update one first-class manual task by task_id. Only supplied fields change. GENERAL activate_at postpones active work; null clears activation and makes unfinished work active now. Changing activation does not restore DONE/DELETED work. Send due_at as an exact ISO timestamp with a timezone; ChatGPT/caller interprets dates, using 11:59 PM America/New_York when only a day/date is given, because the Worker does not parse natural-language dates. Pass null to explicitly clear due_at or note; omission leaves the field unchanged. A SCHOOL task's supplied section_id is re-resolved to its canonical course name; a GENERAL todo cannot acquire a section or course. Reuse mutation_id for an idempotent retry.";
 
 export const SET_MANUAL_TASK_STATUS_TOOL_DESCRIPTION =
-	"Set one manual task or GENERAL todo to ACTIVE or DONE by task_id. DONE removes it from unfinished/actionable context and ACTIVE is the undo/restoration path, including a soft-deleted task. This does not use ManualDone. Reuse mutation_id for an idempotent retry.";
+	"Set one manual task or GENERAL todo to ACTIVE, PENDING or DONE by task_id. PENDING requires GENERAL and an exact activate_at (supplied or retained); ACTIVE clears activation and activates early. DONE retains activation metadata. DONE removes it from unfinished/actionable context and ACTIVE is the undo/restoration path, including a soft-deleted task. This does not use ManualDone. Reuse mutation_id for an idempotent retry.";
 
 export const DELETE_MANUAL_TASK_TOOL_DESCRIPTION =
 	"Soft-delete one manual task or GENERAL todo by task_id by setting status DELETED; the canonical row is retained and is no longer actionable. Reuse mutation_id for an idempotent retry. This never physically deletes the row.";
@@ -300,7 +300,7 @@ export const IMPORT_COURSE_PLAN_TOOL_DESCRIPTION =
 	"Preview or atomically commit a ChatGPT-interpreted course-plan proposal. ChatGPT, not TypeScript, reads the PDF and must resolve semantic ambiguity before preview. Always call mode=preview first. SCC deterministically validates course/source identity, stable WorkItem matching, assessment dates/windows, provenance, duplicates, and database/source conflicts without writing. If preview reports conflicts, ask the user and include explicit conflict_resolutions in a new preview. Commit requires the exact preview_token and revalidates the proposal against current SQLite state before differential transactional writes. Never send PDF bytes, secrets, bearer URLs, or unresolved guesses.";
 
 export const SET_WORK_STATUS_TOOL_DESCRIPTION =
-	"Set the explicit user state for any canonical SCHOOL or college work_id to DONE or NOT_DONE. ManualState is user authority and is preserved separately from live source evidence. Optional due, requirement, title, and note fields are attached to that work_id; exact retries are idempotent. This never edits Blackboard or Schoology and never uses the legacy ManualDone table.";
+	"Set the explicit user state for any canonical SCHOOL or college work_id to DONE or NOT_DONE. ManualState is user authority and is preserved separately from live source evidence. Optional due, requirement, title, and note fields are attached to that work_id; exact retries are idempotent. This never edits Blackboard or Schoology. Semantic equivalence belongs to ChatGPT: on explicit user completion, inspect already available same-course planning evidence and include exact linked_item_keys, linked_source_tasks or linked_work_ids for obvious equivalent assignments in this SAME atomic DONE mutation. Do not request permission for each obvious duplicate or repeat planning/debugging reads when current evidence is sufficient. If ambiguous, do not link; never complete a whole multi-action teacher row for one fragment. Report which additional representations were linked/completed using the mutation result. NOT_DONE propagates while preserving links. To correct a mistaken link send NOT_DONE with clear_equivalence=true: the entire set is reset and dissolved. Source evidence and per-work metadata remain intact.";
 
 export const CHECK_INTEGRITY_TOOL_DESCRIPTION =
 	"Run a bounded read-only integrity audit of the additive college LMS model, first-class manual tasks, and canonical teacher-source structure. It reports duplicate work/evidence IDs, duplicate candidates, orphaned manual state/evidence, invalid course references, unresolved reconciliation, unlinked ICS events, source conflicts, stale Blackboard ICS sources, malformed or orphaned manual-task state, and malformed dated or source-level document structure. Healthy manual tasks do not require Evidence or Reconciliation. It never repairs or deletes rows.";
@@ -1183,7 +1183,7 @@ export async function runAuthoritativeManualMutation(
 	// they can silently ignore explicit links during a rolling deployment.
 	const mutationPath =
 		operation === "mark_done" || operation === "unmark_done" || operation === "set_work_status"
-			? "/phase6/completion-mutate-v2"
+			? "/phase6/completion-mutate-v3"
 			: "/phase6/mutate";
 	const response = await postSqlitePhase6(env, mutationPath, {
 		mutation_id: mutationId,
@@ -1250,7 +1250,7 @@ export async function runManualTaskMutation(
 	const sqliteInput = { ...input };
 	delete sqliteInput.mutation_id;
 	const started = performance.now();
-	const response = await postSqlitePhase6(env, "/manual-tasks/mutate", {
+	const response = await postSqlitePhase6(env, "/manual-tasks/mutate-v2", {
 		mutation_id: mutationId,
 		operation,
 		input: sqliteInput,
@@ -2308,7 +2308,7 @@ export function createServer(
 		SCC_TOOL_NAMES.MARK_DONE,
 		{
 			description:
-				"Compatibility completion for item_key or a teacher fragment without a canonical work_id. When work_id is present use the canonical work status mutation for SCHOOL and college alike. After user confirmation, mark the item DONE inside SCC. Prefer the exact item_key from planning; include title/course_name for future completed_reference. linked_item_keys/linked_source_tasks record only explicitly confirmed equivalent identities. Use source_task only for a model-defined task with no returned key; keep its title/date identity unchanged on retries. Never mark an entire multi-action row for one action. No external provider writes; genuine provider submission remains separate.",
+				"Compatibility completion for item_key or a teacher fragment without a canonical work_id. When work_id is present use the canonical work status mutation for SCHOOL and college alike. After user confirmation, mark the item DONE inside SCC. Prefer the exact item_key from planning; include title/course_name for future completed_reference. linked_item_keys/linked_source_tasks record exact equivalents explicitly selected by ChatGPT from current same-course evidence; no extra confirmation or read is needed for obvious duplicates. Report additional linked/completed representations afterward. Use source_task only for a model-defined task with no returned key; keep its title/date identity unchanged on retries. Never mark an entire multi-action row for one action. No external provider writes; genuine provider submission remains separate.",
 			inputSchema: z
 				.object({
 					mutation_id: z
@@ -2337,7 +2337,7 @@ export function createServer(
 						.max(20)
 						.optional()
 						.describe(
-							"Explicitly confirmed equivalent item keys only. Never infer links from similar titles. Linked keys share completion and undo; conflicting independent state rejects the mutation.",
+							"Exact equivalent item keys selected by ChatGPT from same-course evidence. The backend never matches titles. Linked keys share completion and undo; conflicting independent state rejects the mutation.",
 						),
 					source_task: sourceTaskInput.optional(),
 					linked_source_tasks: z
@@ -2345,7 +2345,7 @@ export function createServer(
 						.max(20)
 						.optional()
 						.describe(
-							"Explicitly confirmed equivalent raw teacher fragments; converted to stable keys with linked_item_keys. Combined limit 20.",
+							"Equivalent individual raw teacher fragments selected by ChatGPT; converted to stable keys with linked_item_keys. Combined limit 20.",
 						),
 					course_name: z.string().max(240).optional(),
 					title: z.string().max(500).optional(),
@@ -2391,6 +2391,12 @@ export function createServer(
 			description:
 				"Remove an SCC Lite manual completion overlay by setting ManualDone false. Use only when the user explicitly says the item should no longer be treated as manually complete. This does not undo a Schoology submission.",
 			inputSchema: z.object({
+				clear_equivalence: z
+					.boolean()
+					.optional()
+					.describe(
+						"Reset completion across and dissolve the entire mistaken equivalence set; ordinary undo retains links.",
+					),
 				mutation_id: z
 					.string()
 					.regex(/^[A-Za-z0-9_-]{8,160}$/)
@@ -2543,6 +2549,8 @@ export function createServer(
 		{
 			description: CREATE_TODO_TOOL_DESCRIPTION,
 			inputSchema: z.object({
+				activate_at: z.string().datetime({ offset: true }).max(40).nullable().optional(),
+				status: z.enum(["ACTIVE", "PENDING"]).optional(),
 				title: z.string().trim().min(1).max(500),
 				due_at: z.string().datetime({ offset: true }).max(40).nullable().optional(),
 				note: z.string().max(2000).nullable().optional(),
@@ -2571,6 +2579,12 @@ export function createServer(
 			description: UPDATE_MANUAL_TASK_TOOL_DESCRIPTION,
 			inputSchema: z
 				.object({
+					activate_at: z
+						.string()
+						.datetime({ offset: true })
+						.max(40)
+						.nullable()
+						.optional(),
 					task_id: z.string().trim().min(1).max(200),
 					expected_version: z
 						.number()
@@ -2592,7 +2606,7 @@ export function createServer(
 				})
 				.refine(
 					(input) =>
-						["title", "due_at", "note", "section_id"].some((field) =>
+						["title", "due_at", "note", "section_id", "activate_at"].some((field) =>
 							Object.prototype.hasOwnProperty.call(input, field),
 						),
 					{ message: "Supply at least one manual task field to update." },
@@ -2615,6 +2629,7 @@ export function createServer(
 		{
 			description: SET_MANUAL_TASK_STATUS_TOOL_DESCRIPTION,
 			inputSchema: z.object({
+				activate_at: z.string().datetime({ offset: true }).max(40).nullable().optional(),
 				task_id: z.string().trim().min(1).max(200),
 				expected_version: z
 					.number()
@@ -2622,7 +2637,7 @@ export function createServer(
 					.nonnegative()
 					.optional()
 					.describe("Task entity_version; reject mismatch except exact receipt replay."),
-				status: z.enum(["ACTIVE", "DONE"]),
+				status: z.enum(["ACTIVE", "PENDING", "DONE"]),
 				mutation_id: z
 					.string()
 					.regex(/^[A-Za-z0-9_-]{8,160}$/)
@@ -2814,6 +2829,15 @@ export function createServer(
 					.describe(
 						"Entity version, not generation; reject mismatch except exact receipt replay.",
 					),
+				linked_item_keys: z.array(z.string().min(1).max(240)).max(20).optional(),
+				linked_work_ids: z.array(z.string().min(1).max(240)).max(20).optional(),
+				linked_source_tasks: z.array(sourceTaskInput).max(20).optional(),
+				clear_equivalence: z
+					.boolean()
+					.optional()
+					.describe(
+						"With NOT_DONE, reset completion across and dissolve the entire equivalence set to correct a mistaken link.",
+					),
 				work_id: z.string().min(1).max(240),
 				status: z.enum(["DONE", "NOT_DONE"]),
 				due_override_at: z.string().max(40).nullable().optional(),
@@ -2842,11 +2866,15 @@ export function createServer(
 			if (!hasScope(principal, WRITE_SCOPE))
 				return domainFailure("SCC Lite write permission is missing.");
 			try {
+				const { item_key: _completionKey, ...request } = await prepareManualDoneRequest({
+					...input,
+					item_key: `work:${input.work_id}`,
+				});
 				return domainResult(
 					await runAuthoritativeManualMutation(
 						env,
 						"set_work_status",
-						input,
+						request,
 						principal.sub,
 						Date.now(),
 						scheduleMirror,

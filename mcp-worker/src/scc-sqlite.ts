@@ -18,7 +18,7 @@ import {
 	serializeSourceStructure,
 } from "./source-structure.ts";
 
-export const SCC_SQLITE_SCHEMA_VERSION = 15;
+export const SCC_SQLITE_SCHEMA_VERSION = 16;
 export const SCC_SQLITE_BACKFILL_VERSION = 1;
 
 export type SccMirrorCategory =
@@ -625,6 +625,13 @@ const MIGRATIONS: readonly Migration[] = [
 			`UPDATE inbox_entries SET status='APPLIED',processed_at=COALESCE(processed_at,created_at),processing_note='Migrated exactly once to canonical GENERAL todo (schema 15)' WHERE status='NEW'`,
 		],
 	},
+	{
+		version: 16,
+		name: "general_todo_activation",
+		statements: [
+			"ALTER TABLE manual_tasks ADD COLUMN activate_at TEXT CHECK (activate_at IS NULL OR task_scope = 'GENERAL')",
+		],
+	},
 ];
 
 function requiredText(value: string, field: string): string {
@@ -691,7 +698,10 @@ function exactIsoTimestamp(value: unknown, field: string): string | null {
 		!/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,9})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})$/.test(
 			text,
 		) ||
-		!Number.isFinite(Date.parse(text))
+		!Number.isFinite(Date.parse(text)) ||
+		new Date(`${text.slice(0, 10)}T12:00:00Z`).toISOString().slice(0, 10) !==
+			text.slice(0, 10) ||
+		Number(text.slice(11, 13)) > 23
 	) {
 		throw new Error(`${field} must be an exact ISO-8601 timestamp with a timezone`);
 	}
@@ -3729,8 +3739,10 @@ export class SccRepository {
 			return this.budgeted(
 				"manual_canonical_mutation",
 				"ESSENTIAL",
-				64 +
-					(["mark_done", "unmark_done"].includes(request.operation) ? 120 : 0) +
+				256 +
+					(["mark_done", "unmark_done", "set_work_status"].includes(request.operation)
+						? 120
+						: 0) +
 					(Array.isArray(request.input?.linked_item_keys)
 						? request.input.linked_item_keys.length * 3
 						: 0),
@@ -3762,7 +3774,12 @@ export class SccRepository {
 			requestHash,
 			committedAt,
 			() => {
-				const applied = this.applyManualMutation(operation, input, updatedBy, committedAt);
+				const applied = this.applyCompletionMutation(
+					operation,
+					input,
+					updatedBy,
+					committedAt,
+				);
 				return {
 					...applied,
 					outboxInput:
@@ -3794,7 +3811,7 @@ export class SccRepository {
 		};
 	}
 
-	private manualTaskResult(row: SqlRow): JsonRecord {
+	private manualTaskResult(row: SqlRow, now = new Date().toISOString()): JsonRecord {
 		return {
 			task_id: textValue(row.task_id),
 			task_scope: textValue(row.task_scope),
@@ -3802,7 +3819,11 @@ export class SccRepository {
 			course_name: row.course_name === null ? null : textValue(row.course_name),
 			title: textValue(row.title),
 			due_at: row.due_at === null ? null : textValue(row.due_at),
-			status: textValue(row.status),
+			status:
+				row.status === "ACTIVE" && row.activate_at && String(row.activate_at) > now
+					? "PENDING"
+					: textValue(row.status),
+			...(row.activate_at ? { activate_at: row.activate_at, stored_status: row.status } : {}),
 			note: row.note === null ? null : textValue(row.note),
 			origin: textValue(row.origin),
 			...(row.capture_json ? { capture: jsonRecord(row.capture_json) } : {}),
@@ -4111,6 +4132,287 @@ export class SccRepository {
 		return schoologyCompletionIdentities([...retained, ...events]);
 	}
 
+	// Equivalence is an explicit identity fact in completion_aliases. Source evidence
+	// only maps exact provider IDs to canonical work; titles never participate.
+	private applyCompletionMutation(
+		operation: SccManualMutationOperation,
+		input: JsonRecord,
+		updatedBy: string,
+		now: string,
+	) {
+		if (!["mark_done", "unmark_done", "set_work_status"].includes(operation))
+			return this.applyManualMutation(operation, input, updatedBy, now);
+		const identity = this.completionIdentities();
+		const evidence = this.sql
+			.exec<SqlRow>("SELECT work_id,source_item_id FROM work_evidence")
+			.toArray();
+		const ownersByKey = new Map<string, Set<string>>();
+		for (const row of evidence) {
+			if (!row.work_id || !row.source_item_id) continue;
+			const key = identity.canonical(textValue(row.source_item_id));
+			const owners = ownersByKey.get(key) ?? new Set<string>();
+			owners.add(textValue(row.work_id));
+			ownersByKey.set(key, owners);
+		}
+		const isWorkIdentity = (key: string) =>
+			ownersByKey.get(key)?.size === 1 || /^schoology:(assignment|event):/.test(key);
+		const workKeys = (id: string) => [
+			`work:${id}`,
+			...evidence
+				.filter((row) => row.work_id === id)
+				.map((row) => identity.canonical(textValue(row.source_item_id)))
+				.filter((key) => Boolean(key) && isWorkIdentity(key)),
+		];
+		const aliases = this.sql
+			.exec<{ alias_key: string; item_key: string }>(
+				"SELECT alias_key,item_key FROM completion_aliases",
+			)
+			.toArray();
+		const legacyKeys = this.sql
+			.exec<{ item_key: string }>("SELECT item_key FROM legacy_manual_done")
+			.toArray();
+		const physicalRoot = new Map(
+			legacyKeys.map((row) => [identity.canonical(row.item_key), row.item_key]),
+		);
+		const rootOf = (key: string) =>
+			aliases.find((row) => identity.canonical(row.alias_key) === identity.canonical(key))
+				?.item_key ??
+			physicalRoot.get(identity.canonical(key)) ??
+			key;
+		const clear = input.clear_equivalence === true;
+		if (input.clear_equivalence !== undefined && typeof input.clear_equivalence !== "boolean")
+			throw new Error("clear_equivalence must be boolean");
+		if (clear && (operation === "mark_done" || input.status === "DONE"))
+			throw new Error("clear_equivalence requires NOT_DONE/undo");
+		const canonical = operation === "set_work_status";
+		const explicitWorks = input.linked_work_ids ?? [];
+		const explicitItems = input.linked_item_keys ?? [];
+		if (
+			!Array.isArray(explicitWorks) ||
+			!Array.isArray(explicitItems) ||
+			explicitWorks.length + explicitItems.length > 20
+		)
+			throw new Error("At most 20 explicit equivalences are allowed");
+		if (clear && (explicitWorks.length || explicitItems.length))
+			throw new Error("Cannot link and clear equivalence together");
+		for (const id of explicitWorks) {
+			boundedText(id, "linked_work_id", 240, true);
+			if (!one(this.sql.exec("SELECT work_id FROM work_items WHERE work_id=?", String(id))))
+				throw new Error("Unknown linked_work_id");
+		}
+		const primaryKeys = canonical
+			? workKeys(String(input.work_id))
+			: identity.variants(String(input.item_key));
+		if (canonical && input.status !== "DONE" && (explicitWorks.length || explicitItems.length))
+			throw new Error("New equivalence links require DONE; undo retains existing links");
+		const explicitKeys = [
+			...explicitItems.map((key) => boundedText(key, "linked_item_key", 240, true)),
+			...explicitWorks.flatMap((id) => workKeys(String(id))),
+		];
+		const existingRoot = [...primaryKeys, ...explicitKeys]
+			.map(rootOf)
+			.find(
+				(key) =>
+					aliases.some((row) => row.item_key === key) ||
+					one(
+						this.sql.exec(
+							"SELECT item_key FROM legacy_manual_done WHERE item_key=?",
+							key,
+						),
+					),
+			);
+		const root = existingRoot ?? primaryKeys[0];
+		const linkedAlready = primaryKeys.some((key) =>
+			aliases.some(
+				(row) =>
+					identity.canonical(row.alias_key) === identity.canonical(key) ||
+					row.item_key === key,
+			),
+		);
+		const needsGroup = linkedAlready || explicitKeys.length > 0;
+		const applied = this.applyManualMutation(
+			operation,
+			canonical
+				? input
+				: { ...input, ...(explicitWorks.length ? { linked_item_keys: explicitKeys } : {}) },
+			updatedBy,
+			now,
+		);
+		let applicationRows = applied.applicationRows;
+		let changed = applied.changed;
+		const recordSecondary = (change: ReturnType<SccRepository["applyManualMutation"]>) => {
+			applicationRows += change.applicationRows;
+			changed ||= change.changed;
+			if (change.changed && change.entityKey !== applied.entityKey) {
+				this.sql.exec(
+					`INSERT INTO manual_entity_versions(entity_key,domain,record_key,entity_version,generation,updated_at)
+				 VALUES (?,?,?,?,?,?) ON CONFLICT(entity_key) DO UPDATE SET entity_version=excluded.entity_version,generation=excluded.generation,updated_at=excluded.updated_at`,
+					change.entityKey,
+					change.domain,
+					change.recordKey,
+					change.priorEntityVersion + 1,
+					Number(this.systemStateValue("phase6:authority_generation") || 0) + 1,
+					now,
+				);
+				applicationRows++;
+			}
+		};
+		let groupRoot = canonical ? root : String(applied.result.item_key);
+		if (canonical && needsGroup) {
+			const primaryWork = one(
+				this.sql.exec<SqlRow>(
+					"SELECT w.title,c.course_name FROM work_items w JOIN courses c ON c.course_id=w.course_id WHERE w.work_id=?",
+					String(input.work_id),
+				),
+			);
+			const keys = [...new Set([...primaryKeys, ...explicitKeys])].filter(
+				(key) => key !== groupRoot,
+			);
+			// Canonical explicit linking can join independently existing ledgers. Keep
+			// their physical rows and receipts, move only identity relationships.
+			let mergedRows = 0;
+			if (explicitKeys.length)
+				for (const candidateRoot of new Set(keys.map(rootOf))) {
+					if (
+						candidateRoot === groupRoot ||
+						!legacyKeys.some((row) => row.item_key === candidateRoot)
+					)
+						continue;
+					mergedRows += this.sql.exec(
+						"UPDATE completion_aliases SET item_key=? WHERE item_key=?",
+						groupRoot,
+						candidateRoot,
+					).rowsWritten;
+					this.sql.exec(
+						"INSERT INTO completion_aliases(alias_key,item_key,created_at) VALUES (?,?,?)",
+						candidateRoot,
+						groupRoot,
+						now,
+					);
+					mergedRows++;
+				}
+			applicationRows += mergedRows;
+			changed ||= mergedRows > 0;
+			const transition = this.applyManualMutation(
+				input.status === "DONE" ? "mark_done" : "unmark_done",
+				{
+					item_key: groupRoot,
+					...(!existingRoot
+						? { title: primaryWork?.title, course_name: primaryWork?.course_name }
+						: {}),
+					...(input.status === "DONE" ? { linked_item_keys: keys } : {}),
+				},
+				updatedBy,
+				now,
+			);
+			recordSecondary({ ...transition, changed: transition.changed || mergedRows > 0 });
+			groupRoot = String(transition.result.item_key);
+		}
+		const linkedKeys = this.sql
+			.exec<{ alias_key: string }>(
+				"SELECT alias_key FROM completion_aliases WHERE item_key=? ORDER BY alias_key",
+				groupRoot,
+			)
+			.toArray()
+			.map((row) => row.alias_key);
+		const groupKeys = new Set([groupRoot, ...linkedKeys].map(identity.canonical));
+		const workIds = new Set<string>();
+		for (const key of groupKeys)
+			if (
+				key.startsWith("work:") &&
+				one(this.sql.exec("SELECT work_id FROM work_items WHERE work_id=?", key.slice(5)))
+			)
+				workIds.add(key.slice(5));
+		for (const row of evidence)
+			if (
+				row.work_id &&
+				isWorkIdentity(identity.canonical(textValue(row.source_item_id))) &&
+				groupKeys.has(identity.canonical(textValue(row.source_item_id)))
+			)
+				workIds.add(textValue(row.work_id));
+		if (workIds.size > 20 || linkedKeys.length > 80)
+			throw new Error("Equivalence group exceeds bounded mutation size");
+		const status =
+			operation === "mark_done" || (canonical && input.status === "DONE")
+				? "DONE"
+				: "NOT_DONE";
+		for (const workId of workIds) {
+			if (canonical && workId === input.work_id) continue;
+			recordSecondary(
+				this.applyManualMutation(
+					"set_work_status",
+					{ work_id: workId, status },
+					updatedBy,
+					now,
+				),
+			);
+		}
+		// A canonical merge preserves older ledger rows. Synchronize their manual
+		// state too, especially before unlink, so no old DONE can reappear afterward.
+		for (const key of linkedKeys) {
+			const prior = one(
+				this.sql.exec<SqlRow>("SELECT done FROM legacy_manual_done WHERE item_key=?", key),
+			);
+			if (!prior || Number(prior.done) === Number(status === "DONE")) continue;
+			const entityKey = `legacy_manual_done:${key}`;
+			const priorEntityVersion = this.entityVersion(entityKey, null);
+			this.sql.exec(
+				"UPDATE legacy_manual_done SET done=?,marked_at=?,updated_at=? WHERE item_key=?",
+				Number(status === "DONE"),
+				now,
+				now,
+				key,
+			);
+			recordSecondary({
+				changed: true,
+				applicationRows: 1,
+				entityKey,
+				domain: "legacy_manual_done",
+				recordKey: key,
+				priorEntityVersion,
+				result: {},
+			});
+		}
+		if (clear && linkedKeys.length) {
+			// Reset the entire mistaken set before dissolving it. Retain all source
+			// evidence and independent per-work metadata; never restore an accidental DONE.
+			this.sql.exec("DELETE FROM completion_aliases WHERE item_key=?", groupRoot);
+			applicationRows += linkedKeys.length;
+			changed = true;
+		}
+		return {
+			...applied,
+			changed,
+			applicationRows,
+			result: {
+				...applied.result,
+				...(linkedKeys.length || explicitKeys.length || clear
+					? {
+							equivalence_item_keys: clear ? [] : [groupRoot, ...linkedKeys],
+							linked_work_ids: clear ? [] : [...workIds].sort(),
+							affected_work_items: [...workIds].sort().map((workId) => ({
+								work_id: workId,
+								title: one(
+									this.sql.exec<SqlRow>(
+										"SELECT title FROM work_items WHERE work_id=?",
+										workId,
+									),
+								)?.title,
+								status,
+							})),
+							completion_status: status,
+							...(clear
+								? {
+										linked_item_keys: [],
+										cleared_equivalence_item_keys: [groupRoot, ...linkedKeys],
+									}
+								: {}),
+						}
+					: {}),
+			},
+		};
+	}
+
 	private applyManualMutation(
 		operation: SccManualMutationOperation,
 		input: JsonRecord,
@@ -4147,7 +4449,7 @@ export class SccRepository {
 			const aliases = input.linked_item_keys === undefined ? [] : input.linked_item_keys;
 			if (
 				!Array.isArray(aliases) ||
-				aliases.length > 20 ||
+				aliases.length > 80 ||
 				(operation !== "mark_done" && aliases.length)
 			)
 				throw new Error(
@@ -4661,6 +4963,17 @@ export class SccRepository {
 				input.note === undefined || input.note === null
 					? null
 					: boundedText(input.note, "note", 2000) || null;
+			const activateAt =
+				input.activate_at == null
+					? null
+					: exactIsoTimestamp(input.activate_at, "activate_at");
+			const requestedStatus = input.status ?? "ACTIVE";
+			if (schoolTask && (supplied("activate_at") || supplied("status")))
+				throw new Error("Activation is GENERAL only");
+			if (requestedStatus !== "ACTIVE" && requestedStatus !== "PENDING")
+				throw new Error("status must be ACTIVE or PENDING");
+			if (requestedStatus === "PENDING" && !activateAt)
+				throw new Error("PENDING requires activate_at");
 			const taskId = `manual-task:${crypto.randomUUID()}`;
 			const entityKey = `manual_task:${taskId}`;
 			const priorEntityVersion = this.entityVersion(
@@ -4669,8 +4982,8 @@ export class SccRepository {
 			);
 			this.sql.exec(
 				`INSERT INTO manual_tasks
-				 (task_id, task_scope, section_id, course_name, title, due_at, status, note, origin, created_at, updated_at)
-				 VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', ?, 'USER', ?, ?)`,
+				 (task_id, task_scope, section_id, course_name, title, due_at, status, note, origin, created_at, updated_at, activate_at)
+				 VALUES (?, ?, ?, ?, ?, ?, 'ACTIVE', ?, 'USER', ?, ?, ?)`,
 				taskId,
 				schoolTask ? "SCHOOL" : "GENERAL",
 				course?.section_id ?? null,
@@ -4680,6 +4993,7 @@ export class SccRepository {
 				note,
 				now,
 				now,
+				activateAt,
 			);
 			const task = one(
 				this.sql.exec<SqlRow>("SELECT * FROM manual_tasks WHERE task_id = ?", taskId),
@@ -4693,7 +5007,7 @@ export class SccRepository {
 				recordKey: taskId,
 				priorEntityVersion,
 				result: {
-					task: this.manualTaskResult(task),
+					task: this.manualTaskResult(task, now),
 					downstream_mirror_required: false,
 					generation_scope: "MANUAL_TASKS",
 				},
@@ -4727,13 +5041,21 @@ export class SccRepository {
 		let dueAt = prior.due_at === null ? null : textValue(prior.due_at);
 		let note = prior.note === null ? null : textValue(prior.note);
 		let status = textValue(prior.status);
+		let activateAt = prior.activate_at == null ? null : textValue(prior.activate_at);
+		if (supplied("activate_at")) {
+			if (taskScope !== "GENERAL") throw new Error("Activation is GENERAL only");
+			activateAt =
+				input.activate_at === null
+					? null
+					: exactIsoTimestamp(input.activate_at, "activate_at");
+		}
 
 		if (operation === "update_manual_task") {
 			if (supplied("task_scope")) throw new Error("task_scope cannot be changed");
 			if (supplied("course_name")) throw new Error("course_name cannot be changed directly");
 			if (taskScope === "GENERAL" && supplied("section_id"))
 				throw new Error("GENERAL todos cannot acquire a school course");
-			if (!["title", "due_at", "note", "section_id"].some(supplied))
+			if (!["title", "due_at", "note", "section_id", "activate_at"].some(supplied))
 				throw new Error("update_manual_task requires at least one supplied patch field");
 			if (supplied("section_id")) {
 				sectionId = boundedText(input.section_id, "section_id", 80, true);
@@ -4747,13 +5069,23 @@ export class SccRepository {
 				note = input.note === null ? null : boundedText(input.note, "note", 2000) || null;
 		} else if (operation === "set_manual_task_status") {
 			status = boundedText(input.status, "status", 20, true);
-			if (status !== "ACTIVE" && status !== "DONE")
-				throw new Error("status must be ACTIVE or DONE");
+			if (!["ACTIVE", "PENDING", "DONE"].includes(status))
+				throw new Error("status must be ACTIVE, PENDING or DONE");
+			if (status === "PENDING") {
+				if (taskScope !== "GENERAL" || !activateAt)
+					throw new Error("PENDING requires GENERAL and activate_at");
+				status = "ACTIVE";
+			} else if (status === "ACTIVE") {
+				if (supplied("activate_at") && activateAt)
+					throw new Error("Use PENDING to schedule activation; ACTIVE activates now");
+				activateAt = null;
+			}
 		} else {
 			status = "DELETED";
 		}
 
 		const changed =
+			activateAt !== (prior.activate_at == null ? null : textValue(prior.activate_at)) ||
 			sectionId !== (prior.section_id === null ? null : textValue(prior.section_id)) ||
 			courseName !== (prior.course_name === null ? null : textValue(prior.course_name)) ||
 			title !== textValue(prior.title) ||
@@ -4763,7 +5095,7 @@ export class SccRepository {
 		if (changed)
 			this.sql.exec(
 				`UPDATE manual_tasks SET section_id = ?, course_name = ?, title = ?, due_at = ?,
-				 note = ?, status = ?, updated_at = ? WHERE task_id = ?`,
+				 note = ?, status = ?, updated_at = ?, activate_at = ? WHERE task_id = ?`,
 				sectionId,
 				courseName,
 				title,
@@ -4771,6 +5103,7 @@ export class SccRepository {
 				note,
 				status,
 				now,
+				activateAt,
 				taskId,
 			);
 		const task = one(
@@ -4785,7 +5118,7 @@ export class SccRepository {
 			recordKey: taskId,
 			priorEntityVersion,
 			result: {
-				task: this.manualTaskResult(task),
+				task: this.manualTaskResult(task, now),
 				downstream_mirror_required: false,
 				generation_scope: "MANUAL_TASKS",
 			},
@@ -5372,6 +5705,7 @@ export class SccDurableObject {
 					"/phase6/mutate",
 					"/phase6/completion-mutate",
 					"/phase6/completion-mutate-v2",
+					"/phase6/completion-mutate-v3",
 				].includes(path) &&
 				request.method === "POST"
 			) {
@@ -5405,7 +5739,10 @@ export class SccDurableObject {
 					delivery_scheduling: { alarm_rows: scheduledAlarm ? 1 : 0 },
 				});
 			}
-			if (path === "/manual-tasks/mutate" && request.method === "POST") {
+			if (
+				["/manual-tasks/mutate", "/manual-tasks/mutate-v2"].includes(path) &&
+				request.method === "POST"
+			) {
 				const body = await request.json<ManualTaskMutationRequest>();
 				return Response.json({ ok: true, result: this.repository.mutateManualTask(body) });
 			}

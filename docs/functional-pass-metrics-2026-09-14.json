@@ -1,0 +1,36 @@
+{
+  "baseline": "8b1245c",
+  "environment": "In-memory Node SQLite; 15 measured repetitions, excludes provider/network/model time",
+  "ranges": {
+    "default": {
+      "before": {
+        "bytes": 47372,
+        "median_ms": 35.15241699999996
+      },
+      "after": {
+        "bytes": 47372,
+        "median_ms": 34.69037500000002
+      }
+    },
+    "narrow": {
+      "before": {
+        "bytes": 36575,
+        "median_ms": 30.759708000000046
+      },
+      "after": {
+        "bytes": 36575,
+        "median_ms": 30.40712499999995
+      }
+    },
+    "calc": {
+      "before": {
+        "bytes": 36602,
+        "median_ms": 30.745124999999916
+      },
+      "after": {
+        "bytes": 36602,
+        "median_ms": 30.70287499999995
+      }
+    }
+  }
+}

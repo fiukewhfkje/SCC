@@ -367,6 +367,10 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 		...preserved,
 		manual_tasks: manualTasks,
 		todos,
+		pending_todos: [
+			...rows(input.pending_todos),
+			...rows(input.todos).filter((task) => task.status === "PENDING"),
+		],
 		course_coverage: rows(input.course_coverage),
 		source_context: sourceRows.filter((row) => row.source_authority === "CURRENT"),
 		historical_source_context: sourceRows.filter(
@@ -623,6 +627,35 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 				completion_state: "DONE",
 			};
 		});
+	// Keep source evidence intact but expose each explicitly linked unfinished job
+	// once. Additional representations are references, never independent actions.
+	const equivalenceRoots = new Map<string, string>();
+	for (const link of rows(input.completion_aliases)) {
+		equivalenceRoots.set(identity.canonical(text(link.alias_key)), text(link.item_key));
+		equivalenceRoots.set(identity.canonical(text(link.item_key)), text(link.item_key));
+	}
+	const representatives = new Map<string, string>();
+	for (const item of [
+		...assignments,
+		...events,
+		...school_work,
+		...rows(result.college.work_items),
+		...sourceRows.flatMap((row) => row.planning_tasks),
+		...sourceDocumentRows.flatMap((row) => row.planning_tasks),
+	] as Row[]) {
+		if (item.completion_state === "DONE") continue;
+		const key = text(item.item_key) || (item.work_id ? `work:${item.work_id}` : "");
+		const root =
+			equivalenceRoots.get(identity.canonical(key)) ??
+			(item.work_id ? equivalenceRoots.get(`work:${item.work_id}`) : undefined);
+		if (!root) continue;
+		const representative = representatives.get(root);
+		if (representative) {
+			item.actionability = "INFORMATIONAL";
+			item.equivalent_to = representative;
+		} else representatives.set(root, key);
+	}
+
 	return {
 		...result,
 		completed_reference,

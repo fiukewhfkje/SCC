@@ -18,7 +18,8 @@ const task = z
 		task_id: id,
 		task_scope: z.enum(["SCHOOL", "GENERAL"]),
 		title: z.string(),
-		status: z.enum(["ACTIVE", "DONE", "DELETED"]),
+		status: z.enum(["ACTIVE", "PENDING", "DONE", "DELETED"]),
+		activate_at: time.optional(),
 		due_at: time,
 		section_id: z.string().nullable(),
 		course_name: z.string().nullable(),
@@ -216,6 +217,7 @@ const context = z
 				reconciliation: records,
 			})
 			.passthrough(),
+		pending_todos: z.array(task).optional(),
 		manual_done: records,
 		timing_ms: details,
 	})

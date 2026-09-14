@@ -246,9 +246,39 @@ test("public discovery names are isolated and detailed/link inputs are advertise
 		const done = tools.find((t) => t.name === "mark_done").inputSchema.properties;
 		assert.ok(done.linked_item_keys);
 		assert.ok(done.linked_source_tasks);
+		const work = tools.find((t) => t.name === "set_work_status").inputSchema.properties;
+		for (const field of [
+			"linked_work_ids",
+			"linked_item_keys",
+			"linked_source_tasks",
+			"clear_equivalence",
+		])
+			assert.ok(work[field]);
+		const todo = tools.find((t) => t.name === "create_todo").inputSchema.properties;
+		assert.deepEqual(todo.status.enum, ["ACTIVE", "PENDING"]);
+		assert.ok(todo.activate_at);
 		// Valid inputs reach domain permission handling, rather than failing schema validation.
 		for (const [name, args] of [
 			["get_context", { view: "detailed", include_history: true }],
+			[
+				"set_work_status",
+				{
+					work_id: "lab",
+					status: "DONE",
+					linked_source_tasks: [{ section_id: "stats", title: "Sugar Packets Lab" }],
+					linked_work_ids: ["other"],
+				},
+			],
+			["set_work_status", { work_id: "lab", status: "NOT_DONE", clear_equivalence: true }],
+			[
+				"create_todo",
+				{ title: "Future", status: "PENDING", activate_at: "2026-10-13T12:00:00Z" },
+			],
+			["update_manual_task", { task_id: "todo", activate_at: null }],
+			[
+				"set_manual_task_status",
+				{ task_id: "todo", status: "PENDING", activate_at: "2026-10-13T12:00:00Z" },
+			],
 			[
 				"mark_done",
 				{
@@ -298,4 +328,21 @@ test("mutation success omits operational telemetry while preserving canonical re
 	);
 	assert.equal(failure.isError, true);
 	assert.equal(failure.structuredContent.mutation.applied, null);
+});
+
+test("PENDING todo mutation output retains structured activation and validates", () => {
+	const pending = {
+		...task,
+		task_scope: "GENERAL",
+		section_id: null,
+		course_name: null,
+		status: "PENDING",
+		activate_at: "2026-10-13T12:00:00Z",
+	};
+	for (const tool of ["create_todo", "update_manual_task", "set_manual_task_status"]) {
+		const result = formatToolResult(tool, { data: { ...receipt, task: pending } });
+		assert.notEqual(result.isError, true);
+		assert.equal(result.structuredContent.data.task.status, "PENDING");
+		assert.equal(result.structuredContent.data.task.activate_at, pending.activate_at);
+	}
 });

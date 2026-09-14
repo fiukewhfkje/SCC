@@ -616,8 +616,16 @@ export function buildSqliteGoogleContext(
 		manualTaskLowerBound,
 		new Date(broadRangeEnd).toISOString(),
 	);
+	const systemRows = readRows(
+		"SELECT state_key, state_value FROM system_state ORDER BY state_key",
+	);
 	const todoRows = readRows(
-		activeManualTaskQuery,
+		Number(systemRows.find((row) => row.state_key === "schema_version")?.state_value ?? 0) >= 16
+			? activeManualTaskQuery.replace(
+					"AND (due_at IS NULL",
+					"AND (activate_at IS NOT NULL OR due_at IS NULL",
+				)
+			: activeManualTaskQuery,
 		"GENERAL",
 		manualTaskLowerBound,
 		new Date(broadRangeEnd).toISOString(),
@@ -626,9 +634,6 @@ export function buildSqliteGoogleContext(
 	const evidences = readRows("SELECT * FROM work_evidence ORDER BY work_id, evidence_id");
 	const manuals = readRows("SELECT * FROM manual_state ORDER BY work_id");
 	const issues = readRows("SELECT * FROM reconciliation ORDER BY created_at, issue_id");
-	const systemRows = readRows(
-		"SELECT state_key, state_value FROM system_state ORDER BY state_key",
-	);
 	const noteRows = readRows("SELECT source_ref, note FROM manual_notes ORDER BY source_ref");
 	const collectorRows = readRows(
 		"SELECT source_id, provider, result_json FROM collector_state WHERE provider = 'SCHOOLOGY' ORDER BY source_id",
@@ -643,6 +648,15 @@ export function buildSqliteGoogleContext(
 	const system = stateMap(systemRows);
 	const sourceById = new Map(sources.map((row) => [text(row.source_id), row]));
 	const manualByWork = new Map(manuals.map((row) => [text(row.work_id), row]));
+	const evidenceOwners = new Map<string, Set<string>>();
+	for (const evidence of evidences) {
+		if (!evidence.work_id || !evidence.source_item_id) continue;
+		const key = text(evidence.source_item_id),
+			owners = evidenceOwners.get(key) ?? new Set<string>();
+		owners.add(text(evidence.work_id));
+		evidenceOwners.set(key, owners);
+	}
+
 	const evidenceByWork = new Map<string, SqlRow[]>();
 	for (const evidence of evidences.filter((row) => truthy(row.active) && text(row.work_id))) {
 		const id = text(evidence.work_id);
@@ -789,11 +803,16 @@ export function buildSqliteGoogleContext(
 		title: text(row.title),
 	}));
 	const contextTask = (row: SqlRow) => {
+		const pending =
+			row.status === "ACTIVE" &&
+			Boolean(row.activate_at) &&
+			Date.parse(text(row.activate_at)) > now.getTime();
 		const dueAt = row.due_at === null ? null : text(row.due_at);
 		const dueDate = dueAt ? dateInNewYork(dueAt) : "";
 		const recentlyOverdue =
 			Boolean(dueAt) && includeRecentOverdue && Date.parse(dueAt || "") < now.getTime();
-		if (dueAt && !(dueDate >= from && dueDate <= to) && !recentlyOverdue) return null;
+		if (!row.activate_at && dueAt && !(dueDate >= from && dueDate <= to) && !recentlyOverdue)
+			return null;
 		return {
 			task_id: text(row.task_id),
 			entity_version: Number(row.entity_version) || 0,
@@ -802,9 +821,10 @@ export function buildSqliteGoogleContext(
 			course_name: row.course_name === null ? null : text(row.course_name),
 			title: text(row.title),
 			due_at: dueAt,
-			status: text(row.status),
+			status: pending ? "PENDING" : text(row.status),
+			...(row.activate_at ? { activate_at: row.activate_at, stored_status: row.status } : {}),
 			completion_state: "NOT_DONE",
-			actionability: "ACTIONABLE",
+			actionability: pending ? "PENDING" : "ACTIONABLE",
 			resolution_basis: "MANUAL_TASK_STATE",
 			possible_duplicates: [] as Json[],
 			note: row.note === null ? null : text(row.note),
@@ -1233,7 +1253,14 @@ export function buildSqliteGoogleContext(
 					section_id: text(json(course.metadata_json).section_id),
 					course_name: text(course.course_name),
 					provider_keys: evidences
-						.filter((evidence) => evidence.work_id === work.work_id)
+						.filter(
+							(evidence) =>
+								evidence.work_id === work.work_id &&
+								(evidenceOwners.get(text(evidence.source_item_id))?.size === 1 ||
+									/^(?:schoology:(?:assignment|event):|section:[^:]+:assignment:)/.test(
+										text(evidence.source_item_id),
+									)),
+						)
 						.map((evidence) => text(evidence.source_item_id)),
 					provider_events: evidences
 						.filter(

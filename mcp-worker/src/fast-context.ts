@@ -14,7 +14,13 @@ const completionEffects = (row: Row) =>
 				task.resolution_basis === "MANUAL_DONE" || task.completion_state === "NOT_DONE",
 		)
 		.map((task) => ({
-			...pick(task, ["item_key", "completion_state", "actionability", "resolution_basis"]),
+			...pick(task, [
+				"item_key",
+				"completion_state",
+				"actionability",
+				"equivalent_to",
+				"resolution_basis",
+			]),
 			title: record(task.source_task).title ?? task.title,
 		}));
 // Only exact redundant text is removed; headers, links and other structure survive.
@@ -43,11 +49,13 @@ export function flatPlanningContext(input: Row) {
 				"course_name",
 				"title",
 				"due_at",
+				"activate_at",
 				"status",
 				"note",
 				"selection_mode",
 				"completion_state",
 				"actionability",
+				"equivalent_to",
 				"resolution_basis",
 				"possible_duplicates",
 				"capture",
@@ -86,6 +94,7 @@ export function flatPlanningContext(input: Row) {
 						"manual_completion_state",
 						"completion_state",
 						"actionability",
+						"equivalent_to",
 						"resolution_basis",
 						"selection_mode",
 					],
@@ -148,6 +157,7 @@ export function flatPlanningContext(input: Row) {
 						"record_state",
 						"completion_state",
 						"actionability",
+						"equivalent_to",
 						"resolution_basis",
 					]),
 				),
@@ -362,6 +372,7 @@ export function fastPlanningContext(input: Row) {
 							"manual_completion_state",
 							"completion_state",
 							"actionability",
+							"equivalent_to",
 							"resolution_basis",
 						].includes(key) &&
 						JSON.stringify(assignment[key]) !== JSON.stringify(value),

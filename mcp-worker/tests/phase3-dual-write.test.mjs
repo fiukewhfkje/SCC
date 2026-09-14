@@ -35,7 +35,7 @@ test("SQLite-first mutation returns the durable commit and never calls Google fi
 		SCC_SQLITE: fakeSqlite(async (url) => {
 			const path = new URL(url).pathname;
 			paths.push(path);
-			if (path === "/phase6/completion-mutate-v2")
+			if (path === "/phase6/completion-mutate-v3")
 				return Response.json({
 					ok: true,
 					result: {
@@ -65,7 +65,7 @@ test("SQLite-first mutation returns the durable commit and never calls Google fi
 		assert.equal(googleCalls, 0);
 		await scheduled;
 		assert.equal(googleCalls, 0);
-		assert.deepEqual(paths, ["/phase6/completion-mutate-v2", "/phase6/outbox/next"]);
+		assert.deepEqual(paths, ["/phase6/completion-mutate-v3", "/phase6/outbox/next"]);
 	} finally {
 		globalThis.fetch = originalFetch;
 	}
@@ -171,5 +171,5 @@ test("an older Durable Object rejects linked completion before any legacy write"
 			/Not found/,
 		);
 	}
-	assert.deepEqual(paths, ["/phase6/completion-mutate-v2", "/phase6/completion-mutate-v2"]);
+	assert.deepEqual(paths, ["/phase6/completion-mutate-v3", "/phase6/completion-mutate-v3"]);
 });
