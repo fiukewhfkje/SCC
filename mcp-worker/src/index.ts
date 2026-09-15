@@ -279,7 +279,7 @@ const SCC_ROUTINE_CRON = "*/10 * * * *";
 const SCC_WORKER_PLACEMENT = "gcp:us-east4";
 
 export const GET_CONTEXT_TOOL_DESCRIPTION =
-	"PRIMARY READ for normal current school/planning/homework questions. One get_context call is normally sufficient: answer homework questions directly from raw teacher rows. Do not call again or escalate to diagnostics or SQL unless required evidence is genuinely absent or the user is explicitly debugging SCC. For broad current work request today ±7 days. Default planning_evidence groups SCHOOL manual tasks, assignments, generic events, teacher rows and college work by course; GENERAL todos stay separate. ACTIVE manual work is authoritative regardless of source availability or similar imported titles. For what's left/what else/am I done/next: subtract explicit DONE/COMPLETED work and clear semantic repeats in completed_reference or other completed planning items. Silently exclude clear completed matches; never mention them merely to say they are done. User-confirmed completion outranks stale reminders. Never confidently resurrect completed work; genuinely uncertain equivalence is AMBIGUOUS. One completed action never hides a separate unfinished action. Backend owns exact keys and explicitly confirmed links; natural-language interpretation is model-owned. Read raw teacher text, useful cells, document context and manual_note as first-class evidence, even without formal assignments or homework labels. Events use date overlap, not homework classifiers. Missing required or stale configured sources means incomplete coverage, not no work; optional absent Stats teacher documents do not fail coverage. Current source authority outranks history. College NEAREST_UPCOMING is explicit; preserve selected source precedence and conflicts. Copy stable item_key/source_ref/task_id/work_id exactly; use source_task with the exact individual raw fragment only when no key exists. completed_reference selects exact relevant identities plus DONE facts marked within 30 days before the window through its end. view=detailed/include_history retrieves caches, ledger and provenance; read-only SQL retrieves full stored snapshots.";
+	"PRIMARY READ for normal current school/planning/homework questions. One get_context call is normally sufficient: answer homework questions directly from raw teacher rows. Do not call again or escalate to diagnostics or SQL unless required evidence is genuinely absent or the user is explicitly debugging SCC. For broad current work request today ±7 days. Default planning_evidence groups SCHOOL manual tasks, assignments, generic events, teacher rows and college work by course; GENERAL todos stay separate. ACTIVE manual work is authoritative regardless of source availability or similar imported titles. For what's left/what else/am I done/next: subtract explicit DONE/COMPLETED work and clear semantic repeats in completed_reference or other completed planning items. Silently exclude clear completed matches; never mention them merely to say they are done. User-confirmed completion outranks stale reminders. Never confidently resurrect completed work; genuinely uncertain equivalence is AMBIGUOUS. One completed action never hides a separate unfinished action. Persist newly recognized high-confidence equivalents with the separate equivalence-link mutation, even when unfinished, and immediately disclose every new link. Treat equivalent_to as another representation of the same assignment. Backend owns exact keys and explicitly confirmed links; natural-language interpretation is model-owned. Read raw teacher text, useful cells, document context and manual_note as first-class evidence, even without formal assignments or homework labels. Events use date overlap, not homework classifiers. Missing required or stale configured sources means incomplete coverage, not no work; optional absent Stats teacher documents do not fail coverage. Current source authority outranks history. College NEAREST_UPCOMING is explicit; preserve selected source precedence and conflicts. Copy stable item_key/source_ref/task_id/work_id exactly; use source_task with the exact individual raw fragment only when no key exists. completed_reference selects exact relevant identities plus DONE facts marked within 30 days before the window through its end. view=detailed/include_history retrieves caches, ledger and provenance; read-only SQL retrieves full stored snapshots.";
 
 export const CREATE_MANUAL_TASK_TOOL_DESCRIPTION =
 	"Create one first-class manual school task for an exact canonical high-school section_id. Send a concise title and optional exact ISO due_at with a timezone; the Worker stores structured time and does not parse natural-language dates. ChatGPT/caller must interpret day/date language before calling. When a due day is clear but no clock time is given, the caller convention is 11:59 PM America/New_York on that date; use a clearly stated time exactly when one is given. Supply the same mutation_id when retrying the same logical create so the retry is idempotent and returns the same task; different mutation IDs intentionally allow identical tasks.";
@@ -300,7 +300,7 @@ export const IMPORT_COURSE_PLAN_TOOL_DESCRIPTION =
 	"Preview or atomically commit a ChatGPT-interpreted course-plan proposal. ChatGPT, not TypeScript, reads the PDF and must resolve semantic ambiguity before preview. Always call mode=preview first. SCC deterministically validates course/source identity, stable WorkItem matching, assessment dates/windows, provenance, duplicates, and database/source conflicts without writing. If preview reports conflicts, ask the user and include explicit conflict_resolutions in a new preview. Commit requires the exact preview_token and revalidates the proposal against current SQLite state before differential transactional writes. Never send PDF bytes, secrets, bearer URLs, or unresolved guesses.";
 
 export const SET_WORK_STATUS_TOOL_DESCRIPTION =
-	"Set the explicit user state for any canonical SCHOOL or college work_id to DONE or NOT_DONE. ManualState is user authority and is preserved separately from live source evidence. Optional due, requirement, title, and note fields are attached to that work_id; exact retries are idempotent. This never edits Blackboard or Schoology. Semantic equivalence belongs to ChatGPT: on explicit user completion, inspect already available same-course planning evidence and include exact linked_item_keys, linked_source_tasks or linked_work_ids for obvious equivalent assignments in this SAME atomic DONE mutation. Do not request permission for each obvious duplicate or repeat planning/debugging reads when current evidence is sufficient. If ambiguous, do not link; never complete a whole multi-action teacher row for one fragment. Report which additional representations were linked/completed using the mutation result. NOT_DONE propagates while preserving links. To correct a mistaken link send NOT_DONE with clear_equivalence=true: inherited completion is removed, direct completion is preserved, and the set is dissolved. Source evidence and per-work metadata remain intact.";
+	"Set the explicit user state for any canonical SCHOOL or college work_id to DONE or NOT_DONE. ManualState is user authority and is preserved separately from live source evidence. Optional due, requirement, title, and note fields are attached to that work_id; exact retries are idempotent. This never edits Blackboard or Schoology. Semantic equivalence belongs to ChatGPT: on explicit user completion, inspect already available same-course planning evidence and include exact linked_item_keys, linked_source_tasks or linked_work_ids for obvious equivalent assignments in this SAME atomic DONE mutation. Do not request permission for each obvious duplicate or repeat planning/debugging reads when current evidence is sufficient. If ambiguous, do not link; never complete a whole multi-action teacher row for one fragment. If any new semantic equivalence is persisted, MUST immediately disclose each newly linked representation to the user using new_equivalence_links. NOT_DONE propagates while preserving links. To correct a mistaken link send NOT_DONE with clear_equivalence=true: inherited completion is removed, direct completion is preserved, and the set is dissolved. Source evidence and per-work metadata remain intact.";
 
 export const CHECK_INTEGRITY_TOOL_DESCRIPTION =
 	"Run a bounded read-only integrity audit of the additive college LMS model, first-class manual tasks, and canonical teacher-source structure. It reports duplicate work/evidence IDs, duplicate candidates, orphaned manual state/evidence, invalid course references, unresolved reconciliation, unlinked ICS events, source conflicts, stale Blackboard ICS sources, malformed or orphaned manual-task state, and malformed dated or source-level document structure. Healthy manual tasks do not require Evidence or Reconciliation. It never repairs or deletes rows.";
@@ -342,6 +342,7 @@ export const SCC_TOOL_NAMES = Object.freeze({
 	DELETE_MANUAL_TASK: "delete_manual_task",
 	IMPORT_COURSE_PLAN: "import_course_plan",
 	SET_WORK_STATUS: "set_work_status",
+	LINK_EQUIVALENCE: "link_equivalence",
 	RESOLVE_BLACKBOARD_DUE_CONFLICT: "resolve_blackboard_due_conflict",
 	CHECK_INTEGRITY: "check_integrity",
 	DIAGNOSE_SYSTEM: "diagnose_system",
@@ -2308,7 +2309,7 @@ export function createServer(
 		SCC_TOOL_NAMES.MARK_DONE,
 		{
 			description:
-				"Compatibility completion for item_key or a teacher fragment without a canonical work_id. When work_id is present use the canonical work status mutation for SCHOOL and college alike. After user confirmation, mark the item DONE inside SCC. Prefer the exact item_key from planning; include title/course_name for future completed_reference. linked_item_keys/linked_source_tasks record exact equivalents explicitly selected by ChatGPT from current same-course evidence; no extra confirmation or read is needed for obvious duplicates. Report additional linked/completed representations afterward. Use source_task only for a model-defined task with no returned key; keep its title/date identity unchanged on retries. Never mark an entire multi-action row for one action. No external provider writes; genuine provider submission remains separate.",
+				"Compatibility completion for item_key or a teacher fragment without a canonical work_id. When work_id is present use the canonical work status mutation for SCHOOL and college alike. After user confirmation, mark the item DONE inside SCC. Prefer the exact item_key from planning; include title/course_name for future completed_reference. linked_item_keys/linked_source_tasks record exact equivalents explicitly selected by ChatGPT from current same-course evidence; no extra confirmation or read is needed for obvious duplicates. If any new semantic equivalence is persisted, MUST immediately disclose each newly linked representation to the user using new_equivalence_links. Use source_task only for a model-defined task with no returned key; keep its title/date identity unchanged on retries. Never mark an entire multi-action row for one action. No external provider writes; genuine provider submission remains separate.",
 			inputSchema: z
 				.object({
 					mutation_id: z
@@ -2805,6 +2806,81 @@ export function createServer(
 			} catch (error) {
 				return domainFailure(
 					`SCC Lite import_course_plan failed: ${safeErrorMessage(error)}`,
+				);
+			}
+		},
+	);
+
+	registerSccTool(
+		server,
+		SCC_TOOL_NAMES.LINK_EQUIVALENCE,
+		{
+			description:
+				"Persist exact assignment equivalence independently of completion. After reading planning evidence, ChatGPT selects high-confidence equivalent representations; the backend never infers meaning. Supports canonical work_id, provider item_key, teacher source_task, and first-class manual task_id (including raw GENERAL captures). Does not rewrite captures. If any new semantic equivalence is persisted, the assistant MUST immediately disclose each newly linked representation to the user using new_equivalence_links. Existing direct DONE propagates inherited completion. To correct a link use the undo-completion mutation with the returned identity_key and clear_equivalence=true; direct completion survives. Never call this for merely similar or ambiguous assignments. The planning read remains read-only.",
+			inputSchema: z.object({
+				mutation_id: z
+					.string()
+					.regex(/^[A-Za-z0-9_-]{8,160}$/)
+					.optional(),
+				members: z
+					.array(
+						z.union([
+							z.object({ work_id: z.string().min(1).max(235) }).strict(),
+							z.object({ task_id: z.string().min(1).max(233) }).strict(),
+							z
+								.object({
+									item_key: z.string().min(1).max(240),
+									title: z.string().max(500).optional(),
+								})
+								.strict(),
+							z.object({ source_task: sourceTaskInput }).strict(),
+						]),
+					)
+					.min(2)
+					.max(20),
+			}),
+			annotations: {
+				title: "Link Equivalent Assignments",
+				readOnlyHint: false,
+				destructiveHint: false,
+				idempotentHint: true,
+				openWorldHint: false,
+			},
+			...toolAuthWrite,
+		},
+		async (input) => {
+			if (!hasScope(principal, WRITE_SCOPE))
+				return domainFailure("SCC Lite write permission is missing.");
+			try {
+				const members = await Promise.all(
+					input.members.map(async (member) => {
+						if ("work_id" in member) return { item_key: `work:${member.work_id}` };
+						if ("task_id" in member) return { item_key: `manual:${member.task_id}` };
+						return prepareManualDoneRequest(member);
+					}),
+				);
+				return domainResult(
+					await runAuthoritativeManualMutation(
+						env,
+						"link_equivalence",
+						{
+							mutation_id: input.mutation_id,
+							item_keys: members.map((member) => member.item_key),
+							titles: Object.fromEntries(
+								members
+									.filter((member) => "title" in member && member.title)
+									.map((member) => [
+										member.item_key,
+										"title" in member ? member.title : "",
+									]),
+							),
+						},
+						principal.sub,
+					),
+				);
+			} catch (error) {
+				return domainFailure(
+					`SCC Lite link_equivalence failed: ${safeErrorMessage(error)}`,
 				);
 			}
 		},

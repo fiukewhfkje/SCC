@@ -33,6 +33,7 @@ export type SccMirrorCategory =
 	| "repair";
 
 export type SccManualMutationOperation =
+	| "link_equivalence"
 	| "mark_done"
 	| "unmark_done"
 	| "set_manual_note"
@@ -3921,6 +3922,7 @@ export class SccRepository {
 		const operation = request.operation;
 		if (
 			!new Set<SccManualMutationOperation>([
+				"link_equivalence",
 				"mark_done",
 				"unmark_done",
 				"set_manual_note",
@@ -3941,12 +3943,15 @@ export class SccRepository {
 			requestHash,
 			committedAt,
 			() => {
+				const aliasesBefore = this.equivalenceAliases();
 				const applied = this.applyCompletionMutation(
 					operation,
 					input,
 					updatedBy,
 					committedAt,
 				);
+				this.projectManualCompletion(applied, committedAt);
+				this.addEquivalenceReceipt(applied.result, aliasesBefore);
 				return {
 					...applied,
 					outboxInput:
@@ -3956,6 +3961,7 @@ export class SccRepository {
 				};
 			},
 			testHooks,
+			{ enqueueGoogleOutbox: operation !== "link_equivalence" },
 		);
 	}
 
@@ -4035,10 +4041,28 @@ export class SccRepository {
 			operation,
 			requestHash,
 			committedAt,
-			() => ({
-				...this.applyManualTaskMutation(operation, request.input, committedAt),
-				outboxInput: {},
-			}),
+			() => {
+				const applied = this.applyManualTaskMutation(operation, request.input, committedAt);
+				if (
+					operation === "set_manual_task_status" &&
+					this.equivalenceAliases().some((row) =>
+						[row.alias_key, row.item_key].includes(`manual:${request.input.task_id}`),
+					)
+				) {
+					const key = `manual:${request.input.task_id}`;
+					const completion = this.applyCompletionMutation(
+						request.input.status === "DONE" ? "mark_done" : "unmark_done",
+						{ item_key: key },
+						updatedBy,
+						committedAt,
+					);
+					this.projectManualCompletion(completion, committedAt);
+					applied.changed ||= completion.changed;
+					applied.applicationRows += completion.applicationRows;
+					applied.result.completion = completion.result;
+				}
+				return { ...applied, outboxInput: {} };
+			},
 			testHooks,
 			{
 				enqueueGoogleOutbox: false,
@@ -4299,6 +4323,310 @@ export class SccRepository {
 		return schoologyCompletionIdentities([...retained, ...events]);
 	}
 
+	private equivalenceAliases() {
+		return this.sql
+			.exec<{ alias_key: string; item_key: string }>(
+				"SELECT alias_key,item_key FROM completion_aliases ORDER BY alias_key",
+			)
+			.toArray();
+	}
+
+	private equivalenceMember(key: string) {
+		const claims = this.completionProvenanceRows().filter(
+			(row) =>
+				this.completionIdentities().canonical(row.identity_key) ===
+				this.completionIdentities().canonical(key),
+		);
+		const direct = claims.some((row) => Number(row.direct_done) === 1);
+		const inherited = claims.some((row) => Number(row.inherited_done) === 1);
+		const row = key.startsWith("work:")
+			? one(
+					this.sql.exec<SqlRow>(
+						"SELECT title FROM work_items WHERE work_id=?",
+						key.slice(5),
+					),
+				)
+			: key.startsWith("manual:")
+				? one(
+						this.sql.exec<SqlRow>(
+							"SELECT title FROM manual_tasks WHERE task_id=?",
+							key.slice(7),
+						),
+					)
+				: (one(
+						this.sql.exec<SqlRow>(
+							"SELECT title FROM legacy_manual_done WHERE item_key=?",
+							key,
+						),
+					) ??
+					one(
+						this.sql.exec<SqlRow>(
+							"SELECT observed_title AS title FROM work_evidence WHERE source_item_id=? LIMIT 1",
+							key,
+						),
+					));
+		return {
+			identity_key: key,
+			title: textValue(row?.title) || key,
+			source_type: key.startsWith("manual:")
+				? "MANUAL_TASK"
+				: key.startsWith("work:")
+					? "CANONICAL_WORK"
+					: key.startsWith("source:")
+						? "TEACHER_SOURCE"
+						: "PROVIDER_ITEM",
+			direct_done: direct,
+			inherited_done: inherited,
+			completion_effect: direct
+				? "DIRECT_DONE"
+				: inherited
+					? "INHERITED_DONE"
+					: "LINKED_ONLY",
+		};
+	}
+
+	private addEquivalenceReceipt(
+		result: JsonRecord,
+		before: ReturnType<SccRepository["equivalenceAliases"]>,
+	) {
+		const after = this.equivalenceAliases();
+		const root = (key: string, aliases: typeof before) =>
+			aliases.find((row) => row.alias_key === key)?.item_key ?? key;
+		const added = after.filter(
+			(row) => root(row.alias_key, before) !== root(row.item_key, before),
+		);
+		result.new_equivalence_links = added.map((row) => ({
+			from: this.equivalenceMember(row.item_key),
+			to: this.equivalenceMember(row.alias_key),
+			newly_created: true,
+		}));
+		result.disclosure_required = added.length > 0;
+		result.disclosure_instruction = added.length
+			? "MUST immediately disclose each newly linked representation to the user."
+			: null;
+		const keys = result.equivalence_item_keys ?? result.cleared_equivalence_item_keys;
+		const affected = Array.isArray(result.cleared_equivalence_item_keys)
+			? result.cleared_equivalence_item_keys
+			: keys;
+		result.equivalence_members = Array.isArray(affected)
+			? affected.map((key) => this.equivalenceMember(String(key)))
+			: [];
+	}
+
+	// Project completion onto manual tasks without altering capture text, association,
+	// IDs, activation, or capture metadata. Deleted tasks are never resurrected.
+	private projectManualCompletion(
+		applied: ReturnType<SccRepository["applyManualMutation"]>,
+		now: string,
+	) {
+		const keys = applied.result.cleared_equivalence_item_keys ??
+			applied.result.equivalence_item_keys ?? [
+				applied.result.requested_item_key ?? applied.result.item_key,
+			];
+		for (const key of Array.isArray(keys) ? keys : []) {
+			if (typeof key !== "string" || !key.startsWith("manual:")) continue;
+			const member = this.equivalenceMember(key);
+			const status = member.direct_done || member.inherited_done ? "DONE" : "ACTIVE";
+			const taskId = key.slice(7);
+			const changed = this.sql.exec(
+				"UPDATE manual_tasks SET status=?,updated_at=? WHERE task_id=? AND status <> 'DELETED' AND status<>?",
+				status,
+				now,
+				taskId,
+				status,
+			).rowsWritten;
+			if (!changed) continue;
+			applied.changed = true;
+			applied.applicationRows += changed + 1;
+			this.sql.exec(
+				`INSERT INTO manual_entity_versions(entity_key,domain,record_key,entity_version,generation,updated_at)
+			 VALUES (?,'manual_tasks',?,1,0,?) ON CONFLICT(entity_key) DO UPDATE SET entity_version=entity_version+1,updated_at=excluded.updated_at`,
+				`manual_task:${taskId}`,
+				taskId,
+				now,
+			);
+		}
+	}
+
+	private applyEquivalenceLink(
+		input: JsonRecord,
+		updatedBy: string,
+		now: string,
+	): ReturnType<SccRepository["applyManualMutation"]> {
+		if (
+			!Array.isArray(input.item_keys) ||
+			input.item_keys.length < 2 ||
+			input.item_keys.length > 20
+		)
+			throw new Error("item_keys requires 2 to 20 exact identities");
+		const identity = this.completionIdentities();
+		const requested = [
+			...new Set(
+				input.item_keys.map((key) =>
+					identity.canonical(boundedText(key, "item_key", 240, true)),
+				),
+			),
+		];
+		if (requested.length < 2) throw new Error("At least two distinct identities are required");
+		const aliases = this.equivalenceAliases();
+		const rootOf = (key: string) =>
+			aliases.find((row) => identity.canonical(row.alias_key) === key)?.item_key ?? key;
+		const roots = new Set(requested.map(rootOf));
+		const keys = new Set([
+			...requested,
+			...roots,
+			...aliases.filter((row) => roots.has(row.item_key)).map((row) => row.alias_key),
+		]);
+		const evidence = this.sql
+			.exec<SqlRow>("SELECT work_id,source_item_id FROM work_evidence")
+			.toArray();
+		let grew = true;
+		while (grew) {
+			const size = keys.size;
+			for (const row of evidence) {
+				const provider = identity.canonical(textValue(row.source_item_id));
+				const owners = new Set(
+					evidence
+						.filter(
+							(candidate) =>
+								identity.canonical(textValue(candidate.source_item_id)) ===
+								provider,
+						)
+						.map((candidate) => candidate.work_id),
+				);
+				if (owners.size !== 1 || !/^schoology:(assignment|event):/.test(provider)) continue;
+				const work = `work:${row.work_id}`;
+				if (keys.has(work) || keys.has(provider)) {
+					keys.add(work);
+					keys.add(provider);
+				}
+			}
+			for (const key of [...keys]) {
+				const root = rootOf(key);
+				keys.add(root);
+				for (const alias of aliases) if (alias.item_key === root) keys.add(alias.alias_key);
+			}
+			grew = keys.size !== size;
+		}
+		// Exact provider evidence may identify a canonical work, but shared teacher
+		// rows are never expanded into assignments.
+		for (const key of [...keys]) {
+			if (key.startsWith("work:")) {
+				if (
+					!one(
+						this.sql.exec(
+							"SELECT work_id FROM work_items WHERE work_id=?",
+							key.slice(5),
+						),
+					)
+				)
+					throw new Error("Unknown work_id");
+			} else if (key.startsWith("manual:")) {
+				const task = one(
+					this.sql.exec<SqlRow>(
+						"SELECT status FROM manual_tasks WHERE task_id=?",
+						key.slice(7),
+					),
+				);
+				if (!task || task.status === "DELETED")
+					throw new Error("Unknown or deleted manual task");
+				if (
+					task.status === "DONE" &&
+					!this.completionProvenanceRows().some((row) => row.identity_key === key)
+				)
+					this.setCompletionProvenance(key, "DIRECT", true, now);
+			}
+		}
+		if (keys.size > 80) throw new Error("Equivalence group exceeds bounded mutation size");
+		const root = rootOf(requested[0]);
+		const entityKey = `legacy_manual_done:${root}`;
+		const priorEntityVersion = this.entityVersion(
+			entityKey,
+			optionalVersion(input.expected_version),
+		);
+		let applicationRows = 0;
+		for (const key of keys) {
+			if (
+				!one(this.sql.exec("SELECT item_key FROM legacy_manual_done WHERE item_key=?", key))
+			) {
+				this.setLegacyManualDone(
+					{
+						item_key: key,
+						done: false,
+						title: textValue((input.titles as JsonRecord | undefined)?.[key]),
+						marked_at: now,
+						updated_at: now,
+					},
+					"INHERITED",
+				);
+				applicationRows++;
+			}
+		}
+		for (const key of keys) {
+			if (key === root) continue;
+			if (aliases.some((row) => row.alias_key === key && row.item_key === root)) continue;
+			this.sql.exec(
+				"INSERT INTO completion_aliases(alias_key,item_key,created_at) VALUES (?,?,?) ON CONFLICT(alias_key) DO UPDATE SET item_key=excluded.item_key",
+				key,
+				root,
+				now,
+			);
+			applicationRows++;
+		}
+		const anyDone = [...keys].some((key) => this.equivalenceMember(key).direct_done);
+		for (const key of keys) {
+			this.setCompletionProvenance(
+				key,
+				"INHERITED",
+				anyDone && !this.equivalenceMember(key).direct_done,
+				now,
+			);
+			applicationRows += this.sql.exec(
+				"UPDATE legacy_manual_done SET done=?,updated_at=? WHERE item_key=? AND done<>?",
+				Number(anyDone),
+				now,
+				key,
+				Number(anyDone),
+			).rowsWritten;
+			if (key.startsWith("work:")) {
+				const change = this.applyManualMutation(
+					"set_work_status",
+					{ work_id: key.slice(5), status: anyDone ? "DONE" : "NOT_DONE" },
+					updatedBy,
+					now,
+					"INHERITED",
+				);
+				applicationRows += change.applicationRows;
+				if (change.changed) {
+					this.sql.exec(
+						`INSERT INTO manual_entity_versions(entity_key,domain,record_key,entity_version,generation,updated_at)
+					 VALUES (?,?,?,?,?,?) ON CONFLICT(entity_key) DO UPDATE SET entity_version=excluded.entity_version,generation=excluded.generation,updated_at=excluded.updated_at`,
+						change.entityKey,
+						change.domain,
+						change.recordKey,
+						change.priorEntityVersion + 1,
+						Number(this.systemStateValue("phase6:authority_generation") || 0) + 1,
+						now,
+					);
+					applicationRows++;
+				}
+			}
+		}
+		return {
+			changed: applicationRows > 0,
+			applicationRows,
+			entityKey,
+			domain: "legacy_manual_done",
+			recordKey: root,
+			priorEntityVersion,
+			result: {
+				equivalence_group_id: root,
+				equivalence_item_keys: [...keys],
+				already_existed: roots.size === 1,
+			},
+		};
+	}
+
 	// Equivalence is an explicit identity fact in completion_aliases. Source evidence
 	// only maps exact provider IDs to canonical work; titles never participate.
 	private applyCompletionMutation(
@@ -4307,6 +4635,8 @@ export class SccRepository {
 		updatedBy: string,
 		now: string,
 	) {
+		if (operation === "link_equivalence")
+			return this.applyEquivalenceLink(input, updatedBy, now);
 		if (!["mark_done", "unmark_done", "set_work_status"].includes(operation))
 			return this.applyManualMutation(operation, input, updatedBy, now);
 		const identity = this.completionIdentities();

@@ -637,6 +637,8 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 	const representatives = new Map<string, string>();
 	for (const item of [
 		...assignments,
+		...manualTasks,
+		...todos,
 		...events,
 		...school_work,
 		...rows(result.college.work_items),
@@ -644,11 +646,14 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 		...sourceDocumentRows.flatMap((row) => row.planning_tasks),
 	] as Row[]) {
 		if (item.completion_state === "DONE") continue;
-		const key = text(item.item_key) || (item.work_id ? `work:${item.work_id}` : "");
+		const key =
+			text(item.item_key) ||
+			(item.work_id ? `work:${item.work_id}` : item.task_id ? `manual:${item.task_id}` : "");
 		const root =
 			equivalenceRoots.get(identity.canonical(key)) ??
 			(item.work_id ? equivalenceRoots.get(`work:${item.work_id}`) : undefined);
 		if (!root) continue;
+		item.equivalence_group_id = root;
 		const representative = representatives.get(root);
 		if (representative) {
 			item.actionability = "INFORMATIONAL";

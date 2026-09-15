@@ -32,7 +32,7 @@ const task = z
 const contextTask = task
 	.extend({
 		completion_state: z.literal("NOT_DONE"),
-		actionability: z.literal("ACTIONABLE"),
+		actionability: z.enum(["ACTIONABLE", "INFORMATIONAL"]),
 		resolution_basis: z.literal("MANUAL_TASK_STATE"),
 		selection_mode: z.enum(["REQUESTED_RANGE", "RECENTLY_OVERDUE", "UNDATED_ACTIVE"]),
 	})
@@ -228,7 +228,7 @@ const compactManual = z
 		title: z.string(),
 		status: z.literal("ACTIVE"),
 		completion_state: z.literal("NOT_DONE"),
-		actionability: z.literal("ACTIONABLE"),
+		actionability: z.enum(["ACTIONABLE", "INFORMATIONAL"]),
 	})
 	.passthrough();
 const compactCompletion = z
@@ -390,6 +390,14 @@ const mutation = z
 		changed: z.boolean(),
 		replay: z.boolean(),
 		entity_version: z.number().int().nonnegative(),
+		new_equivalence_links: records
+			.optional()
+			.describe(
+				"Every newly persisted semantic link. MUST immediately disclose each representation to the user.",
+			),
+		disclosure_required: z.boolean().optional(),
+		disclosure_instruction: z.string().nullable().optional(),
+		equivalence_members: records.optional(),
 	})
 	.passthrough();
 const domains: Record<string, z.ZodType> = {
@@ -435,6 +443,13 @@ const domains: Record<string, z.ZodType> = {
 		.describe(
 			"Read-only query rows, execution bounds and column metadata; arbitrary SQL column names are preserved.",
 		),
+	link_equivalence: mutation.extend({
+		equivalence_group_id: id,
+		equivalence_item_keys: z.array(id),
+		new_equivalence_links: records,
+		disclosure_required: z.boolean(),
+		equivalence_members: records,
+	}),
 	mark_done: mutation.extend({
 		item_key: id,
 		done: z.literal(true),

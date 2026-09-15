@@ -1243,6 +1243,12 @@ export function buildSqliteGoogleContext(
 		),
 		manual_done: manualDone,
 		completion_aliases: completionAliases,
+		completion_provenance:
+			Number(system.schema_version ?? 0) >= 17
+				? readRows(
+						"SELECT identity_key,direct_done,inherited_done FROM completion_provenance ORDER BY identity_key",
+					)
+				: [],
 		school_work: works.flatMap((work) => {
 			const course = legacyCourses.find((course) => course.course_id === work.course_id);
 			if (!course) return [];

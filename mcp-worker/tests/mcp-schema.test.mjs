@@ -83,6 +83,14 @@ const fixtures = {
 		timing_ms: 0,
 		rows: [{ column: "literal value", number: 1, null: null }],
 	},
+	link_equivalence: {
+		...receipt,
+		equivalence_group_id: "a",
+		equivalence_item_keys: ["a", "b"],
+		new_equivalence_links: [],
+		disclosure_required: false,
+		equivalence_members: [],
+	},
 	get_inbox_entries: { entries: [], count: 0, has_more: false },
 	resolve_inbox_entries: {
 		...receipt,
@@ -201,7 +209,7 @@ test("actual server registers all 16 output schemas without retired capture stag
 		await client.connect(b);
 		const { tools } = await client.listTools();
 		assert.deepEqual(tools.map((t) => t.name).sort(), Object.values(SCC_TOOL_NAMES).sort());
-		assert.equal(tools.filter((t) => t.outputSchema).length, 16);
+		assert.equal(tools.filter((t) => t.outputSchema).length, 17);
 	} finally {
 		await client.close();
 		await server.close();
