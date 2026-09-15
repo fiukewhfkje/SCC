@@ -145,4 +145,5 @@ test("explicit raw-source relationships use deterministic keys without rewriting
 	assert.equal(prepared.item_key, canonical);
 	assert.deepEqual(prepared.linked_item_keys, [await sourceTaskItemKey(source)]);
 	assert.equal(prepared.linked_source_tasks, undefined);
+	assert.equal(prepared.equivalence_titles[await sourceTaskItemKey(source)], source.title);
 });

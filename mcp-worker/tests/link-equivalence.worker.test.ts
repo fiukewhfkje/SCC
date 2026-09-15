@@ -211,3 +211,30 @@ it("manual status completion propagates and link receipts expose every new membe
 		expect(done.disclosure_required).toBe(true);
 	});
 });
+
+it("repeated correction cannot undo preserved direct completion", async () => {
+	const stub = env.SCC_SQLITE.getByName("repeat-correction");
+	await stub.fetch("https://test.invalid/init");
+	await runInDurableObject(stub, (object: SccDurableObject) => {
+		const repo = object.repository;
+		const run = (
+			id: string,
+			operation: SccManualMutationOperation,
+			input: Record<string, unknown>,
+		) =>
+			repo.mutateManual(
+				{ mutation_id: id, operation, input, updated_by: "test" },
+				() => now,
+			) as any;
+		const result = run("repeat_done", "mark_done", {
+			item_key: "a",
+			linked_item_keys: ["b"],
+			equivalence_titles: { b: "Exact teacher fragment" },
+		});
+		expect(result.new_equivalence_links[0].to.title).toBe("Exact teacher fragment");
+		for (const id of ["correction_one", "correction_two"]) {
+			const correction = run(id, "unmark_done", { item_key: "a", clear_equivalence: true });
+			expect(correction.done).toBe(true);
+		}
+	});
+});

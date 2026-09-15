@@ -3951,7 +3951,11 @@ export class SccRepository {
 					committedAt,
 				);
 				this.projectManualCompletion(applied, committedAt);
-				this.addEquivalenceReceipt(applied.result, aliasesBefore);
+				this.addEquivalenceReceipt(
+					applied.result,
+					aliasesBefore,
+					input.equivalence_titles as JsonRecord | undefined,
+				);
 				return {
 					...applied,
 					outboxInput:
@@ -4388,7 +4392,12 @@ export class SccRepository {
 	private addEquivalenceReceipt(
 		result: JsonRecord,
 		before: ReturnType<SccRepository["equivalenceAliases"]>,
+		titles?: JsonRecord,
 	) {
+		const member = (key: string) => ({
+			...this.equivalenceMember(key),
+			...(typeof titles?.[key] === "string" ? { title: titles[key] } : {}),
+		});
 		const after = this.equivalenceAliases();
 		const root = (key: string, aliases: typeof before) =>
 			aliases.find((row) => row.alias_key === key)?.item_key ?? key;
@@ -4396,8 +4405,8 @@ export class SccRepository {
 			(row) => root(row.alias_key, before) !== root(row.item_key, before),
 		);
 		result.new_equivalence_links = added.map((row) => ({
-			from: this.equivalenceMember(row.item_key),
-			to: this.equivalenceMember(row.alias_key),
+			from: member(row.item_key),
+			to: member(row.alias_key),
 			newly_created: true,
 		}));
 		result.disclosure_required = added.length > 0;
@@ -4409,7 +4418,7 @@ export class SccRepository {
 			? result.cleared_equivalence_item_keys
 			: keys;
 		result.equivalence_members = Array.isArray(affected)
-			? affected.map((key) => this.equivalenceMember(String(key)))
+			? affected.map((key) => member(String(key)))
 			: [];
 	}
 
@@ -4537,7 +4546,8 @@ export class SccRepository {
 					this.setCompletionProvenance(key, "DIRECT", true, now);
 			}
 		}
-		if (keys.size > 80) throw new Error("Equivalence group exceeds bounded mutation size");
+		if (keys.size > 80 || [...keys].filter((key) => key.startsWith("work:")).length > 20)
+			throw new Error("Equivalence group exceeds bounded mutation size");
 		const root = rootOf(requested[0]);
 		const entityKey = `legacy_manual_done:${root}`;
 		const priorEntityVersion = this.entityVersion(
@@ -4736,7 +4746,7 @@ export class SccRepository {
 					identity.canonical(textValue(row.identity_key)) === identity.canonical(key),
 			);
 		const directWorkBeforeClear = (id: string) => workKeys(id).some(directBeforeClear);
-		const preserveDirect = clear && linkedAlready;
+		const preserveDirect = clear;
 		const initialProvenance: CompletionProvenanceMode = preserveDirect
 			? "CLEAR"
 			: canonical || !linkedAlready

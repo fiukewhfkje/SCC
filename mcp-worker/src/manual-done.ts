@@ -9,6 +9,7 @@ export type ManualDoneRequest = {
 	source_task?: SourceTaskReference;
 	linked_source_tasks?: SourceTaskReference[];
 	linked_item_keys?: string[];
+	equivalence_titles?: Record<string, string>;
 	course_name?: string;
 	title?: string;
 	note?: string;
@@ -59,12 +60,16 @@ export async function prepareManualDoneRequest(
 		if (!Array.isArray(input.linked_source_tasks) || input.linked_source_tasks.length > 20)
 			throw new Error("at most 20 explicit linked_source_tasks are allowed");
 		const { linked_source_tasks, ...rest } = input;
-		const keys = [
-			...(input.linked_item_keys ?? []),
-			...(await Promise.all(linked_source_tasks.map(sourceTaskItemKey))),
-		];
+		const sourceKeys = await Promise.all(linked_source_tasks.map(sourceTaskItemKey));
+		const keys = [...(input.linked_item_keys ?? []), ...sourceKeys];
 		if (keys.length > 20) throw new Error("at most 20 completion relationships are allowed");
-		return prepareManualDoneRequest({ ...rest, linked_item_keys: [...new Set(keys)] });
+		return prepareManualDoneRequest({
+			...rest,
+			linked_item_keys: [...new Set(keys)],
+			equivalence_titles: Object.fromEntries(
+				linked_source_tasks.map((source, index) => [sourceKeys[index], source.title]),
+			),
+		});
 	}
 	if (input.item_key && input.source_task) {
 		throw new Error("pass item_key or source_task, not both");
