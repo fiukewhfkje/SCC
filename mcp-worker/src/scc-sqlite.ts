@@ -4656,7 +4656,13 @@ export class SccRepository {
 										? "DONE"
 										: status,
 							})),
-							completion_status: status,
+							completion_status: preserveDirect
+								? canonical
+									? applied.result.status
+									: applied.result.done
+										? "DONE"
+										: "NOT_DONE"
+								: status,
 							...(clear
 								? {
 										linked_item_keys: [],

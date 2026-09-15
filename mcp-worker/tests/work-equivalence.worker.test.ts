@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { it, expect } from "vitest";
 import type { SccDurableObject, SccManualMutationOperation } from "../src/scc-sqlite.ts";
+import { formatToolResult } from "../src/mcp-contract.ts";
 import { applySccMigrations } from "../src/scc-sqlite.ts";
 import { sourceTaskItemKey } from "../src/manual-done.ts";
 import { buildSqliteGoogleContext } from "../src/phase4-shadow.ts";
@@ -595,5 +596,48 @@ it("ordinary undo clears migrated direct claims on exact event counterparts befo
 			sql.exec("SELECT done FROM legacy_manual_done WHERE item_key='schoology:event:e'").one()
 				.done,
 		).toBe(0);
+	});
+});
+
+it("same-mutation legacy link correction preserves direct DONE in a valid MCP response", async () => {
+	const stub = env.SCC_SQLITE.getByName("provenance-mcp-response");
+	await stub.fetch("https://test.invalid/init");
+	await runInDurableObject(stub, (object: SccDurableObject, state) => {
+		const repo = object.repository;
+		repo.mutateManual(
+			{
+				mutation_id: "mcp_provenance_link",
+				operation: "mark_done",
+				input: { item_key: "a", linked_item_keys: ["b"] },
+				updated_by: "test",
+			},
+			() => start,
+		);
+		const request = {
+			mutation_id: "mcp_provenance_clear",
+			operation: "unmark_done" as const,
+			input: { item_key: "a", clear_equivalence: true },
+			updated_by: "test",
+		};
+		for (const result of [
+			repo.mutateManual(request, () => start),
+			repo.mutateManual(request, () => start),
+		]) {
+			expect(result.done).toBe(true);
+			expect(result.completion_status).toBe("DONE");
+			expect(result.preserved_independent_done).toEqual(["a"]);
+			expect(formatToolResult("unmark_done", { data: result }).isError).not.toBe(true);
+		}
+		expect(
+			state.storage.sql.exec("SELECT done FROM legacy_manual_done WHERE item_key='a'").one()
+				.done,
+		).toBe(1);
+		expect(
+			state.storage.sql
+				.exec(
+					"SELECT direct_done,inherited_done FROM completion_provenance WHERE identity_key='b'",
+				)
+				.one(),
+		).toEqual({ direct_done: 0, inherited_done: 0 });
 	});
 });

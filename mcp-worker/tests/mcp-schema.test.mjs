@@ -346,3 +346,22 @@ test("PENDING todo mutation output retains structured activation and validates",
 		assert.equal(result.structuredContent.data.task.activate_at, pending.activate_at);
 	}
 });
+
+test("unlink reports preserved direct completion without allowing ordinary undo to claim DONE", () => {
+	const data = {
+		...fixtures.unmark_done,
+		done: true,
+		cleared_equivalence_item_keys: [fixtures.unmark_done.item_key, "teacher"],
+		preserved_independent_done: [fixtures.unmark_done.item_key],
+	};
+	assert.notEqual(formatToolResult("unmark_done", { data }).isError, true);
+	assert.equal(
+		formatToolResult("unmark_done", { data: { ...fixtures.unmark_done, done: true } }).isError,
+		true,
+	);
+	assert.equal(
+		formatToolResult("unmark_done", { data: { ...data, preserved_independent_done: [] } })
+			.isError,
+		true,
+	);
+});

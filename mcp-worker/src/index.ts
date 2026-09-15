@@ -2389,7 +2389,7 @@ export function createServer(
 		SCC_TOOL_NAMES.UNMARK_DONE,
 		{
 			description:
-				"Remove an SCC Lite manual completion overlay by setting ManualDone false. Use only when the user explicitly says the item should no longer be treated as manually complete. This does not undo a Schoology submission.",
+				"Undo SCC Lite manual completion by setting ManualDone false. With clear_equivalence, remove the mistaken equivalence and inherited completion while preserving direct completion; done may remain true. Use only for explicit user undo or equivalence correction. This does not undo a Schoology submission.",
 			inputSchema: z.object({
 				clear_equivalence: z
 					.boolean()
