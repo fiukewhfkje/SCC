@@ -107,7 +107,7 @@ describe("Phase 6 SQLite-first manual writes", () => {
 				generation: 1,
 				entity_version: 1,
 				replay: false,
-				writes: { application_rows: 1, metadata_rows: 5, estimated_rows: 6 },
+				writes: { application_rows: 2, metadata_rows: 5, estimated_rows: 7 },
 			});
 			expect(repository.getById("legacy_manual_done", "item_key", ITEM)?.done).toBe(1);
 			expect(repository.count("mutation_receipts")).toBe(1);
@@ -494,7 +494,8 @@ describe("Phase 6 SQLite-first manual writes", () => {
 					changed: true,
 					generation: 2,
 					entity_version: 1,
-					writes: { application_rows: 1, metadata_rows: 4, estimated_rows: 5 },
+					// The completion projection and its durable provenance are both written.
+					writes: { application_rows: 2, metadata_rows: 4, estimated_rows: 6 },
 				});
 				expect(repository.getById("manual_state", "work_id", WORK)).toMatchObject({
 					status: "DONE",

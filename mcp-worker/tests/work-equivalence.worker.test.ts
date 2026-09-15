@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { it, expect } from "vitest";
 import type { SccDurableObject, SccManualMutationOperation } from "../src/scc-sqlite.ts";
+import { applySccMigrations } from "../src/scc-sqlite.ts";
 import { sourceTaskItemKey } from "../src/manual-done.ts";
 import { buildSqliteGoogleContext } from "../src/phase4-shadow.ts";
 import { planningContext } from "../src/planning-context.ts";
@@ -272,15 +273,24 @@ it("canonical explicit linking merges existing ledgers without losing history, a
 			operation: SccManualMutationOperation,
 			input: Record<string, unknown>,
 		) => repo.mutateManual({ mutation_id: id, operation, input, updated_by: "test" });
-		mutate("independent_work_01", "mark_done", {
-			item_key: "work:a",
-			title: "Sugar Packet Lab",
-		});
-		mutate("independent_teacher_01", "mark_done", {
-			item_key: "teacher",
-			title: "Sugar Packets Lab",
-			linked_item_keys: ["teacher-copy"],
-		});
+		const timedMutate = (
+			id: string,
+			operation: SccManualMutationOperation,
+			input: Record<string, unknown>,
+			at: string,
+		) => repo.mutateManual({ mutation_id: id, operation, input, updated_by: "test" }, () => at);
+		timedMutate(
+			"independent_work_01",
+			"mark_done",
+			{ item_key: "work:a", title: "Sugar Packet Lab" },
+			"2026-09-14T12:00:00.000Z",
+		);
+		timedMutate(
+			"independent_teacher_01",
+			"mark_done",
+			{ item_key: "teacher", title: "Sugar Packets Lab", linked_item_keys: ["teacher-copy"] },
+			"2026-09-14T12:01:00.000Z",
+		);
 		const linked = mutate("independent_join_01", "set_work_status", {
 			work_id: "a",
 			status: "DONE",
@@ -288,16 +298,17 @@ it("canonical explicit linking merges existing ledgers without losing history, a
 		});
 		expect(linked.equivalence_item_keys).toEqual(["work:a", "teacher", "teacher-copy"]);
 		expect(state.storage.sql.exec("SELECT COUNT(*) n FROM legacy_manual_done").one().n).toBe(2);
-		mutate("independent_clear_01", "set_work_status", {
+		const cleared = mutate("independent_clear_01", "set_work_status", {
 			work_id: "a",
 			status: "NOT_DONE",
 			clear_equivalence: true,
 		});
+		expect(cleared.preserved_independent_done.sort()).toEqual(["teacher", "work:a"]);
 		expect(state.storage.sql.exec("SELECT COUNT(*) n FROM completion_aliases").one().n).toBe(0);
 		expect(
 			state.storage.sql.exec("SELECT COUNT(*) n FROM legacy_manual_done WHERE done=1").one()
 				.n,
-		).toBe(0);
+		).toBe(2);
 		expect(
 			state.storage.sql
 				.exec("SELECT title FROM legacy_manual_done WHERE item_key='teacher'")
@@ -313,6 +324,276 @@ it("canonical explicit linking merges existing ledgers without losing history, a
 		expect(
 			state.storage.sql.exec("SELECT COUNT(*) n FROM legacy_manual_done WHERE done=1").one()
 				.n,
+		).toBe(0);
+	});
+});
+
+for (const scenario of [
+	"same-mutation",
+	"before-link",
+	"after-link",
+	"both-direct",
+	"undo",
+	"relink",
+	"one-to-many",
+	"retry",
+	"rollback",
+	"alias-direct",
+	"already-inherited",
+]) {
+	it(`explicit completion provenance: ${scenario}`, async () => {
+		const stub = env.SCC_SQLITE.getByName(`provenance-${scenario}`);
+		await stub.fetch("https://test.invalid/init");
+		await runInDurableObject(stub, (object: SccDurableObject, state) => {
+			const repo = object.repository,
+				sql = state.storage.sql;
+			repo.insertCourse({
+				course_id: "c",
+				course_name: "Course",
+				lms: "SCHOOLOGY",
+				timezone: "America/New_York",
+				active: true,
+				created_at: start,
+				updated_at: start,
+			});
+			for (const id of ["a", "b", "c", "unrelated"])
+				repo.insertWorkItem({
+					work_id: id,
+					course_id: "c",
+					title: id,
+					canonical_status: "ACTIVE",
+					created_at: start,
+					updated_at: start,
+				});
+			let n = 0;
+			const mutate = (
+				operation: SccManualMutationOperation,
+				input: Record<string, unknown>,
+				id = `provenance_${++n}`,
+			) =>
+				repo.mutateManual(
+					{ mutation_id: id, operation, input, updated_by: "test" },
+					() => start,
+				);
+			const done = (id: string) => mutate("set_work_status", { work_id: id, status: "DONE" });
+			const status = (id: string) =>
+				sql.exec("SELECT status FROM manual_state WHERE work_id=?", id).toArray()[0]
+					?.status ?? "NOT_DONE";
+			const claims = () =>
+				sql
+					.exec(
+						"SELECT identity_key,direct_done,inherited_done FROM completion_provenance ORDER BY identity_key",
+					)
+					.toArray();
+			done("unrelated");
+			if (scenario === "before-link" || scenario === "both-direct") done("a");
+			if (scenario === "both-direct") done("b");
+			const input = {
+				work_id: "a",
+				status: "DONE",
+				linked_work_ids: scenario === "one-to-many" ? ["b", "c"] : ["b"],
+				...(scenario === "alias-direct" ? { linked_item_keys: ["teacher"] } : {}),
+			};
+			const request = {
+				mutation_id: "provenance_link_01",
+				operation: "set_work_status" as const,
+				input,
+				updated_by: "test",
+			};
+			if (scenario === "rollback") {
+				const before = claims();
+				expect(() =>
+					repo.mutateManual(request, () => start, { failAfterCanonicalWrite: true }),
+				).toThrow("INJECTED_FAILURE");
+				expect(claims()).toEqual(before);
+				expect(sql.exec("SELECT COUNT(*) n FROM completion_aliases").one().n).toBe(0);
+			}
+			mutate("set_work_status", input, request.mutation_id);
+			expect(status("a")).toBe("DONE");
+			expect(status("b")).toBe("DONE");
+			expect(
+				sql
+					.exec(
+						"SELECT direct_done FROM completion_provenance WHERE identity_key='work:a'",
+					)
+					.one().direct_done,
+			).toBe(1);
+			if (scenario !== "both-direct")
+				expect(
+					sql
+						.exec(
+							"SELECT direct_done,inherited_done FROM completion_provenance WHERE identity_key='work:b'",
+						)
+						.one(),
+				).toEqual({ direct_done: 0, inherited_done: 1 });
+			if (scenario === "retry") {
+				const before = claims();
+				expect(mutate("set_work_status", input, request.mutation_id).replay).toBe(true);
+				expect(claims()).toEqual(before);
+			}
+			if (scenario === "after-link") {
+				mutate("set_work_status", { work_id: "a", status: "NOT_DONE" });
+				done("b"); // Explicit completion on an existing alias, using the same timestamp.
+			}
+			if (scenario === "alias-direct") mutate("mark_done", { item_key: "teacher" });
+			if (scenario === "already-inherited") expect(done("b").changed).toBe(true);
+			if (scenario === "undo") {
+				mutate("set_work_status", { work_id: "b", status: "NOT_DONE" });
+				expect(status("a")).toBe("NOT_DONE");
+				expect(status("b")).toBe("NOT_DONE");
+				expect(
+					sql.exec("SELECT COUNT(*) n FROM completion_aliases").one().n,
+				).toBeGreaterThan(0);
+			}
+			const clear = { work_id: "a", status: "NOT_DONE", clear_equivalence: true };
+			const result = mutate("set_work_status", clear, "provenance_clear_01");
+			expect(status("a")).toBe(
+				["after-link", "undo"].includes(scenario) ? "NOT_DONE" : "DONE",
+			);
+			expect(status("b")).toBe(
+				["after-link", "both-direct", "already-inherited"].includes(scenario)
+					? "DONE"
+					: "NOT_DONE",
+			);
+			expect(status("c")).toBe("NOT_DONE");
+			expect(status("unrelated")).toBe("DONE");
+			expect(sql.exec("SELECT COUNT(*) n FROM completion_aliases").one().n).toBe(0);
+			expect(
+				sql
+					.exec("SELECT COUNT(*) n FROM completion_provenance WHERE inherited_done=1")
+					.one().n,
+			).toBe(0);
+			if (scenario === "alias-direct")
+				expect(
+					sql.exec("SELECT done FROM legacy_manual_done WHERE item_key='teacher'").one()
+						.done,
+				).toBe(1);
+			if (scenario === "retry") {
+				const before = claims();
+				expect(mutate("set_work_status", clear, "provenance_clear_01").replay).toBe(true);
+				expect(claims()).toEqual(before);
+			}
+			if (scenario === "same-mutation")
+				expect(result.preserved_independent_done).toEqual(["work:a"]);
+			if (scenario === "relink") {
+				mutate("set_work_status", input);
+				expect(status("b")).toBe("DONE");
+				mutate("set_work_status", clear);
+				expect(status("a")).toBe("DONE");
+				expect(status("b")).toBe("NOT_DONE");
+			}
+		});
+	});
+}
+
+it("schema 17 conservatively preserves historical completion and normalizes legacy provider identities", async () => {
+	const stub = env.SCC_SQLITE.getByName("provenance-upgrade");
+	await stub.fetch("https://test.invalid/init");
+	await runInDurableObject(stub, (object: SccDurableObject, state) => {
+		const sql = state.storage.sql;
+		sql.exec("DROP TABLE completion_provenance");
+		sql.exec("DELETE FROM _sql_schema_migrations WHERE version=17");
+		for (const key of ["section:stats:assignment:a", "schoology:assignment:stats:a"])
+			sql.exec(
+				"INSERT INTO legacy_manual_done(item_key,done,marked_at,updated_at) VALUES (?,1,?,?)",
+				key,
+				start,
+				start,
+			);
+		expect(applySccMigrations(state.storage)).toBe(17);
+		expect(
+			sql
+				.exec("SELECT identity_key,direct_done,inherited_done FROM completion_provenance")
+				.toArray(),
+		).toEqual([
+			{ identity_key: "schoology:assignment:stats:a", direct_done: 1, inherited_done: 0 },
+		]);
+		object.repository.mutateManual(
+			{
+				mutation_id: "migration_undo_01",
+				operation: "unmark_done",
+				input: { item_key: "schoology:assignment:stats:a" },
+				updated_by: "test",
+			},
+			() => start,
+		);
+		expect(sql.exec("SELECT direct_done FROM completion_provenance").one().direct_done).toBe(0);
+		applySccMigrations(state.storage);
+		expect(sql.exec("SELECT direct_done FROM completion_provenance").one().direct_done).toBe(0);
+	});
+});
+
+it("ordinary undo clears migrated direct claims on exact event counterparts before a later unlink", async () => {
+	const stub = env.SCC_SQLITE.getByName("provenance-event-undo");
+	await stub.fetch("https://test.invalid/init");
+	await runInDurableObject(stub, (object: SccDurableObject, state) => {
+		const repo = object.repository,
+			sql = state.storage.sql;
+		repo.insertCourse({
+			course_id: "c",
+			course_name: "Course",
+			lms: "SCHOOLOGY",
+			timezone: "America/New_York",
+			active: true,
+			created_at: start,
+			updated_at: start,
+		});
+		repo.insertSource({
+			source_id: "s",
+			course_id: "c",
+			source_type: "SCHOOLOGY_API",
+			owner: "HOME",
+			active: true,
+			created_at: start,
+			updated_at: start,
+		});
+		sql.exec(
+			"INSERT INTO collector_state(source_id,provider,last_observed_at,result_json,updated_at) VALUES ('s','SCHOOLOGY',?,?,?)",
+			start,
+			JSON.stringify({
+				items: [
+					{
+						kind: "SCHOOLOGY_EVENT",
+						content: {
+							type: "assignment",
+							section_id: "c",
+							assignment_id: "a",
+							event_id: "e",
+						},
+					},
+				],
+			}),
+			start,
+		);
+		repo.setLegacyManualDone({
+			item_key: "schoology:event:e",
+			done: true,
+			marked_at: start,
+			updated_at: start,
+		});
+		let n = 0;
+		const mutate = (operation: SccManualMutationOperation, input: Record<string, unknown>) =>
+			repo.mutateManual(
+				{ mutation_id: `event_provenance_${++n}`, operation, input, updated_by: "test" },
+				() => start,
+			);
+		mutate("mark_done", {
+			item_key: "schoology:assignment:c:a",
+			linked_item_keys: ["teacher"],
+		});
+		mutate("unmark_done", { item_key: "teacher" });
+		expect(
+			sql
+				.exec(
+					"SELECT COUNT(*) n FROM completion_provenance WHERE direct_done=1 OR inherited_done=1",
+				)
+				.one().n,
+		).toBe(0);
+		mutate("mark_done", { item_key: "teacher" });
+		mutate("unmark_done", { item_key: "teacher", clear_equivalence: true });
+		expect(
+			sql.exec("SELECT done FROM legacy_manual_done WHERE item_key='schoology:event:e'").one()
+				.done,
 		).toBe(0);
 	});
 });

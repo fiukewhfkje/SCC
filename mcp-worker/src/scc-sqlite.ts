@@ -18,7 +18,7 @@ import {
 	serializeSourceStructure,
 } from "./source-structure.ts";
 
-export const SCC_SQLITE_SCHEMA_VERSION = 16;
+export const SCC_SQLITE_SCHEMA_VERSION = 17;
 export const SCC_SQLITE_BACKFILL_VERSION = 1;
 
 export type SccMirrorCategory =
@@ -104,6 +104,8 @@ type CanonicalMutationApplied = {
 	result: JsonRecord;
 	outboxInput: JsonRecord;
 };
+
+type CompletionProvenanceMode = "DIRECT" | "INHERITED" | "CLEAR";
 
 const BACKFILL_EPOCH = "1970-01-01T00:00:00.000Z";
 
@@ -630,6 +632,31 @@ const MIGRATIONS: readonly Migration[] = [
 		name: "general_todo_activation",
 		statements: [
 			"ALTER TABLE manual_tasks ADD COLUMN activate_at TEXT CHECK (activate_at IS NULL OR task_scope = 'GENERAL')",
+		],
+	},
+	{
+		version: 17,
+		name: "durable_completion_provenance",
+		statements: [
+			`CREATE TABLE completion_provenance (
+				identity_key TEXT PRIMARY KEY,
+				direct_done INTEGER NOT NULL CHECK (direct_done IN (0, 1)),
+				inherited_done INTEGER NOT NULL CHECK (inherited_done IN (0, 1)),
+				updated_at TEXT NOT NULL
+			)`,
+			"CREATE INDEX completion_provenance_updated ON completion_provenance(updated_at)",
+			`INSERT INTO completion_provenance(identity_key, direct_done, inherited_done, updated_at)
+			 SELECT CASE WHEN item_key GLOB 'section:*:assignment:*'
+			 THEN 'schoology:assignment:' || replace(substr(item_key, 9), ':assignment:', ':')
+			 ELSE item_key END AS identity_key, MAX(done), 0, MAX(updated_at)
+			 FROM legacy_manual_done GROUP BY 1`,
+			`INSERT INTO completion_provenance(identity_key, direct_done, inherited_done, updated_at)
+			 SELECT 'work:' || work_id, CASE WHEN status = 'DONE' THEN 1 ELSE 0 END, 0, updated_at
+			 FROM manual_state WHERE true
+			 ON CONFLICT(identity_key) DO UPDATE SET
+			 direct_done = MAX(completion_provenance.direct_done, excluded.direct_done),
+			 updated_at = CASE WHEN excluded.updated_at > completion_provenance.updated_at
+				 THEN excluded.updated_at ELSE completion_provenance.updated_at END`,
 		],
 	},
 ];
@@ -1604,6 +1631,7 @@ export class SccRepository {
 						);
 					}
 				}
+				this.seedCompletionProvenance(attemptedAt);
 				const counts = this.datasetCounts(dataset);
 				this.putSystemState(
 					"backfill:version",
@@ -1652,6 +1680,7 @@ export class SccRepository {
 		}
 		const attemptedAt = now();
 		const safeCategory = requiredText(category, "mirror category");
+		const authorityEnabled = this.systemStateValue("phase6:write_authority_enabled") === "true";
 		assertSnapshot(snapshot);
 		const priorSnapshotAt = this.systemStateValue("mirror:last_success_snapshot_at");
 		const priorHash = this.systemStateValue("mirror:last_success_hash");
@@ -1699,10 +1728,10 @@ export class SccRepository {
 
 		try {
 			const dataset = translateGoogleSnapshot(snapshot);
-			if (this.systemStateValue("phase6:write_authority_enabled") === "true")
-				this.overlaySqliteAuthority(dataset);
+			if (authorityEnabled) this.overlaySqliteAuthority(dataset);
 			const validation = this.storage.transactionSync(() => {
 				const changes = this.syncDataset(dataset);
+				if (!authorityEnabled) this.seedCompletionProvenance(attemptedAt);
 				this.recordMirrorSuccess(safeCategory, snapshot, attemptedAt, "COMPLETED");
 				this.putSystemState(
 					"mirror:counts_json",
@@ -3387,23 +3416,146 @@ export class SccRepository {
 		);
 	}
 
-	setManualState(input: {
-		work_id: string;
-		status: "DONE" | "NOT_DONE";
-		status_set_at: string;
-		due_override_at?: string | null;
-		requirement_override?: string | null;
-		title_override?: string | null;
-		manual_note?: string;
+	private completionProvenanceRows(): Array<{
+		identity_key: string;
+		direct_done: number;
+		inherited_done: number;
 		updated_at: string;
-		updated_by: string;
-	}): void {
+	}> {
+		try {
+			return this.sql
+				.exec<{
+					identity_key: string;
+					direct_done: number;
+					inherited_done: number;
+					updated_at: string;
+				}>(
+					"SELECT identity_key,direct_done,inherited_done,updated_at FROM completion_provenance",
+				)
+				.toArray();
+		} catch (error) {
+			if (
+				error instanceof Error &&
+				/no such table.*completion_provenance/i.test(error.message)
+			)
+				return [];
+			throw error;
+		}
+	}
+
+	private setCompletionProvenance(
+		identityKey: string,
+		mode: CompletionProvenanceMode,
+		done: boolean,
+		updatedAt: string,
+	): void {
+		const key = canonicalCompletionKey(String(identityKey).trim());
+		if (!key) return;
+		try {
+			const prior = one(
+				this.sql.exec<{
+					direct_done: number;
+					inherited_done: number;
+					updated_at: string;
+				}>(
+					"SELECT direct_done,inherited_done,updated_at FROM completion_provenance WHERE identity_key=?",
+					key,
+				),
+			);
+			let directDone = Number(prior?.direct_done ?? 0);
+			let inheritedDone = Number(prior?.inherited_done ?? 0);
+			if (mode === "DIRECT") {
+				directDone = done ? 1 : 0;
+				inheritedDone = 0;
+			} else if (mode === "INHERITED") {
+				inheritedDone = done ? 1 : 0;
+			} else {
+				inheritedDone = 0;
+			}
+			if (!prior)
+				this.sql.exec(
+					"INSERT INTO completion_provenance(identity_key,direct_done,inherited_done,updated_at) VALUES (?,?,?,?)",
+					key,
+					directDone,
+					inheritedDone,
+					updatedAt,
+				);
+			else if (
+				Number(prior.direct_done) !== directDone ||
+				Number(prior.inherited_done) !== inheritedDone
+			)
+				this.sql.exec(
+					"UPDATE completion_provenance SET direct_done=?,inherited_done=?,updated_at=? WHERE identity_key=?",
+					directDone,
+					inheritedDone,
+					updatedAt,
+					key,
+				);
+		} catch (error) {
+			if (
+				error instanceof Error &&
+				/completion_provenance/.test(error.message) &&
+				/no such table/i.test(error.message)
+			)
+				return;
+			throw error;
+		}
+	}
+
+	private seedCompletionProvenance(updatedAt: string): void {
+		try {
+			this.sql.exec("DELETE FROM completion_provenance");
+		} catch (error) {
+			if (
+				error instanceof Error &&
+				/completion_provenance/.test(error.message) &&
+				/no such table/i.test(error.message)
+			)
+				return;
+			throw error;
+		}
+		for (const row of this.sql
+			.exec<SqlRow>("SELECT item_key,done,updated_at FROM legacy_manual_done")
+			.toArray())
+			if (Number(row.done) === 1)
+				this.setCompletionProvenance(
+					textValue(row.item_key),
+					"DIRECT",
+					true,
+					textValue(row.updated_at) || updatedAt,
+				);
+		for (const row of this.sql
+			.exec<SqlRow>("SELECT work_id,status,updated_at FROM manual_state")
+			.toArray())
+			if (textValue(row.status) === "DONE")
+				this.setCompletionProvenance(
+					`work:${textValue(row.work_id)}`,
+					"DIRECT",
+					true,
+					textValue(row.updated_at) || updatedAt,
+				);
+	}
+
+	setManualState(
+		input: {
+			work_id: string;
+			status: "DONE" | "NOT_DONE";
+			status_set_at: string;
+			due_override_at?: string | null;
+			requirement_override?: string | null;
+			title_override?: string | null;
+			manual_note?: string;
+			updated_at: string;
+			updated_by: string;
+		},
+		completionProvenance: CompletionProvenanceMode = "DIRECT",
+	): void {
 		if (this.writeBudget && !this.writeBudget.inMutationScope)
 			return this.budgeted(
 				"direct_manual_state_mutation",
 				"ESSENTIAL",
 				4,
-				() => this.setManualState(input),
+				() => this.setManualState(input, completionProvenance),
 				input.work_id,
 			);
 		this.sql.exec(
@@ -3423,6 +3575,12 @@ export class SccRepository {
 			input.manual_note ?? "",
 			isoTimestamp(input.updated_at, "updated_at"),
 			input.updated_by,
+		);
+		this.setCompletionProvenance(
+			`work:${input.work_id}`,
+			completionProvenance,
+			input.status === "DONE",
+			input.updated_at,
 		);
 	}
 
@@ -3554,21 +3712,24 @@ export class SccRepository {
 		);
 	}
 
-	setLegacyManualDone(input: {
-		item_key: string;
-		done: boolean;
-		marked_at?: string | null;
-		note?: string;
-		course_name?: string;
-		title?: string;
-		updated_at: string;
-	}): void {
+	setLegacyManualDone(
+		input: {
+			item_key: string;
+			done: boolean;
+			marked_at?: string | null;
+			note?: string;
+			course_name?: string;
+			title?: string;
+			updated_at: string;
+		},
+		completionProvenance: CompletionProvenanceMode = "DIRECT",
+	): void {
 		if (this.writeBudget && !this.writeBudget.inMutationScope)
 			return this.budgeted(
 				"direct_legacy_done_mutation",
 				"ESSENTIAL",
 				4,
-				() => this.setLegacyManualDone(input),
+				() => this.setLegacyManualDone(input, completionProvenance),
 				input.item_key,
 			);
 		this.sql.exec(
@@ -3584,6 +3745,12 @@ export class SccRepository {
 			input.course_name ?? "",
 			input.title ?? "",
 			isoTimestamp(input.updated_at, "updated_at"),
+		);
+		this.setCompletionProvenance(
+			input.item_key,
+			completionProvenance,
+			input.done,
+			input.updated_at,
 		);
 	}
 
@@ -4230,13 +4397,47 @@ export class SccRepository {
 			),
 		);
 		const needsGroup = linkedAlready || explicitKeys.length > 0;
+		const provenanceBefore = this.completionProvenanceRows();
+		const provenanceBeforeClear = clear ? provenanceBefore : [];
+		const directBeforeClear = (key: string) =>
+			provenanceBeforeClear.some(
+				(row) =>
+					Number(row.direct_done) === 1 &&
+					identity.canonical(textValue(row.identity_key)) === identity.canonical(key),
+			);
+		const directWorkBeforeClear = (id: string) => workKeys(id).some(directBeforeClear);
+		const preserveDirect = clear && linkedAlready;
+		const initialProvenance: CompletionProvenanceMode = preserveDirect
+			? "CLEAR"
+			: canonical || !linkedAlready
+				? "DIRECT"
+				: "INHERITED";
+
 		const applied = this.applyManualMutation(
-			operation,
+			preserveDirect && !canonical
+				? directBeforeClear(root)
+					? "mark_done"
+					: "unmark_done"
+				: operation,
 			canonical
-				? input
-				: { ...input, ...(explicitWorks.length ? { linked_item_keys: explicitKeys } : {}) },
+				? {
+						...input,
+						...(preserveDirect
+							? {
+									status: directWorkBeforeClear(String(input.work_id))
+										? "DONE"
+										: "NOT_DONE",
+								}
+							: {}),
+					}
+				: {
+						...input,
+						...(preserveDirect ? { item_key: root } : {}),
+						...(explicitWorks.length ? { linked_item_keys: explicitKeys } : {}),
+					},
 			updatedBy,
 			now,
+			initialProvenance,
 		);
 		let applicationRows = applied.applicationRows;
 		let changed = applied.changed;
@@ -4294,7 +4495,9 @@ export class SccRepository {
 			applicationRows += mergedRows;
 			changed ||= mergedRows > 0;
 			const transition = this.applyManualMutation(
-				input.status === "DONE" ? "mark_done" : "unmark_done",
+				(preserveDirect ? directBeforeClear(groupRoot) : input.status === "DONE")
+					? "mark_done"
+					: "unmark_done",
 				{
 					item_key: groupRoot,
 					...(!existingRoot
@@ -4304,6 +4507,7 @@ export class SccRepository {
 				},
 				updatedBy,
 				now,
+				preserveDirect ? "CLEAR" : "INHERITED",
 			);
 			recordSecondary({ ...transition, changed: transition.changed || mergedRows > 0 });
 			groupRoot = String(transition.result.item_key);
@@ -4341,27 +4545,57 @@ export class SccRepository {
 			recordSecondary(
 				this.applyManualMutation(
 					"set_work_status",
-					{ work_id: workId, status },
+					{
+						work_id: workId,
+						status: preserveDirect && directWorkBeforeClear(workId) ? "DONE" : status,
+					},
 					updatedBy,
 					now,
+					preserveDirect ? "CLEAR" : "INHERITED",
 				),
 			);
 		}
-		// A canonical merge preserves older ledger rows. Synchronize their manual
-		// state too, especially before unlink, so no old DONE can reappear afterward.
+		// Physical completion rows project direct and inherited claims. Unlink removes
+		// inherited claims only; timestamp ordering never establishes causality.
+		const directKey = identity.canonical(
+			canonical ? `work:${input.work_id}` : String(input.item_key),
+		);
+		const claimKeys = new Set([
+			...groupKeys,
+			directKey,
+			...[...workIds].map((id) => `work:${id}`),
+		]);
+		// Retained provider event keys may predate the canonical assignment key.
+		// Update their claims too, so ordinary undo cannot leave a latent direct DONE.
+		for (const row of provenanceBefore)
+			if (claimKeys.has(identity.canonical(row.identity_key)))
+				claimKeys.add(row.identity_key);
+		if (clear && linkedKeys.length) {
+			this.sql.exec("DELETE FROM completion_aliases WHERE item_key=?", groupRoot);
+			applicationRows += linkedKeys.length;
+			changed = true;
+		}
 		for (const key of linkedKeys) {
 			const prior = one(
-				this.sql.exec<SqlRow>("SELECT done FROM legacy_manual_done WHERE item_key=?", key),
+				this.sql.exec<SqlRow>("SELECT * FROM legacy_manual_done WHERE item_key=?", key),
 			);
-			if (!prior || Number(prior.done) === Number(status === "DONE")) continue;
+			const done = preserveDirect ? directBeforeClear(key) : status === "DONE";
+			// A directly completed alias needs its own ledger after unlink.
+			if (!prior && !(preserveDirect && done && !key.startsWith("work:"))) continue;
+			if (prior && Number(prior.done) === Number(done)) continue;
 			const entityKey = `legacy_manual_done:${key}`;
 			const priorEntityVersion = this.entityVersion(entityKey, null);
-			this.sql.exec(
-				"UPDATE legacy_manual_done SET done=?,marked_at=?,updated_at=? WHERE item_key=?",
-				Number(status === "DONE"),
-				now,
-				now,
-				key,
+			this.setLegacyManualDone(
+				{
+					item_key: key,
+					done,
+					marked_at: now,
+					note: textValue(prior?.note),
+					course_name: textValue(prior?.course_name),
+					title: textValue(prior?.title),
+					updated_at: now,
+				},
+				preserveDirect ? "CLEAR" : "INHERITED",
 			);
 			recordSecondary({
 				changed: true,
@@ -4373,13 +4607,32 @@ export class SccRepository {
 				result: {},
 			});
 		}
-		if (clear && linkedKeys.length) {
-			// Reset the entire mistaken set before dissolving it. Retain all source
-			// evidence and independent per-work metadata; never restore an accidental DONE.
-			this.sql.exec("DELETE FROM completion_aliases WHERE item_key=?", groupRoot);
-			applicationRows += linkedKeys.length;
-			changed = true;
+		for (const key of claimKeys) {
+			this.setCompletionProvenance(
+				key,
+				preserveDirect
+					? "CLEAR"
+					: status === "NOT_DONE" || identity.canonical(key) === directKey
+						? "DIRECT"
+						: "INHERITED",
+				status === "DONE",
+				now,
+			);
 		}
+		// Explicitly completing an already inherited DONE still changes causality.
+		const previousClaims = new Map(
+			provenanceBefore.map((row) => [
+				row.identity_key,
+				`${row.direct_done}:${row.inherited_done}`,
+			]),
+		);
+		const provenanceChanges = this.completionProvenanceRows().filter(
+			(row) =>
+				previousClaims.get(row.identity_key) !== `${row.direct_done}:${row.inherited_done}`,
+		).length;
+		changed ||= provenanceChanges > 0;
+		applicationRows += provenanceChanges;
+
 		return {
 			...applied,
 			changed,
@@ -4398,13 +4651,19 @@ export class SccRepository {
 										workId,
 									),
 								)?.title,
-								status,
+								status:
+									preserveDirect && directWorkBeforeClear(workId)
+										? "DONE"
+										: status,
 							})),
 							completion_status: status,
 							...(clear
 								? {
 										linked_item_keys: [],
 										cleared_equivalence_item_keys: [groupRoot, ...linkedKeys],
+										preserved_independent_done: preserveDirect
+											? [...claimKeys].filter(directBeforeClear).sort()
+											: [],
 									}
 								: {}),
 						}
@@ -4418,6 +4677,7 @@ export class SccRepository {
 		input: JsonRecord,
 		updatedBy: string,
 		now: string,
+		completionProvenance: CompletionProvenanceMode = "DIRECT",
 	): {
 		changed: boolean;
 		applicationRows: number;
@@ -4559,15 +4819,18 @@ export class SccRepository {
 				throw new Error("restore_marked_at is restricted to benchmark records");
 			const nextMarkedAt = requestedRestoreMarkedAt || markedAt;
 			if (changed)
-				this.setLegacyManualDone({
-					item_key: itemKey,
-					done,
-					marked_at: nextMarkedAt,
-					note,
-					course_name: courseName,
-					title,
-					updated_at: now,
-				});
+				this.setLegacyManualDone(
+					{
+						item_key: itemKey,
+						done,
+						marked_at: nextMarkedAt,
+						note,
+						course_name: courseName,
+						title,
+						updated_at: now,
+					},
+					completionProvenance,
+				);
 			for (const alias of newAliases)
 				this.sql.exec(
 					"INSERT INTO completion_aliases(alias_key,item_key,created_at) VALUES (?,?,?)",
@@ -4737,17 +5000,20 @@ export class SccRepository {
 					? now
 					: textValue(prior?.status_set_at);
 			if (changed)
-				this.setManualState({
-					work_id: workId,
-					status: status as "DONE" | "NOT_DONE",
-					status_set_at: statusSetAt || now,
-					due_override_at: dueOverride,
-					requirement_override: requirement || null,
-					title_override: titleOverride || null,
-					manual_note: manualNote,
-					updated_at: now,
-					updated_by: updatedBy,
-				});
+				this.setManualState(
+					{
+						work_id: workId,
+						status: status as "DONE" | "NOT_DONE",
+						status_set_at: statusSetAt || now,
+						due_override_at: dueOverride,
+						requirement_override: requirement || null,
+						title_override: titleOverride || null,
+						manual_note: manualNote,
+						updated_at: now,
+						updated_by: updatedBy,
+					},
+					completionProvenance,
+				);
 			const manualState = {
 				work_id: workId,
 				status,

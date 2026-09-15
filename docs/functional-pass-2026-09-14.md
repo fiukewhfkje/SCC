@@ -10,7 +10,7 @@ The existing `completion_aliases` table stores equivalence separately from the `
 
 Canonical explicit linking can join pre-existing completion ledgers: their physical rows, metadata and historical receipts remain, while aliases move to the selected root. Later completion/undo synchronizes retained ledger rows and canonical manual states. Legacy `mark_done` retains its existing conservative independent-ledger conflict behavior. `mark_done` and `unmark_done` both propagate through a stored group, including groups created by the canonical tool. Version checks, mutation receipts, transaction rollback, write-budget accounting and the existing downstream outbox remain in use. Equivalence itself is SQLite-only, as it was before this pass; Google/provider records are not rewritten to manufacture identity.
 
-`unmark_done` also adds `clear_equivalence`. Correction is deliberately group-wide: use canonical `NOT_DONE` or compatibility undo with `clear_equivalence: true`. The transaction resets SCC completion across the entire group, including retained merged ledgers, then deletes its alias relationships. Source records and independent title/due/note overrides remain. This avoids guessing which earlier DONE was accidental. Mark the intended assignment done again afterward if necessary. Exact provider-supplied event/assignment identity remains a provider fact; genuine submissions are not undone.
+`unmark_done` also adds `clear_equivalence`. Correction uses canonical `NOT_DONE` or compatibility undo with `clear_equivalence: true`. The transaction removes completion inherited through the link, preserves explicitly requested DONE claims, including completions made in the same atomic mutation as the link and retained merged ledgers, and then deletes the alias relationships. Source records and independent title/due/note overrides remain. A response lists preserved independent DONE identities. Exact provider-supplied event/assignment identity remains a provider fact; genuine submissions are not undone.
 
 Mutation responses report `equivalence_item_keys`, `linked_work_ids`, `affected_work_items` (work ID, title, resulting status), and `completion_status`. Correction also reports `cleared_equivalence_item_keys` and empty remaining links. Exact retries return the original receipt without duplicate writes. Conflicts and invalid identities roll back the whole mutation.
 
@@ -22,9 +22,7 @@ Example using identities from the existing planning packet:
 {
   "work_id": "<returned Schoology work_id>",
   "status": "DONE",
-  "linked_source_tasks": [
-    { "section_id": "<returned section_id>", "title": "Sugar Packets Lab" }
-  ],
+  "linked_source_tasks": [{ "section_id": "<returned section_id>", "title": "Sugar Packets Lab" }],
   "mutation_id": "sugar_lab_done_001"
 }
 ```
@@ -59,3 +57,11 @@ Local complete-pipeline replay uses baseline `8b1245c` and the existing private 
 Local release gate: **PASS** — 319 Node tests, 156 Worker tests, and 17 certification tests (15 Worker/import/semantic + 2 source rotation). Root `verify.sh` also passed benchmark, Apps Script/LMS/Quick Capture self-tests, JavaScript syntax checks, typecheck, lint (one existing warning), and the dry-run Worker build. All changed-file formatting and `git diff --check` passed.
 
 The 1,080 structural needles passed unchanged, including 720 historical contexts. Saved semantic decisions scored 52/52; holdouts scored 12/12, 8/8, 4/4, 16/16 and 8/8, with full declared evidence preservation. The original frozen fixture files were not edited.
+
+Schema 17 adds internal `completion_provenance` with separate `direct_done` and `inherited_done` claims per identity. Unlink clears inherited claims; ordinary undo clears both. The metadata stays outside planning payloads. Historical completions with unknown causality are conservatively preserved as direct at migration; no timestamp comparison classifies them.
+
+Provenance correction validation: **PASS** — 319 Node tests, 169 Worker tests (including 17 equivalence/provenance tests), and 17 certification tests. The full `verify.sh` gate passes, including Apps Script/Quick Capture, typecheck, lint, and Worker dry-run build. Exact write-count assertions include the added provenance row. Regression coverage includes same-mutation completion/linking, existing direct completion, explicit completion of an already inherited DONE, ordinary undo, relinking, unrelated work, one-to-many links, rollback/retry, and retained provider event identities. Migration is additive and repeatable.
+
+Replay against `e627b7d` retains exactly 47,372 / 36,575 / 36,602 payload bytes (default/narrow/Calc). Median milliseconds before → after: 39.51 → 37.33, 34.59 → 33.89, 33.36 → 33.61. Planning implementation and frozen reliability fixtures are unchanged.
+
+Before this correction's deployment, the existing live reliability checker reports full-versus-selected projection, active-item and teacher-evidence mismatches on Astra's production commit itself (135 assertions across those three categories). Its health, integrity, version and schema checks pass. The checker compares unselected detailed evidence against intentionally selected planning output; it is preserved unchanged. Production verification must distinguish that baseline limitation from a new regression.

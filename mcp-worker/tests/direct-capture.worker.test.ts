@@ -104,6 +104,8 @@ it("schema 15 drains only pending legacy captures once, retaining the archive an
 		sql.exec("ALTER TABLE manual_tasks DROP COLUMN capture_id");
 		sql.exec("ALTER TABLE manual_tasks DROP COLUMN capture_json");
 		sql.exec("ALTER TABLE manual_tasks DROP COLUMN activate_at");
+		sql.exec("DROP TABLE completion_provenance");
+		sql.exec("DELETE FROM _sql_schema_migrations WHERE version=17");
 		sql.exec("DELETE FROM _sql_schema_migrations WHERE version=16");
 		sql.exec("DELETE FROM _sql_schema_migrations WHERE version=15");
 		for (const [id, status] of [

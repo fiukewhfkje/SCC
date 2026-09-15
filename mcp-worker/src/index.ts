@@ -300,7 +300,7 @@ export const IMPORT_COURSE_PLAN_TOOL_DESCRIPTION =
 	"Preview or atomically commit a ChatGPT-interpreted course-plan proposal. ChatGPT, not TypeScript, reads the PDF and must resolve semantic ambiguity before preview. Always call mode=preview first. SCC deterministically validates course/source identity, stable WorkItem matching, assessment dates/windows, provenance, duplicates, and database/source conflicts without writing. If preview reports conflicts, ask the user and include explicit conflict_resolutions in a new preview. Commit requires the exact preview_token and revalidates the proposal against current SQLite state before differential transactional writes. Never send PDF bytes, secrets, bearer URLs, or unresolved guesses.";
 
 export const SET_WORK_STATUS_TOOL_DESCRIPTION =
-	"Set the explicit user state for any canonical SCHOOL or college work_id to DONE or NOT_DONE. ManualState is user authority and is preserved separately from live source evidence. Optional due, requirement, title, and note fields are attached to that work_id; exact retries are idempotent. This never edits Blackboard or Schoology. Semantic equivalence belongs to ChatGPT: on explicit user completion, inspect already available same-course planning evidence and include exact linked_item_keys, linked_source_tasks or linked_work_ids for obvious equivalent assignments in this SAME atomic DONE mutation. Do not request permission for each obvious duplicate or repeat planning/debugging reads when current evidence is sufficient. If ambiguous, do not link; never complete a whole multi-action teacher row for one fragment. Report which additional representations were linked/completed using the mutation result. NOT_DONE propagates while preserving links. To correct a mistaken link send NOT_DONE with clear_equivalence=true: the entire set is reset and dissolved. Source evidence and per-work metadata remain intact.";
+	"Set the explicit user state for any canonical SCHOOL or college work_id to DONE or NOT_DONE. ManualState is user authority and is preserved separately from live source evidence. Optional due, requirement, title, and note fields are attached to that work_id; exact retries are idempotent. This never edits Blackboard or Schoology. Semantic equivalence belongs to ChatGPT: on explicit user completion, inspect already available same-course planning evidence and include exact linked_item_keys, linked_source_tasks or linked_work_ids for obvious equivalent assignments in this SAME atomic DONE mutation. Do not request permission for each obvious duplicate or repeat planning/debugging reads when current evidence is sufficient. If ambiguous, do not link; never complete a whole multi-action teacher row for one fragment. Report which additional representations were linked/completed using the mutation result. NOT_DONE propagates while preserving links. To correct a mistaken link send NOT_DONE with clear_equivalence=true: inherited completion is removed, direct completion is preserved, and the set is dissolved. Source evidence and per-work metadata remain intact.";
 
 export const CHECK_INTEGRITY_TOOL_DESCRIPTION =
 	"Run a bounded read-only integrity audit of the additive college LMS model, first-class manual tasks, and canonical teacher-source structure. It reports duplicate work/evidence IDs, duplicate candidates, orphaned manual state/evidence, invalid course references, unresolved reconciliation, unlinked ICS events, source conflicts, stale Blackboard ICS sources, malformed or orphaned manual-task state, and malformed dated or source-level document structure. Healthy manual tasks do not require Evidence or Reconciliation. It never repairs or deletes rows.";
@@ -2395,7 +2395,7 @@ export function createServer(
 					.boolean()
 					.optional()
 					.describe(
-						"Reset completion across and dissolve the entire mistaken equivalence set; ordinary undo retains links.",
+						"Dissolve the mistaken equivalence set, preserving direct completion and removing inherited completion; ordinary undo retains links.",
 					),
 				mutation_id: z
 					.string()
@@ -2836,7 +2836,7 @@ export function createServer(
 					.boolean()
 					.optional()
 					.describe(
-						"With NOT_DONE, reset completion across and dissolve the entire equivalence set to correct a mistaken link.",
+						"With NOT_DONE, dissolve the mistaken equivalence set, preserving direct completion and removing inherited completion.",
 					),
 				work_id: z.string().min(1).max(240),
 				status: z.enum(["DONE", "NOT_DONE"]),
