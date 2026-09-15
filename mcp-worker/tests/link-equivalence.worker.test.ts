@@ -238,3 +238,176 @@ it("repeated correction cannot undo preserved direct completion", async () => {
 		}
 	});
 });
+
+it("replay suppresses fresh effects without rewriting the original receipt", async () => {
+	const stub = env.SCC_SQLITE.getByName("followup-replay");
+	await stub.fetch("https://test.invalid/init");
+	await runInDurableObject(stub, (object: SccDurableObject, state) => {
+		const request = {
+			mutation_id: "followup_replay",
+			operation: "link_equivalence" as const,
+			input: { item_keys: ["a", "b"] },
+			updated_by: "test",
+		};
+		const first = object.repository.mutateManual(request, () => now) as any;
+		expect(first.changed).toBe(true);
+		expect(first.disclosure_required).toBe(true);
+		const receipt = () =>
+			state.storage.sql
+				.exec(
+					"SELECT result_json FROM mutation_receipts WHERE mutation_id='followup_replay'",
+				)
+				.one().result_json;
+		const original = receipt();
+		const writesBefore = state.storage.sql.exec("SELECT total_changes() n").one().n;
+		const replay = object.repository.mutateManual(request, () => now) as any;
+		expect(replay).toMatchObject({
+			changed: false,
+			replay: true,
+			already_existed: true,
+			disclosure_required: false,
+			new_equivalence_links: [],
+			writes: { application_rows: 0, metadata_rows: 0 },
+		});
+		expect(receipt()).toBe(original);
+		expect(state.storage.sql.exec("SELECT total_changes() n").one().n).toBe(writesBefore);
+		expect(formatToolResult("link_equivalence", { data: replay }).isError).not.toBe(true);
+		expect(state.storage.sql.exec("SELECT COUNT(*) n FROM completion_aliases").one().n).toBe(1);
+	});
+});
+
+it("correction through B preserves A and B metadata and detached direct undo clears provenance", async () => {
+	const stub = env.SCC_SQLITE.getByName("followup-metadata-undo");
+	await stub.fetch("https://test.invalid/init");
+	await runInDurableObject(stub, (object: SccDurableObject, state) => {
+		const repo = object.repository;
+		let n = 0;
+		const mutate = (operation: SccManualMutationOperation, input: Record<string, unknown>) =>
+			repo.mutateManual(
+				{ mutation_id: `followup_mutation_${++n}`, operation, input, updated_by: "test" },
+				() => now,
+			) as any;
+		const create = (title: string) =>
+			repo.mutateManualTask(
+				{
+					mutation_id: `followup_create_${++n}`,
+					operation: "create_todo",
+					input: { title },
+					updated_by: "test",
+				},
+				() => now,
+			) as any;
+		const a = create("TEMP equivalence test A").task,
+			b = create("TEMP equivalence test B").task,
+			untouched = create("unrelated").task;
+		const ak = `manual:${a.task_id}`,
+			bk = `manual:${b.task_id}`;
+		mutate("mark_done", {
+			item_key: ak,
+			title: a.title,
+			note: "A note",
+			course_name: "A course",
+		});
+		mutate("mark_done", {
+			item_key: bk,
+			title: b.title,
+			note: "B note",
+			course_name: "B course",
+		});
+		mutate("link_equivalence", { item_keys: [ak, bk] });
+		mutate("unmark_done", {
+			item_key: bk,
+			title: b.title,
+			note: "B changed",
+			course_name: "B changed",
+			clear_equivalence: true,
+		});
+		for (const [key, title, note, course] of [
+			[ak, a.title, "A note", "A course"],
+			[bk, b.title, "B note", "B course"],
+		]) {
+			expect(repo.getById("legacy_manual_done", "item_key", key)).toMatchObject({
+				title,
+				note,
+				course_name: course,
+				done: 1,
+			});
+		}
+		repo.mutateManualTask(
+			{
+				mutation_id: "followup_reopen_direct",
+				operation: "set_manual_task_status",
+				input: { task_id: a.task_id, status: "ACTIVE" },
+				updated_by: "test",
+			},
+			() => now,
+		);
+		expect(repo.getById("manual_tasks", "task_id", a.task_id)?.status).toBe("ACTIVE");
+		expect(
+			state.storage.sql
+				.exec(
+					"SELECT direct_done,inherited_done FROM completion_provenance WHERE identity_key=?",
+					ak,
+				)
+				.one(),
+		).toMatchObject({
+			direct_done: 0,
+			inherited_done: 0,
+		});
+		expect(repo.getById("manual_tasks", "task_id", b.task_id)?.status).toBe("DONE");
+		expect(repo.getById("manual_tasks", "task_id", untouched.task_id)?.status).toBe("ACTIVE");
+		expect(repo.currentIntegrity(new Date(now)).ok).toBe(true);
+	});
+});
+
+it("inherited manual completion rejects reopening atomically without unlinking", async () => {
+	const stub = env.SCC_SQLITE.getByName("followup-inherited");
+	await stub.fetch("https://test.invalid/init");
+	await runInDurableObject(stub, (object: SccDurableObject, state) => {
+		const repo = object.repository;
+		const task = (
+			repo.mutateManualTask(
+				{
+					mutation_id: "inherited_create",
+					operation: "create_todo",
+					input: { title: "Inherited" },
+					updated_by: "test",
+				},
+				() => now,
+			) as any
+		).task;
+		repo.mutateManual(
+			{
+				mutation_id: "inherited_complete",
+				operation: "mark_done",
+				input: { item_key: "teacher" },
+				updated_by: "test",
+			},
+			() => now,
+		);
+		repo.mutateManual(
+			{
+				mutation_id: "inherited_link",
+				operation: "link_equivalence",
+				input: { item_keys: ["teacher", `manual:${task.task_id}`] },
+				updated_by: "test",
+			},
+			() => now,
+		);
+		const before = repo.getById("manual_tasks", "task_id", task.task_id);
+		expect(() =>
+			repo.mutateManualTask(
+				{
+					mutation_id: "inherited_reopen",
+					operation: "set_manual_task_status",
+					input: { task_id: task.task_id, status: "ACTIVE" },
+					updated_by: "test",
+				},
+				() => now,
+			),
+		).toThrow("TASK_COMPLETED_THROUGH_EQUIVALENCE");
+		expect(repo.getById("manual_tasks", "task_id", task.task_id)).toEqual(before);
+		expect(state.storage.sql.exec("SELECT COUNT(*) n FROM completion_aliases").one().n).toBe(1);
+		expect(repo.currentIntegrity(new Date(now)).ok).toBe(true);
+	});
+});

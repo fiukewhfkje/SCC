@@ -3903,20 +3903,6 @@ export class SccRepository {
 		now = () => new Date().toISOString(),
 		testHooks: { failAfterCanonicalWrite?: boolean } = {},
 	): Record<string, unknown> {
-		if (this.writeBudget && !this.writeBudget.inMutationScope)
-			return this.budgeted(
-				"manual_canonical_mutation",
-				"ESSENTIAL",
-				256 +
-					(["mark_done", "unmark_done", "set_work_status"].includes(request.operation)
-						? 120
-						: 0) +
-					(Array.isArray(request.input?.linked_item_keys)
-						? request.input.linked_item_keys.length * 3
-						: 0),
-				() => this.mutateManual(request, now, testHooks),
-				request.operation,
-			);
 		const mutationId = boundedText(request.mutation_id, "mutation_id", 160, true);
 		if (!/^[A-Za-z0-9_-]{8,160}$/.test(mutationId)) throw new Error("mutation_id is invalid");
 		const operation = request.operation;
@@ -3936,6 +3922,23 @@ export class SccRepository {
 		const input = request.input;
 		const updatedBy = boundedText(request.updated_by || "chatgpt", "updated_by", 120, true);
 		const requestHash = stableJson({ operation, input, updated_by: updatedBy });
+		// Exact receipt replay is read-only, including write-budget accounting.
+		const replay = this.mutationReplay(mutationId, requestHash);
+		if (replay) return replay;
+		if (this.writeBudget && !this.writeBudget.inMutationScope)
+			return this.budgeted(
+				"manual_canonical_mutation",
+				"ESSENTIAL",
+				256 +
+					(["mark_done", "unmark_done", "set_work_status"].includes(request.operation)
+						? 120
+						: 0) +
+					(Array.isArray(request.input?.linked_item_keys)
+						? request.input.linked_item_keys.length * 3
+						: 0),
+				() => this.mutateManual(request, now, testHooks),
+				request.operation,
+			);
 		const committedAt = now();
 		return this.commitCanonicalMutation(
 			mutationId,
@@ -4046,14 +4049,34 @@ export class SccRepository {
 			requestHash,
 			committedAt,
 			() => {
-				const applied = this.applyManualTaskMutation(operation, request.input, committedAt);
+				const key = `manual:${request.input.task_id}`;
+				const aliases =
+					operation === "set_manual_task_status" ? this.equivalenceAliases() : [];
+				const root = aliases.find((row) => row.alias_key === key)?.item_key ?? key;
+				const members = new Set([
+					root,
+					...aliases.filter((row) => row.item_key === root).map((row) => row.alias_key),
+				]);
+				const claims =
+					operation === "set_manual_task_status" ? this.completionProvenanceRows() : [];
+				const linked = aliases.some((row) => [row.alias_key, row.item_key].includes(key));
+				const hasClaim = claims.some((row) => row.identity_key === key);
 				if (
 					operation === "set_manual_task_status" &&
-					this.equivalenceAliases().some((row) =>
-						[row.alias_key, row.item_key].includes(`manual:${request.input.task_id}`),
+					request.input.status !== "DONE" &&
+					claims.some(
+						(row) =>
+							(row.identity_key === key && Number(row.inherited_done) === 1) ||
+							(row.identity_key !== key &&
+								members.has(row.identity_key) &&
+								Number(row.direct_done) === 1),
 					)
-				) {
-					const key = `manual:${request.input.task_id}`;
+				)
+					throw new Error(
+						"TASK_COMPLETED_THROUGH_EQUIVALENCE: correct/unlink the equivalence before reopening this task",
+					);
+				const applied = this.applyManualTaskMutation(operation, request.input, committedAt);
+				if (operation === "set_manual_task_status" && (linked || hasClaim)) {
 					const completion = this.applyCompletionMutation(
 						request.input.status === "DONE" ? "mark_done" : "unmark_done",
 						{ item_key: key },
@@ -4290,8 +4313,18 @@ export class SccRepository {
 		);
 		if (!prior) return null;
 		if (prior.request_hash !== requestHash) throw new Error("IDEMPOTENCY_CONFLICT");
+		const receipt = JSON.parse(prior.result_json);
 		return {
-			...JSON.parse(prior.result_json),
+			...receipt,
+			changed: false,
+			...(Array.isArray(receipt.new_equivalence_links)
+				? {
+						new_equivalence_links: [],
+						disclosure_required: false,
+						disclosure_instruction: null,
+						...(receipt.already_existed !== undefined ? { already_existed: true } : {}),
+					}
+				: {}),
 			replay: true,
 			writes: { application_rows: 0, metadata_rows: 0, estimated_rows: 0 },
 		};
@@ -4772,7 +4805,14 @@ export class SccRepository {
 					}
 				: {
 						...input,
-						...(preserveDirect ? { item_key: root } : {}),
+						...(preserveDirect
+							? {
+									item_key: root,
+									title: undefined,
+									course_name: undefined,
+									note: undefined,
+								}
+							: {}),
 						...(explicitWorks.length ? { linked_item_keys: explicitKeys } : {}),
 					},
 			updatedBy,
@@ -5052,6 +5092,11 @@ export class SccRepository {
 			);
 			const itemKey =
 				linked?.item_key ?? existing?.item_key ?? identity.canonical(requestedKey);
+			// Routing completion through a group's ledger must not copy the requesting
+			// member's descriptive metadata onto a different identity.
+			if (identity.canonical(requestedKey) !== identity.canonical(itemKey)) {
+				input = { ...input, title: undefined, course_name: undefined, note: undefined };
+			}
 			const aliases = input.linked_item_keys === undefined ? [] : input.linked_item_keys;
 			if (
 				!Array.isArray(aliases) ||

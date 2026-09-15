@@ -21,7 +21,9 @@ All completion/link mutations return `new_equivalence_links`,
 New links include both identities, available titles, source types, and completion
 provenance. The tool descriptions and output schema require immediate disclosure.
 This makes the obligation machine-readable; the server cannot guarantee that an
-external assistant obeys it. Receipt replay retains the original disclosure facts.
+external assistant obeys it. The stored receipt retains the original disclosure facts for audit. Outward replay
+reports changed=false, no new links and no disclosure requirement; link replay
+reports already_existed=true and performs no writes, including budget accounting.
 
 Correction uses existing undo/NOT_DONE with `clear_equivalence=true`. It dissolves
 the selected equivalence set, preserves direct DONE claims, removes inherited-only
@@ -35,3 +37,13 @@ never create links.
 
 Regression fixtures run in isolated test Durable Objects, discarded with the test
 runtime. No production fixtures, SQL writes, or cleanup operations are needed.
+
+## Completion edge-case follow-up
+
+Correction never copies the requesting member's title, course or note onto another
+identity's legacy ledger. Reopening a directly completed manual task clears its
+completion overlay even after the equivalence was dissolved. Reopening a task still
+completed through another member is rejected with
+`TASK_COMPLETED_THROUGH_EQUIVALENCE`; correct/unlink first. No silent unlink occurs.
+The MCP input/output shapes and schema version are unchanged; replay field semantics
+and the manual-status tool description now make these behaviors explicit.
