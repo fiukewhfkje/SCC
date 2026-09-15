@@ -135,3 +135,5 @@ state to test recovery. Verify those first, then test one fresh capture.
 
 Apple API references: [connectivity waiting](https://developer.apple.com/documentation/foundation/urlsessionconfiguration/waitsforconnectivity)
 and [Keychain accessibility](https://developer.apple.com/documentation/security/restricting-keychain-item-accessibility).
+
+After successful synchronization, “Captured · synced” returns to “Ready” after 10 seconds. A newer capture, error, credential action, or active upload cancels that status reset. The display timer never alters the queue or delivery scheduler.

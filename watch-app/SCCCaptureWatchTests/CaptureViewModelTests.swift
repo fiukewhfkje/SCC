@@ -187,6 +187,54 @@ final class CaptureDeliveryRegressionTests: XCTestCase {
 		XCTFail("Expected delivery state did not arrive", file: file, line: line)
 	}
 
+	func testSyncedReturnsToReadyAfterTenSecondsWithoutChangingQueue() async throws {
+		let queue = InMemoryCaptureQueueStore()
+		let credentials = TestCredentialStore()
+		credentials.value = "test"
+		let clock = ManualRetryClock()
+		let uploader = TestUploader()
+		let model = CaptureViewModel(
+			queue: queue, credentialStore: credentials, uploaderFactory: { _ in uploader },
+			monitorConnectivity: false, statusSleep: { try await clock.sleep($0) })
+		model.draft = "one"
+		model.capture()
+		model.start()
+		await until { !clock.waits.isEmpty }
+		XCTAssertEqual(model.status, .synced)
+		XCTAssertEqual(clock.waits[0].0, 10_000_000_000)
+		clock.advance()
+		await until { model.status == .ready }
+		XCTAssertTrue(try queue.all().isEmpty)
+		XCTAssertEqual(uploader.uploaded.count, 1)
+	}
+
+	func testOldReadyTimerCannotOverwriteNewUploadOrFailure() async throws {
+		let queue = InMemoryCaptureQueueStore()
+		let credentials = TestCredentialStore()
+		credentials.value = "test"
+		let clock = ManualRetryClock()
+		let uploader = ControlledUploader()
+		let model = CaptureViewModel(
+			queue: queue, credentialStore: credentials, uploaderFactory: { _ in uploader },
+			monitorConnectivity: false, statusSleep: { try await clock.sleep($0) })
+		model.draft = "one"
+		model.capture()
+		model.start()
+		await until { uploader.active == 1 }
+		uploader.finish()
+		await until { !clock.waits.isEmpty }
+		model.draft = "two"
+		model.capture()
+		await until { uploader.active == 1 }
+		clock.advance()
+		for _ in 0..<20 { await Task.yield() }
+		XCTAssertEqual(model.status, .syncing)
+		uploader.finish(CaptureUploadError.network)
+		await until { !model.isSyncing }
+		XCTAssertEqual(model.status, .waitingToSync)
+		XCTAssertEqual(try queue.all().count, 1)
+	}
+
 	func testSaveStartsInitialUploadImmediatelyAndPreStartTriggersCannotPreventIt() async throws {
 		for captureBeforeStart in [false, true] {
 			let queue = InMemoryCaptureQueueStore()

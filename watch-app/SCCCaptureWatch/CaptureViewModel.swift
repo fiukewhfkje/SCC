@@ -39,7 +39,14 @@ final class CaptureViewModel: ObservableObject {
 		subsystem: "com.scclite.scccapture.watch", category: "delivery")
 	@Published var draft = ""
 	@Published var credentialInput = ""
-	@Published private(set) var status: CaptureStatus
+	@Published private(set) var status: CaptureStatus {
+		didSet {
+			if status != .synced {
+				readyTask?.cancel()
+				readyTask = nil
+			}
+		}
+	}
 	@Published private(set) var pendingCount = 0
 	@Published private(set) var hasCredential: Bool
 	@Published private(set) var isSyncing = false
@@ -50,6 +57,8 @@ final class CaptureViewModel: ObservableObject {
 	private let uploaderFactory: (String) -> CaptureUploading
 	private var syncTask: Task<Void, Never>?
 	private var retryTask: Task<Void, Never>?
+	private var readyTask: Task<Void, Never>?
+	private let statusSleep: (UInt64) async throws -> Void
 	private var anotherPassRequested = false
 	private var failures = 0
 	private var attempts: [UUID: Int] = [:]
@@ -67,12 +76,16 @@ final class CaptureViewModel: ObservableObject {
 		uploaderFactory: ((String) -> CaptureUploading)? = nil,
 		monitorConnectivity: Bool = true,
 		bootstrapCredential: String? = nil,
+		statusSleep: @escaping (UInt64) async throws -> Void = {
+			try await Task.sleep(nanoseconds: $0)
+		},
 		sleep: @escaping (UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0) },
 	) {
 		self.queue = queue
 		self.credentialStore = credentialStore
 		self.endpoint = endpoint
 		self.sleep = sleep
+		self.statusSleep = statusSleep
 		self.monitorConnectivity = monitorConnectivity
 		var credentialState = credentialStore.readState()
 		var effectiveCredential: String?
@@ -265,12 +278,25 @@ final class CaptureViewModel: ObservableObject {
 				}
 				refreshPending()
 				status = pendingCount == 0 ? .synced : .waitingToSync
+				if status == .synced { scheduleReadyStatus() }
 			} catch {
 				status = .localSaveFailed
 				failed = true
 				return
 			}
 		} while anotherPassRequested || pendingCount > 0
+	}
+
+	private func scheduleReadyStatus() {
+		readyTask?.cancel()
+		let sleeper = statusSleep
+		readyTask = Task { [weak self] in
+			do { try await sleeper(10_000_000_000) } catch { return }
+			guard !Task.isCancelled, let self, self.status == .synced,
+				!self.isSyncing, (try? self.queue.all().isEmpty) == true
+			else { return }
+			self.status = .ready
+		}
 	}
 
 	private func scheduleRetry(after seconds: TimeInterval) {
@@ -319,6 +345,7 @@ final class CaptureViewModel: ObservableObject {
 	}
 
 	deinit {
+		readyTask?.cancel()
 		syncTask?.cancel()
 		retryTask?.cancel()
 		connectivityMonitor?.cancel()
