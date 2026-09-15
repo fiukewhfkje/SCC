@@ -128,3 +128,20 @@ its behavior. Tests do not prove arbitrary watchOS background delivery guarantee
 - `watch-app/SCCCaptureWatchTests/CaptureQueueTests.swift`
 - `watch-app/SCCCaptureWatchTests/CaptureViewModelTests.swift`
 - `docs/capture-equivalence-handoff-2026-09-15.md`
+
+## Final installation and Git status
+
+Build 9 installed successfully in place through `devicectl`; no uninstall/reset.
+The user confirmed build 8 automatically recovered both pending captures and a fresh
+capture saved at normal speed. Build 9 changes only the requested Ready-status timer
+and associated tests relative to that verified Watch behavior.
+
+Implementation commits, pushed to `origin/main`:
+
+- `6022cbf`: link-only equivalence, manual identities, disclosure and planning tests.
+- `73b0899`: Watch delivery/retry/credential recovery and regression suite.
+- `c77ec42`: build 8 metadata.
+- `ca66443`: repeated correction safety and teacher-title disclosure.
+- `ce77cbf`: 10-second Ready timer, tests, build 9 and this handoff.
+
+The Worker remains deployed from `ca66443`; later commits affect Watch/docs only.
