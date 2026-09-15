@@ -102,3 +102,50 @@ describe("direct capture HTTP", () => {
 		});
 	});
 });
+
+describe("Watch capture modern-route validation", () => {
+	it("rejects invalid timezone and oversized text without committing, and replays a lost acknowledgement", async () => {
+		const captureEnv = {
+			SCC_SQLITE: env.SCC_SQLITE,
+			SCC_INBOX_CAPTURE_SECRET: "isolated-watch-fixture",
+		} as any;
+		const input = {
+			raw_text: "  原文\ncalc 1-10  ",
+			source: "WATCHOS",
+			captured_at: "2026-09-15T12:00:00.000Z",
+			timezone: "America/New_York",
+			mutation_id: `watch_contract_${crypto.randomUUID()}`,
+		};
+		const request = (patch = {}) =>
+			new Request("https://worker.test/capture", {
+				method: "POST",
+				headers: {
+					Authorization: "Bearer isolated-watch-fixture",
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({ ...input, ...patch }),
+			});
+		expect(
+			(await handleQuickCapture(request({ timezone: "Not/AZone" }), captureEnv)).status,
+		).toBe(400);
+		expect(
+			(await handleQuickCapture(request({ raw_text: "x".repeat(5001) }), captureEnv)).status,
+		).toBe(400);
+		// Both invalid requests used the same mutation ID; neither may consume it.
+		const first = await handleQuickCapture(request(), captureEnv);
+		expect(first.status).toBe(201);
+		const committed = (await first.json()) as any;
+		// Treat first response as lost; retry the identical immutable payload.
+		const second = await handleQuickCapture(request(), captureEnv);
+		expect(second.status).toBe(200);
+		const replay = (await second.json()) as any;
+		expect(replay.task.task_id).toBe(committed.task.task_id);
+		expect(replay.replay).toBe(true);
+		expect(replay.task.capture).toMatchObject({
+			raw_text: input.raw_text,
+			source: input.source,
+			captured_at: input.captured_at,
+			timezone: input.timezone,
+		});
+	});
+});

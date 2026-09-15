@@ -28,9 +28,18 @@ xcodebuild -project SCCCaptureWatch.xcodeproj -target SCCCaptureWatchTests -sdk 
   -configuration Debug CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
 ```
 
-The test target covers queue persistence, exact raw text, retry preservation, and removal only
-after a confirmed acknowledgement. Run the test target on a paired physical Watch or an
-installed watchOS simulator runtime when available.
+Run delivery regression tests natively on macOS, without a simulator or GUI:
+
+```sh
+cd watch-app # from repository root
+swift test
+```
+
+The Swift package compiles the same model, API, credential, and queue sources as the
+Watch target. Tests use injected credentials, isolated UserDefaults suites, a virtual
+retry clock, controlled uploaders, and URLProtocol responses; they never send real
+captures or touch the production Keychain. The Xcode test target also contains these
+tests. CLI build success is not physical delivery verification.
 
 ## One-time provisioning
 
@@ -81,3 +90,48 @@ Keychain and pending queue intact.
 Native text entry may offer the paired iPhone's system continuity keyboard. SCC sends no
 keyboard notification, and its Watch input APIs expose no notification-suppression setting.
 See [Apple's text-entry guide](https://support.apple.com/en-euro/guide/watch/apdaf7837856/watchos).
+
+## Capture reliability invariants (September 15)
+
+1. The local queue is authoritative until a valid backend acknowledgement.
+2. Pending captures survive relaunch and compatible in-place updates.
+3. One capture's UUID and derived mutation ID are immutable; every retry reuses them.
+4. Delivery failure never removes an item. A lost response after commit is safe:
+   retry returns the same canonical task through backend idempotency.
+5. One worker drains the queue. Lifecycle, Save, path, and explicit retry triggers
+   coalesce and never cancel an active upload. The initial send has no backoff.
+6. Failures schedule 5, 10, 20, 40, 80, 160, then 300-second retries, capped at
+   five minutes. Missing/rejected credentials retry at five minutes. Activation,
+   connectivity recovery, and new saves can expedite the sleeping timer.
+7. Timers run while the app can execute. watchOS suspension is not a guaranteed
+   background-delivery window; activation/relaunch always initiates another drain.
+8. Every pass rereads Keychain. Temporary unavailability is distinct from missing
+   credentials and server rejection. Accessibility, service, account, and stored
+   value remain unchanged. DEBUG bootstrap only writes when the item is missing.
+9. The queue key `scc.capture.queue.v1`, Codable layout, bundle ID, and Keychain
+   identifiers must remain compatible unless an intentional migration is tested.
+10. UI/complication changes must keep these delivery tests green and must not change
+    persistence or delivery semantics without explicit reason.
+
+The URLSession waits for connectivity with a 30-second request / 60-second resource
+limit. Endpoint, source, body fields, and authentication format are unchanged.
+
+Diagnostics retain the latest 40 events in memory: durable enqueue, upload start,
+credential unavailability, success, and classified failures, with mutation ID,
+attempt number, timestamp, trigger, destination host/path, queue counts and HTTP
+failure status. System debug logs use subsystem `com.scclite.scccapture.watch`,
+categories `delivery` and `transport`; the latter records HTTP response status.
+No capture text, credential, headers, or response bodies are logged. An upload-start
+record proves client dispatch, not that the Worker received the request; canonical
+backend receipts remain the evidence of commit.
+
+Confirmed code defects in the previous model: cancel/restart could strand a queue,
+there was no timed retry after failure, Keychain was not reread after initialization,
+and DEBUG bootstrap could overwrite a persisted credential. None individually proves
+what happened to the two pre-existing captures. Tests cover the initial-send path,
+including events arriving before the first task starts, as well as retry overlap.
+Physical verification remains necessary. Do not recreate the old captures or clear
+state to test recovery. Verify those first, then test one fresh capture.
+
+Apple API references: [connectivity waiting](https://developer.apple.com/documentation/foundation/urlsessionconfiguration/waitsforconnectivity)
+and [Keychain accessibility](https://developer.apple.com/documentation/security/restricting-keychain-item-accessibility).

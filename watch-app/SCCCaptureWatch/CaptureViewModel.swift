@@ -1,10 +1,13 @@
 import Foundation
 import Network
+import OSLog
 import SwiftUI
 
 enum CaptureStatus: Equatable {
 	case ready
 	case emptyCapture
+	case credentialUnavailable
+	case credentialReadFailed
 	case credentialRequired
 	case captured
 	case syncing
@@ -15,21 +18,25 @@ enum CaptureStatus: Equatable {
 
 	var message: String {
 		switch self {
-		case .ready: return "Ready"
-		case .emptyCapture: return "Enter something to capture"
-		case .credentialRequired: return "Enter the capture credential once"
-		case .captured: return "Captured"
-		case .syncing: return "Captured · syncing"
-		case .synced: return "Captured · synced"
-		case .waitingToSync: return "Captured · waiting to sync"
-		case .credentialRejected: return "Captured · credential rejected"
-		case .localSaveFailed: return "Could not save locally — try again"
+			case .ready: return "Ready"
+			case .emptyCapture: return "Enter something to capture"
+			case .credentialUnavailable: return "Captured · unlock to sync"
+			case .credentialReadFailed: return "Captured · credential unavailable; will retry"
+			case .credentialRequired: return "Enter the capture credential once"
+			case .captured: return "Captured"
+			case .syncing: return "Captured · syncing"
+			case .synced: return "Captured · synced"
+			case .waitingToSync: return "Captured · waiting to sync"
+			case .credentialRejected: return "Captured · credential rejected"
+			case .localSaveFailed: return "Could not save locally — try again"
 		}
 	}
 }
 
 @MainActor
 final class CaptureViewModel: ObservableObject {
+	private static let logger = Logger(
+		subsystem: "com.scclite.scccapture.watch", category: "delivery")
 	@Published var draft = ""
 	@Published var credentialInput = ""
 	@Published private(set) var status: CaptureStatus
@@ -41,8 +48,15 @@ final class CaptureViewModel: ObservableObject {
 	private let credentialStore: CaptureCredentialStoring
 	private let endpoint: URL
 	private let uploaderFactory: (String) -> CaptureUploading
-	private var savedCredential: String?
 	private var syncTask: Task<Void, Never>?
+	private var retryTask: Task<Void, Never>?
+	private var anotherPassRequested = false
+	private var failures = 0
+	private var attempts: [UUID: Int] = [:]
+	private let sleep: (UInt64) async throws -> Void
+	private let monitorConnectivity: Bool
+	@Published private(set) var nextRetryDelay: TimeInterval?
+	@Published private(set) var diagnostics: [CaptureAttemptDiagnostic] = []
 	private var connectivityMonitor: NWPathMonitor?
 	private var started = false
 
@@ -51,41 +65,58 @@ final class CaptureViewModel: ObservableObject {
 		credentialStore: CaptureCredentialStoring = KeychainCaptureCredentialStore(),
 		endpoint: URL = CaptureConfiguration.endpoint,
 		uploaderFactory: ((String) -> CaptureUploading)? = nil,
+		monitorConnectivity: Bool = true,
+		bootstrapCredential: String? = nil,
+		sleep: @escaping (UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0) },
 	) {
 		self.queue = queue
 		self.credentialStore = credentialStore
 		self.endpoint = endpoint
-		var effectiveCredential = credentialStore.read()
-#if DEBUG
+		self.sleep = sleep
+		self.monitorConnectivity = monitorConnectivity
+		var credentialState = credentialStore.readState()
+		var effectiveCredential: String?
+		if case .available(let value) = credentialState { effectiveCredential = value }
+		#if DEBUG
 		// A one-time device launch can bootstrap the credential without routing it
 		// through Watch text input. The environment value is never logged or stored
 		// outside the Watch Keychain.
-		if let bootstrapCredential = ProcessInfo.processInfo.environment["SCC_CAPTURE_SECRET"]?
-			.trimmingCharacters(in: .whitespacesAndNewlines),
-			!bootstrapCredential.isEmpty {
+		if credentialState == .missing,
+			let bootstrapCredential =
+				(bootstrapCredential
+				?? ProcessInfo.processInfo.environment["SCC_CAPTURE_SECRET"])?
+				.trimmingCharacters(in: .whitespacesAndNewlines),
+			!bootstrapCredential.isEmpty
+		{
 			do {
 				try credentialStore.save(bootstrapCredential)
 				effectiveCredential = bootstrapCredential
+				credentialState = .available(bootstrapCredential)
 			} catch {
 				// Fall back to any already-persisted credential.
 			}
 		}
-#endif
+		#endif
 		let storedCredentialAvailable = !(effectiveCredential?.isEmpty ?? true)
-		self.savedCredential = effectiveCredential
-		self.hasCredential = storedCredentialAvailable
-		self.status = storedCredentialAvailable ? .ready : .credentialRequired
-		self.uploaderFactory = uploaderFactory ?? { credential in
-			CaptureAPIClient(endpoint: endpoint, credential: credential)
-		}
+		self.hasCredential = credentialState != .missing
+		self.status =
+			storedCredentialAvailable
+			? .ready
+			: credentialState == .temporarilyUnavailable
+				? .credentialUnavailable
+				: credentialState == .missing ? .credentialRequired : .credentialReadFailed
+		self.uploaderFactory =
+			uploaderFactory ?? { credential in
+				CaptureAPIClient(endpoint: endpoint, credential: credential)
+			}
 	}
 
 	func start() {
 		guard !started else { return }
 		started = true
 		refreshPending()
-		startConnectivityMonitoring()
-		retryPending()
+		if monitorConnectivity { startConnectivityMonitoring() }
+		retryPending(trigger: "start")
 	}
 
 	func capture() {
@@ -96,10 +127,13 @@ final class CaptureViewModel: ObservableObject {
 		let capture = QueuedCapture(rawText: draft, capturedAt: Date())
 		do {
 			try queue.enqueue(capture)
+			recordAttempt(
+				capture, trigger: "capture", credential: "not-read", before: pendingCount,
+				outcome: "durably-queued", httpStatus: nil)
 			draft = ""
 			refreshPending()
 			status = .captured
-			retryPending()
+			retryPending(trigger: "capture")
 		} catch {
 			status = .localSaveFailed
 		}
@@ -110,11 +144,10 @@ final class CaptureViewModel: ObservableObject {
 		guard !value.isEmpty else { return }
 		do {
 			try credentialStore.save(value)
-			savedCredential = value
 			hasCredential = true
 			credentialInput = ""
 			status = pendingCount > 0 ? .captured : .ready
-			retryPending()
+			retryPending(trigger: "credential-saved")
 		} catch {
 			status = .credentialRequired
 		}
@@ -127,58 +160,168 @@ final class CaptureViewModel: ObservableObject {
 
 	func beginCredentialSetup() {
 		credentialInput = ""
-		savedCredential = nil
 		hasCredential = false
 		status = .credentialRequired
 	}
 
-	func retryPending() {
+	func retryPending(trigger: String = "explicit-or-activation") {
 		guard started else { return }
-		syncTask?.cancel()
+		// Only cancel a sleeping timer. Never cancel the owner of an active upload.
+		retryTask?.cancel()
+		retryTask = nil
+		nextRetryDelay = nil
+		anotherPassRequested = true
+		guard syncTask == nil, !isSyncing else { return }
 		syncTask = Task { [weak self] in
-			await self?.syncPending()
+			await self?.syncPending(trigger: trigger)
 		}
 	}
 
-	func syncPending() async {
-		guard !isSyncing else { return }
-		refreshPending()
-		guard pendingCount > 0 else { return }
-		guard let credential = savedCredential, !credential.isEmpty else { return }
-
+	func syncPending(trigger: String = "direct") async {
+		guard !isSyncing else {
+			anotherPassRequested = true
+			return
+		}
 		isSyncing = true
-		status = .syncing
-		var retryAfterCurrentRun = false
+		var failed = false
 		defer {
 			isSyncing = false
-			if retryAfterCurrentRun { retryPending() }
+			syncTask = nil
+			refreshPending()
+			// Even unreadable queue state gets a future read, rather than being
+			// mistaken for an empty queue. Relaunch/start also always retries.
+			if pendingCount > 0 || status == .localSaveFailed {
+				if failed { failures = min(failures + 1, 7) }
+				scheduleRetry(after: failed ? min(300, 5 * pow(2, Double(failures - 1))) : 1)
+			} else {
+				failures = 0
+				retryTask?.cancel()
+				retryTask = nil
+				nextRetryDelay = nil
+			}
 		}
 
-		do {
-			let pending = try queue.all()
-			for capture in pending {
-				do {
-					try await uploaderFactory(credential).upload(capture)
-					// Remove only after a 2xx acknowledgement with a confirmed entry ID.
-					try queue.remove(id: capture.id)
-				} catch let error as CaptureUploadError {
-					handleUploadFailure(error)
-					return
-				} catch {
-					status = .waitingToSync
+		repeat {
+			anotherPassRequested = false
+			do {
+				let pending = try queue.all()
+				pendingCount = pending.count
+				guard !pending.isEmpty else { return }
+				let credentialState = credentialStore.readState()
+				guard case .available(let credential) = credentialState else {
+					hasCredential = credentialState != .missing
+					status =
+						credentialState == .missing
+						? .credentialRequired
+						: credentialState == .temporarilyUnavailable
+							? .credentialUnavailable : .credentialReadFailed
+					failed = true
+					for capture in pending.prefix(1) {
+						recordAttempt(
+							capture, trigger: trigger,
+							credential: credentialState == .missing
+								? "missing" : "unavailable",
+							before: pending.count, outcome: "credential-read",
+							httpStatus: nil)
+					}
 					return
 				}
+				hasCredential = true
+				status = .syncing
+				for capture in pending {
+					let before = try queue.all().count
+					attempts[capture.id, default: 0] += 1
+					recordAttempt(
+						capture, trigger: trigger, credential: "available",
+						before: before,
+						outcome: "upload-started", httpStatus: nil)
+					do {
+						try await uploaderFactory(credential).upload(capture)
+						// The API client validates a canonical/explicit legacy acknowledgement.
+						try queue.remove(id: capture.id)
+						recordAttempt(
+							capture, trigger: trigger, credential: "available",
+							before: before,
+							outcome: "acknowledged", httpStatus: nil)
+						attempts.removeValue(forKey: capture.id)
+						failures = 0
+					} catch {
+						failed = true
+						let uploadError = error as? CaptureUploadError
+						if let uploadError {
+							handleUploadFailure(uploadError)
+						} else {
+							status =
+								error is CaptureQueueError
+								? .localSaveFailed : .waitingToSync
+						}
+						let diagnostic = failureDiagnostic(uploadError)
+						recordAttempt(
+							capture, trigger: trigger, credential: "available",
+							before: before,
+							outcome: diagnostic.0, httpStatus: diagnostic.1)
+						return
+					}
+				}
+				refreshPending()
+				status = pendingCount == 0 ? .synced : .waitingToSync
+			} catch {
+				status = .localSaveFailed
+				failed = true
+				return
 			}
-			refreshPending()
-			if pendingCount == 0 {
-				status = .synced
-			} else {
-				status = .waitingToSync
-				retryAfterCurrentRun = true
-			}
-		} catch {
-			status = .waitingToSync
+		} while anotherPassRequested || pendingCount > 0
+	}
+
+	private func scheduleRetry(after seconds: TimeInterval) {
+		guard started else { return }
+		let delay = status == .credentialRejected || status == .credentialRequired ? 300 : seconds
+		retryTask?.cancel()
+		nextRetryDelay = delay
+		let sleeper = sleep
+		retryTask = Task { [weak self] in
+			do { try await sleeper(UInt64(delay * 1_000_000_000)) } catch { return }
+			guard !Task.isCancelled else { return }
+			self?.retryTask = nil
+			self?.retryPending(trigger: "automatic-backoff")
 		}
+	}
+
+	private func failureDiagnostic(_ error: CaptureUploadError?) -> (String, Int?) {
+		switch error {
+			case .unauthorized: return ("credential-rejected", 401)
+			case .forbidden: return ("credential-rejected", 403)
+			case .server(let status): return ("http-error", status)
+			case .invalidResponse: return ("invalid-acknowledgement", nil)
+			case .timeout: return ("timeout", nil)
+			case .transport(let code): return ("transport-\(code)", nil)
+			case .network: return ("network", nil)
+			case nil: return ("local-queue-or-cancellation", nil)
+		}
+	}
+
+	private func recordAttempt(
+		_ capture: QueuedCapture, trigger: String, credential: String, before: Int, outcome: String,
+		httpStatus: Int?
+	) {
+		diagnostics.append(
+			CaptureAttemptDiagnostic(
+				mutationID: capture.mutationID, attempt: attempts[capture.id, default: 0],
+				timestamp: Date(), trigger: trigger,
+				destination: "\(endpoint.host ?? "")\(endpoint.path)",
+				credentialState: credential, queueBefore: before,
+				queueAfter: (try? queue.all().count) ?? before, outcome: outcome,
+				httpStatus: httpStatus))
+		Self.logger.debug(
+			"capture=\(capture.mutationID, privacy: .public) attempt=\(self.attempts[capture.id, default: 0]) trigger=\(trigger, privacy: .public) outcome=\(outcome, privacy: .public) http=\(httpStatus ?? 0) queue=\(before)->\((try? self.queue.all().count) ?? before)"
+		)
+		if diagnostics.count > 40 { diagnostics.removeFirst(diagnostics.count - 40) }
+	}
+
+	deinit {
+		syncTask?.cancel()
+		retryTask?.cancel()
+		connectivityMonitor?.cancel()
 	}
 
 	private func refreshPending() {
@@ -192,10 +335,10 @@ final class CaptureViewModel: ObservableObject {
 
 	private func handleUploadFailure(_ error: CaptureUploadError) {
 		switch error {
-		case .unauthorized:
-			status = .credentialRejected
-		case .invalidResponse, .server, .network:
-			status = .waitingToSync
+			case .unauthorized, .forbidden:
+				status = .credentialRejected
+			case .invalidResponse, .server, .network, .timeout, .transport:
+				status = .waitingToSync
 		}
 		refreshPending()
 	}
@@ -205,7 +348,7 @@ final class CaptureViewModel: ObservableObject {
 		monitor.pathUpdateHandler = { [weak self] path in
 			guard path.status == .satisfied else { return }
 			Task { @MainActor [weak self] in
-				await self?.syncPending()
+				self?.retryPending(trigger: "connectivity")
 			}
 		}
 		monitor.start(queue: DispatchQueue(label: "com.scclite.scccapture.watch.connectivity"))

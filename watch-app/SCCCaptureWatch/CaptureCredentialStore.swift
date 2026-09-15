@@ -3,7 +3,22 @@ import Security
 
 protocol CaptureCredentialStoring {
 	func read() -> String?
+	func readState() -> CaptureCredentialState
 	func save(_ credential: String) throws
+}
+
+enum CaptureCredentialState: Equatable {
+	case available(String)
+	case missing
+	case temporarilyUnavailable
+	case failure(OSStatus)
+}
+
+extension CaptureCredentialStoring {
+	func readState() -> CaptureCredentialState {
+		if let credential = read(), !credential.isEmpty { return .available(credential) }
+		return .missing
+	}
 }
 
 enum CaptureCredentialError: Error {
@@ -15,6 +30,11 @@ final class KeychainCaptureCredentialStore: CaptureCredentialStoring {
 	private let account = "scc-inbox-capture-secret"
 
 	func read() -> String? {
+		if case .available(let value) = readState() { return value }
+		return nil
+	}
+
+	func readState() -> CaptureCredentialState {
 		let query: [String: Any] = [
 			kSecClass as String: kSecClassGenericPassword,
 			kSecAttrService as String: service,
@@ -23,10 +43,18 @@ final class KeychainCaptureCredentialStore: CaptureCredentialStoring {
 			kSecMatchLimit as String: kSecMatchLimitOne,
 		]
 		var item: CFTypeRef?
-		guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-			let data = item as? Data
-		else { return nil }
-		return String(data: data, encoding: .utf8)
+		let status = SecItemCopyMatching(query as CFDictionary, &item)
+		if status == errSecItemNotFound { return .missing }
+		if status == errSecInteractionNotAllowed || status == errSecNotAvailable {
+			return .temporarilyUnavailable
+		}
+		guard status == errSecSuccess else { return .failure(status) }
+		guard let data = item as? Data, let value = String(data: data, encoding: .utf8),
+			!value.isEmpty
+		else {
+			return .failure(errSecDecode)
+		}
+		return .available(value)
 	}
 
 	func save(_ credential: String) throws {

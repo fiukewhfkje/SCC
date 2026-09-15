@@ -30,3 +30,7 @@ imports/
 .repair-backups/
 *.bak
 *.before-*
+
+# Native Watch delivery tests
+watch-app/.build/
+watch-app/.swiftpm/
