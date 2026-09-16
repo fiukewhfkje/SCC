@@ -140,3 +140,38 @@ second AI session and confirm the exact prior draft remains. Check Save, Clear, 
 credential continuity, and Ready after five seconds. Check interruption/network-loss behavior,
 separate AI Quota line, and paired/unpaired network latency. Quota boundaries are covered by
 isolated tests; do not consume production quota solely to force the boundary.
+
+## Shipped outcome
+
+Feature commit: `e44d818926ea5118e719dc296959d08811cd9b14`, committed directly on main and
+pushed to origin/main. No unrelated work was present or overwritten.
+
+Uploaded with `npx wrangler versions upload --keep-vars --tag <feature-commit>`, preserving
+existing remote variables and secrets. Candidate `18336ed7-0283-45c6-b387-fb9002aed9e1`
+passed `deploy:pretraffic-school-guard` against previous production
+`c065a877-6627-42a3-beb5-d06f2cb82b4a`, then was promoted with
+`npx wrangler versions deploy 18336ed7-0283-45c6-b387-fb9002aed9e1@100% --yes`.
+Read-only live reliability verification reported PASS, HEALTHY, integrity true, 17 tools,
+17 output schemas, six schema checks, zero failures, and the expected deployed version.
+Unauthenticated `/dictation/quota` returned 401. The existing SCC_BUILD_COMMIT variable
+still reports the older `d779940…` value; the uploaded version tag records the correct
+feature SHA. This preexisting metadata discrepancy was preserved to avoid expanding the
+strict deployment configuration gate during feature rollout.
+
+Signed build 10 was installed in place using `xcrun devicectl device install app` on the
+physical Watch. The first tunnel attempt timed out; the second succeeded. CLI launch succeeded
+(PID 874), and a subsequent app inventory confirmed bundle version 10 with the original bundle
+identifier. No uninstall, queue deletion, Keychain reset, or credential replacement occurred.
+
+Final targeted checks after cleanup changes: seven dictation Worker tests and 29 Swift tests
+passed; signed app and watchOS test-target compilation passed. Code-signature verification
+passed. Real microphone recognition, physical touch layout, and native Scribble/editor
+acceptance are not yet verified. No authenticated production AI stream was exercised by
+CLI because the capture credential is only provisioned on the Watch, not in the local
+operator credential file. User Watch testing is the remaining end-to-end check.
+
+For follow-up backend inspection, record the approximate test time and one identifiable
+saved note. Check canonical WATCHOS capture/receipt existence and uniqueness through the
+existing read-only operator interface; do not recreate or delete the user's note. Live Worker
+request outcomes can diagnose AI start/audio/finish errors. If logs do not retain enough detail,
+repeat one session while a filtered CLI tail is active, without logging audio or transcripts.
