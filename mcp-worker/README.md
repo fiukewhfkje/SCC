@@ -16,6 +16,17 @@ Trusted Watch and Chromebook captures use authenticated `POST /capture` with exa
 
 The former `/inbox/capture` URL is a compatibility adapter to the same creation path for installed clients. Staging tools and mutations are retired. Schema 15 migrates pending captures exactly once; processed capture records remain as a read-only provenance and deduplication archive. No later import is necessary.
 
+Provider assignments with retained but entirely inactive evidence are excluded from current
+context when every supporting provider source is active and has fresh successful collector
+health at least as recent as the evidence. Missing health, unknown freshness, incomplete or
+failed collection, stale coverage, active evidence, and independent source authority preserve
+last-known work. Explicit manual reopening or overrides also preserve it. This is a read-time
+selection rule: canonical status, evidence, completion and provider IDs are unchanged, and
+reappearing evidence restores the same work ID. Replacement titles are never fuzzy-merged.
+`check_integrity.inactive_provider_work` reports canonical ACTIVE rows suppressed by this rule;
+these handled withdrawals are informational and do not alone make integrity `ok: false`.
+Historical rows remain available through read-only SQL. No migration or backfill is required.
+
 Canonical SCHOOL and college work use `set_work_status` with the exact `work_id`. Provider refresh never replaces explicit ManualState. `mark_done`/`unmark_done` remain for source fragments and legacy identities without a canonical WorkItem. Exact provider assignment/event links share completion; no English matching is added. Completed work leaves actionable planning branches, with recent/relevant completion references retained. Historical data remains in detailed/history reads and SQL; unfinished canonical school work does not age out.
 
 Schoology stays GET-only. The Worker owns routine source discovery, scheduling, and canonical

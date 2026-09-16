@@ -4,6 +4,7 @@ import {
 	trustedBlackboardWorks,
 	trustedBlackboardUids,
 } from "./blackboard-scope.ts";
+import { canonicalCompletionKey } from "./manual-done.ts";
 import { planningCalendarDate } from "./planning-context.ts";
 import {
 	courseSourcePolicy,
@@ -156,6 +157,104 @@ function healthEvidenceTime(row: Json): number {
 
 function healthySourceStatus(status: string): boolean {
 	return ["FRESH", "HEALTHY", "OK", "UNCHANGED"].includes(status.toUpperCase());
+}
+
+/** Confirmed provider withdrawal is a read-time lifecycle, not completion or deletion.
+ * Unknown/stale coverage and independent/manual authority always preserve the work.
+ */
+export function inactiveProviderWork(
+	works: Json[],
+	evidences: Json[],
+	sources: Json[],
+	healthRows: Json[],
+	manuals: Json[],
+	manualDone: Json[],
+	now: Date,
+) {
+	const sourceById = new Map(sources.map((row) => [text(row.source_id), row]));
+	const manualById = new Map(manuals.map((row) => [text(row.work_id), row]));
+	const evidenceById = new Map<string, Json[]>();
+	for (const evidence of evidences) {
+		const id = text(evidence.work_id);
+		evidenceById.set(id, [...(evidenceById.get(id) ?? []), evidence]);
+	}
+	const latestDone = new Map<string, Json>();
+	for (const row of [...manualDone].sort((a, b) =>
+		text(a.marked_at).localeCompare(text(b.marked_at)),
+	))
+		latestDone.set(canonicalCompletionKey(text(row.item_key)), row);
+	const healthById = new Map<string, Json>();
+	for (const health of [...healthRows].sort(
+		(a, b) => healthEvidenceTime(a) - healthEvidenceTime(b),
+	))
+		healthById.set(text(health.source_id), health);
+	return works.flatMap((work) => {
+		if (text(work.canonical_status).toUpperCase() !== "ACTIVE") return [];
+		const evidence = evidenceById.get(text(work.work_id)) ?? [];
+		if (!evidence.length || evidence.some((row) => truthy(row.active))) return [];
+		const manual = manualById.get(text(work.work_id));
+		if (
+			manual &&
+			(manual.status === "NOT_DONE" ||
+				["due_override_at", "requirement_override", "title_override", "manual_note"].some(
+					(key) => text(manual[key]).trim(),
+				))
+		)
+			return [];
+		const keys = [
+			`work:${text(work.work_id)}`,
+			...evidence.map((row) => text(row.source_item_id)),
+		];
+		if (
+			keys.some((key) => {
+				const transition = latestDone.get(canonicalCompletionKey(key));
+				return transition && !truthy(transition.done);
+			})
+		)
+			return [];
+		const sourceIds = [
+			...new Set(
+				[
+					...evidence.map((row) => text(row.source_id)),
+					text(work.primary_source_id),
+				].filter(Boolean),
+			),
+		];
+		if (
+			!sourceIds.every((id) => {
+				const source = sourceById.get(id),
+					health = healthById.get(id);
+				const success = Date.parse(text(health?.last_success_at));
+				return (
+					truthy(source?.active) &&
+					health &&
+					["SCHOOLOGY", "BLACKBOARD_ICS", "CANVAS"].includes(
+						text(json(health.metadata_json).provider),
+					) &&
+					Number(health.ttl_seconds) > 0 &&
+					Number.isFinite(success) &&
+					success <= now.getTime() &&
+					planningSourceState(health, now) === "HEALTHY" &&
+					evidence
+						.filter((row) => text(row.source_id) === id)
+						.every((row) => {
+							const observed = Date.parse(text(row.observed_at));
+							return Number.isFinite(observed) && success >= observed;
+						})
+				);
+			})
+		)
+			return [];
+		return [
+			{
+				work_id: text(work.work_id),
+				source_ids: sourceIds,
+				canonical_status: "ACTIVE",
+				reason: "NO_ACTIVE_PROVIDER_EVIDENCE",
+				suppressed_from_planning: true,
+			},
+		];
+	});
 }
 
 export function summarizeSourceHealth(
@@ -633,6 +732,16 @@ export function buildSqliteGoogleContext(
 	const works = readRows("SELECT * FROM work_items ORDER BY work_id");
 	const evidences = readRows("SELECT * FROM work_evidence ORDER BY work_id, evidence_id");
 	const manuals = readRows("SELECT * FROM manual_state ORDER BY work_id");
+	const inactiveProviderWorks = inactiveProviderWork(
+		works,
+		evidences,
+		sources,
+		healthRows,
+		manuals,
+		manualDoneRows,
+		now,
+	);
+	const inactiveProviderWorkIds = new Set(inactiveProviderWorks.map((row) => row.work_id));
 	const issues = readRows("SELECT * FROM reconciliation ORDER BY created_at, issue_id");
 	const noteRows = readRows("SELECT source_ref, note FROM manual_notes ORDER BY source_ref");
 	const collectorRows = readRows(
@@ -1020,7 +1129,12 @@ export function buildSqliteGoogleContext(
 	let evidenceSelectionMs = 0;
 	for (const work of works) {
 		const course = collegeCourses.find((row) => text(row.course_id) === text(work.course_id));
-		if (!course || text(work.canonical_status).toUpperCase() === "ARCHIVED") continue;
+		if (
+			!course ||
+			text(work.canonical_status).toUpperCase() === "ARCHIVED" ||
+			inactiveProviderWorkIds.has(text(work.work_id))
+		)
+			continue;
 		const manual = manualByWork.get(text(work.work_id));
 		const workEvidence = evidenceByWork.get(text(work.work_id)) ?? [];
 		if (workEvidence.length && workEvidence.every(explicitlySyntheticEvidence)) continue;
@@ -1251,7 +1365,7 @@ export function buildSqliteGoogleContext(
 				: [],
 		school_work: works.flatMap((work) => {
 			const course = legacyCourses.find((course) => course.course_id === work.course_id);
-			if (!course) return [];
+			if (!course || inactiveProviderWorkIds.has(text(work.work_id))) return [];
 			const manual = manualByWork.get(text(work.work_id));
 			return [
 				{
@@ -1324,24 +1438,28 @@ export function buildSqliteGoogleContext(
 				nearest_upcoming_when_course_empty: 3,
 				full_evidence_only_for_conflicts: true,
 			},
-			integrity: integrity(
-				allCollegeCourses,
-				sources.filter((row) => text(row.owner) === "COLLEGE"),
-				healthRows.filter((row) => text(row.owner) === "COLLEGE"),
-				works.filter((row) => allCollegeCourseIds.has(text(row.course_id))),
-				evidences.filter((row) => allCollegeCourseIds.has(text(row.course_id))),
-				manuals.filter((row) =>
-					works.some(
-						(work) =>
-							text(work.work_id) === text(row.work_id) &&
-							allCollegeCourseIds.has(text(work.course_id)),
+			integrity: {
+				inactive_provider_work: inactiveProviderWorks,
+				...integrity(
+					allCollegeCourses,
+					sources.filter((row) => text(row.owner) === "COLLEGE"),
+					healthRows.filter((row) => text(row.owner) === "COLLEGE"),
+					works.filter((row) => allCollegeCourseIds.has(text(row.course_id))),
+					evidences.filter((row) => allCollegeCourseIds.has(text(row.course_id))),
+					manuals.filter((row) =>
+						works.some(
+							(work) =>
+								text(work.work_id) === text(row.work_id) &&
+								allCollegeCourseIds.has(text(work.course_id)),
+						),
 					),
+					issues.filter(
+						(row) =>
+							!text(row.course_id) || allCollegeCourseIds.has(text(row.course_id)),
+					),
+					now,
 				),
-				issues.filter(
-					(row) => !text(row.course_id) || allCollegeCourseIds.has(text(row.course_id)),
-				),
-				now,
-			),
+			},
 			blackboard_ics: {
 				status: text(
 					icsHealth?.status || system["google:blackboard_ics_status"] || "NOT_RUN",
