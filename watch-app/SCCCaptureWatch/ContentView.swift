@@ -5,6 +5,8 @@ struct ContentView: View {
 	@Environment(\.scenePhase) private var scenePhase
 	@StateObject private var model = CaptureViewModel()
 	@State private var inputUnavailable = false
+	@StateObject private var aiQuota = DictationQuotaModel()
+	@State private var dictating = false
 
 	var body: some View {
 		Group {
@@ -19,12 +21,17 @@ struct ContentView: View {
 		} message: {
 			Text("Close and reopen SCC Capture, then try again.")
 		}
+		.sheet(isPresented: $dictating, onDismiss: { Task { await aiQuota.refresh() } }) {
+			DictationView(baseDraft: model.draft) { model.draft = $0 }
+		}
+		.task { await aiQuota.refresh() }
 		.onAppear {
 			model.start()
 		}
 		.onChange(of: scenePhase) { _, phase in
 			if phase == .active {
 				model.retryPending(trigger: "activation")
+				Task { await aiQuota.refresh() }
 			}
 		}
 	}
@@ -39,12 +46,10 @@ struct ContentView: View {
 						Text("\(model.pendingCount) pending").font(.caption2)
 					}
 				}
-				// Keep the native editor bound to the draft for one-tap editing, but
-				// render the draft separately so watchOS cannot ellipsize the field.
-				// The editor is transparent and remains the only hit target; the preview
-				// is non-interactive, so the two layers never compete for a tap.
-				ZStack(alignment: .topLeading) {
-					Text(model.draft.isEmpty ? "Tap to type" : model.draft)
+				Button { dictating = true } label: {
+					Text(model.draft.isEmpty
+						? (aiQuota.canStart ? "Tap to dictate" : "AI dictation unavailable\nUse text input below")
+						: model.draft)
 						.font(.body)
 						.frame(maxWidth: .infinity, alignment: .topLeading)
 						.fixedSize(horizontal: false, vertical: true)
@@ -52,20 +57,27 @@ struct ContentView: View {
 						.multilineTextAlignment(.leading)
 						.padding(6)
 						.frame(maxWidth: .infinity, minHeight: 82, alignment: .topLeading)
-						.allowsHitTesting(false)
-						.accessibilityHidden(true)
-					TextField("", text: $model.draft, axis: .vertical)
-						.frame(maxWidth: .infinity, minHeight: 82, alignment: .topLeading)
-						.foregroundStyle(.clear)
-						.tint(.clear)
-						.accessibilityLabel(model.draft.isEmpty ? "Tap to type" : model.draft)
-						.accessibilityHint("Opens Watch text input for editing")
 				}
+				.buttonStyle(.plain)
+				.disabled(!aiQuota.canStart)
+				.accessibilityHint("Opens AI dictation to add text")
 				.frame(maxWidth: .infinity, minHeight: 82, alignment: .topLeading)
 				.background(Color(red: 0.14, green: 0.14, blue: 0.15))
 				.clipShape(RoundedRectangle(cornerRadius: 8))
 				.contentShape(RoundedRectangle(cornerRadius: 8))
 				HStack(spacing: 8) {
+					// Preserve the actual bound native editor as the hit target.
+					// Programmatic focus/WatchKit suggestions previously regressed editing.
+					ZStack {
+						Image(systemName: "square.and.pencil")
+							.allowsHitTesting(false).accessibilityHidden(true)
+						TextField("", text: $model.draft, axis: .vertical)
+							.foregroundStyle(.clear).tint(.clear)
+							.accessibilityLabel("Text Input")
+							.accessibilityHint("Opens Watch text input for editing")
+					}
+					.frame(width: 36, height: 44).clipped()
+					.background(.quaternary, in: Capsule())
 					Button("Save") {
 						model.capture()
 					}
@@ -78,6 +90,7 @@ struct ContentView: View {
 				Text(model.status.message)
 					.font(.caption2)
 					.foregroundStyle(model.status == .credentialRejected ? .red : .secondary)
+				Text(aiQuota.label).font(.caption2).foregroundStyle(.secondary)
 				if model.status == .credentialRejected {
 					Button("Update credential") { model.beginCredentialSetup() }
 				}

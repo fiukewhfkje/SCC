@@ -10,11 +10,11 @@ let package = Package(
 	targets: [
 		.target(
 			name: "SCCCaptureWatch", path: "SCCCaptureWatch",
-			exclude: ["ContentView.swift", "SCCCaptureWatchApp.swift", "Info.plist"],
+			exclude: ["ContentView.swift", "SCCCaptureWatchApp.swift", "Info.plist", "DictationAudio.swift", "DictationView.swift"],
 			sources: [
 				"Configuration.swift", "CaptureModels.swift", "CaptureQueueStore.swift",
 				"CaptureCredentialStore.swift", "CaptureAPIClient.swift",
-				"CaptureViewModel.swift",
+				"CaptureViewModel.swift", "DictationClient.swift", "DictationViewModel.swift",
 			]),
 		.testTarget(
 			name: "SCCCaptureWatchTests", dependencies: ["SCCCaptureWatch"],

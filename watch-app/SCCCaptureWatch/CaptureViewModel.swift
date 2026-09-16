@@ -291,7 +291,7 @@ final class CaptureViewModel: ObservableObject {
 		readyTask?.cancel()
 		let sleeper = statusSleep
 		readyTask = Task { [weak self] in
-			do { try await sleeper(10_000_000_000) } catch { return }
+			do { try await sleeper(5_000_000_000) } catch { return }
 			guard !Task.isCancelled, let self, self.status == .synced,
 				!self.isSyncing, (try? self.queue.all().isEmpty) == true
 			else { return }

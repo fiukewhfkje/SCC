@@ -1100,3 +1100,12 @@ test("a valid retired-binding candidate still requires exact-version authenticat
 		/traffic remains closed/,
 	);
 });
+
+
+test("dictation rollout permits the AI binding only with its expected type", () => {
+	const current = version([...preservedBindings, relayBinding, versionMetadata]);
+	const candidate = version([...preservedBindings, relayBinding, versionMetadata, { name: "AI", type: "ai" }]);
+	assert.deepEqual(candidateConfigurationProblems(current, candidate), []);
+	candidate.resources.bindings.at(-1).type = "plain_text";
+	assert.ok(candidateConfigurationProblems(current, candidate).includes("unexpected binding AI"));
+});

@@ -20,6 +20,10 @@
 		A0000000000000000000000B /* SCCCaptureComplication.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000012 /* SCCCaptureComplication.swift */; };
 		A0000000000000000000000C /* SCCCaptureComplication.appex in CopyFiles */ = {isa = PBXBuildFile; fileRef = B00000000000000000000014 /* SCCCaptureComplication.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		A0000000000000000000000D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000015 /* Assets.xcassets */; };
+		A00000000000000000000020 /* DictationClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000020 /* DictationClient.swift */; };
+		A00000000000000000000021 /* DictationAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000021 /* DictationAudio.swift */; };
+		A00000000000000000000022 /* DictationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000022 /* DictationView.swift */; };
+		A00000000000000000000023 /* DictationViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000023 /* DictationViewModel.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -71,6 +75,10 @@
 		B00000000000000000000013 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		B00000000000000000000014 /* SCCCaptureComplication.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = SCCCaptureComplication.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		B00000000000000000000015 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		B00000000000000000000020 /* DictationClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictationClient.swift; sourceTree = "<group>"; };
+		B00000000000000000000021 /* DictationAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictationAudio.swift; sourceTree = "<group>"; };
+		B00000000000000000000022 /* DictationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictationView.swift; sourceTree = "<group>"; };
+		B00000000000000000000023 /* DictationViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DictationViewModel.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -127,6 +135,10 @@
 				B00000000000000000000004 /* CaptureCredentialStore.swift */,
 				B00000000000000000000005 /* CaptureAPIClient.swift */,
 				B00000000000000000000006 /* CaptureViewModel.swift */,
+				B00000000000000000000023 /* DictationViewModel.swift */,
+				B00000000000000000000022 /* DictationView.swift */,
+				B00000000000000000000021 /* DictationAudio.swift */,
+				B00000000000000000000020 /* DictationClient.swift */,
 				B00000000000000000000007 /* ContentView.swift */,
 				B00000000000000000000008 /* SCCCaptureWatchApp.swift */,
 				B00000000000000000000009 /* Info.plist */,
@@ -294,6 +306,10 @@
 				A00000000000000000000004 /* CaptureCredentialStore.swift in Sources */,
 				A00000000000000000000005 /* CaptureAPIClient.swift in Sources */,
 				A00000000000000000000006 /* CaptureViewModel.swift in Sources */,
+				A00000000000000000000023 /* DictationViewModel.swift in Sources */,
+				A00000000000000000000022 /* DictationView.swift in Sources */,
+				A00000000000000000000021 /* DictationAudio.swift in Sources */,
+				A00000000000000000000020 /* DictationClient.swift in Sources */,
 				A00000000000000000000007 /* ContentView.swift in Sources */,
 				A00000000000000000000008 /* SCCCaptureWatchApp.swift in Sources */,
 			);
@@ -340,7 +356,7 @@
 				CODE_SIGNING_ALLOWED = YES;
 				CODE_SIGNING_REQUIRED = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = TEAMID0000;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -365,7 +381,7 @@
 				CODE_SIGNING_ALLOWED = YES;
 				CODE_SIGNING_REQUIRED = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = TEAMID0000;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -390,7 +406,7 @@
 				CODE_SIGNING_ALLOWED = YES;
 				CODE_SIGNING_REQUIRED = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				DEVELOPMENT_TEAM = TEAMID0000;
 				ENABLE_TESTABILITY = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -415,7 +431,7 @@
 				CODE_SIGNING_ALLOWED = YES;
 				CODE_SIGNING_REQUIRED = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				DEVELOPMENT_TEAM = TEAMID0000;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = SCCCaptureWatch/Info.plist;
@@ -436,7 +452,7 @@
 				CODE_SIGNING_ALLOWED = YES;
 				CODE_SIGNING_REQUIRED = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				DEVELOPMENT_TEAM = TEAMID0000;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = SCCCaptureWatchTests/Info.plist;
@@ -479,7 +495,7 @@
 				CODE_SIGNING_ALLOWED = YES;
 				CODE_SIGNING_REQUIRED = YES;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 9;
+				CURRENT_PROJECT_VERSION = 10;
 				DEVELOPMENT_TEAM = TEAMID0000;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = SCCCaptureComplication/Info.plist;

@@ -4,6 +4,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
 	plugins: [
 		cloudflareTest({
+			remoteBindings: false, // Tests must never invoke production AI.
 			wrangler: { configPath: "./wrangler.jsonc" },
 		}),
 	],

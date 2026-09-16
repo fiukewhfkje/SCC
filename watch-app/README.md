@@ -1,15 +1,23 @@
 # SCC Capture for Apple Watch
 
-This native watchOS app is a narrow raw-text capture client for the existing SCC Lite
-`POST /capture` route. It shows the complete draft in a scrollable multi-line preview;
-tapping the draft opens the native editor with the existing text, for Scribble/dictation or the
-input methods available on that Watch. Finishing text entry updates the draft without uploading
-it. The native bound editor remains the hit target while a separate non-interactive multiline
-preview renders the full draft without ellipsizing. Clear discards only the
-current unsaved draft, while Save is the explicit capture/sync action. The app saves exact text
-locally before networking and retries queued captures until the Worker confirms a non-empty canonical todo
-ID.
-It does not browse tasks, choose a course, classify the text, or call ChatGPT.
+This native watchOS app is a raw-text capture client for the existing SCC Lite
+`POST /capture` route. The scrollable multiline draft opens foreground SCC AI dictation.
+The compact square-and-pencil Text Input control beside Save/Clear is the existing native
+bound `TextField`, preserving editing, Scribble and Apple Dictation. Both paths update the
+same draft; neither uploads a capture until Save. Done appends finalized AI text; Cancel
+retains the exact pre-session draft. Clear affects only the unsaved draft.
+
+Dictation uses in-memory mono PCM16 at 16 kHz, HTTPS chunks compatible with physical watchOS,
+and a backend Nova-3 realtime WebSocket through Workers AI. AI Quota appears below the
+operational status. Server-side UTC daily accounting blocks new sessions at 95% and finalizes
+active sessions near 98%. Native input, Save and Clear remain available. An em dash means
+quota could not be fetched; the backend still enforces limits.
+
+The app saves exact capture text locally before networking and retries queued captures until
+the Worker confirms a non-empty canonical todo ID. It does not browse tasks, choose a course,
+classify or rewrite text, or call ChatGPT. See
+[AI dictation handoff](../docs/watch-ai-dictation-2026-09-16.md) for protocol, accounting,
+validation, and physical acceptance details.
 
 The `SCCCaptureComplication` target is a minimal WidgetKit complication extension. It uses a
 single static entry with no network or SCC state, and its `scccapture://capture` widget URL opens
@@ -136,4 +144,4 @@ state to test recovery. Verify those first, then test one fresh capture.
 Apple API references: [connectivity waiting](https://developer.apple.com/documentation/foundation/urlsessionconfiguration/waitsforconnectivity)
 and [Keychain accessibility](https://developer.apple.com/documentation/security/restricting-keychain-item-accessibility).
 
-After successful synchronization, “Captured · synced” returns to “Ready” after 10 seconds. A newer capture, error, credential action, or active upload cancels that status reset. The display timer never alters the queue or delivery scheduler.
+After successful synchronization, “Captured · synced” returns to “Ready” after 5 seconds. A newer capture, error, credential action, or active upload cancels that status reset. The display timer never alters the queue or delivery scheduler.

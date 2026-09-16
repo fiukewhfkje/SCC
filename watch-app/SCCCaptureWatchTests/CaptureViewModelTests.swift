@@ -187,7 +187,7 @@ final class CaptureDeliveryRegressionTests: XCTestCase {
 		XCTFail("Expected delivery state did not arrive", file: file, line: line)
 	}
 
-	func testSyncedReturnsToReadyAfterTenSecondsWithoutChangingQueue() async throws {
+	func testSyncedReturnsToReadyAfterFiveSecondsWithoutChangingQueue() async throws {
 		let queue = InMemoryCaptureQueueStore()
 		let credentials = TestCredentialStore()
 		credentials.value = "test"
@@ -201,7 +201,7 @@ final class CaptureDeliveryRegressionTests: XCTestCase {
 		model.start()
 		await until { !clock.waits.isEmpty }
 		XCTAssertEqual(model.status, .synced)
-		XCTAssertEqual(clock.waits[0].0, 10_000_000_000)
+		XCTAssertEqual(clock.waits[0].0, 5_000_000_000)
 		clock.advance()
 		await until { model.status == .ready }
 		XCTAssertTrue(try queue.all().isEmpty)
@@ -419,4 +419,114 @@ final class CaptureDeliveryRegressionTests: XCTestCase {
 		XCTAssertEqual(Set(uploader.attempts.map(\.mutationID)).count, 1)
 		clock.cancel()
 	}
+}
+
+@MainActor
+final class DictationRegressionTests: XCTestCase {
+	private func snapshot(_ final: String, _ interim: String = "", state: String = "listening") -> DictationSnapshot {
+		DictationSnapshot(id: "session", sequence: 0, finalText: final, interimText: interim,
+			state: state, error: nil, reason: nil,
+			quota: DictationQuota(day: "2026-09-16", percent: 1, canStart: true, resetAt: "2026-09-17T00:00:00Z"))
+	}
+	func testInterimsReplaceAndOnlyFinalTextCommitsWithoutChangingBase() {
+		var text = DictationTranscript(baseDraft: "  Finish Calc 2.3\n")
+		text.update(snapshot("", "and do"))
+		text.update(snapshot("", "and do the FRQ"))
+		XCTAssertEqual(text.preview, "  Finish Calc 2.3\nand do the FRQ")
+		XCTAssertEqual(text.committed, text.baseDraft)
+		text.update(snapshot("and do the FRQ", "tomorrow"))
+		text.update(snapshot("and do the FRQ", "tomorrow"))
+		XCTAssertEqual(text.committed, "  Finish Calc 2.3\nand do the FRQ")
+		XCTAssertEqual(DictationTranscript.join("One", "two"), "One two")
+		XCTAssertEqual(DictationTranscript.join("One", ", two"), "One, two")
+	}
+	func testDoneStopsMicrophoneFlushesAndCommitsOnlyFinalText() async {
+		let audio = FakeDictationAudio()
+		let server = FakeDictationServer(update: snapshot("do the", "FRQ"), finished: snapshot("do the FRQ", state: "finished"))
+		let model = DictationViewModel(baseDraft: "Existing", audio: audio, client: server,
+			pause: { try await Task.sleep(nanoseconds: 1_000_000) })
+		model.start()
+		await until { model.transcript.interimText == "FRQ" }
+		XCTAssertEqual(model.transcript.committed, "Existing do the")
+		model.done()
+		XCTAssertFalse(audio.running)
+		await until { model.completed }
+		XCTAssertEqual(model.transcript.committed, "Existing do the FRQ")
+		XCTAssertEqual(server.finishes, 1)
+		XCTAssertEqual(server.sequences, [0])
+		model.cancel()
+	}
+	func testCancelRetainsExactBaseAndNeverFinalizesOrCompletes() async {
+		let audio = FakeDictationAudio()
+		let server = FakeDictationServer(update: snapshot("New text", "maybe"), finished: snapshot("New text", state: "finished"))
+		let model = DictationViewModel(baseDraft: "Original\n ", audio: audio, client: server,
+			pause: { try await Task.sleep(nanoseconds: 1_000_000) })
+		model.start()
+		await until { model.transcript.finalText == "New text" }
+		model.cancel()
+		await until { server.cancels > 0 }
+		XCTAssertEqual(model.transcript.baseDraft, "Original\n ")
+		XCTAssertFalse(model.completed)
+		XCTAssertFalse(audio.running)
+		XCTAssertEqual(server.finishes, 0)
+	}
+	func testMicrophoneDenialNeverStartsBackendSession() async {
+		let audio = FakeDictationAudio(); audio.allowed = false
+		let server = FakeDictationServer(update: snapshot(""), finished: snapshot("", state: "finished"))
+		let model = DictationViewModel(baseDraft: "Original", audio: audio, client: server)
+		model.start()
+		await until { model.ended }
+		XCTAssertEqual(server.starts, 0)
+		XCTAssertEqual(model.transcript.committed, "Original")
+		XCTAssertFalse(model.completed)
+	}
+	func testNetworkFailureKeepsBaseStopsMicrophoneAndDoesNotComplete() async {
+		let audio = FakeDictationAudio()
+		let server = FakeDictationServer(update: snapshot(""), finished: snapshot("")); server.failAudio = true
+		let model = DictationViewModel(baseDraft: "Original", audio: audio, client: server,
+			pause: { try await Task.sleep(nanoseconds: 1_000_000) })
+		model.start()
+		await until { model.ended }
+		XCTAssertFalse(audio.running)
+		XCTAssertFalse(model.completed)
+		XCTAssertEqual(model.transcript.committed, "Original")
+		XCTAssertEqual(server.finishes, 0)
+	}
+	private func until(_ predicate: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async {
+		for _ in 0..<1000 {
+			if predicate() { return }
+			try? await Task.sleep(nanoseconds: 1_000_000)
+		}
+		XCTFail("Dictation state did not arrive", file: file, line: line)
+	}
+}
+private final class FakeDictationAudio: DictationRecording {
+	var allowed = true
+	var running = false
+	var sent = false
+	func permission() async -> Bool { allowed }
+	func start() throws { running = true }
+	func take() throws -> Data {
+		if sent { return Data() }; sent = true; return Data(repeating: 0, count: 32)
+	}
+	func stop() { running = false }
+}
+private final class FakeDictationServer: DictationServing {
+	let update: DictationSnapshot
+	let finished: DictationSnapshot
+	var starts = 0
+	var finishes = 0
+	var cancels = 0
+	var sequences: [Int] = []
+	var failAudio = false
+	init(update: DictationSnapshot, finished: DictationSnapshot) { self.update = update; self.finished = finished }
+	func quota() async throws -> DictationQuota { update.quota }
+	func start() async throws -> DictationSnapshot { starts += 1; return update }
+	func audio(id: String, sequence: Int, data: Data) async throws -> DictationSnapshot {
+		sequences.append(sequence)
+		if failAudio { throw URLError(.networkConnectionLost) }
+		return update
+	}
+	func finish(id: String) async throws -> DictationSnapshot { finishes += 1; return finished }
+	func cancel(id: String) async { cancels += 1 }
 }

@@ -70,7 +70,8 @@ export function candidateConfigurationProblems(current, candidate) {
 		if (
 			!currentBindings.has(name) &&
 			name !== "CF_VERSION_METADATA" &&
-			name !== "SCHOOL_BRIDGE_RELAY_URL"
+			name !== "SCHOOL_BRIDGE_RELAY_URL" &&
+			!(name === "AI" && candidateBindings.get(name)?.type === "ai")
 		)
 			problems.push(`unexpected binding ${name}`);
 		if (PHASE8B_RETIRED_BINDINGS.has(name) && !currentBindings.has(name))
