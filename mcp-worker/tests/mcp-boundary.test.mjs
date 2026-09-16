@@ -41,6 +41,7 @@ for (const version of ["SCCSRC1", "SCCSRC2"]) {
 						result: {
 							changed: true,
 							source_ref,
+							previous_note: null,
 							manual_note: request.input.note,
 							mutation_id: request.mutation_id,
 							replay: false,

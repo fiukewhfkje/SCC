@@ -475,7 +475,12 @@ const domains: Record<string, z.ZodType> = {
 			preserved_independent_done: z.array(id).min(1),
 		}),
 	]),
-	set_manual_note: mutation.extend({ source_ref: id, manual_note: z.string() }),
+	set_manual_note: mutation.extend({
+		source_ref: id,
+		// Pre-replacement idempotency receipts have no previous_note.
+		previous_note: z.string().nullable().optional(),
+		manual_note: z.string().nullable(),
+	}),
 	create_manual_task: mutation.extend({ task }),
 	create_todo: mutation.extend({ task }),
 	update_manual_task: mutation.extend({ task }),

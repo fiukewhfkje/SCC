@@ -87,8 +87,84 @@ it("real SQLite MCP contracts preserve IDs, receipts, history and manual authori
 				})
 			).mutation.idempotent_replay,
 		).toBe(true);
+
+		const listed = (await client.listTools()).tools;
+		const noteTool = listed.find((tool) => tool.name === "set_manual_note")!;
+		expect(JSON.stringify(noteTool.inputSchema.properties?.note)).toContain('"null"');
+		expect(
+			listed.filter((tool) => /manual_note/.test(tool.name)).map((tool) => tool.name),
+		).toEqual(["set_manual_note"]);
 		const task = source.planning_tasks[0];
 		await call("mark_done", { source_task: task.source_task, mutation_id: "worker_mark_01" });
+
+		const snapshot = async () =>
+			runInDurableObject(stub, (object: SccDurableObject) => ({
+				source: object.repository.getById("source_context", "source_context_id", "row:csa"),
+				completion: object.repository.getById(
+					"legacy_manual_done",
+					"item_key",
+					task.item_key,
+				),
+				aliases: object.repository.count("completion_aliases"),
+			}));
+		const beforeNotes = await snapshot();
+		const writeNote = (value: string | null, version: number, mutationId: string) =>
+			call("set_manual_note", {
+				source_ref: source.source_ref,
+				note: value,
+				expected_version: version,
+				mutation_id: mutationId,
+			});
+		expect(note.data).toMatchObject({
+			previous_note: null,
+			manual_note: "Calculator",
+			entity_version: 1,
+		});
+		const replaced = await writeNote("foo", 1, "worker_note_02");
+		expect(replaced.data).toMatchObject({
+			previous_note: "Calculator",
+			manual_note: "foo",
+			entity_version: 2,
+		});
+		const corrected = await writeNote("bar", 2, "worker_note_03");
+		expect(corrected.data).toMatchObject({
+			previous_note: "foo",
+			manual_note: "bar",
+			entity_version: 3,
+		});
+		const stale = await client.callTool({
+			name: "set_manual_note",
+			arguments: {
+				source_ref: source.source_ref,
+				note: "stale",
+				expected_version: 2,
+				mutation_id: "worker_note_stale",
+			},
+		});
+		expect(stale.isError).toBe(true);
+		const cleared = await writeNote(null, 3, "worker_note_04");
+		expect(cleared.data).toMatchObject({
+			previous_note: "bar",
+			manual_note: null,
+			entity_version: 4,
+		});
+		expect((await writeNote(null, 3, "worker_note_04")).mutation.idempotent_replay).toBe(true);
+		const afterClear = await call("get_context", {
+			view: "detailed",
+			from: "2026-09-03",
+			to: "2026-09-03",
+		});
+		expect(afterClear.data.source_context[0].manual_note || null).toBeNull();
+		const unchanged = await writeNote(null, 4, "worker_note_05");
+		expect(unchanged.data).toMatchObject({
+			changed: false,
+			entity_version: 4,
+			manual_note: null,
+		});
+		await writeNote("Calculator", 4, "worker_note_06");
+		// Old receipts replay without replacing newer state, even after clear/recreate.
+		expect((await writeNote("bar", 2, "worker_note_03")).mutation.idempotent_replay).toBe(true);
+		expect(await snapshot()).toEqual(beforeNotes);
 		context = await call("get_context", {
 			view: "detailed",
 			from: "2026-09-03",

@@ -82,7 +82,10 @@ test("native ManualNote writing is discoverable and needs no confirmation reread
 	assert.equal(SCC_TOOL_NAMES.SET_MANUAL_NOTE, "set_manual_note");
 	for (const phrase of [
 		"source_ref",
-		"Existing notes are preserved",
+		"fully replace",
+		"never appends",
+		"null clears",
+		"explicit user approval",
 		"exact retries",
 		"no follow-up context read",
 	]) {
@@ -238,4 +241,25 @@ test("coverage fixtures exercise multi-action, ambiguity, explicit work, prepara
 	);
 	assert.equal(multiple.expected.length, 3);
 	for (const scenario of fixture.scenarios) assert.ok(scenario.expected.length, scenario.name);
+});
+
+test("teacher scheduling requires chronological reasoning and approval, then honors the override", () => {
+	for (const phrase of [
+		"not an automatic homework due date",
+		"therefore due 9/15 night is INVALID",
+		"surrounding chronological teacher rows",
+		"differently worded work",
+		"disappearing and reappearing",
+		"proactively propose it and ask",
+		"only then use the manual-note mutation",
+		"No confirmation means no persistent scheduling mutation",
+		"USER-CONFIRMED MANUAL NOTE > every provider/LMS due date > explicit teacher-source scheduling evidence > imported course-plan evidence > model inference > raw row/date appearance",
+		"do not re-ask",
+		"Revisit only on explicit user change/removal",
+		"Thursday class -> Wednesday night",
+		"never fabricate 11:59 PM",
+		"preserve any exact time",
+		"Clearing the note resumes ordinary source reasoning",
+	])
+		assert.ok(GET_CONTEXT_TOOL_DESCRIPTION.includes(phrase), phrase);
 });

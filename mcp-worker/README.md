@@ -5,7 +5,7 @@ This Worker exposes the existing school tools plus additive college LMS tools:
 - `get_context` — live Schoology facts, first-class dated teacher evidence, undated source-level Google Doc paragraphs, machine-readable source health, `ManualDone`, and compact college work. If a college course has no work in the requested window, it returns up to three nearest unfinished upcoming items instead of silently omitting the course. Broad current-work answers must account for every distinct plausibly actionable teacher-source item in every relevant course; ambiguity is surfaced with a qualification instead of silently omitted.
 - `mark_done` — authenticated `ManualDone=true` overlay.
 - `unmark_done` — authenticated `ManualDone=false` overlay.
-- `set_manual_note` — authenticated, idempotent append to the `ManualNote` cell identified by a stable `source_ref` from `get_context`.
+- `set_manual_note` — authenticated, idempotent set/complete replacement of one current teacher-row `manual_note`, identified by the exact `source_ref` from `get_context`; `note: null` clears it.
 - `import_course_plan` — preview or atomically commit ChatGPT-interpreted course-plan records through the Phase 6 SQLite-authoritative mutation envelope. Preview is non-mutating; commit requires the exact proposal token, replans current conflicts, supports mutation receipts and optimistic entity versions, performs bounded differential writes, and creates a durable Google outbox obligation only when canonical state changes.
 - `set_work_status` — set `DONE`/`NOT_DONE` and optional manual overrides on one stable SCHOOL or college `work_id` in `ManualState`.
 - `check_integrity` — read-only audit of duplicates, orphaned state, conflicts, unresolved reconciliation, and stale sources.
@@ -213,3 +213,13 @@ Routine scheduling uses `collect_source`; `probe_auth` is deployment diagnostics
 Missing/mismatched shared secrets, invalid configured targets, and ingestion failures use fixed
 error codes; arbitrary source or upstream
 response bodies are never copied into client responses.
+
+## Teacher scheduling and current notes
+
+The live `get_context` contract assigns semantic interpretation of chronological teacher rows to the model. A row date identifies class activity, not an automatic homework deadline. Nearby repeated/differently worded work can be one ongoing assignment. When a likely ready-by point is inferred rather than explicit, ask the user before persisting any clarification.
+
+Planning authority is: user-confirmed manual scheduling note > every provider/LMS due date > explicit teacher scheduling evidence > imported course plan > model inference > raw row/date appearance. Use an existing confirmed date without re-asking or surfacing weaker conflicts; revisit only for explicit user changes/removal or provenance/conflict questions. Confirmed work needed in class Thursday means Wednesday night for personal planning unless otherwise specified; do not fabricate a clock time, and preserve an exact user-supplied time.
+
+`set_manual_note` stores the complete current user-provided/user-confirmed clarification. Strings replace, never append; null clears. Later corrections replace the old note. Receipts include `source_ref`, `previous_note`, `manual_note` (null when absent), and `entity_version`. Reuse `mutation_id` for exact retries and pass the current `expected_version` when available. Existing optional version protection remains: callers omitting it do not receive compare-and-set protection.
+
+Compatibility: callers that previously sent additions must now send the entire desired note. Existing stored notes are not rewritten. Historical idempotency receipts replay unchanged and may omit `previous_note`. No database migration is needed. Clearing uses the existing empty-note storage representation so downstream mirroring can clear its cell; context may omit the empty note. Raw source, canonical/provider deadlines, completion, and equivalence remain unchanged. Approval and semantic reasoning are model instructions, not backend-verifiable conversational guarantees. See [the multi-day scenario](../docs/teacher-scheduling-notes.md).

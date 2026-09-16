@@ -125,6 +125,7 @@ const fixtures = {
 	set_manual_note: {
 		...receipt,
 		source_ref: "SCCSRC2|SCHOOL|csa|2026-09-03",
+		previous_note: null,
 		manual_note: "Calculator",
 	},
 	create_manual_task: { ...receipt, task },

@@ -5259,7 +5259,8 @@ export class SccRepository {
 
 		if (operation === "set_manual_note") {
 			const sourceRef = boundedText(input.source_ref, "source_ref", 200, true);
-			const addition = normalizeLine(input.note, "note", 1000);
+			// Keep the empty row so the existing outbox can mirror a cleared cell.
+			const note = input.note === null ? "" : normalizeLine(input.note, "note", 1000);
 			const source = one(
 				this.sql.exec<{ source_context_id: string }>(
 					"SELECT source_context_id FROM source_context WHERE source_ref = ? AND active = 1",
@@ -5276,7 +5277,6 @@ export class SccRepository {
 				this.sql.exec<SqlRow>("SELECT * FROM manual_notes WHERE source_ref = ?", sourceRef),
 			);
 			const priorNote = textValue(prior?.note);
-			const note = appendUniqueLine(priorNote, addition, 1000);
 			const changed = note !== priorNote;
 			if (changed)
 				this.setManualNote({
@@ -5294,7 +5294,11 @@ export class SccRepository {
 				domain: "manual_notes",
 				recordKey: sourceRef,
 				priorEntityVersion: priorVersion,
-				result: { source_ref: sourceRef, manual_note: note },
+				result: {
+					source_ref: sourceRef,
+					previous_note: priorNote || null,
+					manual_note: note || null,
+				},
 			};
 		}
 

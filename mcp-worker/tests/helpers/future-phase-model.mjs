@@ -142,8 +142,8 @@ export class FutureManualAuthorityModel {
 	}
 
 	setManualNote({ mutationId, sourceRef, note, failBeforeCommit = false }) {
-		if (!sourceRef || !note?.trim()) throw new Error("VALIDATION_FAILED");
-		const normalized = note.replace(/\s+/g, " ").trim();
+		if (!sourceRef || (note !== null && !note?.trim())) throw new Error("VALIDATION_FAILED");
+		const normalized = note === null ? "" : note.replace(/\s+/g, " ").trim();
 		return this.#mutate({
 			mutationId,
 			operation: "set_manual_note",
@@ -155,11 +155,9 @@ export class FutureManualAuthorityModel {
 					note: "",
 					version: 0,
 				};
-				const lines = prior.note ? prior.note.split("\n") : [];
-				if (!lines.includes(normalized)) lines.push(normalized);
-				const changed = lines.join("\n") !== prior.note;
+				const changed = normalized !== prior.note;
 				const next = changed
-					? { sourceRef, note: lines.join("\n"), version: prior.version + 1, generation }
+					? { sourceRef, note: normalized, version: prior.version + 1, generation }
 					: prior;
 				this.manualNotes.set(sourceRef, next);
 				return { operation: "set_manual_note", changed, manualNote: next };

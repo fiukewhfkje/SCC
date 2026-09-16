@@ -42,7 +42,7 @@ not a duplicate serialized response.
 | query_database_readonly | Rows, columns, limits, truncation, actual rows read and timing |
 | mark_done | Exact item key, done=true, completion timestamp and receipt |
 | unmark_done | Exact item key, done=false, completion timestamp and receipt |
-| set_manual_note | Opaque source reference, resulting note and receipt |
+| set_manual_note | Opaque source reference, previous_note, nullable resulting manual_note and versioned receipt; string replaces, null clears |
 | create_manual_task | SCHOOL task with stable task_id and receipt |
 | create_todo | GENERAL task with stable task_id and receipt |
 | update_manual_task | Resulting task and receipt; optimistic version enforced |
