@@ -22,7 +22,7 @@ validation, and physical acceptance details.
 The `SCCCaptureComplication` target is a minimal WidgetKit complication extension. It uses a
 single static entry with no network or SCC state, and its `scccapture://capture` widget URL opens
 the app’s only scene, which is the quick-capture screen. Its corner layout is an icon-only
-square-and-pencil mark; it intentionally has no curved widget label. It supports accessory
+square-and-pencil mark in a 24-point square with aspect-fit scaling and no background or curved widget label. It supports accessory
 circular, corner, and rectangular families.
 
 ## Build and test compilation

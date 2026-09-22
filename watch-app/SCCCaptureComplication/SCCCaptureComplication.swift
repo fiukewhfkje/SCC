@@ -31,15 +31,13 @@ struct SCCCaptureComplicationView: View {
 		Group {
 			switch family {
 			case .accessoryCorner:
-				// Corner complications are rendered by the watch face, not inside
-				// an arbitrary SwiftUI-sized rectangle. Keep this as the large,
-				// circular corner style: no widget label and no infinite frame.
-				ZStack {
-					AccessoryWidgetBackground()
-					Image(systemName: "square.and.pencil")
-						.font(.title3.bold())
-						.widgetAccentable()
-				}
+				// Keep the app's pencil motif square inside the face's corner slot.
+				// A flexible background can fill the slot instead of the icon bounds.
+				Image(systemName: "square.and.pencil")
+					.resizable()
+					.scaledToFit()
+					.frame(width: 24, height: 24)
+					.widgetAccentable()
 			case .accessoryCircular:
 				ZStack {
 					AccessoryWidgetBackground()
