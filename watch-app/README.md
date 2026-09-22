@@ -25,16 +25,28 @@ the app’s only scene, which is the quick-capture screen. Its corner layout is 
 square-and-pencil mark in a 24-point square with aspect-fit scaling and no background or curved widget label. It supports accessory
 circular, corner, and rectangular families.
 
+Every family declares a clear WidgetKit container background. This is separate from
+`AccessoryWidgetBackground`: omitting `containerBackground(for: .widget)` makes WidgetKit
+overlay a development warning, which can obscure the icon in the small corner slot.
+
 ## Build and test compilation
 
 From this directory on a Mac with Xcode installed:
 
 ```sh
+python3 check_widget_contract.py
 xcodebuild -project SCCCaptureWatch.xcodeproj -target SCCCaptureWatch -sdk watchos \
   -configuration Debug CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
 xcodebuild -project SCCCaptureWatch.xcodeproj -target SCCCaptureWatchTests -sdk watchos \
   -configuration Debug CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
 ```
+
+The widget contract guard requires the shared outer view to declare its WidgetKit
+container background, so removing it or moving it into only one family fails the
+check. It does not render SwiftUI. After changing complication layout, install on
+the physical Watch and verify the selected corner shows the pencil (no warning
+symbol/text) and tapping it opens SCC Capture. A running extension process alone
+does not establish that WidgetKit rendered its content.
 
 Run delivery regression tests natively on macOS, without a simulator or GUI:
 

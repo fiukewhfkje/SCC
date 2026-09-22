@@ -59,6 +59,9 @@ struct SCCCaptureComplicationView: View {
 					.font(.headline)
 			}
 		}
+		// WidgetKit requires an explicit container background for every family.
+		// Without it, development builds display a warning over the actual icon.
+		.containerBackground(for: .widget) { Color.clear }
 		.widgetURL(URL(string: "scccapture://capture")!)
 		.accessibilityLabel("SCC Capture — open quick capture")
 	}
