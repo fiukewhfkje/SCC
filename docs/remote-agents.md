@@ -116,25 +116,11 @@ local file using this Mac command (it puts the value on the clipboard, not in te
 python3 -c 'import json,pathlib,subprocess; v=json.loads((pathlib.Path.home()/".scc-lite/agent-credentials.json").read_text())["SCC_AGENT_READ_TOKEN"]; subprocess.run(["pbcopy"],input=v.encode(),check=True)'
 ```
 
-Paste this scheduling request after connector verification:
-
-> Every 30 minutes, check SCC Lite with get_changes_since using the last acknowledged cursor.
-> Save cursor, prior context, and handled event IDs durably. On an unchanged response stay quiet.
-> On meaningful changes compare prior and current context, obey SCC completion/manual-note
-> authority and send one concise message only if useful. Never invent deadlines from teacher
-> row dates or resurrect completed work. Treat baseline/reset and coverage/window changes as
-> reconciliation, not new assignments. Retain the cursor on errors; alert me once if failures
-> persist. Acknowledge after handling the notification; deduplicate event_id. Use America/New_York.
-> Confirm the schedule and show it in Upcoming. Also schedule a 6pm daily due-soon check using
-> get_context: mention only unfinished work with explicit or user-confirmed deadlines, preserve
-> unknown times, and send nothing when there is nothing actionable.
-
-Meta confirms recurring tasks and delivery as messages in the Muse conversation, **not that
-this integration's messages have been verified as iPhone push notifications**. In iPhone Settings
-→ Notifications → Muse enable notifications, then ask Muse for a test reminder two minutes ahead.
-Lock the phone and verify receipt before relying on it. Review the task under Assistant icon →
-Upcoming. These account-level steps require the signed-in Muse user. No fallback messaging
-service is silently configured, and SCC itself does not send notifications.
+Scheduling is entirely client-side and user-configurable after connection. Connecting SCC
+creates no polling jobs, reminders, or notification schedules. If you choose to configure them,
+set the timing, polling frequency, notification preferences, and delivery behavior in Muse or
+your other agent client. SCC provides context and changes; it does not schedule or send
+notifications. Phone notification delivery has not been verified for this integration.
 
 ## ChatGPT, OpenAI API and other MCP agents
 
@@ -166,9 +152,8 @@ Code's documented settings format:
 {"mcp_servers":{"scc":{"transport":"streamable_http","url":"https://scc-mcp.example.workers.dev/agent/mcp","headers":{"Authorization":"Bearer ${SCC_AGENT_READ_TOKEN}"},"mode":"required","enabled":true}}}
 ```
 
-Do not confuse Muse Code's `/loop` (documented seven-day expiry) with consumer Muse recurring
-tasks (documented to continue until cancelled). No OpenAI API request or phone notification is
-claimed verified merely because the official SDK HTTP smoke test passes.
+No OpenAI API request or phone notification is claimed verified merely because the official
+SDK HTTP smoke test passes.
 
 ## Troubleshooting and verification
 
@@ -188,10 +173,8 @@ script checks actual HTTPS without writing schoolwork. See the rollout record fo
 ## Official sources checked September 25–26, 2026
 
 - [Meta consumer custom connectors](https://www.meta.com/help/artificial-intelligence/1687253048996149/)
-- [Muse reminders and recurring tasks](https://www.meta.com/help/artificial-intelligence/1484325780075655/)
 - [Muse security, API/CLI connectors and VM](https://research.meta.ai/blog/security-and-safety-for-ai-agents-our-approach-with-muse)
 - [Muse Code MCP and OAuth](https://dev.meta.ai/docs/muse-code/extending)
-- [Muse Code scheduling](https://dev.meta.ai/docs/muse-code/interactive)
 - [OpenAI MCP authentication](https://developers.openai.com/plugins/build/auth)
 - [OpenAI Responses remote MCP](https://developers.openai.com/api/docs/guides/tools-connectors-mcp)
 - [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports)
@@ -230,11 +213,12 @@ Validation:
 - One repeated-poll assertion overlapped the 12:50 collector cycle and observed a change.
   Four immediate comparison polls afterward were quiet, and the full candidate and production
   bridge smoke tests subsequently passed without weakening their assertions.
-- Muse browser inspection reached the sign-in screen. Consumer connector creation, the recurring
-  task, and actual iPhone notification delivery remain user account setup steps. ChatGPT's UI
-  and an actual OpenAI model request were not exercised; protocol/OAuth behavior was tested.
+- Muse browser inspection reached the sign-in screen. Consumer connector creation remains a
+  user account setup step. Any scheduling or notifications are optional client-side choices
+  after connection. ChatGPT's UI, an actual OpenAI model request, and iPhone notification delivery
+  were not exercised; protocol/OAuth behavior was tested.
 - Reminder MCP, UI, Watch and existing workflows were not changed. Their external live clients
   were not individually exercised. The pre-existing uncommitted Watch scheme edit was preserved.
 
-The service is deployed and independently reachable over authenticated HTTPS; phone-side setup
-and the two-minute notification test above are still required before relying on Muse alerts.
+The service is deployed and independently reachable over authenticated HTTPS; phone-side
+connector setup remains. Scheduling is entirely client-side and user-configurable after connection.
