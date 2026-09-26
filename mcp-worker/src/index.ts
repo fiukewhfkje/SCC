@@ -4171,7 +4171,8 @@ export default {
 						!hasScope(principal, WRITE_SCOPE),
 					);
 				},
-				`${GET_CONTEXT_TOOL_DESCRIPTION} This endpoint is strictly read-only: do not attempt the mutation or SQL tools described by the legacy context contract. Ask the user to make any confirmed changes in their existing SCC client.`,
+				`${GET_CONTEXT_TOOL_DESCRIPTION.replace("Do not call again or escalate to diagnostics or SQL unless required evidence is genuinely absent or the user is explicitly debugging SCC.", "Use agent diagnostics when health is degraded/incomplete, a request behaves unexpectedly, or the user is debugging SCC; never use SQL on this bridge.")} This endpoint is strictly read-only: do not attempt the mutation or SQL tools described by the legacy context contract. Ask the user to make any confirmed changes in their existing SCC client.`,
+				() => getSystemDiagnostic(env),
 			);
 		}
 		if (path.startsWith("/dictation/")) {

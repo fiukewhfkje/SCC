@@ -1,4 +1,11 @@
 /** Transport and snapshot comparison only. SCC's existing planning reader owns semantics. */
+import {
+	agentHealth,
+	agentDiagnostics,
+	AGENT_FLOW,
+	DIAGNOSTICS_DESCRIPTION,
+	type DiagnosticReader,
+} from "./agent-diagnostics.ts";
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
@@ -178,7 +185,13 @@ export async function changesSince(
 			"Net changes to canonical planning context, not a mutation log. Removed/absent work is not proof of completion. Teacher evidence changes are not new assignments. A baseline/reset is not a notification. Persist next_cursor only after handling the response; deduplicate event_id.",
 	};
 }
-export function createAgentServer(reader: AgentReader, secret: string, instructions: string) {
+export function createAgentServer(
+	reader: AgentReader,
+	secret: string,
+	instructions: string,
+	diagnosticReader?: DiagnosticReader,
+) {
+	instructions = `${AGENT_FLOW} ${instructions}`;
 	const server = new McpServer(
 		{ name: "SCC Lite Read-only Agents", version: "1.0.0" },
 		{ instructions },
@@ -214,7 +227,7 @@ export function createAgentServer(reader: AgentReader, secret: string, instructi
 						content: [
 							{
 								type: "text" as const,
-								text: "SCC context temporarily unavailable. Retain your cursor and retry.",
+								text: "SCC context temporarily unavailable. Retain your cursor; diagnostics may help classify the failure.",
 							},
 						],
 						isError: true,
@@ -231,22 +244,25 @@ export function createAgentServer(reader: AgentReader, secret: string, instructi
 	);
 	register(
 		"health",
-		"Read current canonical context availability and coverage; no upstream refresh.",
+		`Read current canonical context availability and coverage; no upstream refresh. ${AGENT_FLOW}`,
 		z.object({}).strict(),
-		async () => {
-			const data = await reader();
-			return { ok: true, coverage_state: data.coverage_state, timezone: data.timezone };
-		},
+		() => agentHealth(reader),
+	);
+	register("diagnostics", DIAGNOSTICS_DESCRIPTION, z.object({}).strict(), () =>
+		agentDiagnostics(reader, diagnosticReader),
 	);
 	return server;
 }
 export function agentOpenApi(origin: string, instructions: string) {
+	instructions = `${AGENT_FLOW} ${instructions}`;
 	const operation = (operationId: string, schema: Row) => ({
 		operationId,
 		description:
 			operationId === "get_context"
 				? instructions
-				: "Read-only canonical SCC snapshot. Retain cursors on errors; baseline/reset is not a notification.",
+				: operationId === "diagnostics"
+					? DIAGNOSTICS_DESCRIPTION
+					: "Read-only canonical SCC snapshot. Retain cursors on errors; baseline/reset is not a notification.",
 		security: [{ bearerAuth: [] }],
 		requestBody: { required: true, content: { "application/json": { schema } } },
 		responses: {
@@ -293,9 +309,13 @@ export function agentOpenApi(origin: string, instructions: string) {
 					additionalProperties: false,
 				}),
 			},
+			"/agent/diagnostics": {
+				post: operation("diagnostics", { type: "object", additionalProperties: false }),
+			},
 			"/agent/health": {
 				get: {
 					operationId: "health",
+					description: AGENT_FLOW,
 					security: [{ bearerAuth: [] }],
 					responses: {
 						"200": { description: "Canonical context readable" },
@@ -313,6 +333,7 @@ export async function handleAgentRequest(
 	reader: AgentReader,
 	oauth: () => Promise<boolean>,
 	instructions: string,
+	diagnosticReader?: DiagnosticReader,
 ): Promise<Response> {
 	const url = new URL(request.url);
 	const secret = env.SCC_AGENT_READ_TOKEN;
@@ -346,19 +367,19 @@ export async function handleAgentRequest(
 			});
 		}
 		if (url.pathname === "/agent/mcp")
-			return await createMcpHandler(() => createAgentServer(reader, secret, instructions), {
-				route: "/agent/mcp",
-			})(request, env, ctx);
+			return await createMcpHandler(
+				() => createAgentServer(reader, secret, instructions, diagnosticReader),
+				{
+					route: "/agent/mcp",
+				},
+			)(request, env, ctx);
 		if (url.pathname === "/agent/health" && request.method === "GET") {
-			const data = await reader();
-			return response({
-				ok: true,
-				coverage_state: data.coverage_state,
-				timezone: data.timezone,
-			});
+			return response(await agentHealth(reader));
 		}
 		if (
-			(url.pathname === "/agent/context" || url.pathname === "/agent/changes") &&
+			(url.pathname === "/agent/context" ||
+				url.pathname === "/agent/changes" ||
+				url.pathname === "/agent/diagnostics") &&
 			request.method === "POST"
 		) {
 			let input: unknown;
@@ -366,6 +387,11 @@ export async function handleAgentRequest(
 				input = await request.json();
 			} catch {
 				return response({ error: "invalid_json" }, 400);
+			}
+			if (url.pathname === "/agent/diagnostics") {
+				if (!z.object({}).strict().safeParse(input).success)
+					return response({ error: "invalid_input" }, 400);
+				return response(await agentDiagnostics(reader, diagnosticReader));
 			}
 			const parsed = (
 				url.pathname === "/agent/context" ? contextInput : changesInput
@@ -381,6 +407,9 @@ export async function handleAgentRequest(
 	} catch (error) {
 		if (error instanceof ResponseTooLargeError)
 			return response({ error: "body_too_large" }, 413);
-		return response({ error: "context_unavailable", retryable: true }, 503);
+		return response(
+			{ error: "context_unavailable", retryable: true, diagnostics_recommended: true },
+			503,
+		);
 	}
 }

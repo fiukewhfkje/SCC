@@ -651,3 +651,78 @@ test("rotating diagnostics separate successful collection from stale currentness
 		assert.equal(staticSource.status, "HEALTHY");
 	}
 });
+
+test("agent diagnostic reuses real active diagnostic shape for quiet Google 404 classification", async () => {
+	const { agentDiagnostics } = await import("../src/agent-diagnostics.ts");
+	const snapshot = healthySnapshot();
+	const sourceId = "legacy-source:SCHOOL:1000000003";
+	snapshot.sources.push({ source_id: sourceId, owner: "SCHOOL", source_type: "DOC", active: 1 });
+	snapshot.collector_state.push({
+		source_id: sourceId,
+		provider: "SCHOOL_GOOGLE_BRIDGE",
+		last_observed_at: NOW.toISOString(),
+		last_complete_at: NOW.toISOString(),
+		result_json: JSON.stringify({
+			complete: true,
+			changed: false,
+			health: { status: "UNCHANGED" },
+		}),
+	});
+	snapshot.source_health.push({
+		source_id: sourceId,
+		status: "INCOMPLETE",
+		last_attempt_at: NOW.toISOString(),
+		last_success_at: NOW.toISOString(),
+		ttl_seconds: 600,
+		has_last_known_good: 1,
+		metadata_json: JSON.stringify({
+			collection_status: "PROVIDER_UNAVAILABLE",
+			bridge_request_diagnostic: {
+				attempt_count: 2,
+				transient_404_retry_occurred: true,
+				transient_404_retry_outcome: "FAILED",
+				final_host: "script.googleusercontent.com",
+				final_status: 404,
+				final_response_kind: "HTML",
+				final_redirected: true,
+				failure_streak: {
+					consecutive_failures: 1,
+					last_failure_code: "bridge_http_404",
+					last_failure_status: 404,
+					last_failure_at: NOW.toISOString(),
+				},
+			},
+		}),
+	});
+	const context = {
+		coverage_state: "INCOMPLETE",
+		coverage_warnings: [
+			{
+				section_id: "1000000003",
+				course_name: "AP Calculus BC",
+				warning_code: "bridge_http_404",
+				using_last_known_good: true,
+				last_success_at: NOW.toISOString(),
+			},
+		],
+	};
+	const result = await agentDiagnostics(
+		async () => context,
+		async () => diagnose(snapshot),
+	);
+	assert.equal(result.notification, "QUIET_RECHECK");
+	assert.deepEqual(
+		result.issues.map((i) => i.issue_id),
+		["GOOGLE_BRIDGE_REDIRECT_HTML_404"],
+	);
+});
+
+test("agent projection does not turn expected not-run and unconfigured collectors into failures", async () => {
+	const { agentDiagnostics } = await import("../src/agent-diagnostics.ts");
+	const result = await agentDiagnostics(
+		async () => ({ coverage_state: "COMPLETE" }),
+		async () => diagnose(),
+	);
+	assert.equal(result.overall, "HEALTHY");
+	assert.equal(result.notification, "QUIET");
+});

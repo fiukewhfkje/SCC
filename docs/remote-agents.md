@@ -19,10 +19,11 @@ Base: `https://scc-mcp.example.workers.dev`
 
 | Endpoint | Use |
 | --- | --- |
-| `/agent/mcp` | Streamable HTTP MCP: `get_context`, `get_changes_since`, `health` only |
+| `/agent/mcp` | Streamable HTTP MCP: `get_context`, `get_changes_since`, `health`, `diagnostics` only |
 | `/agent/context` | POST `{}` or `{ "from": "YYYY-MM-DD", "to": "YYYY-MM-DD" }` |
 | `/agent/changes` | POST the same range options plus optional `cursor` |
-| `/agent/health` | Authenticated GET: context availability, timezone and coverage |
+| `/agent/health` | Authenticated GET: context availability, timezone, coverage, `diagnostics_recommended` |
+| `/agent/diagnostics` | Authenticated POST `{}`: sanitized diagnostic classification and guidance |
 | `/agent/openapi.json` | Public OpenAPI 3.1, no school data or credentials |
 | `/.well-known/oauth-protected-resource/agent/mcp` | Read-only MCP resource discovery |
 | `/.well-known/oauth-authorization-server/agent` | Separate OAuth issuer metadata |
@@ -59,6 +60,97 @@ restart needs no state recovery. Nothing is written to the SCC database, even on
 One canonical synchronous Durable Object context read provides a consistent snapshot; the
 projection runs on that returned snapshot. No-change polls still perform that read and hashing;
 there is no background work, cache invalidation subsystem or source refresh per poll.
+
+
+## Health, diagnostics and quiet transient handling
+
+Normal flow is `health → get_context`. Use `diagnostics` only when health recommends it,
+coverage is incomplete, a request/poll/auth/network result is unexpected, or the user explicitly
+asks. Health performs the same single canonical planning read as before; it does not run the
+system audit. Diagnostics combines that planning read with the existing bounded, read-only
+`getSystemDiagnostic` audit. It adds no provider request, database write, cursor change, refresh,
+LLM, incident database, background task, cache, or scheduling cadence.
+
+`POST /agent/diagnostics` and MCP `diagnostics` accept only `{}` and return the same projection.
+`overall` is HEALTHY, DEGRADED or ACTION_REQUIRED; `coverage_state` is separate. Each active
+issue has a stable `issue_id` and `instance_id`, severity, known/transient classification,
+persistence evidence, affected layer, impact, retry/escalation guidance and whether developer
+action is normally required (null means unknown). Safe evidence includes hashed scope/signal
+references, validated timestamps, boolean availability, bounded failure count, and Worker version.
+Unknown raw codes/messages, course names, source IDs, URLs, SQL, paths and internal dumps are not
+copied. The recognized Calc label is fixed text. `unknown_issues` indexes unclassified issues.
+Output is capped at 32 coverage warnings and 32 source checks per existing collector, with explicit
+truncation issues. Missing checks/truncation must never be interpreted as resolution.
+
+`notification` is distinct from health:
+
+- `QUIET`: checks passed; do not send an operational alert.
+- `QUIET_RECHECK`: only an exact recognized transient is active, integrity/authority pass,
+  last-known-good evidence is available and not stale, and the collector failure streak is one.
+  **Do not bother the user.** Retain the evidence and recheck at a client-chosen time.
+- `NOTIFY`: briefly identify what is degraded. Give a clear fix only when verified; otherwise say
+  the cause/fix is not established and provide the next diagnostic/escalation step. Never invent
+  a credential reset or backend change. Deduplicate unchanged notices using `instance_id`.
+
+SCC does not store the caller's history. Compare retained issue identities/evidence; persistence
+across checks or expanding impact overrides `QUIET_RECHECK`. A collector streak greater than one
+is already labeled persistent and not quiet. A known transient that clears is quietly resolved.
+A retry must not trigger ingestion; these reads observe subsequent ordinary collection. Incomplete
+coverage never means no work, and absence never establishes completion. Preserve all existing
+teacher evidence, manual-note precedence, completion and deadline interpretation rules.
+
+## Known operational quirks and classification boundaries
+
+The maintained code registry is `mcp-worker/src/agent-diagnostics.ts` (`KNOWN_AGENT_ISSUES`).
+It contains recognition rules and fixed impact/retry/escalation text, not a historical incident log.
+
+| Condition | Evidence and handling |
+| --- | --- |
+| `GOOGLE_BRIDGE_REDIRECT_HTML_404` | Commits `9c571a9` and `f43e2a4`, plus `school-bridge-auth` regression tests, record Google's redirected HTML 404 on `script.googleusercontent.com`. The collector already retries the original request once. Recognition requires the matching active collector failure, redirected HTML response, failed retry, matching observation, and failure streak. A successful retry is not an active issue. Only isolated, non-stale first failures qualify for quiet handling. |
+| `GOOGLE_BRIDGE_SOURCE_CURRENTNESS_STALE` | AP Calculus BC `SOURCE_CURRENTNESS_STALE` with last-known-good evidence was independently present on the previous rollout and candidate. It concerns document/source currentness, not proof of a core SCC failure. **It is not proven to be a harmless HTTP transient.** Existing tests show successful collection/recovered 404 can coexist with stale currentness. Retry conservatively and keep persistent/incomplete coverage visible. Other stale sources do not match this narrow registry entry. |
+
+Two additional historical boundaries are documented but are **not** automatic transient matches:
+
+- [Scheduled Google HTML 403](calc-collection-recovery-2026-09-07.md): Google rejected direct
+  scheduled-event requests before Apps Script while fetch-event requests succeeded. The existing
+  authenticated self-relay is the established workaround. Google's internal edge rule is unknown.
+  A recurrence could be a relay regression or another authorization failure; a generic 403 must
+  not be silently dismissed or diagnosed as a bad secret. Diagnostics does not probe providers.
+- [Retired-health misclassification](sqlite-migration/diagnostic-health-fix-soak.md): old telemetry
+  once overrode active collector health. This layer reuses the corrected system diagnostic's
+  active source selection and ignores historical rows; it does not reimplement source precedence.
+
+## User-Agent / Cloudflare investigation
+
+The user reported Muse initially needed a browser-like User-Agent. No inbound User-Agent gate
+exists in Worker code. Authenticated live health requests using `node`, `Muse`, a custom API UA,
+and `Mozilla/5.0` all succeeded on September 26; the official MCP SDK is also covered by live
+smoke tests. `Muse` here is a synthetic header, not a reproduction from Muse's network.
+No browser spoofing or backend/security change is justified by the evidence. The original block's
+root cause remains unconfirmed: no original Ray ID, connector trace or matching Cloudflare
+security event was available. Do not claim it was definitely a firewall rule or definitely Muse.
+
+If it recurs, preserve UTC time, endpoint/method, HTTP status, response content type, Cloudflare
+Ray ID, presence of `cf-mitigated`, and client/UA version, **without Authorization, cookies, tokens,
+query strings or response bodies**. A Cloudflare challenge/HTML response is a transport clue,
+not proof of bad SCC credentials. A fixed SCC JSON 401 indicates rejected credentials; 403
+`invalid_origin` indicates the enforced Origin boundary. A 429 requires `Retry-After`; keep the
+existing cursor. On reset, establish a quiet baseline; repeated resets with an unchanged saved
+cursor merit a report. Do not weaken auth, rate limiting, Origin policy or write isolation.
+Diagnostics cannot observe requests blocked before Worker execution, so these clues are client-side.
+
+## Developer reports and improvement pitches
+
+For persistent/unclassified trouble, provide the compact diagnostic response, Worker version,
+UTC first/last observed times, retained issue identities, change in failure count/freshness,
+retry outcome and the safe HTTP evidence above. Distinguish observed behavior from unknown causes.
+A trusted developer can correlate hashed scope/signal references with the internal report.
+Do not ask a personal agent to use legacy SQL, run commands or make backend changes.
+
+Muse/ChatGPT may pitch a clearly useful, low-risk backend improvement grounded in observed
+behavior: include the problem/evidence, proposed change, expected benefit, regression/security
+risk and why it is worth doing. Agents must not implement it. Avoid speculative rewrites,
+cosmetic refactors, unmeasured optimizations, architecture churn or dependency churn.
 
 ## Enable, deploy and rotate
 
@@ -104,8 +196,11 @@ Paste this in Muse:
 > Create a read-only SCC Lite custom connector from
 > https://scc-mcp.example.workers.dev/agent/openapi.json.
 > Ask me for its bearer token through your Secure Credentials Store, never ordinary chat.
-> Expose get_context, get_changes_since and health. Follow the full SCC interpretation
-> instructions in the API description. Verify health and fetch get_context, then establish
+> Expose get_context, get_changes_since, health and diagnostics. Follow the full SCC interpretation
+> instructions in the API description. Call health for a brief, diagnostics only if degraded or
+> unexpected, then get_context. Follow diagnostics.notification: stay quiet for isolated recognized
+> transients; notify on persistence, worsening, or other issues with evidence and only a verified fix.
+> Verify health and fetch get_context, then establish
 > a changes baseline and persist its next_cursor and context in your private persistent storage.
 > Poll it again and confirm has_changes is false. Never use /mcp or request write/SQL access.
 
@@ -140,7 +235,7 @@ OpenAI Responses API tool configuration (supply the read token from your secret 
   "server_label": "scc",
   "server_url": "https://scc-mcp.example.workers.dev/agent/mcp",
   "authorization": "<read-token>",
-  "allowed_tools": ["get_context", "get_changes_since", "health"],
+  "allowed_tools": ["get_context", "get_changes_since", "health", "diagnostics"],
   "require_approval": "never"
 }
 ```
@@ -158,9 +253,9 @@ SDK HTTP smoke test passes.
 ## Troubleshooting and verification
 
 404: feature disabled or wrong path. 401: wrong/rotated key or OAuth audience. 403: cross-origin
-browser request. 429: back off 60 seconds. 503: fail closed; check existing SCC diagnostics with
-your trusted legacy client. `health.ok` means the canonical read succeeded; check coverage for
-stale or missing source data. Invalid dates/oversized input are rejected. Keep credentials out
+browser request. 429: respect the returned `Retry-After`. 503: retain context/cursor and try agent `diagnostics` when reachable. `health.ok` still means
+the canonical read succeeded; `overall`, `coverage_state` and `diagnostics_recommended` identify
+degradation. A readable snapshot can have incomplete coverage. Invalid dates/oversized input are rejected. Keep credentials out
 of query strings, screenshots, prompts, logs, and Git.
 
 Run `./verify.sh` from the repository root. New Worker tests exercise real SQLite → shared
@@ -213,12 +308,12 @@ Validation:
 - One repeated-poll assertion overlapped the 12:50 collector cycle and observed a change.
   Four immediate comparison polls afterward were quiet, and the full candidate and production
   bridge smoke tests subsequently passed without weakening their assertions.
-- Muse browser inspection reached the sign-in screen. Consumer connector creation remains a
+- Muse browser inspection reached the sign-in screen. At that rollout, consumer connector creation remained a
   user account setup step. Any scheduling or notifications are optional client-side choices
   after connection. ChatGPT's UI, an actual OpenAI model request, and iPhone notification delivery
   were not exercised; protocol/OAuth behavior was tested.
 - Reminder MCP, UI, Watch and existing workflows were not changed. Their external live clients
   were not individually exercised. The pre-existing uncommitted Watch scheme edit was preserved.
 
-The service is deployed and independently reachable over authenticated HTTPS; phone-side
-connector setup remains. Scheduling is entirely client-side and user-configurable after connection.
+The service is deployed and independently reachable over authenticated HTTPS. Muse has since
+been reported connected by the user; refresh its connector schema to discover diagnostics. Scheduling is entirely client-side and user-configurable after connection.

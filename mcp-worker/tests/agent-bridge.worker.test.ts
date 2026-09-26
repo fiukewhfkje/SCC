@@ -84,6 +84,7 @@ it("fails closed, limits traffic, rejects origins, and never exposes other SCC r
 	expect(Object.keys(openapi.paths)).toEqual([
 		"/agent/context",
 		"/agent/changes",
+		"/agent/diagnostics",
 		"/agent/health",
 	]);
 });
@@ -278,10 +279,21 @@ it("real SQLite context is identical, preserves notes and unknown dates, detects
 	await client.connect(transport);
 	try {
 		expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual([
+			"diagnostics",
 			"get_changes_since",
 			"get_context",
 			"health",
 		]);
+		const restDiagnostic = await (
+			await worker.fetch(request("/agent/diagnostics", {}), testEnv, ctx())
+		).json<any>();
+		const mcpDiagnostic = (await client.callTool({ name: "diagnostics", arguments: {} }))
+			.structuredContent as any;
+		expect({ ...mcpDiagnostic, generated_at: null }).toEqual({
+			...restDiagnostic,
+			generated_at: null,
+		});
+		expect(restDiagnostic.integrity_ok).toBe(true);
 		const context = await client.callTool({ name: "get_context", arguments: {} });
 		expect(context.structuredContent).toEqual(actual);
 		for (const name of [
@@ -402,4 +414,46 @@ it("ChatGPT OAuth PKCE flow grants only read scope with a separate resource audi
 		)
 	).json<any>();
 	expect(renewed.scope).toBe("scc:read");
+});
+
+it("diagnostics validates empty input and preserves authentication, rate and User-Agent behavior", async () => {
+	for (const body of [
+		{ sql: "SELECT 1" },
+		{ path: "/etc/passwd" },
+		{ command: "ls" },
+		{ cursor: "change" },
+	])
+		expect(
+			(await worker.fetch(request("/agent/diagnostics", body), configuration, ctx())).status,
+		).toBe(400);
+	expect(
+		(await worker.fetch(request("/agent/diagnostics", {}, "wrong"), configuration, ctx()))
+			.status,
+	).toBe(401);
+	expect(
+		(
+			await worker.fetch(
+				request("/agent/diagnostics", {}),
+				{
+					...configuration,
+					SCC_AGENT_RATE_LIMIT: { limit: async () => ({ success: false }) },
+				},
+				ctx(),
+			)
+		).status,
+	).toBe(429);
+	for (const ua of ["", "node", "Muse", "scc-test/1", "Mozilla/5.0"]) {
+		const req = request("/agent/diagnostics", {});
+		if (ua) req.headers.set("user-agent", ua);
+		const response = await handleAgentRequest(
+			req,
+			configuration,
+			ctx(),
+			async () => ({ coverage_state: "COMPLETE" }),
+			async () => false,
+			"instructions",
+			async () => ({ integrity: { ok: true }, overall: { status: "HEALTHY", reasons: [] } }),
+		);
+		expect(response.status).toBe(200);
+	}
 });

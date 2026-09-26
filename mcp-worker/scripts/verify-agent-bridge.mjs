@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 const origin = "https://scc-mcp.example.workers.dev";
@@ -30,9 +31,32 @@ assert.equal(
 	401,
 );
 assert.equal((await rest("/mcp", {})).status, 401);
+const { accessToken } = createRequire(import.meta.url)("../../benchmark");
+const legacyToken = await accessToken(origin + "/mcp");
+assert.equal(
+	(await rest("/agent/diagnostics", {}, { ...headers, authorization: `Bearer ${legacyToken}` }))
+		.status,
+	401,
+);
 assert.equal((await rest("/agent/mark_done", {})).status, 404);
 const spec = await (await rest("/agent/openapi.json")).json();
 assert.equal(spec.openapi, "3.1.0");
+const userAgentChecks = [];
+for (const ua of ["node", "Muse", "scc-agent-smoke/1", "Mozilla/5.0"]) {
+	const result = await rest("/agent/health", undefined, { ...headers, "user-agent": ua });
+	assert.equal(result.status, 200);
+	const health = await result.json();
+	assert.equal(health.diagnostics_recommended, health.overall !== "HEALTHY");
+	userAgentChecks.push({ ua, status: result.status });
+}
+const diagnosticResponse = await rest("/agent/diagnostics", {});
+assert.equal(diagnosticResponse.status, 200);
+const diagnostic = await diagnosticResponse.json();
+assert.equal(diagnostic.canonical_context_readable, true);
+assert.equal(diagnostic.integrity_ok, true);
+if (process.argv.includes("--candidate")) assert.equal(diagnostic.worker_version, candidate);
+assert.ok(!JSON.stringify(diagnostic).includes(token));
+assert.equal((await rest("/agent/diagnostics", { sql: "SELECT 1" })).status, 400);
 const read = await rest("/agent/context", {});
 assert.equal(read.status, 200);
 const context = await read.json();
@@ -52,6 +76,7 @@ await client.connect(
 try {
 	const tools = (await client.listTools()).tools;
 	assert.deepEqual(tools.map((t) => t.name).sort(), [
+		"diagnostics",
 		"get_changes_since",
 		"get_context",
 		"health",
@@ -63,6 +88,7 @@ try {
 		client.callTool({ name: "query_database_readonly", arguments: { sql: "SELECT 1" } }),
 		/not found/,
 	);
+	await assert.rejects(client.callTool({ name: "mark_done", arguments: {} }), /not found/);
 	const poll = await client.callTool({
 		name: "get_changes_since",
 		arguments: { cursor: quiet.next_cursor },
@@ -70,10 +96,27 @@ try {
 	assert.equal(poll.structuredContent.has_changes, false);
 	const health = await client.callTool({ name: "health", arguments: {} });
 	assert.equal(health.structuredContent.ok, true);
+	const mcpDiagnostic = await client.callTool({ name: "diagnostics", arguments: {} });
+	assert.ok(!mcpDiagnostic.isError);
+	assert.deepEqual(
+		{ ...mcpDiagnostic.structuredContent, generated_at: null },
+		{ ...diagnostic, generated_at: null },
+	);
 	console.log(
 		JSON.stringify(
 			{
 				status: "PASS",
+				user_agent_checks: userAgentChecks,
+				diagnostic: {
+					overall: diagnostic.overall,
+					notification: diagnostic.notification,
+					worker_version: diagnostic.worker_version,
+					integrity_ok: diagnostic.integrity_ok,
+					issues: diagnostic.issues.map((i) => ({
+						issue_id: i.issue_id,
+						evidence: i.evidence,
+					})),
+				},
 				endpoint: origin + "/agent/mcp",
 				authenticated_rest: true,
 				sdk_streamable_http: true,
