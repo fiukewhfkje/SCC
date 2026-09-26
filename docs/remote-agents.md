@@ -64,10 +64,13 @@ there is no background work, cache invalidation subsystem or source refresh per 
 
 ## Health, diagnostics and quiet transient handling
 
-Normal flow is `health → get_context`. Use `diagnostics` only when health recommends it,
-coverage is incomplete, a request/poll/auth/network result is unexpected, or the user explicitly
-asks. Health performs the same single canonical planning read as before; it does not run the
-system audit. Diagnostics combines that planning read with the existing bounded, read-only
+Normal briefs make **one `get_context` call directly**. It already includes the planning payload,
+`system_health`, overall `coverage_state`, per-course coverage and `coverage_warnings`. If healthy
+and complete enough, produce the homework brief. Call `diagnostics` for degraded/incomplete
+coverage, suspicious warnings, unexpected request/poll/auth/network behavior, or explicit
+troubleshooting. `health` remains an optional lightweight health-only sanity probe when the user
+wants to check SCC; it is not a prerequisite or recommended extra call for every brief. Health
+performs the same single canonical planning read as before; it does not run the system audit. Diagnostics combines that planning read with the existing bounded, read-only
 `getSystemDiagnostic` audit. It adds no provider request, database write, cursor change, refresh,
 LLM, incident database, background task, cache, or scheduling cadence.
 
@@ -87,9 +90,12 @@ truncation issues. Missing checks/truncation must never be interpreted as resolu
 - `QUIET`: checks passed; do not send an operational alert.
 - `QUIET_RECHECK`: only an exact recognized transient is active, integrity/authority pass,
   last-known-good evidence is available and not stale, and the collector failure streak is one.
-  **Do not bother the user.** Retain the evidence and recheck at a client-chosen time.
+  **Do not bother the user about the backend issue; give the normal homework brief from usable
+  context.** Retain the evidence and recheck at a client-chosen time.
 - `NOTIFY`: briefly identify what is degraded. Give a clear fix only when verified; otherwise say
-  the cause/fix is not established and provide the next diagnostic/escalation step. Never invent
+  the cause/fix is not established and provide the next diagnostic/escalation step. Unknown,
+  persistent, materially inaccurate context or genuine backend trouble warrants a concise report
+  and, when supported, a low-risk fix/pitch the user can send to Astra. Never invent
   a credential reset or backend change. Deduplicate unchanged notices using `instance_id`.
 
 SCC does not store the caller's history. Compare retained issue identities/evidence; persistence
@@ -197,10 +203,12 @@ Paste this in Muse:
 > https://scc-mcp.example.workers.dev/agent/openapi.json.
 > Ask me for its bearer token through your Secure Credentials Store, never ordinary chat.
 > Expose get_context, get_changes_since, health and diagnostics. Follow the full SCC interpretation
-> instructions in the API description. Call health for a brief, diagnostics only if degraded or
-> unexpected, then get_context. Follow diagnostics.notification: stay quiet for isolated recognized
-> transients; notify on persistence, worsening, or other issues with evidence and only a verified fix.
-> Verify health and fetch get_context, then establish
+> instructions in the API description. For a normal brief call get_context directly once. If its
+> health/coverage/warnings show degradation or anything unexpected, call diagnostics. Health is an
+> optional standalone sanity probe, never a required preflight. Follow diagnostics.notification:
+> give the normal brief quietly for isolated recognized transients with usable context; notify
+> on persistence, materially inaccurate context or other issues with an evidence-backed cause and
+> low-risk fix/pitch for Astra. State uncertainty instead of guessing. Fetch get_context, then establish
 > a changes baseline and persist its next_cursor and context in your private persistent storage.
 > Poll it again and confirm has_changes is false. Never use /mcp or request write/SQL access.
 

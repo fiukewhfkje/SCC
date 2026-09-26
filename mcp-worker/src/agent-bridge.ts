@@ -244,7 +244,7 @@ export function createAgentServer(
 	);
 	register(
 		"health",
-		`Read current canonical context availability and coverage; no upstream refresh. ${AGENT_FLOW}`,
+		`Optional health-only sanity probe: read canonical context availability and coverage; no upstream refresh. Normal briefs call get_context directly. ${AGENT_FLOW}`,
 		z.object({}).strict(),
 		() => agentHealth(reader),
 	);

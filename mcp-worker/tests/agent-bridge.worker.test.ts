@@ -81,6 +81,11 @@ it("fails closed, limits traffic, rejects origins, and never exposes other SCC r
 		await worker.fetch(request("/agent/openapi.json", undefined, ""), configuration, ctx())
 	).json<any>();
 	expect(openapi.openapi).toBe("3.1.0");
+	expect(openapi.info.description).toContain(
+		"For a normal brief, call get_context directly once",
+	);
+	expect(openapi.paths["/agent/diagnostics"].post.description).toContain("get_context shows");
+	expect(openapi.paths["/agent/health"].get.description).toContain("not a prerequisite");
 	expect(Object.keys(openapi.paths)).toEqual([
 		"/agent/context",
 		"/agent/changes",
@@ -278,7 +283,17 @@ it("real SQLite context is identical, preserves notes and unknown dates, detects
 	});
 	await client.connect(transport);
 	try {
-		expect((await client.listTools()).tools.map((t) => t.name).sort()).toEqual([
+		const tools = (await client.listTools()).tools;
+		expect(tools.find((t) => t.name === "get_context")?.description).toContain(
+			"For a normal brief, call get_context directly once",
+		);
+		expect(tools.find((t) => t.name === "health")?.description).toContain(
+			"Optional health-only sanity probe",
+		);
+		expect(tools.find((t) => t.name === "diagnostics")?.description).toContain(
+			"get_context shows",
+		);
+		expect(tools.map((t) => t.name).sort()).toEqual([
 			"diagnostics",
 			"get_changes_since",
 			"get_context",
