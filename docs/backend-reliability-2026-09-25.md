@@ -2,7 +2,7 @@
 
 These changes address the read-only audit without replacing the architecture, changing source
 refresh intervals, or adding provider calls to `get_context`. No database migration, data repair,
-secret change, package upgrade, or production deployment is part of this change.
+secret change or package upgrade is part of this change. Production rollout is recorded below.
 
 ## Correctness and failure handling
 
@@ -71,10 +71,29 @@ build dry run. The final complete gate passed: 347 Node tests, 196 Worker tests,
 Apps Script tests/syntax, benchmark self-test, TypeScript, and the Worker dry-run build. Lint
 completed with the pre-existing `_meta` naming warning in `scripts/measure-mcp-interface.mjs`.
 The global-budget regression verifies that collection halts before fetching subsequent sources.
-No production traffic was changed.
+The implementation validation above preceded the separately authorized production rollout below.
 
 ## Deferred
 
 Broad context-query pushdown, arbitrary SQL execution-cost controls, feed-sharing across
 multiple courses, and general recurrence parsing need separate design or measurement. Historical
 rows are not truncated or deleted. Existing deployment pre-traffic requirements still apply.
+
+## Production rollout — 2026-09-26 UTC
+
+Commit `7a186dc` was fast-forward merged and pushed to `main`. Worker version
+`4d718321-ddc3-42ac-bdb9-3a75ba478a41` passed the required SCHOOL authentication and source-access
+gate at 0% traffic, then was promoted to 100%. Previous production version:
+`35be53b5-545e-4214-9f51-94a7c5617db6`.
+
+Initial uploads were rejected by the configuration gate because they omitted the remote-only
+`SCC_BUILD_COMMIT` binding; neither received traffic. The accepted candidate explicitly preserved
+that baseline binding. Consequently, the legacy diagnostic `worker_git_commit` still reports its
+prior configured value; use the verified Worker version ID and version tag `7a186dc` for this
+release's identity. No secret values were changed.
+
+Post-promotion live checks at approximately 00:48 UTC passed: OAuth authentication, `get_context`,
+`SELECT CASE ... END` (proving the new Durable Object SQL validation is active), and
+`check_integrity` (`ok: true`, zero unresolved reconciliation or duplicate candidates).
+`diagnose_system` reported HEALTHY, schema 17, and the exact promoted version ID. All enabled
+collectors reported HEALTHY. No manual academic data mutations were used for verification.
