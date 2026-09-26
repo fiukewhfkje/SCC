@@ -309,7 +309,7 @@ it("uses New York dates and explicit static/disabled policy", async () => {
 		selected: { period: { start: "2026-08-31", end: "2026-09-04" } },
 	};
 	expect(currentness(rotation, new Date("2026-09-05T01:00:00Z"))).toBe("VALID");
-	expect(currentness(rotation, new Date("2026-09-05T04:00:00Z"))).toBe("STALE");
+	expect(currentness(rotation, new Date("2026-09-05T04:00:00Z"))).toBe("DISCOVERY_OVERDUE");
 	for (const policy of [{ discovery: "DISABLED" }, { teacher_source_mode: "STATIC" }]) {
 		const result = await discoverRotatingSource({
 			source: { owner: "SCHOOL", metadata_json: JSON.stringify({ source_policy: policy }) },
@@ -355,4 +355,43 @@ it("rejects a bridge response identifying a different Google document", async ()
 			},
 		),
 	).rejects.toThrow("malformed_bridge_response");
+});
+
+it("keeps only freshly rediscovered adjoining Monday-Friday syllabi current on weekends", () => {
+	const state = (at: string) => ({
+		enabled: true,
+		timezone: "America/New_York",
+		outcome: "SELECTED",
+		attempted_at: at,
+		selected: { period: { start: "2026-09-21", end: "2026-09-25" } },
+	});
+	for (const at of ["2026-09-26T04:00:00Z", "2026-09-27T14:00:00Z", "2026-09-28T03:59:59Z"]) {
+		expect(currentness(state(at), new Date(at))).toBe("VALID");
+		expect(currentness({ ...state(at), outcome: "FAILED" }, new Date(at))).toBe("UNKNOWN");
+		expect(
+			currentness({ ...state(at), attempted_at: "2026-09-25T20:00:00Z" }, new Date(at)),
+		).toBe("DISCOVERY_OVERDUE");
+	}
+	const monday = "2026-09-28T04:00:00Z";
+	expect(currentness(state(monday), new Date(monday))).toBe("STALE");
+	const nextWeekend = "2026-10-03T14:00:00Z";
+	expect(currentness(state(nextWeekend), new Date(nextWeekend))).toBe("STALE");
+	const saturday = "2026-09-26T14:00:00Z";
+	for (const period of [
+		{ start: "2026-09-22", end: "2026-09-25" },
+		{ start: "2026-09-14", end: "2026-09-25" },
+		{ start: "2026-09-21", end: "2026-09-24" },
+	])
+		expect(currentness({ ...state(saturday), selected: { period } }, new Date(saturday))).toBe(
+			"STALE",
+		);
+	expect(
+		currentness(
+			{
+				...state(saturday),
+				selected: { period: { start: "2026-09-28", end: "2026-10-02" } },
+			},
+			new Date(saturday),
+		),
+	).toBe("UPCOMING");
 });

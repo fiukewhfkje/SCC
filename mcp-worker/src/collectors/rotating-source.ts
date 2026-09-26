@@ -38,7 +38,20 @@ export function courseDate(now: Date, timezone = "America/New_York"): string {
 export function currentness(rotation: Row | undefined, now: Date): string {
 	if (!rotation?.enabled) return "NOT_APPLICABLE";
 	const today = courseDate(now, rotation.timezone);
-	if (rotation.selected?.period?.end < today) return "STALE";
+	const period = rotation.selected?.period;
+	// A freshly rediscovered school-week document remains current during its adjoining
+	// weekend. This does not extend its evidence dates or promise next-week coverage.
+	const start = Date.parse(`${period?.start}T00:00:00Z`);
+	const end = Date.parse(`${period?.end}T00:00:00Z`);
+	const elapsedDays = (Date.parse(`${today}T00:00:00Z`) - end) / 86400_000;
+	const adjoiningWeekend =
+		Number.isFinite(start) &&
+		Number.isFinite(end) &&
+		new Date(start).getUTCDay() === 1 &&
+		new Date(end).getUTCDay() === 5 &&
+		end - start === 4 * 86400_000 &&
+		(elapsedDays === 1 || elapsedDays === 2);
+	if (period?.end < today && !adjoiningWeekend) return "STALE";
 	if (rotation.outcome !== "SELECTED" || !rotation.selected?.period) return "UNKNOWN";
 	if (
 		!Number.isFinite(Date.parse(rotation.attempted_at)) ||

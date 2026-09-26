@@ -362,3 +362,18 @@ An earlier upload was superseded before traffic; only the context-first contract
 
 Muse action: refresh/reimport the connector's OpenAPI/tool definitions and context-first instructions.
 Existing credentials remain valid. Keep the brief schedule entirely in Muse; SCC creates no job.
+
+## Weekly syllabus weekend currentness
+
+Follow-up production inspection confirmed the September 26 Calc warning selected `Week 6:
+9/21 - 9/25` with successful discovery and collection. The old calendar rule marked it stale
+immediately after Friday. This was a currentness-policy false alarm, not the Google HTTP-404
+transient. The teacher's exact publication time is not independently established.
+
+A successfully rediscovered Monday–Friday syllabus now remains current on the immediately
+following Saturday/Sunday in the course timezone. Existing discovery freshness checks still
+apply. Failed/overdue discovery, older weeks, non-weekly periods and Monday onward do not get
+this allowance. A published upcoming replacement still wins through existing source selection.
+Source dates and homework/deadline semantics are untouched; currentness does not assert that
+next week's unpublished work is known. Persisted source health updates through ordinary
+collection, without a repair/backfill or manually triggered ingestion.
