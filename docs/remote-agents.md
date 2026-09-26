@@ -196,3 +196,45 @@ script checks actual HTTPS without writing schoolwork. See the rollout record fo
 - [OpenAI Responses remote MCP](https://developers.openai.com/api/docs/guides/tools-connectors-mcp)
 - [MCP Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports)
 - [Cloudflare native rate limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
+
+## Production rollout — September 26, 2026
+
+Implementation commit: `9f19b910e6f61b6a25ca38971f777a2e7d10925f`.
+Worker version: `668a224f-cce8-45d8-8aa0-453feb35fea0`, promoted to 100% at approximately
+12:52 UTC after the exact candidate passed the SCHOOL authentication/source-access gate at 0%.
+Previous production version: `4d718321-ddc3-42ac-bdb9-3a75ba478a41`.
+All existing binding metadata/secrets were preserved; only the isolated agent secret and native
+rate limiter were added. The old configured `worker_git_commit` diagnostic value was preserved
+by the deployment gate; identify this release by the verified Worker version and tag `9f19b91`.
+
+Validation:
+
+- Before edits: 347 Node tests, 196 Worker tests, all 17 certifications, Apps Script tests/syntax,
+  benchmark self-test, TypeScript, lint and Wrangler dry-run build passed.
+- After edits: 348 Node tests, 202 Worker tests and all 17 certifications passed, along with all
+  other `./verify.sh` checks. Lint retained one existing `_meta` naming warning in
+  `scripts/measure-mcp-interface.mjs`; no new warnings were introduced.
+- Live candidate and production HTTPS: authenticated API, official MCP SDK Streamable HTTP,
+  exact three-tool allowlist, write/SQL rejection, cross-interface credential isolation,
+  repeated quiet polling, and invalid-cursor recovery passed. Live cursor size: 1,691 bytes;
+  current planning payload approximately 61 KB. No schoolwork was mutated for live testing.
+- Live candidate OAuth: real PKCE authorization/token exchange, read-only scope, SDK connection
+  and authenticated health passed. Local tests additionally cover refresh and code replay.
+- Pre-deployment live validation initially passed with HEALTHY/COMPLETE coverage. After the
+  overnight pause, **both the old production version and candidate** reported AP Calculus BC
+  `SOURCE_CURRENTNESS_STALE`. At promotion, integrity remained `ok: true`, all 17 existing MCP
+  output schemas remained present, and selected/default planning fact comparisons passed.
+  The existing live reliability script therefore reports FAIL solely for `source_health`;
+  this is an existing source-currentness warning, not a claimed clean health result. Last-known-
+  good context remains available and the new bridge accurately returns INCOMPLETE coverage.
+- One repeated-poll assertion overlapped the 12:50 collector cycle and observed a change.
+  Four immediate comparison polls afterward were quiet, and the full candidate and production
+  bridge smoke tests subsequently passed without weakening their assertions.
+- Muse browser inspection reached the sign-in screen. Consumer connector creation, the recurring
+  task, and actual iPhone notification delivery remain user account setup steps. ChatGPT's UI
+  and an actual OpenAI model request were not exercised; protocol/OAuth behavior was tested.
+- Reminder MCP, UI, Watch and existing workflows were not changed. Their external live clients
+  were not individually exercised. The pre-existing uncommitted Watch scheme edit was preserved.
+
+The service is deployed and independently reachable over authenticated HTTPS; phone-side setup
+and the two-minute notification test above are still required before relying on Muse alerts.
