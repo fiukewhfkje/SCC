@@ -377,3 +377,14 @@ this allowance. A published upcoming replacement still wins through existing sou
 Source dates and homework/deadline semantics are untouched; currentness does not assert that
 next week's unpublished work is known. Persisted source health updates through ordinary
 collection, without a repair/backfill or manually triggered ingestion.
+
+Weekend correction rollout: runtime commit `ee5003c362f3b505e3fb279dd17dc80fe42e3003`, Worker
+`12d5e6e0-d5c9-4705-9da5-627d93bdb074`, promoted to 100% at 14:31:54 UTC on September 26.
+The exact candidate passed the 0% SCHOOL gate and agent bridge smoke; production bridge smoke
+also passed. Full validation: 363 Node tests, 204 Worker tests, 17 certifications, type/lint/build
+and root checks passed. Tests cover Saturday/Sunday, New York Monday boundary, failed/overdue
+discovery, older/non-weekly periods and upcoming replacements. No data repair or forced ingestion
+was performed. At immediate post-deployment verification, saved source health still contained
+the pre-fix currentness warning; live reliability retained its source-health failure while integrity
+and planning comparisons passed. Its eventual clearing after ordinary collection was not yet
+observed in this rollout check.
