@@ -325,3 +325,40 @@ Validation:
 
 The service is deployed and independently reachable over authenticated HTTPS. Muse has since
 been reported connected by the user; refresh its connector schema to discover diagnostics. Scheduling is entirely client-side and user-configurable after connection.
+
+## Diagnostics rollout — September 26, 2026
+
+Runtime commit: `e0fd17d13ad4a935dfa556eb4687a703400627bc` (includes diagnostics implementation
+`1022e0f181d933ae1920673b27ea1cd5313f659c`). Worker version:
+`95295c05-721b-4f23-b9f2-c31cac2271aa`, verified at 0% and promoted to **100%** at
+14:24:49 UTC. Previous production: `668a224f-cce8-45d8-8aa0-453feb35fea0`.
+An earlier upload was superseded before traffic; only the context-first contract was promoted.
+
+- Baseline full gate: 348 Node tests, 202 Worker tests, 17 certifications, Apps Script checks,
+  benchmark, TypeScript, lint and dry-run passed.
+- Final full gate: 363 Node tests, 203 Worker tests and 17 certifications passed, along with all
+  other checks. One pre-existing `_meta` lint warning remains; no new lint warnings.
+- SCHOOL configuration/auth/real-source-access gate passed for the exact candidate at 0%.
+  All binding metadata and credential isolation were preserved. No migration or schedule change.
+- Candidate and 100% production smoke passed: authenticated REST, official SDK calls to exactly
+  `get_context`, `get_changes_since`, `health`, `diagnostics`; REST/MCP diagnostic parity;
+  SQL/write-tool rejection; bridge-to-legacy and legacy-to-bridge credential rejection;
+  quiet polling, invalid-cursor recovery and four User-Agent variants. Local tests also cover
+  no User-Agent, Origin/auth/rate-limit boundaries and hostile diagnostic metadata.
+- Candidate and production live reliability checks both retain exactly one failure:
+  `source_health`. Integrity is `ok:true`, all 17 legacy tool output schemas remain, and selected
+  planning/storage comparisons pass. Independent old-version and candidate reads return the same
+  Calc `SOURCE_CURRENTNESS_STALE`, INCOMPLETE coverage and last-known-good timestamp. Diagnostics
+  correctly returns DEGRADED/NOTIFY for that unresolved currentness condition. It is not claimed
+  healthy or silently relabeled as a redirected-404 transient.
+- Before implementation, Biology also returned an unclassified `INTERNAL` source warning. It
+  cleared during ordinary collection before promotion. No collector or source fix was made.
+- The old configured legacy `worker_git_commit` value remains unchanged to preserve deployment
+  bindings. Use the exact Worker version and upload tag `e0fd17d` for this release's identity.
+- Canonical interpretation, reconciliation, teacher precedence, notes, completion, ingestion,
+  Reminder MCP, existing write MCP, UI, Watch, database schema and schedules were not changed.
+  The pre-existing local Watch scheme edit remains uncommitted and intact. External Reminder,
+  Watch, ChatGPT UI and actual Muse-network behavior were not individually exercised.
+
+Muse action: refresh/reimport the connector's OpenAPI/tool definitions and context-first instructions.
+Existing credentials remain valid. Keep the brief schedule entirely in Muse; SCC creates no job.
