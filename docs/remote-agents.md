@@ -126,15 +126,44 @@ Two additional historical boundaries are documented but are **not** automatic tr
   once overrode active collector health. This layer reuses the corrected system diagnostic's
   active source selection and ignores historical rows; it does not reimplement source precedence.
 
-## User-Agent / Cloudflare investigation
+## Confirmed workers.dev Browser Integrity Check compatibility issue
 
-The user reported Muse initially needed a browser-like User-Agent. No inbound User-Agent gate
-exists in Worker code. Authenticated live health requests using `node`, `Muse`, a custom API UA,
-and `Mozilla/5.0` all succeeded on September 26; the official MCP SDK is also covered by live
-smoke tests. `Muse` here is a synthetic header, not a reproduction from Muse's network.
-No browser spoofing or backend/security change is justified by the evidence. The original block's
-root cause remains unconfirmed: no original Ray ID, connector trace or matching Cloudflare
-security event was available. Do not claim it was definitely a firewall rule or definitely Muse.
+Cloudflare may reject legitimate agent requests using Python/default non-browser User-Agents
+with **HTTP 403 / Cloudflare error 1010 before the SCC Worker executes**. This is a confirmed
+edge compatibility issue on SCC's `workers.dev` endpoint, not a Worker User-Agent restriction
+or evidence that a valid SCC credential has failed. Not every non-browser User-Agent is blocked.
+
+Evidence from September 26, 2026:
+
+- Muse reported `/agent/health` with the same valid bearer credential failing with
+  `User-Agent: Python-urllib/3.12` and succeeding with a browser-compatible User-Agent.
+- Cloudflare's security event for Ray `a4130f244976798a-DEN` at `2026-09-26T14:46:37Z`
+  matched the SCC hostname, endpoint and Python User-Agent, with `action: block`,
+  `source: bic` and `ruleId: bic`: **Browser Integrity Check**.
+- Independent Python urllib requests reproduced authenticated Python UA → 403/1010 and
+  authenticated browser UA → 200. Without credentials, the browser UA reached SCC and received
+  401; the Python UA remained blocked at the edge.
+- Earlier successful tests with `node`, `Muse`, a custom API UA and `Mozilla/5.0` did not cover
+  `Python-urllib/3.12`; they did not establish compatibility for all non-browser clients.
+
+**Current Muse workaround:** send a browser-compatible User-Agent on SCC requests while retaining
+its existing bearer credential. Muse reports this works. This changes the client header used by
+Cloudflare's edge checks; **it is not an authentication bypass**. SCC bearer authentication,
+read-only authorization, rate limiting, Origin enforcement and legacy/write MCP isolation remain
+unchanged. A working User-Agent does not grant access without a valid SCC credential.
+
+No backend/security behavior was changed to address this issue. Keep the client workaround
+unless a clean, configurable and narrowly scoped edge fix becomes available and is validated.
+Do not broadly disable BIC, bot protection or WAF, grant all-zone security permissions, or add an
+IP allowlist as a workaround. The available CLI credential could read the event but could not
+access security settings/rulesets; the `workers.dev` zone was not selectable in token creation.
+A configurable exception for this account has not been established; this is not a claim that
+Cloudflare can never provide one.
+
+Cloudflare documents [error 1010](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/error-1010/)
+as browser-signature blocking and describes [Browser Integrity Check](https://developers.cloudflare.com/waf/tools/browser-integrity-check/)
+and selective exceptions. Those general controls do not establish their availability for this
+account's `workers.dev` hostname.
 
 If it recurs, preserve UTC time, endpoint/method, HTTP status, response content type, Cloudflare
 Ray ID, presence of `cf-mitigated`, and client/UA version, **without Authorization, cookies, tokens,
@@ -211,6 +240,9 @@ Paste this in Muse:
 > low-risk fix/pitch for Astra. State uncertainty instead of guessing. Fetch get_context, then establish
 > a changes baseline and persist its next_cursor and context in your private persistent storage.
 > Poll it again and confirm has_changes is false. Never use /mcp or request write/SQL access.
+
+Muse should retain its working browser-compatible User-Agent for SCC requests; see the
+confirmed BIC compatibility issue above. The bearer credential is still required.
 
 When Muse presents its secure credential input, copy **only the token value** from the private
 local file using this Mac command (it puts the value on the clipboard, not in terminal output):
