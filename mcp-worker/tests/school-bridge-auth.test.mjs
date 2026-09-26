@@ -1101,11 +1101,46 @@ test("a valid retired-binding candidate still requires exact-version authenticat
 	);
 });
 
-
 test("dictation rollout permits the AI binding only with its expected type", () => {
 	const current = version([...preservedBindings, relayBinding, versionMetadata]);
-	const candidate = version([...preservedBindings, relayBinding, versionMetadata, { name: "AI", type: "ai" }]);
+	const candidate = version([
+		...preservedBindings,
+		relayBinding,
+		versionMetadata,
+		{ name: "AI", type: "ai" },
+	]);
 	assert.deepEqual(candidateConfigurationProblems(current, candidate), []);
 	candidate.resources.bindings.at(-1).type = "plain_text";
 	assert.ok(candidateConfigurationProblems(current, candidate).includes("unexpected binding AI"));
+});
+
+test("agent deployment additions are narrowly typed and preserve all existing bindings", () => {
+	const current = version([...preservedBindings, relayBinding, versionMetadata]);
+	const additions = [
+		{ name: "SCC_AGENT_READ_TOKEN", type: "secret_text" },
+		{
+			name: "SCC_AGENT_RATE_LIMIT",
+			type: "ratelimit",
+			namespace_id: "1001",
+			simple: { limit: 60, period: 60 },
+		},
+	];
+	assert.deepEqual(
+		candidateConfigurationProblems(
+			current,
+			version([...current.resources.bindings, ...additions]),
+		),
+		[],
+	);
+	for (const bad of [
+		{ ...additions[0], type: "plain_text" },
+		{ ...additions[1], simple: { limit: 100000, period: 60 } },
+	]) {
+		assert.ok(
+			candidateConfigurationProblems(
+				current,
+				version([...current.resources.bindings, bad]),
+			).includes(`unexpected binding ${bad.name}`),
+		);
+	}
 });

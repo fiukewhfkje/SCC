@@ -1,3 +1,5 @@
+import { readBoundedText } from "./collectors/response-body.ts";
+import { handleAgentRequest, type AgentEnvironment } from "./agent-bridge.ts";
 import { DictationService, type DictationAI } from "./dictation.ts";
 import { configuredGoogleFileId, discoverRotatingSource } from "./collectors/rotating-source.ts";
 import { buildPlanningResponse } from "./planning-selection.ts";
@@ -39,31 +41,32 @@ import {
 
 export { SccDurableObject } from "./scc-sqlite.ts";
 
-type SccEnv = Env & {
-	AI: Ai;
-	SCHOOLOGY_CONSUMER_KEY: string;
-	SCHOOLOGY_CONSUMER_SECRET: string;
-	SCC_APPS_SCRIPT_URL: string;
-	SCC_APPS_SCRIPT_SHARED_SECRET: string;
-	SCHOOL_BRIDGE_URL: string;
-	SCHOOL_BRIDGE_SECRET: string;
-	SCHOOL_BRIDGE_RELAY_URL: string;
-	COLLEGE_BLACKBOARD_ICS_URL?: string;
-	SCC_OAUTH_SIGNING_SECRET: string;
-	SCC_MCP_LOGIN_SECRET: string;
-	SCC_MCP_RESOURCE_URL?: string;
-	SCC_SQLITE_MIGRATION_SECRET?: string;
-	SCC_INBOX_CAPTURE_SECRET?: string;
-	SCC_WRITE_BUDGET_RECOVERY_SECRET?: string;
-	WRITE_BUDGET_PROFILE?: string;
-	SCC_BUILD_COMMIT?: string;
-	GOOGLE_OAUTH_CLIENT_ID?: string;
-	GOOGLE_OAUTH_CLIENT_SECRET?: string;
-	GOOGLE_TOKEN_ENCRYPTION_KEY?: string;
-	SCC_AUTH_STATE: DurableObjectNamespace;
-	SCC_SQLITE: DurableObjectNamespace;
-	CF_VERSION_METADATA?: { id: string; tag?: string; timestamp?: string };
-};
+type SccEnv = Env &
+	AgentEnvironment & {
+		AI: Ai;
+		SCHOOLOGY_CONSUMER_KEY: string;
+		SCHOOLOGY_CONSUMER_SECRET: string;
+		SCC_APPS_SCRIPT_URL: string;
+		SCC_APPS_SCRIPT_SHARED_SECRET: string;
+		SCHOOL_BRIDGE_URL: string;
+		SCHOOL_BRIDGE_SECRET: string;
+		SCHOOL_BRIDGE_RELAY_URL: string;
+		COLLEGE_BLACKBOARD_ICS_URL?: string;
+		SCC_OAUTH_SIGNING_SECRET: string;
+		SCC_MCP_LOGIN_SECRET: string;
+		SCC_MCP_RESOURCE_URL?: string;
+		SCC_SQLITE_MIGRATION_SECRET?: string;
+		SCC_INBOX_CAPTURE_SECRET?: string;
+		SCC_WRITE_BUDGET_RECOVERY_SECRET?: string;
+		WRITE_BUDGET_PROFILE?: string;
+		SCC_BUILD_COMMIT?: string;
+		GOOGLE_OAUTH_CLIENT_ID?: string;
+		GOOGLE_OAUTH_CLIENT_SECRET?: string;
+		GOOGLE_TOKEN_ENCRYPTION_KEY?: string;
+		SCC_AUTH_STATE: DurableObjectNamespace;
+		SCC_SQLITE: DurableObjectNamespace;
+		CF_VERSION_METADATA?: { id: string; tag?: string; timestamp?: string };
+	};
 
 export async function handleSchoolBridgeAuthProbe(
 	request: Request,
@@ -1836,7 +1839,7 @@ function htmlEscape(value: string): string {
 		.replace(/'/g, "&#39;");
 }
 
-function renderAuthorizationForm(parameters: URLSearchParams): Response {
+function renderAuthorizationForm(parameters: URLSearchParams, agent = false): Response {
 	const hidden = [
 		"client_id",
 		"redirect_uri",
@@ -1853,7 +1856,7 @@ function renderAuthorizationForm(parameters: URLSearchParams): Response {
 		)
 		.join("");
 	return new Response(
-		`<!doctype html><html><head><meta charset="utf-8"><title>SCC Lite sign in</title></head><body><main><h1>SCC Lite</h1><p>Authorize ChatGPT to read your school context and update your completion overlay.</p><form method="post" action="/oauth/authorize">${hidden}<label>Sign-in secret <input type="password" name="login_secret" autocomplete="current-password" required></label><button type="submit">Authorize</button></form></main></body></html>`,
+		`<!doctype html><html><head><meta charset="utf-8"><title>SCC Lite sign in</title></head><body><main><h1>SCC Lite</h1><p>${agent ? "Authorize read-only access to your SCC planning context." : "Authorize ChatGPT to read your school context and update your completion overlay."}</p><form method="post" action="${agent ? "/agent/oauth/authorize" : "/oauth/authorize"}">${hidden}<label>Sign-in secret <input type="password" name="login_secret" autocomplete="current-password" required></label><button type="submit">Authorize</button></form></main></body></html>`,
 		{ headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } },
 	);
 }
@@ -1926,13 +1929,18 @@ async function consumeAuthorizationCode(env: SccEnv, code: string): Promise<bool
 	return response.ok;
 }
 
-async function handleAuthorize(request: Request, env: SccEnv): Promise<Response> {
+async function handleAuthorize(request: Request, env: SccEnv, agent = false): Promise<Response> {
 	const url = new URL(request.url);
 	const parameters =
 		request.method === "POST" ? new URLSearchParams(await request.text()) : url.searchParams;
+	if (agent) {
+		if (parameters.get("scope") && parameters.get("scope") !== READ_SCOPE)
+			return badOAuthRequest("Read-only scope required.");
+		parameters.set("scope", READ_SCOPE);
+	}
 	const error = validateAuthorizeParameters(parameters, resourceUrl(request, env));
 	if (error) return badOAuthRequest(error);
-	if (request.method === "GET") return renderAuthorizationForm(parameters);
+	if (request.method === "GET") return renderAuthorizationForm(parameters, agent);
 
 	if (
 		!(await constantTimeStringEqual(
@@ -4093,6 +4101,79 @@ export async function scheduled(
 export default {
 	async fetch(request: Request, env: SccEnv, ctx: ExecutionContext) {
 		const path = new URL(request.url).pathname;
+		if (
+			path.startsWith("/agent/") ||
+			path === "/.well-known/oauth-protected-resource/agent/mcp" ||
+			path === "/.well-known/oauth-authorization-server/agent"
+		) {
+			if (!env.SCC_AGENT_READ_TOKEN || env.SCC_AGENT_READ_TOKEN.length < 43)
+				return new Response("Not found", { status: 404 });
+			const origin = new URL(request.url).origin;
+			const agentEnv = { ...env, SCC_MCP_RESOURCE_URL: `${origin}/agent/mcp` };
+			if (path === "/.well-known/oauth-protected-resource/agent/mcp")
+				return jsonResponse({
+					resource: agentEnv.SCC_MCP_RESOURCE_URL,
+					authorization_servers: [`${origin}/agent`],
+					scopes_supported: [READ_SCOPE],
+				});
+			if (path === "/.well-known/oauth-authorization-server/agent")
+				return jsonResponse({
+					issuer: `${origin}/agent`,
+					authorization_endpoint: `${origin}/agent/oauth/authorize`,
+					token_endpoint: `${origin}/agent/oauth/token`,
+					response_types_supported: ["code"],
+					grant_types_supported: ["authorization_code", "refresh_token"],
+					code_challenge_methods_supported: ["S256"],
+					token_endpoint_auth_methods_supported: ["none"],
+					client_id_metadata_document_supported: true,
+					scopes_supported: [READ_SCOPE],
+				});
+			if (path.startsWith("/agent/oauth/")) {
+				if (new URL(request.url).protocol !== "https:")
+					return jsonResponse({ error: "https_required" }, 400);
+				if (
+					!env.SCC_AGENT_RATE_LIMIT ||
+					!(
+						await env.SCC_AGENT_RATE_LIMIT.limit({
+							key: `agent-oauth:${request.headers.get("cf-connecting-ip") || "unknown"}`,
+						})
+					).success
+				)
+					return jsonResponse({ error: "rate_limited" }, 429, { "retry-after": "60" });
+				if (request.method === "POST") {
+					try {
+						request = new Request(request.url, {
+							method: "POST",
+							headers: request.headers,
+							body: await readBoundedText(new Response(request.body), 16000),
+						});
+					} catch {
+						return jsonResponse({ error: "invalid_body" }, 400);
+					}
+				}
+				if (path === "/agent/oauth/authorize" && ["GET", "POST"].includes(request.method))
+					return handleAuthorize(request, agentEnv, true);
+				if (path === "/agent/oauth/token" && request.method === "POST")
+					return handleToken(request, agentEnv);
+				return new Response("Not found", { status: 404 });
+			}
+			return handleAgentRequest(
+				request,
+				env,
+				ctx,
+				async (from, to) =>
+					buildPlanningResponse(await getProductionContext(env, from, to)),
+				async () => {
+					const principal = await authenticateRequest(request, agentEnv);
+					return Boolean(
+						principal &&
+						hasScope(principal, READ_SCOPE) &&
+						!hasScope(principal, WRITE_SCOPE),
+					);
+				},
+				`${GET_CONTEXT_TOOL_DESCRIPTION} This endpoint is strictly read-only: do not attempt the mutation or SQL tools described by the legacy context contract. Ask the user to make any confirmed changes in their existing SCC client.`,
+			);
+		}
 		if (path.startsWith("/dictation/")) {
 			const authorization = request.headers.get("authorization") || "";
 			if (

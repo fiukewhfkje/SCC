@@ -71,6 +71,16 @@ export function candidateConfigurationProblems(current, candidate) {
 			!currentBindings.has(name) &&
 			name !== "CF_VERSION_METADATA" &&
 			name !== "SCHOOL_BRIDGE_RELAY_URL" &&
+			!(
+				name === "SCC_AGENT_READ_TOKEN" &&
+				candidateBindings.get(name)?.type === "secret_text"
+			) &&
+			!(
+				name === "SCC_AGENT_RATE_LIMIT" &&
+				candidateBindings.get(name)?.type === "ratelimit" &&
+				candidateBindings.get(name)?.namespace_id === "1001" &&
+				same(candidateBindings.get(name)?.simple, { limit: 60, period: 60 })
+			) &&
 			!(name === "AI" && candidateBindings.get(name)?.type === "ai")
 		)
 			problems.push(`unexpected binding ${name}`);

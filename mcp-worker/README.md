@@ -264,3 +264,10 @@ Planning authority is: user-confirmed manual scheduling note > every provider/LM
 `set_manual_note` stores the complete current user-provided/user-confirmed clarification. Strings replace, never append; null clears. Later corrections replace the old note. Receipts include `source_ref`, `previous_note`, `manual_note` (null when absent), and `entity_version`. Reuse `mutation_id` for exact retries and pass the current `expected_version` when available. Existing optional version protection remains: callers omitting it do not receive compare-and-set protection.
 
 Compatibility: callers that previously sent additions must now send the entire desired note. Existing stored notes are not rewritten. Historical idempotency receipts replay unchanged and may omit `previous_note`. No database migration is needed. Clearing uses the existing empty-note storage representation so downstream mirroring can clear its cell; context may omit the empty note. Raw source, canonical/provider deadlines, completion, and equivalence remain unchanged. Approval and semantic reasoning are model instructions, not backend-verifiable conversational guarantees. See [the multi-day scenario](../docs/teacher-scheduling-notes.md).
+
+## Read-only personal agents
+
+The optional `/agent/mcp` and `/agent/context` interfaces reuse the existing planning reader,
+with isolated read credentials and signed snapshot cursors. See
+[remote agent setup, Muse prompts, OAuth, polling and rollout](../docs/remote-agents.md).
+They are disabled unless the separate `SCC_AGENT_READ_TOKEN` secret is configured.
