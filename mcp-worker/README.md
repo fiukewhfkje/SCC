@@ -84,11 +84,41 @@ Normal completion writes scan only the `ManualDone.item_key` column and update o
 
 Production before/after results and remaining Google latency are recorded in [`../WRITE_PERFORMANCE_2026-08-27.md`](../WRITE_PERFORMANCE_2026-08-27.md).
 
-## SQLite migration foundation
+## SQLite authority and historical migration foundation
 
 Phase 1 registers a separate SQLite-backed `SccDurableObject` through the `SCC_SQLITE` binding. Its explicit, versioned schema and typed repository helpers live in `src/scc-sqlite.ts`; Workers-runtime migration tests live in `tests/scc-sqlite.worker.test.ts`. Application migrations are tracked in `_sql_schema_migrations` rather than `PRAGMA user_version`.
 
-This foundation is intentionally inert. No MCP handler or collector calls `SCC_SQLITE`, and the Durable Object's HTTP handler returns `404`. Production reads and writes remain Google-backed; there is no backfill, dual-write, shadow read, or cutover. The frozen baseline and Sheet-to-SQLite mapping are in [`../SQLITE_MIGRATION_BASELINE_2026-08-27.md`](../SQLITE_MIGRATION_BASELINE_2026-08-27.md).
+SQLite is the current canonical read/write authority. Collectors ingest into `SCC_SQLITE`; `get_context` reads its stored state, and canonical manual mutations enqueue differential Google mirror delivery where required. The original Phase 1 foundation was inert before later phases enabled ingestion and cutover. The historical frozen baseline and Sheet-to-SQLite mapping are in [`../SQLITE_MIGRATION_BASELINE_2026-08-27.md`](../SQLITE_MIGRATION_BASELINE_2026-08-27.md).
+
+## Backend reliability fixes (2026-09-25)
+
+Exact capture retries resolve stored provenance before write-budget reservation. They remain
+read-only and succeed at the budget hard stop; conflicting payloads still fail and new captures
+still require budget. No schema migration or capture rewrite is required.
+
+Blackboard and Schoology fetches have a 30-second deadline per HTTP request, including body
+consumption. Decoded response bodies are bounded while streaming (5,000,000 characters for
+Blackboard, 2,000,000 for Schoology). Failed Blackboard body reads record incomplete provider
+health and preserve last-known evidence. Unexpected failures in one configured source are
+reported as `COLLECTOR_SOURCE_FAILED` and do not prevent later sources from running. Global write-budget failures still halt the run. Scheduling
+intervals and sequential provider request ordering are unchanged.
+
+Explicit `STATUS:CANCELLED` on a complete Blackboard event is retained in the collector snapshot.
+Ingestion inactivates only that source's evidence; canonical work, manual overrides, completion,
+and historical data remain. Cancelled observations are excluded from unverified-account-event
+warnings. Reappearing events reuse the existing work identity. Malformed/incomplete events still
+fail closed; this is not a general recurrence or cancellation-tombstone parser.
+
+ICS timezone conversion handles transition mornings and follows RFC 5545 for repeated local
+times (first occurrence) and nonexistent local times (pre-transition offset). Duplicate UID
+validation uses a map while preserving conflicting-duplicate rejection.
+
+Collector configuration returns scheduling metadata without copying stored `result_json`
+snapshots. Snapshots remain available to ingestion, context assembly, and read-only SQL.
+Read-only SQL accepts `CASE … END` expressions while still rejecting transaction statements,
+multiple statements, and persistent write plans.
+
+See [the implementation and validation notes](../docs/backend-reliability-2026-09-25.md).
 
 ## Authentication
 
@@ -99,7 +129,7 @@ The `/mcp` endpoint uses the standard OAuth 2.1 authorization-code + PKCE flow e
 3. The user signs in on `/oauth/authorize` with the deployment’s `SCC_MCP_LOGIN_SECRET`.
 4. ChatGPT receives and refreshes a standard bearer token. No custom client header is required.
 
-`SccAuthState` is a Durable Object used only to make authorization codes single-use. The bearer token is audience-bound to the MCP resource URL and has a short lifetime.
+`SccAuthState` stores single-use authorization codes, Google authorization flows and encrypted grants; a separately named instance serves Watch dictation. Code and Google-flow consumption rechecks state atomically after external budget accounting, so concurrent requests cannot both consume the same credential. The bearer token is audience-bound to the MCP resource URL and has a short lifetime.
 
 ## Required configuration
 
@@ -147,7 +177,7 @@ Set `SCC_MCP_RESOURCE_URL` as a non-secret Worker variable to the exact deployed
 
 `COLLEGE_BLACKBOARD_ICS_URL` is the private bearer-bearing Blackboard calendar URL. It belongs only in the Worker secret store. It is never written to Sheets, Apps Script logs, MCP responses, or repository files. If it is absent, scheduled refresh records `NOT_CONFIGURED` and preserves any last-known-good evidence.
 
-The `SCC_AUTH_STATE` and inert Phase 1 `SCC_SQLITE` Durable Object bindings and migrations are declared in `wrangler.jsonc`.
+The `SCC_AUTH_STATE` and canonical `SCC_SQLITE` Durable Object bindings and migrations are declared in `wrangler.jsonc`.
 
 ## Deploy and connect
 

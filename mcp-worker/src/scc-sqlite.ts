@@ -1820,7 +1820,9 @@ export class SccRepository {
 				.exec<SqlRow>("SELECT * FROM courses WHERE active = 1 ORDER BY course_id")
 				.toArray(),
 			state: this.sql
-				.exec<SqlRow>("SELECT * FROM collector_state ORDER BY source_id")
+				.exec<SqlRow>(
+					"SELECT source_id, provider, last_observed_at, last_complete_at, semantic_fingerprint, item_count, etag, last_modified, retry_after_at, updated_at FROM collector_state ORDER BY source_id",
+				)
 				.toArray(),
 			health: this.sql
 				.exec<SqlRow>("SELECT * FROM source_health ORDER BY health_id")
@@ -3759,14 +3761,6 @@ export class SccRepository {
 		request: CaptureMutationRequest & { timezone?: string; due_at?: string },
 		now = () => new Date().toISOString(),
 	): Record<string, unknown> {
-		if (this.writeBudget && !this.writeBudget.inMutationScope)
-			return this.budgeted(
-				"direct_capture",
-				"ESSENTIAL",
-				32,
-				() => this.captureTodo(request, now),
-				request.source,
-			);
 		const captureId = boundedText(request.mutation_id, "mutation_id", 160, true);
 		if (!/^[A-Za-z0-9_-]{8,160}$/.test(captureId)) throw new Error("mutation_id is invalid");
 		if (
@@ -3861,41 +3855,47 @@ export class SccRepository {
 				);
 			return { ...saved, replay: true, legacy_processed: true };
 		}
-		return this.commitCanonicalMutation(
-			captureId,
-			"capture_todo",
-			stableJson(metadata),
-			received,
-			() => {
-				const taskId = `capture:${captureId}`;
-				this.sql.exec(
-					`INSERT INTO manual_tasks(task_id,task_scope,title,status,origin,created_at,updated_at,capture_id,capture_json,due_at)
+		const commit = () =>
+			this.commitCanonicalMutation(
+				captureId,
+				"capture_todo",
+				stableJson(metadata),
+				received,
+				() => {
+					const taskId = `capture:${captureId}`;
+					this.sql.exec(
+						`INSERT INTO manual_tasks(task_id,task_scope,title,status,origin,created_at,updated_at,capture_id,capture_json,due_at)
 			 VALUES (?,'GENERAL',?,'ACTIVE','USER',?,?,?,?,?)`,
-					taskId,
-					request.raw_text.trim().slice(0, 500),
-					received,
-					received,
-					captureId,
-					stableJson({ ...metadata, received_at: received }),
-					due,
-				);
-				const task = one(
-					this.sql.exec<SqlRow>("SELECT * FROM manual_tasks WHERE task_id=?", taskId),
-				)!;
-				return {
-					changed: true,
-					applicationRows: 1,
-					entityKey: `manual_task:${taskId}`,
-					domain: "manual_tasks",
-					recordKey: taskId,
-					priorEntityVersion: 0,
-					result: { task: this.manualTaskResult(task) },
-					outboxInput: {},
-				};
-			},
-			{},
-			{ enqueueGoogleOutbox: false, generationStateKey: "manual_tasks:authority_generation" },
-		);
+						taskId,
+						request.raw_text.trim().slice(0, 500),
+						received,
+						received,
+						captureId,
+						stableJson({ ...metadata, received_at: received }),
+						due,
+					);
+					const task = one(
+						this.sql.exec<SqlRow>("SELECT * FROM manual_tasks WHERE task_id=?", taskId),
+					)!;
+					return {
+						changed: true,
+						applicationRows: 1,
+						entityKey: `manual_task:${taskId}`,
+						domain: "manual_tasks",
+						recordKey: taskId,
+						priorEntityVersion: 0,
+						result: { task: this.manualTaskResult(task) },
+						outboxInput: {},
+					};
+				},
+				{},
+				{
+					enqueueGoogleOutbox: false,
+					generationStateKey: "manual_tasks:authority_generation",
+				},
+			);
+		// Replay checks above are read-only; reserve only when creating a new capture.
+		return this.budgeted("direct_capture", "ESSENTIAL", 32, commit, request.source);
 	}
 
 	mutateManual(

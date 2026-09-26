@@ -113,6 +113,7 @@ test("authorization codes are single-use and expired replay keys are cleaned", a
 			},
 		},
 	};
+	state.storage.transaction = async (callback) => callback(state.storage);
 	const authState = new SccAuthState(state, {
 		SCC_SQLITE: {
 			getByName: () => ({ fetch: async () => Response.json({ ok: true }) }),
@@ -141,3 +142,46 @@ test("sanitized errors do not expose URLs or multiline log content", () => {
 	assert.match(message, /\[URL\]/);
 	assert.ok(message.length <= 240);
 });
+
+for (const flow of [false, true])
+	test(`concurrent ${flow ? "Google flow" : "authorization code"} consumption is single-use`, async () => {
+		const values = new Map(flow ? [["collector:google-flow:test", { verifier: "test" }]] : []);
+		let serial = Promise.resolve();
+		const storage = {
+			get: async (key) => values.get(key),
+			put: async (key, value) => values.set(key, value),
+			delete: async (key) => values.delete(key),
+			setAlarm: async () => {},
+			transaction(callback) {
+				const pending = serial.then(() => callback(storage));
+				serial = pending.catch(() => {});
+				return pending;
+			},
+		};
+		const gates = [];
+		const auth = new SccAuthState(
+			{ storage },
+			{
+				SCC_SQLITE: {
+					getByName: () => ({
+						fetch: () =>
+							new Promise((resolve) => {
+								gates.push(resolve);
+								if (gates.length === 2)
+									for (const release of gates)
+										release(Response.json({ ok: true }));
+							}),
+					}),
+				},
+			},
+		);
+		const request = () =>
+			new Request(`https://test/${flow ? "collector/google-flow/consume" : "consume"}`, {
+				method: "POST",
+				body: JSON.stringify(flow ? { state_hash: "test" } : { code: "test-code" }),
+			});
+		const statuses = (await Promise.all([auth.fetch(request()), auth.fetch(request())]))
+			.map((r) => r.status)
+			.sort();
+		assert.deepEqual(statuses, flow ? [200, 404] : [204, 409]);
+	});

@@ -375,7 +375,12 @@ describe("collector to canonical SQLite ingestion", () => {
 			const cached = repository
 				.collectorConfigurations()
 				.state.find((row) => row.source_id === "collector:schoology");
-			expect(JSON.parse(String(cached?.result_json)).items).toHaveLength(1);
+			expect(cached).not.toHaveProperty("result_json");
+			expect(cached?.item_count).toBe(1);
+			const snapshot = repository.queryDatabaseReadonly(
+				"SELECT result_json FROM collector_state WHERE source_id = 'collector:schoology'",
+			).rows[0];
+			expect(JSON.parse(String(snapshot.result_json)).items).toHaveLength(1);
 
 			const context = repository.phase4Context(
 				"2026-08-22",
@@ -698,8 +703,15 @@ describe("Blackboard account scope regression", () => {
 					{ expected: { ...expected, title: "stale" }, restore },
 				]),
 			).toThrow("METADATA_REPAIR_PRECONDITION_CHANGED");
-			expect(() => repository.restoreBlackboardMetadata([{ expected, restore }, { expected, restore }])).toThrow("INVALID_METADATA_REPAIR_ID");
-			expect(repository.getById<Record<string, any>>("work_items", "work_id", id)).toEqual(expected);
+			expect(() =>
+				repository.restoreBlackboardMetadata([
+					{ expected, restore },
+					{ expected, restore },
+				]),
+			).toThrow("INVALID_METADATA_REPAIR_ID");
+			expect(repository.getById<Record<string, any>>("work_items", "work_id", id)).toEqual(
+				expected,
+			);
 			expect(
 				repository.restoreBlackboardMetadata([{ expected, restore }]).restored_work_items,
 			).toBe(1);
@@ -750,5 +762,46 @@ describe("Blackboard account scope regression", () => {
 			repeated.changed = false;
 			expect(object.collectorIngestor.ingest(repeated).application_rows_written).toBe(0);
 		});
+	});
+});
+
+it("explicit Blackboard cancellation withdraws evidence without deleting work or manual state, and can reappear", async () => {
+	await inObject("cancelled-calendar", async (object, repo) => {
+		seed(repo);
+		const first = await result([event()], NOW);
+		object.collectorIngestor.ingest(first);
+		const work = repo.queryDatabaseReadonly("SELECT work_id FROM work_items").rows[0];
+		repo.mutateManual({
+			mutation_id: "cancel_manual_state",
+			updated_by: "test",
+			operation: "set_work_status",
+			input: {
+				work_id: work.work_id,
+				status: "NOT_DONE",
+				manual_note: "Keep this clarification",
+			},
+		});
+		const before = repo.queryDatabaseReadonly("SELECT * FROM manual_state").rows;
+		const cancelled = event();
+		cancelled.provider_metadata = { ...cancelled.provider_metadata, cancelled: true };
+		const second = await result([cancelled], LATER, first.semantic_fingerprint);
+		object.collectorIngestor.ingest(second);
+		expect(repo.queryDatabaseReadonly("SELECT active FROM work_evidence").rows).toEqual([
+			{ active: 0 },
+		]);
+		expect(repo.queryDatabaseReadonly("SELECT work_id FROM work_items").rows).toEqual([work]);
+		expect(repo.queryDatabaseReadonly("SELECT * FROM manual_state").rows).toEqual(before);
+		object.collectorIngestor.ingest(
+			await result([cancelled], "2026-08-29T12:15:00.000Z", second.semantic_fingerprint),
+		);
+		expect(repo.queryDatabaseReadonly("SELECT active FROM work_evidence").rows).toEqual([
+			{ active: 0 },
+		]);
+		object.collectorIngestor.ingest(
+			await result([event()], "2026-08-29T12:20:00.000Z", second.semantic_fingerprint),
+		);
+		expect(
+			repo.queryDatabaseReadonly("SELECT work_id, active FROM work_evidence").rows,
+		).toEqual([{ work_id: work.work_id, active: 1 }]);
 	});
 });

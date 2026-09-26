@@ -151,3 +151,17 @@ test("refresh distinguishes no configured source from a healthy TTL skip", async
 	assert.equal(skipped.ok, true);
 	assert.ok(skipped.next_eligible_refresh_at);
 });
+
+test("local ICS times preserve DST transition and RFC repeated/missing-hour semantics", () => {
+	for (const [local, expected] of [
+		["20260308T033000", "2026-03-08T07:30:00.000Z"],
+		["20261101T033000", "2026-11-01T08:30:00.000Z"],
+		["20261101T013000", "2026-11-01T05:30:00.000Z"],
+		["20260308T023000", "2026-03-08T07:30:00.000Z"],
+	]) {
+		const parsed = parseBlackboardIcs(
+			`BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:dst\nSUMMARY:Test\nDTSTART;TZID=America/New_York:${local}\nEND:VEVENT\nEND:VCALENDAR`,
+		);
+		assert.equal(parsed.events[0].due_at, expected, local);
+	}
+});

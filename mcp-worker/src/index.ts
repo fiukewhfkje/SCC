@@ -3557,119 +3557,137 @@ export async function runConfiguredCollectors(
 
 	for (const source of configuration.sources) {
 		const sourceId = String(source.source_id || "");
-		const owner = String(source.owner || "").toUpperCase();
-		const sourceType = String(source.source_type || "").toUpperCase();
-		const workspaceType = googleSourceType(sourceType);
-		const metadata = configurationJson(source.metadata_json);
-		const prior = previousCollectorState(configuration, sourceId);
-		if ((owner === "HOME" || owner === "SCHOOL") && workspaceType) {
-			const provider: CollectorProvider =
-				owner === "HOME" ? "HOME_GOOGLE" : "SCHOOL_GOOGLE_BRIDGE";
-			if (!shouldRun(provider, sourceId, ENABLED_COLLECTOR_SLOT_SECONDS)) continue;
-			const fileId =
-				owner === "HOME"
-					? googleFileId(metadata.file_id || metadata.source_url)
-					: configuredGoogleFileId(metadata.file_id);
-			if (!fileId) continue;
-			const sectionId = sourceSectionId(configuration, source, metadata);
-			if (!sectionId) continue;
-			let selectedFileId = fileId;
-			let selectedWorkspaceType = workspaceType;
-			const discovery =
-				provider === "SCHOOL_GOOGLE_BRIDGE"
-					? await discoverRotatingSource({
-							source,
-							course: configuration.courses.find(
-								(c) => c.course_id === source.course_id,
-							),
-							fileId,
-							sectionId,
-							now,
-							key: env.SCHOOLOGY_CONSUMER_KEY,
-							secret: env.SCHOOLOGY_CONSUMER_SECRET,
-						})
-					: null;
-			if (discovery?.candidate) {
-				selectedFileId = discovery.candidate.fileId;
-				selectedWorkspaceType = discovery.candidate.sourceType;
-			}
-			let collected: CollectorResult;
-			if (provider === "HOME_GOOGLE") {
-				collected = await collectHomeGoogle({
-					target: {
-						source_id: sourceId,
-						section_id: sectionId,
-						file_id: selectedFileId,
-						source_type: selectedWorkspaceType,
-						...(selectedWorkspaceType === "SHEET"
-							? { sheet_range: String(metadata.sheet_range || "A:ZZ") }
-							: {}),
-					},
-					grant_store: homeGrantStore(env),
-					client_id: String(env.GOOGLE_OAUTH_CLIENT_ID || ""),
-					client_secret: String(env.GOOGLE_OAUTH_CLIENT_SECRET || ""),
-					token_encryption_key: String(env.GOOGLE_TOKEN_ENCRYPTION_KEY || ""),
-					previous_fingerprint: prior.fingerprint,
-					previous_item_count: prior.itemCount,
-					freshness_target_seconds: ENABLED_COLLECTOR_SLOT_SECONDS,
-				});
-			} else {
-				collected = await collectSchoolGoogleBridge({
-					observed_at: now.toISOString(),
-					bridge_url: env.SCHOOL_BRIDGE_URL,
-					bridge_secret: env.SCHOOL_BRIDGE_SECRET,
-					target: {
-						source_id: sourceId,
-						section_id: sectionId,
-						file_id: selectedFileId,
-						source_type: selectedWorkspaceType,
-						...(selectedWorkspaceType === "SHEET"
-							? { sheet_range: String(metadata.sheet_range || "A:ZZ") }
-							: {}),
-					},
-					previous_fingerprint: prior.fingerprint,
-					previous_item_count: prior.itemCount,
-					freshness_target_seconds: ENABLED_COLLECTOR_SLOT_SECONDS,
-				});
-			}
-			if (discovery) collected.provider_metadata.rotation = discovery.state;
+		try {
+			const owner = String(source.owner || "").toUpperCase();
+			const sourceType = String(source.source_type || "").toUpperCase();
+			const workspaceType = googleSourceType(sourceType);
+			const metadata = configurationJson(source.metadata_json);
+			const prior = previousCollectorState(configuration, sourceId);
+			if ((owner === "HOME" || owner === "SCHOOL") && workspaceType) {
+				const provider: CollectorProvider =
+					owner === "HOME" ? "HOME_GOOGLE" : "SCHOOL_GOOGLE_BRIDGE";
+				if (!shouldRun(provider, sourceId, ENABLED_COLLECTOR_SLOT_SECONDS)) continue;
+				const fileId =
+					owner === "HOME"
+						? googleFileId(metadata.file_id || metadata.source_url)
+						: configuredGoogleFileId(metadata.file_id);
+				if (!fileId) continue;
+				const sectionId = sourceSectionId(configuration, source, metadata);
+				if (!sectionId) continue;
+				let selectedFileId = fileId;
+				let selectedWorkspaceType = workspaceType;
+				const discovery =
+					provider === "SCHOOL_GOOGLE_BRIDGE"
+						? await discoverRotatingSource({
+								source,
+								course: configuration.courses.find(
+									(c) => c.course_id === source.course_id,
+								),
+								fileId,
+								sectionId,
+								now,
+								key: env.SCHOOLOGY_CONSUMER_KEY,
+								secret: env.SCHOOLOGY_CONSUMER_SECRET,
+							})
+						: null;
+				if (discovery?.candidate) {
+					selectedFileId = discovery.candidate.fileId;
+					selectedWorkspaceType = discovery.candidate.sourceType;
+				}
+				let collected: CollectorResult;
+				if (provider === "HOME_GOOGLE") {
+					collected = await collectHomeGoogle({
+						target: {
+							source_id: sourceId,
+							section_id: sectionId,
+							file_id: selectedFileId,
+							source_type: selectedWorkspaceType,
+							...(selectedWorkspaceType === "SHEET"
+								? { sheet_range: String(metadata.sheet_range || "A:ZZ") }
+								: {}),
+						},
+						grant_store: homeGrantStore(env),
+						client_id: String(env.GOOGLE_OAUTH_CLIENT_ID || ""),
+						client_secret: String(env.GOOGLE_OAUTH_CLIENT_SECRET || ""),
+						token_encryption_key: String(env.GOOGLE_TOKEN_ENCRYPTION_KEY || ""),
+						previous_fingerprint: prior.fingerprint,
+						previous_item_count: prior.itemCount,
+						freshness_target_seconds: ENABLED_COLLECTOR_SLOT_SECONDS,
+					});
+				} else {
+					collected = await collectSchoolGoogleBridge({
+						observed_at: now.toISOString(),
+						bridge_url: env.SCHOOL_BRIDGE_URL,
+						bridge_secret: env.SCHOOL_BRIDGE_SECRET,
+						target: {
+							source_id: sourceId,
+							section_id: sectionId,
+							file_id: selectedFileId,
+							source_type: selectedWorkspaceType,
+							...(selectedWorkspaceType === "SHEET"
+								? { sheet_range: String(metadata.sheet_range || "A:ZZ") }
+								: {}),
+						},
+						previous_fingerprint: prior.fingerprint,
+						previous_item_count: prior.itemCount,
+						freshness_target_seconds: ENABLED_COLLECTOR_SLOT_SECONDS,
+					});
+				}
+				if (discovery) collected.provider_metadata.rotation = discovery.state;
 
-			results.push({
-				provider,
-				source_id: sourceId,
-				...(await ingestCollectorResult(env, collected)),
-			});
-		}
-		if (sourceType === "BLACKBOARD_ICS" && env.COLLEGE_BLACKBOARD_ICS_URL) {
-			if (!shouldRun("BLACKBOARD_ICS", sourceId, ENABLED_COLLECTOR_SLOT_SECONDS)) continue;
-			const collected = await collectBlackboardIcs({
-				source_id: sourceId,
-				course_id: String(source.course_id || ""),
-				feed_url: env.COLLEGE_BLACKBOARD_ICS_URL,
-				previous_fingerprint: prior.fingerprint,
-				previous_item_count: prior.itemCount,
-				previous_etag: prior.etag,
-				previous_last_modified: prior.lastModified,
-			});
-			const selected = selection.find((row) => row.source_id === sourceId);
-			if (selected) {
-				const observed = Date.parse(collected.observed_at),
-					slot = ENABLED_COLLECTOR_SLOT_SECONDS * 1000;
-				selected.next_eligible_refresh_at = new Date(
-					Math.max(
-						Math.floor(observed / slot) * slot + slot,
-						observed + (collected.health.retry_after_seconds ?? 0) * 1000,
-					),
-				).toISOString();
-				if (collected.complete) selected.last_success_at = collected.observed_at;
+				results.push({
+					provider,
+					source_id: sourceId,
+					...(await ingestCollectorResult(env, collected)),
+				});
 			}
-			results.push({
-				provider: "BLACKBOARD_ICS",
-				collection_complete: collected.complete,
-				collection_health: collected.health.status,
-				last_attempt_at: collected.observed_at,
+			if (sourceType === "BLACKBOARD_ICS" && env.COLLEGE_BLACKBOARD_ICS_URL) {
+				if (!shouldRun("BLACKBOARD_ICS", sourceId, ENABLED_COLLECTOR_SLOT_SECONDS))
+					continue;
+				const collected = await collectBlackboardIcs({
+					source_id: sourceId,
+					course_id: String(source.course_id || ""),
+					feed_url: env.COLLEGE_BLACKBOARD_ICS_URL,
+					previous_fingerprint: prior.fingerprint,
+					previous_item_count: prior.itemCount,
+					previous_etag: prior.etag,
+					previous_last_modified: prior.lastModified,
+				});
+				const selected = selection.find((row) => row.source_id === sourceId);
+				if (selected) {
+					const observed = Date.parse(collected.observed_at),
+						slot = ENABLED_COLLECTOR_SLOT_SECONDS * 1000;
+					selected.next_eligible_refresh_at = new Date(
+						Math.max(
+							Math.floor(observed / slot) * slot + slot,
+							observed + (collected.health.retry_after_seconds ?? 0) * 1000,
+						),
+					).toISOString();
+				}
+				results.push({
+					provider: "BLACKBOARD_ICS",
+					collection_complete: collected.complete,
+					collection_health: collected.health.status,
+					last_attempt_at: collected.observed_at,
+					source_id: sourceId,
+					...(await ingestCollectorResult(env, collected)),
+				});
+				if (selected && collected.complete)
+					selected.last_success_at = collected.observed_at;
+			}
+		} catch (error) {
+			// Budget failures affect the whole run; avoid fetching sources we cannot ingest.
+			if (/WRITE_BUDGET_/.test(error instanceof Error ? error.message : String(error)))
+				throw error;
+			console.error("Configured source collection failed", {
 				source_id: sourceId,
-				...(await ingestCollectorResult(env, collected)),
+				error: safeErrorMessage(error),
+			});
+			results.push({
+				ok: false,
+				source_id: sourceId,
+				status: "FAILED",
+				code: "COLLECTOR_SOURCE_FAILED",
 			});
 		}
 	}
@@ -3895,7 +3913,10 @@ export class SccAuthState {
 	async fetch(request: Request): Promise<Response> {
 		const path = new URL(request.url).pathname;
 		if (path.startsWith("/dictation/")) {
-			this.dictation ??= new DictationService(this.state.storage, this.env.AI as unknown as DictationAI);
+			this.dictation ??= new DictationService(
+				this.state.storage,
+				this.env.AI as unknown as DictationAI,
+			);
 			return this.dictation.fetch(request);
 		}
 		if (path === "/diagnostics" && request.method === "GET") {
@@ -3963,8 +3984,13 @@ export class SccAuthState {
 				2,
 				"ESSENTIAL",
 			);
-			await this.state.storage.delete(key);
-			return Response.json(flow);
+			const consumed = await this.state.storage.transaction(async (txn) => {
+				const current = await txn.get<Record<string, unknown>>(key);
+				if (!current) return null;
+				await txn.delete(key);
+				return current;
+			});
+			return consumed ? Response.json(consumed) : new Response("Not found", { status: 404 });
 		}
 		if (path !== "/consume" || request.method !== "POST")
 			return new Response("Not found", { status: 404 });
@@ -3975,7 +4001,13 @@ export class SccAuthState {
 		const alreadyUsed = await this.state.storage.get<boolean>(key);
 		if (alreadyUsed) return new Response("Already used", { status: 409 });
 		await accountAuthStateWrites(this.env, "auth_state_oauth_code", 4, "ESSENTIAL");
-		await this.state.storage.put(key, Date.now());
+		// External budget accounting yields to other requests. Recheck and consume atomically.
+		const consumed = await this.state.storage.transaction(async (txn) => {
+			if (await txn.get(key)) return false;
+			await txn.put(key, Date.now());
+			return true;
+		});
+		if (!consumed) return new Response("Already used", { status: 409 });
 		await this.state.storage.setAlarm(Date.now() + CODE_SECONDS * 1000);
 		return new Response(null, { status: 204 });
 	}
@@ -4063,8 +4095,14 @@ export default {
 		const path = new URL(request.url).pathname;
 		if (path.startsWith("/dictation/")) {
 			const authorization = request.headers.get("authorization") || "";
-			if (!env.SCC_INBOX_CAPTURE_SECRET || !authorization.startsWith("Bearer ") ||
-				!(await constantTimeStringEqual(authorization.slice(7).trim(), env.SCC_INBOX_CAPTURE_SECRET)))
+			if (
+				!env.SCC_INBOX_CAPTURE_SECRET ||
+				!authorization.startsWith("Bearer ") ||
+				!(await constantTimeStringEqual(
+					authorization.slice(7).trim(),
+					env.SCC_INBOX_CAPTURE_SECRET,
+				))
+			)
 				return Response.json({ error: "Unauthorized" }, { status: 401 });
 			// Dedicated instance: no capture DB/auth records or auth alarms are touched.
 			return env.SCC_AUTH_STATE.getByName("watch-dictation-v1").fetch(request);

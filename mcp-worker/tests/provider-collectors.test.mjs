@@ -600,3 +600,38 @@ test("Blackboard malformed input does not imply deletion and conditional no-chan
 	assert.equal(unchanged.changed, false);
 	assert.equal(unchanged.semantic_fingerprint, "a".repeat(64));
 });
+
+test("Blackboard body failures return incomplete health and requests have deadlines", async () => {
+	const result = await collectBlackboardIcs({
+		source_id: "test",
+		course_id: "test",
+		feed_url: "https://example.test/feed",
+		fetch_impl: async (_url, init) => {
+			assert.ok(init.signal instanceof AbortSignal);
+			return new Response(
+				new ReadableStream({
+					start(controller) {
+						controller.error(new Error("connection reset"));
+					},
+				}),
+			);
+		},
+	});
+	assert.equal(result.complete, false);
+	assert.equal(result.health.status, "PROVIDER_UNAVAILABLE");
+	assert.equal(result.health.errors[0].code, "network_error");
+});
+
+test("Blackboard retains explicit cancellation metadata", async () => {
+	const result = await collectBlackboardIcs({
+		source_id: "test",
+		course_id: "test",
+		feed_url: "https://example.test/feed",
+		fetch_impl: async () =>
+			new Response(
+				"BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:test\nSUMMARY:Cancelled work\nDTSTART:20260926T120000Z\nSTATUS:CANCELLED\nEND:VEVENT\nEND:VCALENDAR",
+			),
+	});
+	assert.equal(result.complete, true);
+	assert.equal(result.items[0].provider_metadata.cancelled, true);
+});

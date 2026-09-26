@@ -1,5 +1,6 @@
 export type BlackboardIcsEvent = {
 	uid: string;
+	cancelled?: true;
 	title: string;
 	due_at: string;
 	end_at: string;
@@ -99,21 +100,25 @@ function isValidDateKey(value: string): boolean {
 	return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-function formatParts(date: Date, timeZone: string): Record<string, string> {
-	return Object.fromEntries(
-		new Intl.DateTimeFormat("en-US", {
-			timeZone,
-			year: "numeric",
-			month: "2-digit",
-			day: "2-digit",
-			hour: "2-digit",
-			minute: "2-digit",
-			second: "2-digit",
-			hourCycle: "h23",
-		})
-			.formatToParts(date)
-			.map((part) => [part.type, part.value]),
-	);
+// Formatters are immutable. Bound this cache because TZID is provider-controlled.
+const timezoneFormatters = new Map<string, Intl.DateTimeFormat>();
+function timezoneFormatter(timeZone: string): Intl.DateTimeFormat {
+	const cached = timezoneFormatters.get(timeZone);
+	if (cached) return cached;
+	const formatter = new Intl.DateTimeFormat("en-US", {
+		timeZone,
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+		hour: "2-digit",
+		minute: "2-digit",
+		second: "2-digit",
+		hourCycle: "h23",
+	});
+	if (timezoneFormatters.size >= 16)
+		timezoneFormatters.delete(timezoneFormatters.keys().next().value!);
+	timezoneFormatters.set(timeZone, formatter);
+	return formatter;
 }
 
 function zonedLocalToIso(local: string, timeZone: string): string {
@@ -121,17 +126,32 @@ function zonedLocalToIso(local: string, timeZone: string): string {
 	if (!match) throw new Error("Blackboard ICS contains an invalid local date-time");
 	const [, year, month, day, hour, minute, second] = match;
 	const utcGuess = Date.UTC(+year, +month - 1, +day, +hour, +minute, +second);
-	const parts = formatParts(new Date(utcGuess), timeZone);
-	const representedAsUtc = Date.UTC(
-		+parts.year,
-		+parts.month - 1,
-		+parts.day,
-		+parts.hour,
-		+parts.minute,
-		+parts.second,
-	);
-	const offset = representedAsUtc - utcGuess;
-	return new Date(utcGuess - offset).toISOString();
+	const formatter = timezoneFormatter(timeZone);
+	const offsetAt = (instant: number) => {
+		const parts = Object.fromEntries(
+			formatter.formatToParts(new Date(instant)).map((part) => [part.type, part.value]),
+		);
+		return (
+			Date.UTC(
+				+parts.year,
+				+parts.month - 1,
+				+parts.day,
+				+parts.hour,
+				+parts.minute,
+				+parts.second,
+			) - instant
+		);
+	};
+	// Sample both sides of a transition, then verify against the resulting instant.
+	// RFC 5545: repeated times use the first occurrence; gaps use the pre-gap offset.
+	const beforeOffset = offsetAt(utcGuess - 86_400_000);
+	const afterOffset = offsetAt(utcGuess + 86_400_000);
+	const candidates = [...new Set([beforeOffset, afterOffset])]
+		.map((offset) => utcGuess - offset)
+		.filter((instant) => instant + offsetAt(instant) === utcGuess);
+	return new Date(
+		candidates.length ? Math.min(...candidates) : utcGuess - beforeOffset,
+	).toISOString();
 }
 
 function parseIcsDateTime(
@@ -239,6 +259,7 @@ export function parseBlackboardIcs(
 
 	let ttlSeconds = DEFAULT_ICS_TTL_SECONDS;
 	const events: BlackboardIcsEvent[] = [];
+	const eventsByUid = new Map<string, BlackboardIcsEvent>();
 	let current: Record<string, { params: Record<string, string>; value: string }> | null = null;
 	for (const line of lines) {
 		if (!line) continue;
@@ -265,6 +286,9 @@ export function parseBlackboardIcs(
 			const location = redactIcsLocation(current.LOCATION?.value || "");
 			const event: BlackboardIcsEvent = {
 				uid,
+				...(current.STATUS?.value.trim().toUpperCase() === "CANCELLED"
+					? { cancelled: true as const }
+					: {}),
 				title,
 				due_at: start.value,
 				end_at: end?.value || "",
@@ -281,7 +305,7 @@ export function parseBlackboardIcs(
 				all_day: start.allDay,
 				course_hints: extractCourseHints(current),
 			};
-			const duplicate = events.find((candidate) => candidate.uid === uid);
+			const duplicate = eventsByUid.get(uid);
 			if (duplicate) {
 				if (JSON.stringify(duplicate) !== JSON.stringify(event))
 					throw new Error("Blackboard ICS contains conflicting duplicate UIDs");
@@ -289,6 +313,7 @@ export function parseBlackboardIcs(
 				continue;
 			}
 			events.push(event);
+			eventsByUid.set(uid, event);
 			current = null;
 			continue;
 		}

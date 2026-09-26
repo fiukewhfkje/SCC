@@ -370,6 +370,11 @@ describe("SCC Durable Object SQLite foundation", () => {
 				),
 			).toMatchObject({ row_count: 1, truncated: true, max_rows: 1 });
 
+			expect(
+				repository.queryDatabaseReadonly(
+					"SELECT CASE WHEN 1=1 THEN 'yes' ELSE 'no' END AS result",
+				).rows,
+			).toEqual([{ result: "yes" }]);
 			for (const sql of [
 				"INSERT INTO courses (course_id) VALUES ('bad')",
 				"UPDATE courses SET course_name = 'bad'",
@@ -382,6 +387,8 @@ describe("SCC Durable Object SQLite foundation", () => {
 				"ATTACH DATABASE 'bad.db' AS bad",
 				"DETACH DATABASE main",
 				"BEGIN",
+				"END",
+				"SELECT 1; END",
 				"PRAGMA user_version = 9",
 				"WITH doomed AS (SELECT course_id FROM courses) DELETE FROM courses",
 				"SELECT course_id FROM courses; DELETE FROM courses",

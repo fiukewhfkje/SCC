@@ -1,3 +1,4 @@
+import { readBoundedText, ResponseTooLargeError } from "./response-body.ts";
 import { parseBlackboardIcs } from "../lms.ts";
 import { collectorError, createCollectorResult, type CollectorResult } from "./result.ts";
 
@@ -41,6 +42,7 @@ export async function collectBlackboardIcs(
 		response = await (input.fetch_impl ?? fetch)(url.toString(), {
 			method: "GET",
 			redirect: "follow",
+			signal: AbortSignal.timeout(30_000),
 			headers,
 		});
 	} catch (error) {
@@ -143,8 +145,11 @@ export async function collectBlackboardIcs(
 		});
 	}
 
-	const body = await response.text();
-	if (body.length > MAX_ICS_CHARS) {
+	let body: string;
+	try {
+		body = await readBoundedText(response, MAX_ICS_CHARS);
+	} catch (error) {
+		const oversized = error instanceof ResponseTooLargeError;
 		return createCollectorResult({
 			source,
 			observed_at: observedAt,
@@ -153,13 +158,19 @@ export async function collectBlackboardIcs(
 			items: [],
 			provider_metadata: {},
 			health: {
-				status: "MALFORMED_RESPONSE",
+				status: oversized ? "MALFORMED_RESPONSE" : "PROVIDER_UNAVAILABLE",
 				observed_at: observedAt,
 				fresh_until: null,
 				last_modified: response.headers.get("Last-Modified"),
 				etag: response.headers.get("ETag"),
 				retry_after_seconds: null,
-				errors: [collectorError("ics_response_too_large", response.status, false)],
+				errors: [
+					collectorError(
+						oversized ? "ics_response_too_large" : "network_error",
+						response.status,
+						!oversized,
+					),
+				],
 			},
 		});
 	}
@@ -178,6 +189,7 @@ export async function collectBlackboardIcs(
 			},
 			provider_metadata: {
 				uid: event.uid,
+				...(event.cancelled ? { cancelled: true } : {}),
 				uid_family: event.uid_family,
 				source_anchor: event.source_anchor,
 				all_day: event.all_day,

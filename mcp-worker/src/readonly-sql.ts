@@ -13,7 +13,6 @@ const MUTATING_TOKENS = new Set([
 	"DELETE",
 	"DETACH",
 	"DROP",
-	"END",
 	"INSERT",
 	"REINDEX",
 	"RELEASE",

@@ -951,6 +951,8 @@ export class CollectorIngestor {
 		const resolveScope = createBlackboardScopeResolver(scopeCourse ?? {}, trusted, knownUids);
 		const expected = new Set<string>();
 		for (const item of result.items) {
+			// Retain the cancellation in the snapshot, but withdraw only this source's evidence.
+			if (blackboard && item.provider_metadata?.cancelled === true) continue;
 			if (
 				blackboard &&
 				resolveScope({

@@ -1,3 +1,4 @@
+import { readBoundedText, ResponseTooLargeError } from "./response-body.ts";
 import {
 	collectorError,
 	createCollectorResult,
@@ -139,9 +140,15 @@ function safeCode(value: unknown): string {
 }
 
 async function parseResponse(response: Response): Promise<JsonRecord> {
-	const body = await response.text();
-	if (body.length > MAX_RESPONSE_CHARS)
-		throw new SchoologyCollectorError(response.status, "response_too_large");
+	let body: string;
+	try {
+		body = await readBoundedText(response, MAX_RESPONSE_CHARS);
+	} catch (error) {
+		throw new SchoologyCollectorError(
+			response.status,
+			error instanceof ResponseTooLargeError ? "response_too_large" : "network_error",
+		);
+	}
 	let value: unknown;
 	try {
 		value = JSON.parse(body);
@@ -183,6 +190,7 @@ export async function schoologyGet(
 		response = await (options.fetch_impl ?? fetch)(url.toString(), {
 			method: "GET",
 			redirect: "manual",
+			signal: AbortSignal.timeout(30_000),
 			headers: { Accept: "application/json", Authorization: authorization },
 		});
 	} catch {

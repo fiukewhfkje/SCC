@@ -1113,6 +1113,7 @@ export function buildSqliteGoogleContext(
 		const resolveScope = scopeResolvers.get(text(event.source_id));
 		const content = json(event.content_json),
 			metadata = json(event.metadata_json);
+		if (metadata.cancelled === true) continue;
 		const date = dateKey(content.due_at);
 		if (date < from || date > to || !resolveScope) continue;
 		if (resolveScope({ ...content, ...metadata }) !== "UNVERIFIED") continue;

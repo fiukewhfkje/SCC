@@ -163,3 +163,30 @@ it("schema 15 drains only pending legacy captures once, retaining the archive an
 		});
 	});
 });
+
+it("exact capture retries remain read-only at the write-budget hard stop", async () => {
+	const stub = env.SCC_SQLITE.getByName("capture-replay-hard-stop");
+	await stub.fetch("https://test.invalid/init");
+	await runInDurableObject(stub, (object: SccDurableObject) => {
+		const request = {
+			mutation_id: "capture_budget_retry",
+			raw_text: "remember this",
+			source: "WATCHOS",
+		};
+		object.repository.captureTodo(request);
+		const guard = object.writeBudget;
+		const before = guard.status();
+		guard.unsafeSetUsageForTest(before.period, before.hard_limit);
+		expect(object.repository.captureTodo(request)).toMatchObject({
+			replay: true,
+			changed: false,
+		});
+		expect(guard.status().used_rows).toBe(before.hard_limit);
+		expect(() => object.repository.captureTodo({ ...request, raw_text: "different" })).toThrow(
+			"Idempotency conflict",
+		);
+		expect(() =>
+			object.repository.captureTodo({ ...request, mutation_id: "new_capture_at_limit" }),
+		).toThrow("WRITE_BUDGET_EXHAUSTED");
+	});
+});
