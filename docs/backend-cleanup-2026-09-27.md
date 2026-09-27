@@ -77,3 +77,9 @@ Local validation passed: 387 Node tests, 211 Worker tests, 15 Worker certificati
 2 source-rotation certifications, benchmark self-test, Apps Script pure/LMS/Quick Capture and
 syntax checks, TypeScript, oxlint and Wrangler dry-run. No production user-state mutation was
 used for these tests.
+
+Deployment exposed a pre-existing gate inconsistency: it rejected the new build-commit label as
+an arbitrary binding change. The gate now accepts only a 40-character commit matching explicit
+`--expected-commit`; all other binding/secret/runtime checks remain intact. A focused regression
+covers missing/mismatched commit, wrong binding type and unrelated configuration changes (28 gate
+suite tests passed). HOME push succeeded after the user enabled the Apps Script API account setting.

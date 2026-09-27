@@ -1144,3 +1144,32 @@ test("agent deployment additions are narrowly typed and preserve all existing bi
 		);
 	}
 });
+
+test("release identity changes require the exact explicitly expected commit and preserve other binding checks", () => {
+	const current = version([
+		...preservedBindings,
+		relayBinding,
+		versionMetadata,
+		{ name: "SCC_BUILD_COMMIT", type: "plain_text", text: "a".repeat(40) },
+	]);
+	const candidate = structuredClone(current);
+	const build = candidate.resources.bindings.find((b) => b.name === "SCC_BUILD_COMMIT");
+	build.text = "b".repeat(40);
+	assert.ok(
+		candidateConfigurationProblems(current, candidate).includes(
+			"binding configuration SCC_BUILD_COMMIT",
+		),
+	);
+	assert.deepEqual(candidateConfigurationProblems(current, candidate, "b".repeat(40)), []);
+	assert.ok(candidateConfigurationProblems(current, candidate, "c".repeat(40)).length);
+	build.type = "secret_text";
+	assert.ok(candidateConfigurationProblems(current, candidate, "b".repeat(40)).length);
+	build.type = "plain_text";
+	candidate.resources.bindings.find((b) => b.name === "SCHOOL_BRIDGE_URL").text =
+		"https://wrong.example";
+	assert.ok(
+		candidateConfigurationProblems(current, candidate, "b".repeat(40)).includes(
+			"binding configuration SCHOOL_BRIDGE_URL",
+		),
+	);
+});

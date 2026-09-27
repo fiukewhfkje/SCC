@@ -193,7 +193,8 @@ SCHOOL bridge pre-traffic gate while it is attached to the active deployment at 
 ```sh
 npm run deploy:pretraffic-school-guard -- \
   --candidate <candidate-version-uuid> \
-  --current <production-version-uuid>
+  --current <production-version-uuid> \
+  --expected-commit <full-candidate-git-commit>
 ```
 
 The gate compares the candidate's binding metadata, runtime, placement, and handlers

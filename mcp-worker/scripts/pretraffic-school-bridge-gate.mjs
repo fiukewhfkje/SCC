@@ -41,7 +41,7 @@ function bindingMap(version) {
 	return new Map((version?.resources?.bindings ?? []).map((binding) => [binding.name, binding]));
 }
 
-export function candidateConfigurationProblems(current, candidate) {
+export function candidateConfigurationProblems(current, candidate, expectedCommit) {
 	const problems = [];
 	const currentBindings = bindingMap(current);
 	const candidateBindings = bindingMap(candidate);
@@ -60,6 +60,13 @@ export function candidateConfigurationProblems(current, candidate) {
 			problems.push(`preserved binding ${name}`);
 			continue;
 		}
+		if (
+			name === "SCC_BUILD_COMMIT" &&
+			/^[a-f0-9]{40}$/.test(expectedCommit ?? "") &&
+			next.type === "plain_text" &&
+			next.text === expectedCommit
+		)
+			continue;
 		if (binding.type === "secret_text") {
 			if (next.type !== "secret_text") problems.push(`secret binding type ${name}`);
 		} else if (!same(binding, next)) {
@@ -69,6 +76,12 @@ export function candidateConfigurationProblems(current, candidate) {
 	for (const name of candidateBindings.keys()) {
 		if (
 			!currentBindings.has(name) &&
+			!(
+				name === "SCC_BUILD_COMMIT" &&
+				/^[a-f0-9]{40}$/.test(expectedCommit ?? "") &&
+				candidateBindings.get(name)?.type === "plain_text" &&
+				candidateBindings.get(name)?.text === expectedCommit
+			) &&
 			name !== "CF_VERSION_METADATA" &&
 			name !== "SCHOOL_BRIDGE_RELAY_URL" &&
 			!(
@@ -101,8 +114,14 @@ export function candidateConfigurationProblems(current, candidate) {
 	return problems;
 }
 
-export function pretrafficDeploymentPlan(current, candidate, currentVersion, candidateVersion) {
-	const problems = candidateConfigurationProblems(current, candidate);
+export function pretrafficDeploymentPlan(
+	current,
+	candidate,
+	currentVersion,
+	candidateVersion,
+	expectedCommit,
+) {
+	const problems = candidateConfigurationProblems(current, candidate, expectedCommit);
 	return {
 		problems,
 		versionSpecs:
@@ -351,7 +370,20 @@ export async function main() {
 		throw new Error("--endpoint must be an HTTPS /mcp URL");
 	const current = wranglerJson(["versions", "view", currentVersion, "--json"]);
 	const candidate = wranglerJson(["versions", "view", candidateVersion, "--json"]);
-	const plan = pretrafficDeploymentPlan(current, candidate, currentVersion, candidateVersion);
+	const expectedCommit = argument("--expected-commit");
+	if (
+		expectedCommit &&
+		(!/^[a-f0-9]{40}$/.test(expectedCommit) ||
+			bindingMap(candidate).get("SCC_BUILD_COMMIT")?.text !== expectedCommit)
+	)
+		throw new Error("Candidate build commit does not match --expected-commit");
+	const plan = pretrafficDeploymentPlan(
+		current,
+		candidate,
+		currentVersion,
+		candidateVersion,
+		expectedCommit,
+	);
 	if (plan.problems.length)
 		throw new Error(`Candidate configuration is incomplete: ${plan.problems.join(", ")}`);
 	attachCandidateAtZero(currentVersion, candidateVersion);
