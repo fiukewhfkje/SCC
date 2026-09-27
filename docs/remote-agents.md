@@ -7,15 +7,14 @@ and working User-Agent. Muse performs semantic classification; the backend enfor
 exact today identities, current state, weekday after-3-PM timing, provenance and guarded undo.
 No backend model or paid inference call is used. Candidate scope is not an assessment label.
 See [the contract, audit and release report](planning-assessments-2026-09-27.md).
-The read-only descriptions below describe the original bridge and still apply to all other operations.
+The general read-only restrictions below apply to every other operation.
 
-# Read-only personal-agent access
+# Personal-agent access
 
 SCC already runs in Cloudflare Workers, with private SQLite Durable Objects, canonical
 reconciliation, a planning projection, OAuth, Streamable HTTP MCP and a ten-minute ingestion
 Cron. This bridge reuses `getProductionContext` → `buildPlanningResponse`, exactly the normal
-`get_context` planning path. No LLM, new interpretation, upstream source fetch, schema migration,
-Mac process, tunnel or database public endpoint is added. Existing `/mcp`, its tools, Reminder
+`get_context` planning path. No LLM, upstream source fetch during planning, Mac process, tunnel or database public endpoint is added. The assessment audit table is an additive migration. Existing `/mcp`, its tools, Reminder
 integration, capture, collectors, UI, schedules and manual mutation behavior are unchanged.
 
 **Important existing boundary:** canonical IDs, explicit completion, source precedence and
@@ -30,7 +29,7 @@ Base: `https://scc-mcp.example.workers.dev`
 
 | Endpoint | Use |
 | --- | --- |
-| `/agent/mcp` | Streamable HTTP MCP: `get_context`, `get_changes_since`, `health`, `diagnostics` only |
+| `/agent/mcp` | Streamable HTTP MCP: `get_context`, `get_changes_since`, `health`, `diagnostics`; bearer access also offers `acknowledge_today_assessment` |
 | `/agent/context` | POST `{}` or `{ "from": "YYYY-MM-DD", "to": "YYYY-MM-DD" }` |
 | `/agent/changes` | POST the same range options plus optional `cursor` |
 | `/agent/health` | Authenticated GET: context availability, timezone, coverage, `diagnostics_recommended` |

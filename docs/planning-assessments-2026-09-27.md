@@ -6,7 +6,7 @@ The collector read `/assignments`, which omits Biology grade columns and externa
 
 Historical mark_done operations could create a teacher-task DONE claim without a provider equivalence link. Natural-language equivalence is intentionally model-owned; a source-task hash is not a provider relationship. Existing mutation machinery already maintains direct/inherited claims and exact provider/work links. The projection, however, copied only the alias root's state to aliases and could overwrite a newer alias reopen. It now resolves persisted components in both directions, including exact canonical work/provider relationships; latest explicit transition wins and a tied reopen wins conservatively. Provider submission can no longer override an explicit reopen. Raw ledgers and direct/inherited provenance remain available in detailed context. No title matching creates backend edges.
 
-`OVERDUE` was an evidence-selection reason based on the requested window, not authoritative urgency. Schoology evidence now uses `PAST_DUE_PROVIDER_EVIDENCE`, retains explicit AMBIGUOUS actionability, and exposes separate `planning_status` for classified assessments. Completed representations do not enter the unfinished evidence list. The shared MCP/Agent instructions explain the distinction. Raw evidence remains accessible.
+`OVERDUE` was an evidence-selection reason based on the requested window, not authoritative urgency. Schoology evidence now uses `PAST_DUE_PROVIDER_EVIDENCE`, retains explicit AMBIGUOUS actionability, and exposes separate `planning_status` for classified assessments. Completed representations retain DONE/COMPLETED state when selected in the requested window and cannot enter past-due selection merely because provider submission is absent. The shared MCP/Agent instructions explain the distinction. Raw evidence remains accessible.
 
 ## Live Schoology audit
 
@@ -50,7 +50,7 @@ Intentionally unresolved: AI Policy Signed (8/28) versus Signed acceptable use p
 
 ## Validation and rollout
 
-`./verify.sh` passed: 380 Node tests, 208 Worker tests, all 17 certifications, TypeScript, lint (one pre-existing warning), Apps Script checks and Worker dry-run build. Production verification, repair application and performance are recorded below after rollout. Consumer Muse execution cannot be tested from this workspace; HTTPS REST/MCP and the published connector contract are tested directly. Muse must refresh its connector from `/agent/openapi.json` to discover the one new operation, retain its existing credential and browser-compatible User-Agent, and follow the new acknowledgement instructions.
+`./verify.sh` passed: 383 Node tests, 208 Worker tests, all 17 certifications, TypeScript, lint (one pre-existing warning), Apps Script checks and Worker dry-run build. Production verification, repair application and performance are recorded below after rollout. Consumer Muse execution cannot be tested from this workspace; HTTPS REST/MCP and the published connector contract are tested directly. Muse must refresh its connector from `/agent/openapi.json` to discover the one new operation, retain its existing credential and browser-compatible User-Agent, and follow the new acknowledgement instructions.
 
 ### Release follow-up: concurrent writes and note cleanup
 
@@ -61,3 +61,56 @@ The MCP completion and planning descriptions now share a model-owned cleanup rul
 A preserved `SCC_BUILD_COMMIT` deployment variable incorrectly overrode immutable Worker version tags. Diagnostics now prefer a valid version Git tag, retaining the variable only as a fallback. A regression test covers stale variables.
 
 The degraded diagnostic is a pre-existing downstream mirror failure exposed by the user's legitimate note deletion: Apps Script rejected empty note strings (`SQLite ManualNote state is invalid.`), although SQLite correctly committed the deletion. All four collectors and canonical integrity were healthy. The Apps Script mirror now accepts explicit empty strings and rejects missing/malformed values; tests prove clearing, teacher-data preservation and rejection of stale generations. **That Apps Script fix is not deployed**: the user stopped computer use and no authenticated Apps Script CLI is available. The failed mirror delivery remains queued for retry; it does not supersede canonical note state or justify restoring the obsolete note. Worker promotion accepts this understood downstream-only limitation. Deploy the updated HOME `SCC_Lite_Main.gs` in place to finish mirror recovery; keep existing deployment identity, permissions and configuration.
+
+Exact remaining manual steps: [HOME note-mirror update](manual-note-mirror-update.md).
+
+### Production outcome
+
+Worker commit `42a6a74cc6a6faef884b8a1ae46fd0798c64b231`, version `a3f647e3-0343-49ba-abc3-3825468c454f`, was promoted to 100% after the SCHOOL bridge pretraffic gate passed. Runtime revision reporting now matches the immutable tag. Schema 18 is active. The repository was fast-forward merged and pushed to `main`.
+
+At the user's request, collection was triggered immediately through the API instead of waiting for Cron. The ordinary operator secret was not available locally, so a temporary zero-traffic version exposed only the existing Schoology collector behind normal SCC OAuth WRITE authorization plus an expiring release token. It ran once successfully at 2026-09-27T19:36:51Z; source was restored and routing returned exclusively to the production version. No temporary route or token was committed. The run retained 82 grade-item evidence records, created two missing canonical items, inactivated zero evidence records, and did not rewrite user state. Final provider counts: Physics 12, Calc 6, CSA 27, Stats 8, Biology 29. Previously collected assignment identities all remain present.
+
+All eight manifest repairs were applied through `link_equivalence`, mutation IDs `planning_repair_20260927_0` through `_7`. Seven completed on the first pass; the last returned an error without a receipt, then succeeded using the same idempotency key. A subsequent dry run reports all eight already linked. SQL provenance verification confirms eight original direct DONE claims retained and eight provider counterparts inherited DONE. Exact provider event/canonical-work relationships were included by the existing equivalence machinery. The final planning projection reports every repaired provider item DONE/COMPLETED. The repair did not fabricate completion for historical Calc tests or modify ambiguous composites.
+
+The newly linked reading/question representations are:
+
+| Existing completed teacher task | Linked Schoology representation |
+| --- | --- |
+| Chapter 3 – Water and Life Mastering Biology Reading and Questions | Chapter 3 – Water and Life Reading and QS |
+| Ch 4 – Carbon Reading and Qs | Chapter 4 Carbon Reading and Qs |
+| Ch 5.1 Organic Molecules Overview Reading and Qs | Chapter 5.1 Intro to Macromolecules and Reactions Reading and Qs |
+| Ch 5.2 Carbohydrates Reading and Qs | Chapter 5.2 Carbohydrates Reading and Qs |
+| Ch 5.3 Lipids Reading and Qs | Chapter 5.3 Lipids Reading and Qs |
+| Ch 5.4 Proteins Reading and Qs | Chapter 5.4 Proteins Reading and Qs |
+| Ch 5.5 Nucleic Acids Reading and Qs | Chapter 5.5 Nucleic Acids Reading and Qs |
+| Ch 7.4 and 7.5 Reading and Qs | Ch 7.4 + 7.5 Active and Bulk Transport Reading and Qs |
+
+Production verification passed for detailed/default/planning context output schemas, exact selected-fact preservation, canonical integrity, complete course coverage, all enabled collectors, authenticated Agent REST, SDK Streamable HTTP MCP, quiet unchanged polling, invalid-cursor recovery, general-write isolation and the new OpenAPI operation. Forged acknowledgement tokens return 409; arbitrary extra item IDs and unsupported actions return 400. No real assessment was marked for a test: the production acknowledgement audit table remains empty. Local Worker tests exercised actual success, provenance, idempotency, stale-state refusal and undo with isolated fixtures.
+
+The stock strict `verify-live-reliability.mjs` exits FAIL solely for its umbrella `source_health` check because diagnostics includes the known downstream Google mirror error. Its schema, facts, storage coverage, deployment identity and integrity checks pass. The additional explicit release check verifies every collector is healthy and allows only that exact understood downstream condition. This is an accepted remaining deployment limitation, not an all-green diagnostic claim. All repair mirror deliveries have drained; the only remaining outbox entry is generation 156, the user's Bio 7.3 note deletion, failed with `SQLite ManualNote state is invalid.`. Four concurrent DONE records were compared against their exact saved status, note and updated timestamp after collection/repairs, and the Bio note remains empty. No restore or rollback touched those writes.
+
+### Performance and limits
+
+Five live samples per surface, before versus after collection and completed repairs:
+
+| Measurement | Before median | After median |
+| --- | ---: | ---: |
+| Worker → SQLite Durable Object round trip, detailed planning read | 121 ms | 103 ms |
+| Full detailed MCP request | 428 ms | 390 ms |
+| Normal planning MCP request | 338 ms | 342 ms |
+| Agent REST context request | 218 ms | 212 ms |
+| Detailed JSON bytes | 864,607 | 1,025,912 |
+| Normal planning JSON bytes | 64,917 | 83,337 |
+| Agent context JSON bytes | 64,917 | 83,381 |
+
+These are small real-network samples with changed evidence volume and concurrent user activity, not controlled performance claims. SQLite read count stays 18 queries, zero writes; rows read rise from 4,265 to 4,421 as retained evidence/provenance grows. Per-stage storage timers round to zero in this runtime, so the DO round trip is the usable backend measurement, not a precise isolated SQL CPU measurement. The payload grows to retain missing assessment/grade-item facts and provenance; ordinary planning still needs one canonical read and no provider fetch, SQL fanout, secondary reconciliation request or model call.
+
+During repair mutations, an overlapping measurement saw roughly 6.3-second median Agent responses and a failed context read; those contention-period samples were retained but are not used as steady-state results. After mutations completed, the final five samples succeeded. This is a remaining operational observation, not proof that latency cannot spike during writes.
+
+Actual consumer Muse execution and reasoning were not exercised: no consumer session was driven, and computer use was stopped at the user's request. The REST/MCP path, published contract and rejection behavior were tested directly. Refresh the Muse connector schema to discover the operation. End-to-end Muse latency is therefore unmeasured. Further limits: category reliability is reviewed configuration through December 2026, not a universal Schoology guarantee; attendance and opaque postponement/makeup prose remain semantic judgments; weekday/3-PM guards do not encode school holidays; Muse's mistaken semantic classification is possible and reversible; no paid backend model was added. Ambiguous historical identities remain unlinked, as documented above.
+
+### Final validation and handoff
+
+The final full `./verify.sh` run passed 383 Node tests, 208 Worker tests, all 17 certifications, Apps Script pure/LMS/capture checks, syntax, TypeScript, lint and Worker dry-run build. One pre-existing lint warning remains in `scripts/measure-mcp-interface.mjs`; no new validation failure was suppressed. Added tests cover reversed equivalence, authoritative reopen, partial-title non-merging, reliable/unreliable assessment lifecycle, metadata collection, exact acknowledgement guards/undo, lifecycle output schemas, note-cleanup disclosure and immutable revision precedence. Apps Script tests additionally cover empty-note mirror deletion and stale-generation protection.
+
+The only code deployment still requiring the user is the HOME Apps Script note-mirror fix; the exact replacement function and in-place deployment steps are in [manual-note-mirror-update.md](manual-note-mirror-update.md). No setup/reset function, secret change or new deployment URL is needed. Normal SCC reads and writes are already live. Final documentation is committed separately from the deployed runtime revision. The merged feature branch is retired; no worktree was created for this task.
