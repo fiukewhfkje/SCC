@@ -83,7 +83,6 @@ export function flatPlanningContext(input: Row) {
 						"assignment_id",
 						"type",
 						"grade_item_id",
-						"provider_metadata",
 						"assessment_kind",
 						"assessment_basis",
 						"assessment_date",
@@ -275,21 +274,19 @@ export function fastPlanningContext(input: Row) {
 			"task_scope",
 			"interpretation",
 			"details_path",
+			"provider_metadata",
+			"completed",
+			"completion_status",
+			"submitted",
+			"submitted_at",
+			"grading_category",
 		]);
 		for (const key of ["title", "text", "type"]) if (row[key] === "") item[key] = "";
 		if (item.selection_mode === "REQUESTED_RANGE") delete item.selection_mode;
-		for (const key of ["completion_state", "manual_completion_state", "submission_state"])
+		for (const key of ["manual_completion_state", "submission_state"])
 			if (item[key] === "UNKNOWN") delete item[key];
-		if (
-			item.actionability === "AMBIGUOUS" &&
-			item.selection_mode !== "PAST_DUE_PROVIDER_EVIDENCE"
-		)
-			delete item.actionability;
-		if (item.resolution_basis === "SOURCE_EVIDENCE") delete item.resolution_basis;
 		if (item.interpretation === "MODEL_OWNED") delete item.interpretation;
 		if (item.type === "event") delete item.type;
-		if (item.completion_state === "DONE" && item.actionability === "COMPLETED")
-			delete item.actionability;
 		if (item.item_key) {
 			delete item.assignment_id;
 			delete item.event_id;
@@ -318,6 +315,16 @@ export function fastPlanningContext(input: Row) {
 		for (const field of ["published", "available", "has_conflict", "record_state", "due_mode"])
 			if (row[field] === null) item[field] = null;
 
+		if (item.work_id || item.item_key) {
+			item.planning_status ??=
+				item.completion_state === "DONE"
+					? "COMPLETED"
+					: item.actionability === "ACTIONABLE"
+						? "ACTION_REQUIRED"
+						: item.actionability === "INFORMATIONAL"
+							? "INFORMATIONAL"
+							: "AMBIGUOUS";
+		}
 		return item;
 	};
 	const groups = new Map<string, Row>();
@@ -409,19 +416,40 @@ export function fastPlanningContext(input: Row) {
 		});
 	}
 	add("college_work", evidence.college_work, true);
-	const represented = new Set(
+	const represented = new Set<unknown>(
 		[
 			...rows(evidence.schoology_assignments),
+			...rows(evidence.completed_college_work).map<Row>((row) => ({
+				...row,
+				item_key: `work:${row.work_id}`,
+			})),
 			...rows(record(input.planning_evidence).schoology_events),
-			...rows(evidence.teacher_rows).flatMap((row) => rows(row.completion_effects)),
+			...[...rows(evidence.teacher_rows), ...rows(evidence.teacher_document_context)].flatMap(
+				(row) => rows(row.completion_effects),
+			),
 		]
 			.filter((item) => item.completion_state === "DONE")
 			.map((item) => item.item_key),
 	);
-	add(
-		"completed_reference",
-		rows(input.completed_reference).filter((item) => !represented.has(item.item_key)),
-	);
+	// Persisted exact aliases can make a legacy completion a shadow of a fact
+	// already present in this payload. Keep the ledger in detail, not a fake course.
+	const links = rows(input.completion_aliases);
+	let changed = true;
+	while (changed) {
+		changed = false;
+		for (const link of links) {
+			if (represented.has(link.alias_key) || represented.has(link.item_key)) {
+				for (const key of [link.alias_key, link.item_key]) {
+					if (!represented.has(key)) {
+						represented.add(key);
+						changed = true;
+					}
+				}
+			}
+		}
+	}
+	const generalCompleted: Row[] = [];
+
 	add("completed_reference", evidence.completed_college_work, true);
 	const sources = new Map<string, Row>();
 	for (const row of [
@@ -498,6 +526,17 @@ export function fastPlanningContext(input: Row) {
 		const destination = row.source_ref ? "rows" : "document_context";
 		(source[destination] as Row[]).push(item);
 	}
+	for (const item of rows(input.completed_reference)) {
+		if (represented.has(item.item_key)) continue;
+		// Only explicit IDs or exact existing course metadata can group a legacy fact.
+		const group =
+			groups.get(String(item.section_id || item.course_id || "")) ??
+			[...groups.values()].find(
+				(group) => item.course_name && group.course_name === item.course_name,
+			);
+		if (group) (group.completed_reference as Row[]).push(cleanItem(item));
+		else generalCompleted.push(cleanItem(item));
+	}
 	for (const group of groups.values()) {
 		for (const field of ["assignments", "events"]) {
 			group[field] = rows(group[field]).filter((item) => {
@@ -519,6 +558,7 @@ export function fastPlanningContext(input: Row) {
 		for (const done of rows(group.completed_reference)) {
 			delete done.completion_state;
 			delete done.actionability;
+			delete done.planning_status;
 		}
 		const policy = record(group.source_policy);
 		if (group.discovery === policy.discovery) delete group.discovery;
@@ -550,10 +590,12 @@ export function fastPlanningContext(input: Row) {
 	return {
 		view: "planning",
 		timezone: "America/New_York",
+		planning_contract_version: "3.0",
 		target: flat.target,
 		planning_evidence: {
 			courses: [...groups.values()],
 			general_todos: rows(evidence.general_todos).map(cleanItem),
+			...(generalCompleted.length ? { general_completed_reference: generalCompleted } : {}),
 		},
 		coverage_state: flat.coverage_state,
 		system_health: flat.system_health,

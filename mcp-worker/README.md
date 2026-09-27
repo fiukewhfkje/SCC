@@ -271,3 +271,12 @@ The optional `/agent/mcp` and `/agent/context` interfaces reuse the existing pla
 with isolated read credentials and signed snapshot cursors. See
 [remote agent setup, Muse prompts, OAuth, polling and rollout](../docs/remote-agents.md).
 They are disabled unless the separate `SCC_AGENT_READ_TOKEN` secret is configured.
+
+## Normalized planning contract 3.0
+
+Planning is authoritative; detailed evidence never silently overrides normalized state.
+Provider items explicitly expose completion/actionability/status on every selection path;
+raw Schoology completion metadata stays forensic. Exact legacy completion shadows cannot
+manufacture course groups, and unscoped completion references remain outside course groups.
+Agent API 1.1.0 supports optional detailed context without widening write permissions.
+See [the contract, mirror fix and deployment notes](../docs/backend-cleanup-2026-09-27.md).

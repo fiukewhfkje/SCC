@@ -430,3 +430,11 @@ was performed. At immediate post-deployment verification, saved source health st
 the pre-fix currentness warning; live reliability retained its source-health failure while integrity
 and planning comparisons passed. Its eventual clearing after ordinary collection was not yet
 observed in this rollout check.
+
+### September 27 normalized contract update
+
+Refresh the Agent OpenAPI/connector schema for API 1.1.0. `/agent/context` and Agent MCP
+`get_context` now accept optional `view: "detailed"`; default planning is authoritative.
+Daily planning + detailed is supported. Detailed/raw Schoology evidence never silently overrides
+normalized planning state. Diagnostics remains separate and conditional on health/coverage/anomalies.
+See [planning contract 3.0](backend-cleanup-2026-09-27.md). No scheduled task is modified by deployment.

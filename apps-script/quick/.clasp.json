@@ -1,0 +1,16 @@
+{
+  "scriptId": "QUICK_CAPTURE_SCRIPT_ID_PLACEHOLDER",
+  "rootDir": "src",
+  "scriptExtensions": [
+    ".js",
+    ".gs"
+  ],
+  "htmlExtensions": [
+    ".html"
+  ],
+  "jsonExtensions": [
+    ".json"
+  ],
+  "filePushOrder": [],
+  "skipSubdirectories": true
+}

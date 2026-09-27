@@ -76,6 +76,7 @@ export function resolvedAssignment(assignment: Row, overlay: Row | undefined) {
 			: "UNKNOWN",
 		completion_state: done ? "DONE" : overlay ? "NOT_DONE" : "UNKNOWN",
 		actionability: done ? "COMPLETED" : overlay ? "ACTIONABLE" : "AMBIGUOUS",
+		planning_status: done ? "COMPLETED" : overlay ? "ACTION_REQUIRED" : "AMBIGUOUS",
 		resolution_basis: overlay
 			? "MANUAL_DONE"
 			: submitted

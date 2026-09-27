@@ -221,7 +221,7 @@ test("provider assignment_id unifies AP Classroom event completion without match
 	assert.equal(course.assignments, undefined);
 	assert.equal(detail.schoology.courses[0].events[0].description, "Unique instructions");
 	assert.equal(course.completed_reference[0].item_key, item_key);
-	assert.equal(course.events[0].completion_state, undefined);
+	assert.equal(course.events[0].completion_state, "UNKNOWN");
 	input.manual_done.push({
 		item_key: event_key,
 		title: "AP Classroom",

@@ -1966,6 +1966,7 @@ export class SccRepository {
 			outbox: {
 				authority_generation: Number(systemState["phase6:authority_generation"] || 0),
 				google_generation: Number(systemState["phase6:google_generation"] || 0),
+				google_required_generation: this.googleRequiredGeneration(),
 				pending: Number(outbox?.pending ?? 0),
 				oldest_pending_at: outbox?.oldest_pending_at ?? null,
 				failed: Number(outbox?.failed ?? 0),
@@ -6305,6 +6306,19 @@ export class SccRepository {
 		return { ok: true, generation, attempts, next_attempt_at: nextAttemptAt };
 	}
 
+	private googleRequiredGeneration(): number {
+		return Math.max(
+			Number(this.systemStateValue("phase6:google_generation") || 0),
+			Number(
+				one(
+					this.sql.exec<{ generation: number }>(
+						"SELECT COALESCE(MAX(generation), 0) AS generation FROM google_mirror_outbox",
+					),
+				)?.generation ?? 0,
+			),
+		);
+	}
+
 	phase6Status() {
 		const pending = Number(
 			one(
@@ -6322,6 +6336,7 @@ export class SccRepository {
 			ok: true,
 			authority_generation: Number(this.systemStateValue("phase6:authority_generation") || 0),
 			google_generation: Number(this.systemStateValue("phase6:google_generation") || 0),
+			google_required_generation: this.googleRequiredGeneration(),
 			pending_outbox: pending,
 			oldest_pending_at: oldest || null,
 			google_last_error: this.systemStateValue("phase6:google_last_error"),

@@ -726,3 +726,31 @@ test("agent projection does not turn expected not-run and unconfigured collector
 	assert.equal(result.overall, "HEALTHY");
 	assert.equal(result.notification, "QUIET");
 });
+
+test("Google convergence follows sink obligations, including older pending failures, not unrelated mutations", () => {
+	const snapshot = healthySnapshot();
+	Object.assign(snapshot.outbox, {
+		authority_generation: 156,
+		google_generation: 155,
+		google_required_generation: 156,
+		pending: 1,
+		failed: 1,
+		oldest_pending_at: NOW.toISOString(),
+		last_error: "mirror failed",
+	});
+	assert.equal(diagnose(snapshot).overall.status, "DEGRADED");
+	Object.assign(snapshot.outbox, {
+		google_generation: 156,
+		pending: 0,
+		failed: 0,
+		oldest_pending_at: null,
+		last_error: "",
+	});
+	assert.equal(diagnose(snapshot).overall.status, "HEALTHY");
+	snapshot.outbox.authority_generation = 164;
+	assert.equal(diagnose(snapshot).overall.status, "HEALTHY");
+	assert.equal(diagnose(snapshot).outbox.converged, true);
+	// A newer delivery cannot conceal an older outstanding obligation.
+	Object.assign(snapshot.outbox, { pending: 1, failed: 1, oldest_pending_at: NOW.toISOString() });
+	assert.equal(diagnose(snapshot).overall.status, "DEGRADED");
+});

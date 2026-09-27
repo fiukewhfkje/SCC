@@ -599,3 +599,40 @@ describe("Phase 6 SQLite-first manual writes", () => {
 		});
 	});
 });
+
+it("sink required generation survives delivery while unrelated authority generations advance", async () => {
+	await withRepository("phase6-sink-required", (repository) => {
+		repository.mutateManual(request("sink_required_mark"), () => T0);
+		expect(repository.phase6Status()).toMatchObject({
+			google_required_generation: 1,
+			google_generation: 0,
+			pending_outbox: 1,
+		});
+		repository.failGoogleOutbox(1, "fixture failure", T0);
+		expect(repository.phase6Status()).toMatchObject({
+			google_required_generation: 1,
+			pending_outbox: 1,
+		});
+		repository.ackGoogleOutbox(1, 1, `legacy_manual_done:${ITEM}`, T1);
+		expect(repository.phase6Status()).toMatchObject({
+			google_required_generation: 1,
+			google_generation: 1,
+			pending_outbox: 0,
+		});
+		repository.mutateManual(
+			{
+				mutation_id: "sink_unrelated_link",
+				operation: "link_equivalence",
+				input: { item_keys: [ITEM, "sink:alias"] },
+				updated_by: "test",
+			},
+			() => T2,
+		);
+		expect(repository.phase6Status()).toMatchObject({
+			authority_generation: 2,
+			google_required_generation: 1,
+			google_generation: 1,
+			pending_outbox: 0,
+		});
+	});
+});

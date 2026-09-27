@@ -13,6 +13,7 @@ import {
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
+import { fastContext, context as detailedContext } from "./mcp-contract.ts";
 import { readBoundedText, ResponseTooLargeError } from "./collectors/response-body.ts";
 import { bytesToBase64Url, hmacBase64Url } from "./apps-script-client.ts";
 
@@ -27,11 +28,16 @@ const date = z
 	.regex(/^\d{4}-\d{2}-\d{2}$/)
 	.optional();
 export const contextInput = z.object({ from: date, to: date }).strict();
+const contextViewInput = contextInput.extend({ view: z.enum(["planning", "detailed"]).optional() });
 const changesInput = contextInput.extend({ cursor: z.string().max(MAX_CURSOR).optional() });
 export type AssessmentWriter = (
 	input: z.infer<typeof assessmentAcknowledgementInput>,
 ) => Promise<Row>;
-export type AgentReader = (from?: string, to?: string) => Promise<Row>;
+export type AgentReader = (
+	from?: string,
+	to?: string,
+	view?: "planning" | "detailed",
+) => Promise<Row>;
 const response = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
 	Response.json(data, { status, headers: { "cache-control": "no-store", ...headers } });
 const record = (v: unknown): Row =>
@@ -200,7 +206,7 @@ export function createAgentServer(
 	assessmentWriter?: AssessmentWriter,
 ) {
 	instructions = `${AGENT_FLOW} ${instructions}`;
-	const server = new McpServer({ name: "SCC Lite Agents", version: "1.0.0" }, { instructions });
+	const server = new McpServer({ name: "SCC Lite Agents", version: "1.1.0" }, { instructions });
 	const register = (
 		name: string,
 		description: string,
@@ -241,7 +247,9 @@ export function createAgentServer(
 				}
 			},
 		);
-	register("get_context", instructions, contextInput, (input) => reader(input.from, input.to));
+	register("get_context", instructions, contextViewInput, (input) =>
+		reader(input.from, input.to, input.view),
+	);
 	register(
 		"get_changes_since",
 		"Compare canonical planning snapshots. First call/reset establishes a baseline. Never infer completion from disappearance. Keep cursor until notification handling succeeds.",
@@ -285,7 +293,17 @@ export function agentOpenApi(origin: string, instructions: string) {
 			"200": {
 				description: "Canonical SCC result",
 				content: {
-					"application/json": { schema: { type: "object", additionalProperties: true } },
+					"application/json": {
+						schema:
+							operationId === "get_context"
+								? {
+										anyOf: [
+											z.toJSONSchema(fastContext),
+											z.toJSONSchema(detailedContext),
+										],
+									}
+								: { type: "object", additionalProperties: true },
+					},
 				},
 			},
 			"400": { description: "Invalid input" },
@@ -302,7 +320,7 @@ export function agentOpenApi(origin: string, instructions: string) {
 		openapi: "3.1.0",
 		info: {
 			title: "SCC Lite Agent API",
-			version: "1.0.0",
+			version: "1.1.0",
 			description: instructions,
 		},
 		servers: [{ url: origin }],
@@ -322,7 +340,14 @@ export function agentOpenApi(origin: string, instructions: string) {
 			"/agent/context": {
 				post: operation("get_context", {
 					type: "object",
-					properties,
+					properties: {
+						...properties,
+						view: {
+							type: "string",
+							enum: ["planning", "detailed"],
+							default: "planning",
+						},
+					},
 					additionalProperties: false,
 				}),
 			},
@@ -443,12 +468,16 @@ export async function handleAgentRequest(
 				return response(await agentDiagnostics(reader, diagnosticReader));
 			}
 			const parsed = (
-				url.pathname === "/agent/context" ? contextInput : changesInput
+				url.pathname === "/agent/context" ? contextViewInput : changesInput
 			).safeParse(input);
 			if (!parsed.success) return response({ error: "invalid_input" }, 400);
 			return response(
 				url.pathname === "/agent/context"
-					? await reader(parsed.data.from, parsed.data.to)
+					? await reader(
+							parsed.data.from,
+							parsed.data.to,
+							"view" in parsed.data ? parsed.data.view : undefined,
+						)
 					: await changesSince(reader, secret, parsed.data),
 			);
 		}

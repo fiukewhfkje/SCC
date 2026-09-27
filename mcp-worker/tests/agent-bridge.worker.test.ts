@@ -527,3 +527,24 @@ it("assessment REST rejects arbitrary writes and read-only OAuth never acquires 
 		).status,
 	).toBe(404);
 });
+
+it("Agent detailed context is optional and changes polling remains planning-only", async () => {
+	const reader = vi.fn(async (_from?: string, _to?: string, view?: string) => ({
+		view: view ?? "planning",
+	}));
+	const invoke = (path: string, body: unknown) =>
+		handleAgentRequest(
+			request(path, body),
+			configuration,
+			ctx(),
+			reader,
+			async () => false,
+			"fixture",
+		);
+	const detailed = await invoke("/agent/context", { view: "detailed" });
+	expect(detailed.status).toBe(200);
+	expect(await detailed.json()).toEqual({ view: "detailed" });
+	expect(reader).toHaveBeenLastCalledWith(undefined, undefined, "detailed");
+	expect(await (await invoke("/agent/context", {})).json()).toEqual({ view: "planning" });
+	expect((await invoke("/agent/changes", { view: "detailed" })).status).toBe(400);
+});

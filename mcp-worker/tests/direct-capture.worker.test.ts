@@ -192,3 +192,32 @@ it("exact capture retries remain read-only at the write-budget hard stop", async
 		).toThrow("WRITE_BUDGET_EXHAUSTED");
 	});
 });
+
+it("capture hour and client never assign a course; unscoped imports remain valid GENERAL todos", async () => {
+	const stub = env.SCC_SQLITE.getByName("capture-no-schedule-inference");
+	await stub.fetch("https://test.invalid/init");
+	await runInDurableObject(stub, (object: SccDurableObject) => {
+		for (const source of ["WATCHOS", "CHROMEBOOK"]) {
+			for (const hour of [9, 11, 14, 20]) {
+				const at = `2026-09-21T${String(hour).padStart(2, "0")}:00:00-04:00`;
+				const result = object.repository.captureTodo(
+					{
+						mutation_id: `no_schedule_${source}_${hour}`,
+						source,
+						raw_text: "Finish the worksheet",
+						captured_at: at,
+						timezone: "America/New_York",
+					},
+					() => "2026-09-22T01:00:00.000Z",
+				) as any;
+				expect(result.task).toMatchObject({
+					task_scope: "GENERAL",
+					section_id: null,
+					course_name: null,
+					status: "ACTIVE",
+				});
+				expect(result.task.capture.schedule_hint).toBeUndefined();
+			}
+		}
+	});
+});

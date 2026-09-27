@@ -28,6 +28,7 @@ export type SqliteDiagnosticSnapshot = {
 	outbox: {
 		authority_generation: number;
 		google_generation: number;
+		google_required_generation?: number;
 		pending: number;
 		oldest_pending_at: string | null;
 		failed: number;
@@ -551,7 +552,8 @@ export function buildSystemDiagnostic(input: BuildDiagnosticInput): Json {
 	const stuckOutbox = sqlite.outbox.pending > 0 && (outboxAge ?? 0) > 86_400;
 	const converged =
 		sqlite.outbox.pending === 0 &&
-		sqlite.outbox.authority_generation === sqlite.outbox.google_generation;
+		sqlite.outbox.google_generation >=
+			(sqlite.outbox.google_required_generation ?? sqlite.outbox.google_generation);
 	if (stuckOutbox)
 		action("Google downstream outbox has a pending obligation older than 24 hours.");
 	else if (sqlite.outbox.pending > 0 || !converged)

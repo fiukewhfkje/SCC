@@ -21,6 +21,9 @@ watch-app/DerivedData/
 *.pem
 *.key
 credentials.json
+.clasprc.json
+.clasprc.*.json
+apps-script/*/src/
 
 # Local course-plan payloads may contain private academic content
 imports/
