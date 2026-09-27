@@ -76,6 +76,7 @@ await client.connect(
 try {
 	const tools = (await client.listTools()).tools;
 	assert.deepEqual(tools.map((t) => t.name).sort(), [
+		"acknowledge_today_assessment",
 		"diagnostics",
 		"get_changes_since",
 		"get_context",
@@ -120,7 +121,7 @@ try {
 				endpoint: origin + "/agent/mcp",
 				authenticated_rest: true,
 				sdk_streamable_http: true,
-				read_only_isolation: true,
+				general_write_isolation: true,
 				repeated_poll_quiet: true,
 				invalid_cursor_reset: true,
 				context_bytes: JSON.stringify(context).length,

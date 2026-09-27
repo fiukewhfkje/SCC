@@ -708,7 +708,7 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 				if (path === "/v1/users/me") return response({ uid: "fixture-student" });
 				if (path.endsWith("/sections"))
 					return response({ section: [{ id: fixture.section_id }] });
-				if (path.endsWith("/assignments"))
+				if (path.endsWith("/grade_items"))
 					return response({ assignment: [fixture.assignment] });
 				return response({ event: [] });
 			},

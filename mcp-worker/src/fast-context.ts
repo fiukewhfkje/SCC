@@ -81,6 +81,13 @@ export function flatPlanningContext(input: Row) {
 					[
 						"item_key",
 						"assignment_id",
+						"type",
+						"grade_item_id",
+						"provider_metadata",
+						"assessment_kind",
+						"assessment_basis",
+						"assessment_date",
+						"planning_status",
 						"work_id",
 						"section_id",
 						"course_name",
@@ -93,6 +100,7 @@ export function flatPlanningContext(input: Row) {
 						"published",
 						"available",
 						"submission_state",
+						"manual_note",
 						"manual_completion_state",
 						"completion_state",
 						"actionability",
@@ -272,7 +280,11 @@ export function fastPlanningContext(input: Row) {
 		if (item.selection_mode === "REQUESTED_RANGE") delete item.selection_mode;
 		for (const key of ["completion_state", "manual_completion_state", "submission_state"])
 			if (item[key] === "UNKNOWN") delete item[key];
-		if (item.actionability === "AMBIGUOUS") delete item.actionability;
+		if (
+			item.actionability === "AMBIGUOUS" &&
+			item.selection_mode !== "PAST_DUE_PROVIDER_EVIDENCE"
+		)
+			delete item.actionability;
 		if (item.resolution_basis === "SOURCE_EVIDENCE") delete item.resolution_basis;
 		if (item.interpretation === "MODEL_OWNED") delete item.interpretation;
 		if (item.type === "event") delete item.type;

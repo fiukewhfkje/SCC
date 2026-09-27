@@ -1,3 +1,14 @@
+# Agent assessment capability update — September 27, 2026
+
+The bearer-authenticated Muse bridge now has one narrow reversible write:
+`acknowledge_today_assessment` / `POST /agent/assessment`. Existing OAuth read sessions
+remain read-only. Refresh the connector from the existing OpenAPI URL; keep its credential
+and working User-Agent. Muse performs semantic classification; the backend enforces signed
+exact today identities, current state, weekday after-3-PM timing, provenance and guarded undo.
+No backend model or paid inference call is used. Candidate scope is not an assessment label.
+See [the contract, audit and release report](planning-assessments-2026-09-27.md).
+The read-only descriptions below describe the original bridge and still apply to all other operations.
+
 # Read-only personal-agent access
 
 SCC already runs in Cloudflare Workers, with private SQLite Durable Objects, canonical

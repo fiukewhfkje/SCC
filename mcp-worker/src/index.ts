@@ -1,3 +1,10 @@
+import {
+	assessmentScope,
+	assessmentDigest,
+	readAssessmentToken,
+	signAssessmentToken,
+	ASSESSMENT_ACK_INSTRUCTIONS,
+} from "./assessment-acknowledgement.ts";
 import { readBoundedText } from "./collectors/response-body.ts";
 import { handleAgentRequest, type AgentEnvironment } from "./agent-bridge.ts";
 import { DictationService, type DictationAI } from "./dictation.ts";
@@ -284,7 +291,7 @@ const SCC_ROUTINE_CRON = "*/10 * * * *";
 const SCC_WORKER_PLACEMENT = "gcp:us-east4";
 
 export const GET_CONTEXT_TOOL_DESCRIPTION =
-	"PRIMARY READ for normal current school/planning/homework questions. One get_context call is normally sufficient: answer homework questions directly from raw teacher rows. Do not call again or escalate to diagnostics or SQL unless required evidence is genuinely absent or the user is explicitly debugging SCC. For broad current work request today ±7 days. Default planning_evidence groups SCHOOL manual tasks, assignments, generic events, teacher rows and college work by course; GENERAL todos stay separate. ACTIVE manual work is authoritative regardless of source availability or similar imported titles. For what's left/what else/am I done/next: subtract explicit DONE/COMPLETED work and clear semantic repeats in completed_reference or other completed planning items. Silently exclude clear completed matches; never mention them merely to say they are done. User-confirmed completion outranks stale reminders. Never confidently resurrect completed work; genuinely uncertain equivalence is AMBIGUOUS. One completed action never hides a separate unfinished action. Persist newly recognized high-confidence equivalents with the separate equivalence-link mutation, even when unfinished, and immediately disclose every new link. Treat equivalent_to as another representation of the same assignment. Backend owns exact keys and explicitly confirmed links; natural-language interpretation is model-owned. Read raw teacher text, useful cells, document context and manual_note as first-class evidence, even without formal assignments or homework labels. Events use date overlap, not homework classifiers. Missing required or stale configured sources means incomplete coverage, not no work; optional absent Stats teacher documents do not fail coverage. Current source authority outranks history. College NEAREST_UPCOMING is explicit; preserve selected source precedence and conflicts. Copy stable item_key/source_ref/task_id/work_id exactly; use source_task with the exact individual raw fragment only when no key exists. completed_reference selects exact relevant identities plus DONE facts marked within 30 days before the window through its end. view=detailed/include_history retrieves caches, ledger and provenance; read-only SQL retrieves full stored snapshots. Teacher scheduling: A row dated X describes activity associated with that class day, not an automatic homework due date. Homework first appears on 9/15 -> therefore due 9/15 night is INVALID. Before assigning urgency or an effective planning deadline, interpret surrounding chronological teacher rows returned by get_context. Repeated or differently worded work may be one ongoing assignment: continued, extended, reviewed, discussed, checked or used later, disappearing and reappearing, or later given an explicit deadline. Perform this semantic interpretation yourself; do not rely on backend phrase parsing or fuzzy matching. If nearby rows materially affect interpretation or apparently equivalent work spans days, no user-confirmed scheduling note settles it, and a likely ready-by point is inferred but not explicit, proactively propose it and ask the user to confirm; do not silently invent a deadline or stop at ambiguity. Model notices pattern -> reasons -> asks -> user explicitly confirms -> only then use the manual-note mutation. No confirmation means no persistent scheduling mutation. Planning authority, highest first: USER-CONFIRMED MANUAL NOTE > every provider/LMS due date > explicit teacher-source scheduling evidence > imported course-plan evidence > model inference > raw row/date appearance. Once confirmed, simply plan using that date: do not re-ask, re-litigate surrounding rows, repeatedly explain inference, surface weaker conflicting dates, or replace the note because another source disagrees. Revisit only on explicit user change/removal or a specific provenance/conflict question. User-confirmed needed for class / in class / by class on day X means the night before X for personal planning unless the user specifies otherwise: Thursday class -> Wednesday night. This is a planning convention, not a teacher timestamp; never fabricate 11:59 PM or another clock time, and preserve any exact time supplied by the user. Clearing the note resumes ordinary source reasoning.";
+	"Provider selection_mode only explains evidence selection: PAST_DUE_PROVIDER_EVIDENCE is not resolved overdue authority. Respect completion_state, actionability and planning_status; HISTORICAL in-class assessments are not overdue homework. Generic past items remain ambiguous until the model interprets teacher evidence. Explicit NOT_DONE outranks stale submission evidence. PRIMARY READ for normal current school/planning/homework questions. One get_context call is normally sufficient: answer homework questions directly from raw teacher rows. Do not call again or escalate to diagnostics or SQL unless required evidence is genuinely absent or the user is explicitly debugging SCC. For broad current work request today ±7 days. Default planning_evidence groups SCHOOL manual tasks, assignments, generic events, teacher rows and college work by course; GENERAL todos stay separate. ACTIVE manual work is authoritative regardless of source availability or similar imported titles. For what's left/what else/am I done/next: subtract explicit DONE/COMPLETED work and clear semantic repeats in completed_reference or other completed planning items. Silently exclude clear completed matches; never mention them merely to say they are done. User-confirmed completion outranks stale reminders. Never confidently resurrect completed work; genuinely uncertain equivalence is AMBIGUOUS. One completed action never hides a separate unfinished action. Persist newly recognized high-confidence equivalents with the separate equivalence-link mutation, even when unfinished, and immediately disclose every new link. Treat equivalent_to as another representation of the same assignment. Backend owns exact keys and explicitly confirmed links; natural-language interpretation is model-owned. Read raw teacher text, useful cells, document context and manual_note as first-class evidence, even without formal assignments or homework labels. Events use date overlap, not homework classifiers. Missing required or stale configured sources means incomplete coverage, not no work; optional absent Stats teacher documents do not fail coverage. Current source authority outranks history. College NEAREST_UPCOMING is explicit; preserve selected source precedence and conflicts. Copy stable item_key/source_ref/task_id/work_id exactly; use source_task with the exact individual raw fragment only when no key exists. completed_reference selects exact relevant identities plus DONE facts marked within 30 days before the window through its end. view=detailed/include_history retrieves caches, ledger and provenance; read-only SQL retrieves full stored snapshots. Teacher scheduling: A row dated X describes activity associated with that class day, not an automatic homework due date. Homework first appears on 9/15 -> therefore due 9/15 night is INVALID. Before assigning urgency or an effective planning deadline, interpret surrounding chronological teacher rows returned by get_context. Repeated or differently worded work may be one ongoing assignment: continued, extended, reviewed, discussed, checked or used later, disappearing and reappearing, or later given an explicit deadline. Perform this semantic interpretation yourself; do not rely on backend phrase parsing or fuzzy matching. If nearby rows materially affect interpretation or apparently equivalent work spans days, no user-confirmed scheduling note settles it, and a likely ready-by point is inferred but not explicit, proactively propose it and ask the user to confirm; do not silently invent a deadline or stop at ambiguity. Model notices pattern -> reasons -> asks -> user explicitly confirms -> only then use the manual-note mutation. No confirmation means no persistent scheduling mutation. Planning authority, highest first: USER-CONFIRMED MANUAL NOTE > every provider/LMS due date > explicit teacher-source scheduling evidence > imported course-plan evidence > model inference > raw row/date appearance. Once confirmed, simply plan using that date: do not re-ask, re-litigate surrounding rows, repeatedly explain inference, surface weaker conflicting dates, or replace the note because another source disagrees. Revisit only on explicit user change/removal or a specific provenance/conflict question. User-confirmed needed for class / in class / by class on day X means the night before X for personal planning unless the user specifies otherwise: Thursday class -> Wednesday night. This is a planning convention, not a teacher timestamp; never fabricate 11:59 PM or another clock time, and preserve any exact time supplied by the user. Clearing the note resumes ordinary source reasoning.";
 
 export const CREATE_MANUAL_TASK_TOOL_DESCRIPTION =
 	"Create one first-class manual school task for an exact canonical high-school section_id. Send a concise title and optional exact ISO due_at with a timezone; the Worker stores structured time and does not parse natural-language dates. ChatGPT/caller must interpret day/date language before calling. When a due day is clear but no clock time is given, the caller convention is 11:59 PM America/New_York on that date; use a clearly stated time exactly when one is given. Supply the same mutation_id when retrying the same logical create so the retry is idempotent and returns the same task; different mutation IDs intentionally allow identical tasks.";
@@ -390,7 +397,7 @@ export const CONTEXT_SEMANTICS = Object.freeze({
 	schoology_events_are_agenda_evidence: true,
 	schoology_events_are_not_assignments_or_completion_tracked: true,
 	manual_true_can_mark_done: true,
-	manual_false_never_overrides_schoology_submitted: true,
+	manual_reopen_overrides_stale_schoology_submitted: true,
 	completed_items_must_not_hide_other_plausible_work: true,
 	missing_or_unhealthy_sources_mean_incomplete_coverage_not_no_work: true,
 	schoology_is_read_only: true,
@@ -1696,6 +1703,9 @@ export async function getProductionContext(
 		source_system: context.source_system ?? {},
 		school_work: normalizeArray((context as unknown as Record<string, unknown>).school_work),
 		manual_done: normalizeArray(context.manual_done),
+		completion_provenance: normalizeArray(
+			(context as unknown as Record<string, unknown>).completion_provenance,
+		),
 		completion_aliases: normalizeArray(
 			(context as unknown as Record<string, unknown>).completion_aliases,
 		),
@@ -4161,8 +4171,16 @@ export default {
 				request,
 				env,
 				ctx,
-				async (from, to) =>
-					buildPlanningResponse(await getProductionContext(env, from, to)),
+				async (from, to) => {
+					const context = await getProductionContext(env, from, to);
+					return {
+						...buildPlanningResponse(context),
+						today_assessment_acknowledgement_scope: await assessmentScope(
+							context,
+							env.SCC_OAUTH_SIGNING_SECRET,
+						),
+					};
+				},
 				async () => {
 					const principal = await authenticateRequest(request, agentEnv);
 					return Boolean(
@@ -4171,8 +4189,41 @@ export default {
 						!hasScope(principal, WRITE_SCOPE),
 					);
 				},
-				`${GET_CONTEXT_TOOL_DESCRIPTION.replace("Do not call again or escalate to diagnostics or SQL unless required evidence is genuinely absent or the user is explicitly debugging SCC.", "Use agent diagnostics when get_context shows degraded/incomplete coverage, suspicious warnings, a request behaves unexpectedly, or the user is debugging SCC; optional health is not required before get_context. Never use SQL on this bridge.")} This endpoint is strictly read-only: do not attempt the mutation or SQL tools described by the legacy context contract. Ask the user to make any confirmed changes in their existing SCC client.`,
+				`${GET_CONTEXT_TOOL_DESCRIPTION.replace("Do not call again or escalate to diagnostics or SQL unless required evidence is genuinely absent or the user is explicitly debugging SCC.", "Use agent diagnostics when get_context shows degraded/incomplete coverage, suspicious warnings, a request behaves unexpectedly, or the user is debugging SCC; optional health is not required before get_context. Never use SQL on this bridge.")} This endpoint permits only the narrow assessment acknowledgement described here; all other mutation and SQL tools remain unavailable. ${ASSESSMENT_ACK_INSTRUCTIONS}`,
 				() => getSystemDiagnostic(env),
+				async ({ action, token }) => {
+					const claim = await readAssessmentToken(token, env.SCC_OAUTH_SIGNING_SECRET);
+					if (
+						(action === "ACKNOWLEDGE" && claim.kind !== "today") ||
+						(action === "UNDO" && claim.kind !== "undo")
+					)
+						throw Error("ASSESSMENT_TOKEN_KIND");
+					const ack_id =
+						action === "ACKNOWLEDGE"
+							? `muse_assessment_${await assessmentDigest([claim.day, claim.item_key])}`
+							: String(claim.ack_id);
+					const response = await sqliteStub(env).fetch(
+						"https://scc-sqlite.internal/agent/assessment-acknowledgement",
+						{
+							method: "POST",
+							headers: { "content-type": "application/json" },
+							body: JSON.stringify({ ...claim, action, ack_id }),
+						},
+					);
+					if (!response.ok) throw Error("ASSESSMENT_REJECTED");
+					const { result } = await response.json<{ result: Record<string, unknown> }>();
+					return {
+						...result,
+						...(action === "ACKNOWLEDGE"
+							? {
+									undo_token: await signAssessmentToken(
+										{ kind: "undo", ack_id, item_key: claim.item_key },
+										env.SCC_OAUTH_SIGNING_SECRET,
+									),
+								}
+							: {}),
+					};
+				},
 			);
 		}
 		if (path.startsWith("/dictation/")) {

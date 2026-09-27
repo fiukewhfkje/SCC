@@ -80,10 +80,10 @@ describe("SCC Durable Object SQLite foundation", () => {
 			expect(repository.schemaInfo().version).toBe(SCC_SQLITE_SCHEMA_VERSION);
 			expect(
 				repository.schemaInfo().migrations.map((migration) => migration.version),
-			).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
+			).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
 			expect(repository.count("work_items")).toBe(0);
 			expect(applySccMigrations(state.storage)).toBe(SCC_SQLITE_SCHEMA_VERSION);
-			expect(repository.schemaInfo().migrations).toHaveLength(17);
+			expect(repository.schemaInfo().migrations).toHaveLength(18);
 			const tables = state.storage.sql
 				.exec<{ name: string }>(
 					"SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE '_cf_%' ORDER BY name",
@@ -92,6 +92,7 @@ describe("SCC Durable Object SQLite foundation", () => {
 				.map((row) => row.name);
 			expect(tables).toEqual([
 				"_sql_schema_migrations",
+				"assessment_acknowledgements",
 				"collector_state",
 				"completion_aliases",
 				"completion_provenance",
@@ -165,6 +166,8 @@ describe("SCC Durable Object SQLite foundation", () => {
 			state.storage.sql.exec("DROP TABLE completion_aliases");
 			state.storage.sql.exec("DROP TABLE completion_provenance");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version=17");
+			state.storage.sql.exec("DROP TABLE IF EXISTS assessment_acknowledgements");
+			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version=18");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 16");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 15");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 14");
@@ -231,6 +234,8 @@ describe("SCC Durable Object SQLite foundation", () => {
 			state.storage.sql.exec("DROP TABLE completion_aliases");
 			state.storage.sql.exec("DROP TABLE completion_provenance");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version=17");
+			state.storage.sql.exec("DROP TABLE IF EXISTS assessment_acknowledgements");
+			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version=18");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 16");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 15");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 14");

@@ -494,6 +494,8 @@ it("schema 17 conservatively preserves historical completion and normalizes lega
 		const sql = state.storage.sql;
 		sql.exec("DROP TABLE completion_provenance");
 		sql.exec("DELETE FROM _sql_schema_migrations WHERE version=17");
+		sql.exec("DROP TABLE IF EXISTS assessment_acknowledgements");
+		sql.exec("DELETE FROM _sql_schema_migrations WHERE version=18");
 		for (const key of ["section:stats:assignment:a", "schoology:assignment:stats:a"])
 			sql.exec(
 				"INSERT INTO legacy_manual_done(item_key,done,marked_at,updated_at) VALUES (?,1,?,?)",
@@ -501,7 +503,7 @@ it("schema 17 conservatively preserves historical completion and normalizes lega
 				start,
 				start,
 			);
-		expect(applySccMigrations(state.storage)).toBe(17);
+		expect(applySccMigrations(state.storage, 17)).toBe(17);
 		expect(
 			sql
 				.exec("SELECT identity_key,direct_done,inherited_done FROM completion_provenance")

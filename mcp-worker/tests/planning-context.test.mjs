@@ -49,7 +49,7 @@ test("similar titles and different due identities are never silently completed",
 		assert.equal(task.completion_state, "UNKNOWN");
 	}
 });
-test("provider submission outranks a not-done manual overlay", () => {
+test("explicit reopen outranks stale provider submission", () => {
 	const resolved = resolvedAssignment(
 		{
 			item_key: "provider:1",
@@ -58,10 +58,10 @@ test("provider submission outranks a not-done manual overlay", () => {
 		},
 		{ done: false },
 	);
-	assert.equal(resolved.actionability, "COMPLETED");
+	assert.equal(resolved.actionability, "ACTIONABLE");
 	assert.equal(resolved.manual_completion_state, "NOT_DONE");
 	assert.equal(resolved.submission_state, "SUBMITTED");
-	assert.equal(resolved.resolution_basis, "PROVIDER_SUBMISSION");
+	assert.equal(resolved.resolution_basis, "MANUAL_DONE");
 });
 test("historical reminders cannot resurrect completed or unknown work", async () => {
 	const tasks = await resolveSourceTasks(

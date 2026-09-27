@@ -129,7 +129,7 @@ test("Schoology normalizes users, sections, assignments, and events", async () =
 				return json({
 					section: [{ id: "101", course_id: "11", section_title: "Physics" }],
 				});
-			if (url.pathname === "/v1/sections/101/assignments")
+			if (url.pathname === "/v1/sections/101/grade_items")
 				return json({
 					assignment: [{ id: "501", title: "Lab", due: "2026-09-01 23:59:00" }],
 				});
@@ -196,7 +196,7 @@ test("Schoology throttling is structured and one failed subroute yields PARTIAL"
 			const url = new URL(String(input));
 			if (url.pathname === "/v1/users/me") return json({ uid: "42", name: "Fixture User" });
 			if (url.pathname.endsWith("/sections")) return json({ section: [{ id: "101" }] });
-			if (url.pathname.endsWith("/assignments"))
+			if (url.pathname.endsWith("/grade_items"))
 				return json({ error: "temporarily_unavailable" }, 503);
 			return json({ event: [] });
 		},
@@ -634,4 +634,54 @@ test("Blackboard retains explicit cancellation metadata", async () => {
 	});
 	assert.equal(result.complete, true);
 	assert.equal(result.items[0].provider_metadata.cancelled, true);
+});
+
+test("Schoology grade columns and external tools retain exact grade identities and raw completion metadata", async () => {
+	const result = await collectSchoology({
+		source_id: "collector:schoology",
+		scope_id: "all",
+		consumer_key: "key",
+		consumer_secret: "secret",
+		section_ids: ["101"],
+		events_from: "2026-09-01",
+		events_to: "2026-10-01",
+		fetch_impl: async (input) => {
+			const url = new URL(String(input));
+			if (url.pathname === "/v1/users/me") return Response.json({ id: 1 });
+			if (url.pathname === "/v1/users/1/sections")
+				return Response.json({ section: [{ id: 101, course_title: "Bio" }] });
+			if (url.pathname === "/v1/sections/101/grade_items")
+				return Response.json({
+					assignment: [
+						{
+							id: 11,
+							grade_item_id: 0,
+							type: "grade_column",
+							title: "Unit 1",
+							due: "2026-09-10 23:59:00",
+							completed: 1,
+							completion_status: "",
+							grading_category: "40000002",
+						},
+						{
+							id: 12,
+							grade_item_id: 99,
+							type: "external_tool",
+							title: "Reading",
+							due: "2026-10-01 12:00:00",
+							completed: 1,
+						},
+					],
+				});
+			if (url.pathname === "/v1/users/1/events") return Response.json({ event: [] });
+			throw Error("Unexpected URL");
+		},
+	});
+	const items = result.items.filter((i) => i.kind === "SCHOOLOGY_ASSIGNMENT");
+	assert.equal(items.length, 2);
+	assert.equal(items[0].item_id, "schoology:assignment:101:11");
+	assert.equal(items[0].content.type, "grade_column");
+	assert.equal(items[1].content.grade_item_id, 99);
+	assert.equal(items[1].content.completed, 1);
+	assert.equal(items[1].content.submission_state, undefined);
 });

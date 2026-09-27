@@ -1,3 +1,7 @@
+import {
+	assessmentAcknowledgementInput,
+	ASSESSMENT_ACK_INSTRUCTIONS,
+} from "./assessment-acknowledgement.ts";
 /** Transport and snapshot comparison only. SCC's existing planning reader owns semantics. */
 import {
 	agentHealth,
@@ -24,6 +28,9 @@ const date = z
 	.optional();
 export const contextInput = z.object({ from: date, to: date }).strict();
 const changesInput = contextInput.extend({ cursor: z.string().max(MAX_CURSOR).optional() });
+export type AssessmentWriter = (
+	input: z.infer<typeof assessmentAcknowledgementInput>,
+) => Promise<Row>;
 export type AgentReader = (from?: string, to?: string) => Promise<Row>;
 const response = (data: unknown, status = 200, headers: Record<string, string> = {}) =>
 	Response.json(data, { status, headers: { "cache-control": "no-store", ...headers } });
@@ -190,17 +197,16 @@ export function createAgentServer(
 	secret: string,
 	instructions: string,
 	diagnosticReader?: DiagnosticReader,
+	assessmentWriter?: AssessmentWriter,
 ) {
 	instructions = `${AGENT_FLOW} ${instructions}`;
-	const server = new McpServer(
-		{ name: "SCC Lite Read-only Agents", version: "1.0.0" },
-		{ instructions },
-	);
+	const server = new McpServer({ name: "SCC Lite Agents", version: "1.0.0" }, { instructions });
 	const register = (
 		name: string,
 		description: string,
 		schema: z.ZodObject<any>,
 		fn: (input: any) => Promise<Row>,
+		readOnly = true,
 	) =>
 		server.registerTool(
 			name,
@@ -208,7 +214,7 @@ export function createAgentServer(
 				description,
 				inputSchema: schema,
 				annotations: {
-					readOnlyHint: true,
+					readOnlyHint: readOnly,
 					destructiveHint: false,
 					idempotentHint: true,
 					openWorldHint: false,
@@ -251,6 +257,14 @@ export function createAgentServer(
 	register("diagnostics", DIAGNOSTICS_DESCRIPTION, z.object({}).strict(), () =>
 		agentDiagnostics(reader, diagnosticReader),
 	);
+	if (assessmentWriter)
+		register(
+			"acknowledge_today_assessment",
+			ASSESSMENT_ACK_INSTRUCTIONS,
+			assessmentAcknowledgementInput,
+			assessmentWriter,
+			false,
+		);
 	return server;
 }
 export function agentOpenApi(origin: string, instructions: string) {
@@ -258,11 +272,13 @@ export function agentOpenApi(origin: string, instructions: string) {
 	const operation = (operationId: string, schema: Row) => ({
 		operationId,
 		description:
-			operationId === "get_context"
-				? instructions
-				: operationId === "diagnostics"
-					? DIAGNOSTICS_DESCRIPTION
-					: "Read-only canonical SCC snapshot. Retain cursors on errors; baseline/reset is not a notification.",
+			operationId === "acknowledge_today_assessment"
+				? ASSESSMENT_ACK_INSTRUCTIONS
+				: operationId === "get_context"
+					? instructions
+					: operationId === "diagnostics"
+						? DIAGNOSTICS_DESCRIPTION
+						: "Read-only canonical SCC snapshot. Retain cursors on errors; baseline/reset is not a notification.",
 		security: [{ bearerAuth: [] }],
 		requestBody: { required: true, content: { "application/json": { schema } } },
 		responses: {
@@ -285,13 +301,24 @@ export function agentOpenApi(origin: string, instructions: string) {
 	return {
 		openapi: "3.1.0",
 		info: {
-			title: "SCC Lite Read-only Agent API",
+			title: "SCC Lite Agent API",
 			version: "1.0.0",
 			description: instructions,
 		},
 		servers: [{ url: origin }],
 		components: { securitySchemes: { bearerAuth: { type: "http", scheme: "bearer" } } },
 		paths: {
+			"/agent/assessment": {
+				post: operation("acknowledge_today_assessment", {
+					type: "object",
+					required: ["action", "token"],
+					properties: {
+						action: { type: "string", enum: ["ACKNOWLEDGE", "UNDO"] },
+						token: { type: "string", maxLength: 8000 },
+					},
+					additionalProperties: false,
+				}),
+			},
 			"/agent/context": {
 				post: operation("get_context", {
 					type: "object",
@@ -334,6 +361,7 @@ export async function handleAgentRequest(
 	oauth: () => Promise<boolean>,
 	instructions: string,
 	diagnosticReader?: DiagnosticReader,
+	assessmentWriter?: AssessmentWriter,
 ): Promise<Response> {
 	const url = new URL(request.url);
 	const secret = env.SCC_AGENT_READ_TOKEN;
@@ -353,10 +381,14 @@ export async function handleAgentRequest(
 	if (url.pathname === "/agent/openapi.json" && request.method === "GET")
 		return response(agentOpenApi(url.origin, instructions));
 	const token = request.headers.get("authorization")?.match(/^Bearer (\S+)$/)?.[1] ?? "";
-	if (!(await tokenEqual(token, secret)) && !(await oauth()))
+	const bearerAuthorized = await tokenEqual(token, secret);
+	if (!bearerAuthorized && !(await oauth()))
 		return response({ error: "unauthorized" }, 401, {
 			"www-authenticate": `Bearer resource_metadata="${url.origin}/.well-known/oauth-protected-resource/agent/mcp", scope="scc:read"`,
 		});
+	// Existing read-only OAuth grants never gain mutation authority. Muse uses the
+	// explicitly enabled dedicated bearer credential plus a server-issued capability.
+	const scopedWriter = bearerAuthorized ? assessmentWriter : undefined;
 	try {
 		if (request.method === "POST") {
 			const body = await readBoundedText(new Response(request.body), 100000);
@@ -366,9 +398,26 @@ export async function handleAgentRequest(
 				body,
 			});
 		}
+		if (url.pathname === "/agent/assessment" && request.method === "POST" && scopedWriter) {
+			const parsed = assessmentAcknowledgementInput.safeParse(await request.json());
+			if (!parsed.success) return response({ error: "invalid_input" }, 400);
+			try {
+				return response(await scopedWriter(parsed.data));
+			} catch {
+				return response(
+					{
+						error: "assessment_rejected",
+						message:
+							"Not eligible, stale context, invalid token, or changed since acknowledgement. Read fresh context; do not broaden the write.",
+					},
+					409,
+				);
+			}
+		}
 		if (url.pathname === "/agent/mcp")
 			return await createMcpHandler(
-				() => createAgentServer(reader, secret, instructions, diagnosticReader),
+				() =>
+					createAgentServer(reader, secret, instructions, diagnosticReader, scopedWriter),
 				{
 					route: "/agent/mcp",
 				},

@@ -1,3 +1,10 @@
+import {
+	assessmentClock,
+	assessmentCandidates,
+	assessmentDigest,
+	type AssessmentCandidate,
+} from "./assessment-acknowledgement.ts";
+import { planningContext } from "./planning-context.ts";
 import { canonicalCompletionKey, schoologyCompletionIdentities } from "./manual-done.ts";
 import { buildSqliteGoogleContext, explicitlySyntheticEvidence } from "./phase4-shadow.ts";
 import { signedAppsScriptRequest, type AppsScriptClientEnv } from "./apps-script-client.ts";
@@ -18,7 +25,7 @@ import {
 	serializeSourceStructure,
 } from "./source-structure.ts";
 
-export const SCC_SQLITE_SCHEMA_VERSION = 17;
+export const SCC_SQLITE_SCHEMA_VERSION = 18;
 export const SCC_SQLITE_BACKFILL_VERSION = 1;
 
 export type SccMirrorCategory =
@@ -658,6 +665,18 @@ const MIGRATIONS: readonly Migration[] = [
 			 direct_done = MAX(completion_provenance.direct_done, excluded.direct_done),
 			 updated_at = CASE WHEN excluded.updated_at > completion_provenance.updated_at
 				 THEN excluded.updated_at ELSE completion_provenance.updated_at END`,
+		],
+	},
+	{
+		version: 18,
+		name: "muse-assessment-acknowledgements",
+		statements: [
+			`CREATE TABLE assessment_acknowledgements (
+	 ack_id TEXT PRIMARY KEY, item_key TEXT NOT NULL, day TEXT NOT NULL,
+	 state TEXT NOT NULL CHECK(state IN ('ACKNOWLEDGED','UNDONE')),
+	 evidence_json TEXT NOT NULL, completion_guard TEXT NOT NULL,
+	 result_json TEXT NOT NULL, updated_at TEXT NOT NULL
+	)`,
 		],
 	},
 ];
@@ -1972,6 +1991,219 @@ export class SccRepository {
 					: null,
 			},
 		};
+	}
+
+	// Only the private Durable Object binding can call this method. Public adapters
+	// must validate the server-signed context token before reaching it.
+	assessmentReadGuard(): string {
+		return stableJson([
+			...[
+				"legacy_manual_done",
+				"completion_aliases",
+				"completion_provenance",
+				"manual_state",
+				"manual_notes",
+				"source_context",
+				"source_document_context",
+				"work_evidence",
+				"courses",
+				"source_health",
+			].map((table) => this.sql.exec(`SELECT * FROM ${table} ORDER BY 1`).toArray()),
+			this.sql
+				.exec(
+					"SELECT source_id,semantic_fingerprint FROM collector_state ORDER BY source_id",
+				)
+				.toArray(),
+		]);
+	}
+	private assessmentCompletionGuard(itemKey: string): string {
+		const identity = this.completionIdentities();
+		const keys = new Set([identity.canonical(itemKey)]);
+		const aliases = this.equivalenceAliases();
+		const evidence = this.sql
+			.exec<SqlRow>(
+				"SELECT work_id,source_item_id FROM work_evidence ORDER BY work_id,source_item_id",
+			)
+			.toArray();
+		let changed = true;
+		while (changed) {
+			const size = keys.size;
+			for (const a of aliases)
+				if (
+					keys.has(identity.canonical(a.item_key)) ||
+					keys.has(identity.canonical(a.alias_key))
+				) {
+					keys.add(identity.canonical(a.item_key));
+					keys.add(identity.canonical(a.alias_key));
+				}
+			for (const e of evidence)
+				if (
+					keys.has(identity.canonical(String(e.source_item_id))) ||
+					keys.has(`work:${e.work_id}`)
+				) {
+					keys.add(identity.canonical(String(e.source_item_id)));
+					keys.add(`work:${e.work_id}`);
+				}
+			changed = keys.size !== size;
+		}
+		return stableJson({
+			keys: [...keys].sort(),
+			ledger: this.sql
+				.exec<SqlRow>("SELECT * FROM legacy_manual_done ORDER BY item_key")
+				.toArray()
+				.filter((r) => keys.has(identity.canonical(String(r.item_key)))),
+			claims: this.completionProvenanceRows()
+				.filter((r) => keys.has(identity.canonical(r.identity_key)))
+				.sort((a, b) => a.identity_key.localeCompare(b.identity_key)),
+			manual: this.sql
+				.exec<SqlRow>("SELECT * FROM manual_state ORDER BY work_id")
+				.toArray()
+				.filter((r) => keys.has(`work:${r.work_id}`)),
+			tasks: this.sql
+				.exec<SqlRow>("SELECT task_id,status,updated_at FROM manual_tasks ORDER BY task_id")
+				.toArray()
+				.filter((r) => keys.has(`manual:${r.task_id}`)),
+		});
+	}
+	async acknowledgeAssessment(input: JsonRecord, now = new Date()): Promise<JsonRecord> {
+		const action = input.action;
+		const clock = assessmentClock(now);
+		const itemKey = boundedText(input.item_key, "item_key", 240, true);
+		const ackId = boundedText(input.ack_id, "ack_id", 160, true);
+		if (!/^muse_assessment_[A-Za-z0-9_-]+$/.test(ackId)) throw Error("ASSESSMENT_ID_INVALID");
+		const existing = one(
+			this.sql.exec<SqlRow>(
+				"SELECT * FROM assessment_acknowledgements WHERE ack_id=?",
+				ackId,
+			),
+		);
+		if (existing && existing.item_key !== itemKey) throw Error("ASSESSMENT_ID_CONFLICT");
+		if (action === "ACKNOWLEDGE" && existing) {
+			if (
+				existing.state !== "ACKNOWLEDGED" ||
+				existing.completion_guard !== this.assessmentCompletionGuard(itemKey)
+			)
+				throw Error("ASSESSMENT_ALREADY_REOPENED_OR_CHANGED");
+			return { ...jsonRecord(existing.result_json), replay: true, changed: false };
+		}
+		if (action === "UNDO") {
+			if (!existing) throw Error("ASSESSMENT_ACK_NOT_FOUND");
+			if (existing.state === "UNDONE")
+				return {
+					ack_id: ackId,
+					item_key: itemKey,
+					done: false,
+					replay: true,
+					changed: false,
+				};
+			return this.commitAssessment(input, null, null, now);
+		}
+		if (action !== "ACKNOWLEDGE" || !clock.allowed || input.day !== clock.day)
+			throw Error("ASSESSMENT_NOT_TODAY_AFTER_SCHOOL");
+		const guard = this.assessmentReadGuard();
+		const raw = this.phase4Context(clock.day, clock.day, clock.day, now).context;
+		const context = await planningContext(raw);
+		const candidate = assessmentCandidates(context, clock.day).find(
+			(c) => c.item_key === itemKey,
+		);
+		if (!candidate || (await assessmentDigest(candidate)) !== input.digest)
+			throw Error("ASSESSMENT_NOT_ELIGIBLE_OR_STALE");
+		return this.commitAssessment(input, candidate, guard, now);
+	}
+	private commitAssessment(
+		input: JsonRecord,
+		candidate: AssessmentCandidate | null,
+		guard: string | null,
+		now: Date,
+	): JsonRecord {
+		if (this.writeBudget && !this.writeBudget.inMutationScope)
+			return this.budgeted(
+				"muse_assessment_acknowledgement",
+				"ESSENTIAL",
+				600,
+				() => this.commitAssessment(input, candidate, guard, now),
+				"muse_assessment",
+			);
+		return this.storage.transactionSync(() => {
+			const ackId = String(input.ack_id),
+				itemKey = String(input.item_key);
+			const existing = one(
+				this.sql.exec<SqlRow>(
+					"SELECT * FROM assessment_acknowledgements WHERE ack_id=?",
+					ackId,
+				),
+			);
+			if (input.action === "ACKNOWLEDGE") {
+				if (!candidate || guard !== this.assessmentReadGuard() || existing)
+					throw Error("ASSESSMENT_STATE_CHANGED");
+				const result = this.mutateManual(
+					{
+						operation: "mark_done",
+						mutation_id: ackId,
+						updated_by: "muse-assessment",
+						input: {
+							item_key: itemKey,
+							title: candidate.title,
+							note: `Muse assessment acknowledgement ${ackId} for ${candidate.day}`,
+							assessment_acknowledgement: {
+								day: candidate.day,
+								source_ref: candidate.source_ref,
+								evidence_digest: input.digest,
+								semantic_classifier: "MUSE",
+							},
+						},
+					},
+					() => now.toISOString(),
+				);
+				const receipt = {
+					...result,
+					ack_id: ackId,
+					item_key: itemKey,
+					provenance: "MUSE_ASSESSMENT_ACKNOWLEDGEMENT",
+				};
+				this.sql.exec(
+					"INSERT INTO assessment_acknowledgements(ack_id,item_key,day,state,evidence_json,completion_guard,result_json,updated_at) VALUES (?,?,?,?,?,?,?,?)",
+					ackId,
+					itemKey,
+					candidate.day,
+					"ACKNOWLEDGED",
+					stableJson(candidate),
+					this.assessmentCompletionGuard(itemKey),
+					stableJson(receipt),
+					now.toISOString(),
+				);
+				return receipt;
+			}
+			if (
+				!existing ||
+				existing.state !== "ACKNOWLEDGED" ||
+				existing.completion_guard !== this.assessmentCompletionGuard(itemKey)
+			)
+				throw Error("ASSESSMENT_CHANGED_SINCE_ACKNOWLEDGEMENT");
+			const result = this.mutateManual(
+				{
+					operation: "unmark_done",
+					mutation_id: `${ackId}_undo`,
+					updated_by: "muse-assessment-undo",
+					input: {
+						item_key: itemKey,
+						note: `User reopened Muse assessment acknowledgement ${ackId}`,
+					},
+				},
+				() => now.toISOString(),
+			);
+			this.sql.exec(
+				"UPDATE assessment_acknowledgements SET state='UNDONE',updated_at=? WHERE ack_id=?",
+				now.toISOString(),
+				ackId,
+			);
+			return {
+				...result,
+				ack_id: ackId,
+				item_key: itemKey,
+				provenance: "MUSE_ASSESSMENT_UNDO",
+			};
+		});
 	}
 
 	phase4Context(from: string, to: string, today: string, now = new Date()) {
@@ -6247,6 +6479,33 @@ export class SccDurableObject {
 	async fetch(request: Request): Promise<Response> {
 		const path = new URL(request.url).pathname;
 		try {
+			if (path === "/agent/assessment-acknowledgement" && request.method === "POST") {
+				try {
+					const result = await this.repository.acknowledgeAssessment(
+						await request.json<JsonRecord>(),
+					);
+					if (result.changed === true && result.replay !== true)
+						await this.writeBudget.runKnownWrite(
+							{
+								category: "manual_outbox_alarm",
+								importance: "BACKGROUND",
+								source: "google_outbox",
+							},
+							1,
+							() => this.state.storage.setAlarm(Date.now()),
+						);
+					return Response.json({ ok: true, result });
+				} catch (error) {
+					return Response.json(
+						{
+							ok: false,
+							error: error instanceof Error ? error.message : "ASSESSMENT_REJECTED",
+						},
+						{ status: 409 },
+					);
+				}
+			}
+
 			if (path === "/diagnostics" && request.method === "GET") {
 				const alarm = await this.state.storage.getAlarm();
 				let budget: SqliteDiagnosticSnapshot["write_budget"];

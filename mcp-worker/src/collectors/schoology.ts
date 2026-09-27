@@ -368,7 +368,7 @@ export async function collectSchoology(input: SchoologyCollectorInput): Promise<
 		for (const sectionId of [...new Set(sectionIds)].slice(0, 50)) {
 			try {
 				const assignments = await getAll(
-					`/v1/sections/${encodeURIComponent(sectionId)}/assignments`,
+					`/v1/sections/${encodeURIComponent(sectionId)}/grade_items`,
 					"assignment",
 					input,
 				);
@@ -382,6 +382,11 @@ export async function collectSchoology(input: SchoologyCollectorInput): Promise<
 								"title",
 								"description",
 								"due",
+								"grade_item_id",
+								"assignment_type",
+								"completed",
+								"completion_status",
+								"web_url",
 								"grading_category",
 								"grading_period",
 								"grading_scale",

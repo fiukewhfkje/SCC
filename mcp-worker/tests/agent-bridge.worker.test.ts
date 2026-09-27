@@ -87,6 +87,7 @@ it("fails closed, limits traffic, rejects origins, and never exposes other SCC r
 	expect(openapi.paths["/agent/diagnostics"].post.description).toContain("get_context shows");
 	expect(openapi.paths["/agent/health"].get.description).toContain("not a prerequisite");
 	expect(Object.keys(openapi.paths)).toEqual([
+		"/agent/assessment",
 		"/agent/context",
 		"/agent/changes",
 		"/agent/diagnostics",
@@ -269,7 +270,11 @@ it("real SQLite context is identical, preserves notes and unknown dates, detects
 	const actual = await (
 		await worker.fetch(request("/agent/context", {}), testEnv, ctx())
 	).json<any>();
-	expect(actual).toEqual(buildPlanningResponse(await getProductionContext(testEnv)));
+	expect({ ...actual, today_assessment_acknowledgement_scope: undefined }).toEqual({
+		...buildPlanningResponse(await getProductionContext(testEnv)),
+		today_assessment_acknowledgement_scope: undefined,
+	});
+	expect(actual.today_assessment_acknowledgement_scope).toEqual([]);
 	const course = actual.planning_evidence.courses[0];
 	expect(course.teacher_sources[0].rows[0].manual_note).toBe(
 		"Confirmed: needed for class Thursday",
@@ -294,6 +299,7 @@ it("real SQLite context is identical, preserves notes and unknown dates, detects
 			"get_context shows",
 		);
 		expect(tools.map((t) => t.name).sort()).toEqual([
+			"acknowledge_today_assessment",
 			"diagnostics",
 			"get_changes_since",
 			"get_context",
@@ -471,4 +477,53 @@ it("diagnostics validates empty input and preserves authentication, rate and Use
 		);
 		expect(response.status).toBe(200);
 	}
+});
+it("assessment REST rejects arbitrary writes and read-only OAuth never acquires write authority", async () => {
+	expect(
+		(
+			await worker.fetch(
+				request("/agent/assessment", {
+					action: "ACKNOWLEDGE",
+					token: "invalid-token-padding",
+				}),
+				configuration,
+				ctx(),
+			)
+		).status,
+	).toBe(409);
+	expect(
+		(
+			await worker.fetch(
+				request("/agent/assessment", {
+					action: "ACKNOWLEDGE",
+					token: "invalid-token-padding",
+					item_key: "arbitrary",
+				}),
+				configuration,
+				ctx(),
+			)
+		).status,
+	).toBe(400);
+	const token = await signOAuthPayload(
+		{
+			typ: "access",
+			aud: origin + "/agent/mcp",
+			scope: "scc:read",
+			exp: Math.floor(Date.now() / 1000) + 300,
+		},
+		configuration.SCC_OAUTH_SIGNING_SECRET,
+	);
+	expect(
+		(
+			await worker.fetch(
+				request(
+					"/agent/assessment",
+					{ action: "ACKNOWLEDGE", token: "invalid-token-padding" },
+					token,
+				),
+				configuration,
+				ctx(),
+			)
+		).status,
+	).toBe(404);
 });

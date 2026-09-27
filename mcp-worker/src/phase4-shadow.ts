@@ -988,6 +988,14 @@ export function buildSqliteGoogleContext(
 				course.assignments.push({
 					item_key: text(item.item_id),
 					assignment_id: text(metadata.provider_id),
+					type: content.type ?? null,
+					provider_metadata: {
+						completed: content.completed ?? null,
+						completion_status: content.completion_status ?? null,
+						assignment_type: content.assignment_type ?? null,
+						web_url: content.web_url ?? null,
+					},
+					grade_item_id: content.grade_item_id ?? null,
 					title: text(content.title),
 					description: text(content.description),
 					due: text(content.due),
@@ -1383,6 +1391,17 @@ export function buildSqliteGoogleContext(
 									)),
 						)
 						.map((evidence) => text(evidence.source_item_id)),
+					provider_assignments: evidences
+						.filter(
+							(e) =>
+								e.work_id === work.work_id &&
+								truthy(e.active) &&
+								text(e.source_item_id).startsWith("schoology:assignment:"),
+						)
+						.map((e) => {
+							const parsed = json(e.source_text);
+							return parsed.provider_facts ?? parsed;
+						}),
 					provider_events: evidences
 						.filter(
 							(evidence) =>
