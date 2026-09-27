@@ -1062,3 +1062,18 @@ assert.deepStrictEqual(
 assert.deepStrictEqual(Object.keys(home.sqliteJsonSafe({ z: 1, a: { y: 2, b: 3 } }).a), ['b', 'y']);
 
 console.log('SCC Lite focused pure-function tests: PASS');
+
+// Canonical mirror note deletion accepts empty text, rejects malformed payloads,
+// and cannot be resurrected by an older generation.
+const mirrorNoteSheet = mutableTableSheet('HomeSourceCache', cacheHeader, [
+ {section_id: 'bio', date: '2026-09-27', text: 'Unchanged teacher evidence', ManualNote: 'Still need to finish 7.3.'},
+]);
+const mirrorBook = {getSheetByName: (name) => name === 'HomeSourceCache' ? mirrorNoteSheet : null};
+const mirrorRequest = {generation: 8, entity_key: 'manual_notes:bio-clear', domain: 'manual_notes', state: {source_ref: 'SCCSRC1|HOME|bio|2026-09-27', note: ''}};
+const mirrorEvidence = mirrorNoteSheet.values[1].slice(0, 7);
+assert.strictEqual(sqliteMirrorHome.applySqliteManualState(mirrorBook, mirrorRequest).status, 'APPLIED');
+assert.strictEqual(mirrorNoteSheet.values[1][7], '');
+assert.deepStrictEqual(mirrorNoteSheet.values[1].slice(0, 7), mirrorEvidence);
+assert.strictEqual(sqliteMirrorHome.applySqliteManualState(mirrorBook, {...mirrorRequest, generation: 7, state: {...mirrorRequest.state, note: 'stale'}}).status, 'STALE_REJECTED');
+assert.strictEqual(mirrorNoteSheet.values[1][7], '');
+assert.throws(() => sqliteMirrorHome.applySqliteManualState(mirrorBook, {...mirrorRequest, generation: 9, state: {source_ref: mirrorRequest.state.source_ref}}), /ManualNote state is invalid/);

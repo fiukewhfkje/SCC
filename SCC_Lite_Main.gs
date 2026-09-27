@@ -546,10 +546,11 @@ function sccApplySqliteManualDoneState_(spreadsheet, state) {
 
 function sccApplySqliteManualNoteState_(spreadsheet, state) {
   var identity = sccParseSourceRef_(state.source_ref);
-  var note = String(state.note || '');
-  if (!note || note.length > SCC_LITE.MAX_MANUAL_NOTE_CHARS) {
+  // An empty string is an explicit canonical note deletion, not a missing payload.
+  if (typeof state.note !== 'string' || state.note.length > SCC_LITE.MAX_MANUAL_NOTE_CHARS) {
     throw new Error('SQLite ManualNote state is invalid.');
   }
+  var note = state.note;
   var sheetName = identity.owner === 'HOME' ? 'HomeSourceCache' : 'SchoolSourceCache';
   var header = SCC_LITE.HEADERS[sheetName];
   var sheet = spreadsheet.getSheetByName(sheetName);

@@ -4,6 +4,10 @@ import test from "node:test";
 
 import {
 	CONTEXT_SEMANTICS,
+	COMPLETION_NOTE_CLEANUP_INSTRUCTIONS,
+	SET_WORK_STATUS_TOOL_DESCRIPTION,
+	SET_MANUAL_TASK_STATUS_TOOL_DESCRIPTION,
+	workerBuildCommit,
 	GET_CONTEXT_TOOL_DESCRIPTION,
 	QUERY_DATABASE_READONLY_TOOL_DESCRIPTION,
 	SCC_TOOL_NAMES,
@@ -262,4 +266,49 @@ test("teacher scheduling requires chronological reasoning and approval, then hon
 		"Clearing the note resumes ordinary source reasoning",
 	])
 		assert.ok(GET_CONTEXT_TOOL_DESCRIPTION.includes(phrase), phrase);
+});
+
+test("completion cleanup is model-owned, preserves unrelated notes and requires disclosure", () => {
+	for (const description of [
+		GET_CONTEXT_TOOL_DESCRIPTION,
+		SET_WORK_STATUS_TOOL_DESCRIPTION,
+		SET_MANUAL_TASK_STATUS_TOOL_DESCRIPTION,
+		SET_MANUAL_NOTE_TOOL_DESCRIPTION,
+	])
+		assert.ok(description.includes(COMPLETION_NOTE_CLEANUP_INSTRUCTIONS));
+	for (const phrase of [
+		"explicit user completion",
+		"SAME exact work",
+		"note: null",
+		"same interaction",
+		"Never clear a note containing additional still-useful unrelated information",
+		"MUST explicitly tell the user",
+		"after the mutation succeeds",
+		"no NLP or fuzzy parsing",
+	])
+		assert.ok(COMPLETION_NOTE_CLEANUP_INSTRUCTIONS.includes(phrase));
+	const source = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+	assert.match(
+		source,
+		/genuine provider submission remains separate\."\s*\+\s*" "\s*\+\s*COMPLETION_NOTE_CLEANUP_INSTRUCTIONS/,
+	);
+});
+
+test("immutable deployment tag overrides a stale preserved build variable", () => {
+	const commit = "a".repeat(40);
+	assert.equal(
+		workerBuildCommit({
+			SCC_BUILD_COMMIT: "old",
+			CF_VERSION_METADATA: { id: "version", tag: commit },
+		}),
+		commit,
+	);
+	assert.equal(
+		workerBuildCommit({
+			SCC_BUILD_COMMIT: "legacy",
+			CF_VERSION_METADATA: { id: "version", tag: "named" },
+		}),
+		"legacy",
+	);
+	assert.equal(workerBuildCommit({}), null);
 });
