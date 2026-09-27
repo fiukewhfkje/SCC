@@ -374,3 +374,49 @@ test("unlink reports preserved direct completion without allowing ordinary undo 
 		true,
 	);
 });
+
+test("detailed output accepts historical assessments, past-due evidence and linked completed tasks", async () => {
+	const context = await planningContext({
+		...fixtures.get_context,
+		target: { today: "2026-09-27", requested_range: { from: "2026-09-27", to: "2026-09-27" } },
+		manual_tasks: [{ ...task, selection_mode: "UNDATED_ACTIVE" }],
+		manual_done: [
+			{ item_key: `manual:${task.task_id}`, done: true, marked_at: "2026-09-26T12:00:00Z" },
+		],
+		schoology: {
+			courses: [
+				{
+					section_id: "1000000003",
+					course_name: "Calculus BC",
+					assignments: [
+						{
+							item_key: "schoology:assignment:1000000003:assessment",
+							title: "Unit 1",
+							due: "2026-09-10",
+							grading_category: "40000001",
+							submission_state: "UNKNOWN",
+						},
+						{
+							item_key: "schoology:assignment:1000000003:homework",
+							title: "Progress check",
+							due: "2026-09-10",
+							grading_category: "40000004",
+							submission_state: "UNKNOWN",
+						},
+					],
+				},
+			],
+		},
+	});
+	assert.equal(
+		context.planning_evidence.schoology_assignments[0].selection_mode,
+		"HISTORICAL_ASSESSMENT",
+	);
+	assert.equal(
+		context.planning_evidence.schoology_assignments[1].selection_mode,
+		"PAST_DUE_PROVIDER_EVIDENCE",
+	);
+	assert.equal(context.manual_tasks[0].completion_state, "DONE");
+	const result = formatToolResult("get_context", { data: { ...context, view: "detailed" } });
+	assert.notEqual(result.isError, true);
+});

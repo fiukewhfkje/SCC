@@ -31,9 +31,9 @@ const task = z
 	.passthrough();
 const contextTask = task
 	.extend({
-		completion_state: z.literal("NOT_DONE"),
-		actionability: z.enum(["ACTIONABLE", "INFORMATIONAL"]),
-		resolution_basis: z.literal("MANUAL_TASK_STATE"),
+		completion_state: z.enum(["NOT_DONE", "DONE"]),
+		actionability: z.enum(["ACTIONABLE", "INFORMATIONAL", "COMPLETED"]),
+		resolution_basis: z.enum(["MANUAL_TASK_STATE", "MANUAL_DONE"]),
 		selection_mode: z.enum(["REQUESTED_RANGE", "RECENTLY_OVERDUE", "UNDATED_ACTIVE"]),
 	})
 	.describe(
@@ -77,7 +77,12 @@ const assignment = z
 		manual_completion_state: completionState,
 		completion_state: completionState,
 		actionability,
-		resolution_basis: z.enum(["PROVIDER_SUBMISSION", "MANUAL_DONE", "SOURCE_EVIDENCE"]),
+		resolution_basis: z.enum([
+			"PROVIDER_SUBMISSION",
+			"MANUAL_DONE",
+			"SOURCE_EVIDENCE",
+			"PAST_IN_CLASS_ASSESSMENT",
+		]),
 		provider_metadata: details,
 		selection_mode: z.literal("COLLECTOR_CACHE"),
 		selection_reason: z.string(),
@@ -122,7 +127,13 @@ const event = z
 		type: z.string(),
 		section_id: z.string(),
 		course_name: z.string(),
-		selection_mode: z.enum(["REQUESTED_RANGE", "UNKNOWN_DATE", "COLLECTOR_CACHE", "OVERDUE"]),
+		selection_mode: z.enum([
+			"REQUESTED_RANGE",
+			"UNKNOWN_DATE",
+			"COLLECTOR_CACHE",
+			"PAST_DUE_PROVIDER_EVIDENCE",
+			"HISTORICAL_ASSESSMENT",
+		]),
 		interpretation: z.literal("MODEL_OWNED"),
 	})
 	.passthrough();
@@ -152,7 +163,8 @@ const planningEvidence = z
 					"REQUESTED_RANGE",
 					"UNKNOWN_DATE",
 					"COLLECTOR_CACHE",
-					"OVERDUE",
+					"PAST_DUE_PROVIDER_EVIDENCE",
+					"HISTORICAL_ASSESSMENT",
 				]),
 			}),
 		),
@@ -227,8 +239,8 @@ const compactManual = z
 		task_id: id,
 		title: z.string(),
 		status: z.literal("ACTIVE"),
-		completion_state: z.literal("NOT_DONE"),
-		actionability: z.enum(["ACTIONABLE", "INFORMATIONAL"]),
+		completion_state: z.enum(["NOT_DONE", "DONE"]),
+		actionability: z.enum(["ACTIONABLE", "INFORMATIONAL", "COMPLETED"]),
 	})
 	.passthrough();
 const compactCompletion = z
@@ -382,7 +394,7 @@ const fastContext = z
 		planning_selection: z.record(z.string(), z.unknown()).optional(),
 	})
 	.describe(
-		"Course metadata applies to nested records. completed_reference entries are DONE. columns maps original unique table headers to raw cell text; text is omitted when reproducible from ordered cells using collector whitespace normalization and ' | ' separators; original cell whitespace, duplicate/unnamed headers and topology survive. Absent published/available=1, has_conflict=false, record_state=ACTIVE, due_mode=DUE. Missing collections are empty; missing optional strings/null fields mean absent, not unknown data loss. Absent completion_state/manual_completion_state/submission_state=UNKNOWN, actionability=COMPLETED when completion_state=DONE, otherwise AMBIGUOUS, resolution_basis=SOURCE_EVIDENCE, event type=event. Default selection_mode=REQUESTED_RANGE. Events are MODEL_OWNED, never classified as homework. Teacher text is raw; missing completion_effects means no exact known completion (UNKNOWN/AMBIGUOUS). One cell without text inherits its row text; other missing cell text is empty. Copy returned item_key for completion; otherwise use exact individual raw fragment in source_task. completed_reference contains user DONE exclusion facts: SILENTLY remove clear matches from actionable answers; never mention them merely to state completion. Uncertain identity remains ambiguous, and separate unfinished actions survive. General todos remain separate user authority.",
+		"Course metadata applies to nested records. completed_reference entries are DONE. columns maps original unique table headers to raw cell text; text is omitted when reproducible from ordered cells using collector whitespace normalization and ' | ' separators; original cell whitespace, duplicate/unnamed headers and topology survive. Absent published/available=1, has_conflict=false, record_state=ACTIVE, due_mode=DUE. Missing collections are empty; missing optional strings/null fields mean absent, not unknown data loss. Absent completion_state/manual_completion_state/submission_state=UNKNOWN, actionability=COMPLETED when completion_state=DONE, otherwise AMBIGUOUS, resolution_basis=SOURCE_EVIDENCE, event type=event. Default selection_mode=REQUESTED_RANGE. PAST_DUE_PROVIDER_EVIDENCE is a provider selection reason, not authoritative overdue status. HISTORICAL assessments are informational, not incomplete homework. Raw provider_metadata.completed is not SCC completion authority. Events are MODEL_OWNED, never classified as homework. Teacher text is raw; missing completion_effects means no exact known completion (UNKNOWN/AMBIGUOUS). One cell without text inherits its row text; other missing cell text is empty. Copy returned item_key for completion; otherwise use exact individual raw fragment in source_task. completed_reference contains user DONE exclusion facts: SILENTLY remove clear matches from actionable answers; never mention them merely to state completion. Uncertain identity remains ambiguous, and separate unfinished actions survive. General todos remain separate user authority.",
 	);
 const mutation = z
 	.object({
