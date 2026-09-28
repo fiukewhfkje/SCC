@@ -117,3 +117,20 @@ gate at 0% and was promoted to 100%. Read-only verification at 2026-09-28 00:27 
 
 Muse's actual 3 PM task was untouched. Refresh its MCP connector/OpenAPI schema before using
 optional detailed reads and the clarified contract. Preserve acknowledgement/undo safety.
+
+## Final SCHOOL deployment and Git cleanup pass
+
+Re-read SCHOOL HEAD and verified byte equality with intended local source and manifest.
+The v7 diff consists of obsolete cold-recovery/mirror-notification removal, extended legacy
+trigger retirement, comments and test-hook formatting; authenticated read behavior is unchanged.
+Created immutable SCHOOL version 8 from current HEAD. Updating the existing production deployment
+was rejected by Google: “Only users in the same domain as the script owner may deploy this script.”
+The authenticated personal account can read and create versions but cannot redeploy this
+SCHOOL-owned project. Production remains v7 on its original URL; version 8 is ready for a
+same-domain account to deploy. No replacement deployment or settings change was made.
+
+The required remaining command, authenticated as an account in the owner's domain, is:
+
+```sh
+clasp -P apps-script/school/.clasp.json redeploy SCHOOL_BRIDGE_DEPLOYMENT_ID_PLACEHOLDER -V 8 -d 'Current read-only SCHOOL bridge; legacy recovery and mirror notification retired'
+```
