@@ -83,3 +83,37 @@ an arbitrary binding change. The gate now accepts only a 40-character commit mat
 `--expected-commit`; all other binding/secret/runtime checks remain intact. A focused regression
 covers missing/mismatched commit, wrong binding type and unrelated configuration changes (28 gate
 suite tests passed). HOME push succeeded after the user enabled the Apps Script API account setting.
+
+## Production verification
+
+Worker `11e5bc81-e7c2-4048-add2-aff756249606`, build
+`4a429216302b1f92fdc2184816e85e5cfca5319e`, passed the SCHOOL authenticated pre-traffic
+gate at 0% and was promoted to 100%. Read-only verification at 2026-09-28 00:27 UTC passed:
+
+- Diagnostics HEALTHY and integrity OK. The independently observed SCHOOL Google-page failure
+  recovered; no collector warning was suppressed or reclassified by this change.
+- Authority generation 164, Google delivered generation 156, Google required generation 156,
+  pending/failed outbox 0, converged true, last success still 2026-09-27T20:05:14.609Z.
+  The note deletion was not retried, and the eight Biology repairs were not replayed.
+- Exactly five SCHOOL groups plus the existing COLLEGE Psychology group. No blank SCHOOL
+  or duplicate Psychology group. Planning contains no provider_metadata; detailed retains it.
+- All 50 aliases, 121 legacy completion rows, 53 manual-state rows and five manual-note rows
+  were byte-equivalent as parsed rows to the predeployment read. All 14 stored captures remain
+  GENERAL with null section/course. No synthetic production capture or completion mutation.
+- Planning 3.0, detailed, normal MCP descriptions/output schemas, Agent MCP view schema and
+  instructions, Agent REST planning/detailed responses, and OpenAPI 1.1.0 verified live.
+  College defaults remain losslessly factored in `factored-college-v1`; verification expands
+  that existing encoding before checking per-item normalized fields.
+- Read-only live reliability suite PASS, zero failures; 17 tools with 17 output schemas,
+  six schema checks, selected projection fact match true, coverage COMPLETE. Detailed retains
+  101 current rows, 36 historical rows and three source documents.
+- HOME v30 source and manifest match local byte-for-byte; original deployment ID retained.
+  Quick Capture v5 source, HTML and manifest match local, and documented URL serves the app.
+  SCHOOL remote HEAD matches local; the existing v7 *versioned deployment* still contains older
+  retirement code (legacy recovery/mirror notification), though its authenticated read bridge
+  passed and production collection is healthy. SCHOOL v7 was left unchanged in this focused
+  Worker-finalization step. This is a remaining deployment mismatch, not a healthy-source claim
+  that the versioned source is byte-identical. All deployment IDs/URLs remain intact.
+
+Muse's actual 3 PM task was untouched. Refresh its MCP connector/OpenAPI schema before using
+optional detailed reads and the clarified contract. Preserve acknowledgement/undo safety.
