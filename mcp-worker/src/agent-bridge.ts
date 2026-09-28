@@ -1,5 +1,6 @@
 import {
 	assessmentAcknowledgementInput,
+	assessmentAcknowledgementResult,
 	ASSESSMENT_ACK_INSTRUCTIONS,
 } from "./assessment-acknowledgement.ts";
 /** Transport and snapshot comparison only. SCC's existing planning reader owns semantics. */
@@ -13,7 +14,7 @@ import {
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
-import { fastContext, context as detailedContext } from "./mcp-contract.ts";
+import { fastContext, context as detailedContext, compactWireSchema } from "./mcp-contract.ts";
 import { readBoundedText, ResponseTooLargeError } from "./collectors/response-body.ts";
 import { bytesToBase64Url, hmacBase64Url } from "./apps-script-client.ts";
 
@@ -198,6 +199,13 @@ export async function changesSince(
 			"Net changes to canonical planning context, not a mutation log. Removed/absent work is not proof of completion. Teacher evidence changes are not new assignments. A baseline/reset is not a notification. Persist next_cursor only after handling the response; deduplicate event_id.",
 	};
 }
+const agentOutputSchemas: Record<string, z.ZodType> = {
+	get_context: z
+		.object({})
+		.passthrough()
+		.and(z.union([fastContext, detailedContext])),
+	acknowledge_today_assessment: assessmentAcknowledgementResult,
+};
 export function createAgentServer(
 	reader: AgentReader,
 	secret: string,
@@ -205,8 +213,8 @@ export function createAgentServer(
 	diagnosticReader?: DiagnosticReader,
 	assessmentWriter?: AssessmentWriter,
 ) {
-	instructions = `${AGENT_FLOW} ${instructions}`;
-	const server = new McpServer({ name: "SCC Lite Agents", version: "1.1.0" }, { instructions });
+	instructions = `${AGENT_FLOW}\n\n${instructions}`;
+	const server = new McpServer({ name: "SCC Lite Agents", version: "1.2.0" }, { instructions });
 	const register = (
 		name: string,
 		description: string,
@@ -219,6 +227,9 @@ export function createAgentServer(
 			{
 				description,
 				inputSchema: schema,
+				...(agentOutputSchemas[name]
+					? { outputSchema: compactWireSchema(agentOutputSchemas[name]) }
+					: {}),
 				annotations: {
 					readOnlyHint: readOnly,
 					destructiveHint: false,
@@ -276,7 +287,7 @@ export function createAgentServer(
 	return server;
 }
 export function agentOpenApi(origin: string, instructions: string) {
-	instructions = `${AGENT_FLOW} ${instructions}`;
+	instructions = `${AGENT_FLOW}\n\n${instructions}`;
 	const operation = (operationId: string, schema: Row) => ({
 		operationId,
 		description:
@@ -302,7 +313,9 @@ export function agentOpenApi(origin: string, instructions: string) {
 											z.toJSONSchema(detailedContext),
 										],
 									}
-								: { type: "object", additionalProperties: true },
+								: operationId === "acknowledge_today_assessment"
+									? z.toJSONSchema(assessmentAcknowledgementResult)
+									: { type: "object", additionalProperties: true },
 					},
 				},
 			},
@@ -312,54 +325,28 @@ export function agentOpenApi(origin: string, instructions: string) {
 			"503": { description: "Unavailable; retain cursor" },
 		},
 	});
-	const properties = {
-		from: { type: "string", format: "date" },
-		to: { type: "string", format: "date" },
-	};
+
 	return {
 		openapi: "3.1.0",
 		info: {
 			title: "SCC Lite Agent API",
-			version: "1.1.0",
+			version: "1.2.0",
 			description: instructions,
 		},
 		servers: [{ url: origin }],
 		components: { securitySchemes: { bearerAuth: { type: "http", scheme: "bearer" } } },
 		paths: {
 			"/agent/assessment": {
-				post: operation("acknowledge_today_assessment", {
-					type: "object",
-					required: ["action", "token"],
-					properties: {
-						action: { type: "string", enum: ["ACKNOWLEDGE", "UNDO"] },
-						token: { type: "string", maxLength: 8000 },
-					},
-					additionalProperties: false,
-				}),
+				post: operation(
+					"acknowledge_today_assessment",
+					z.toJSONSchema(assessmentAcknowledgementInput),
+				),
 			},
 			"/agent/context": {
-				post: operation("get_context", {
-					type: "object",
-					properties: {
-						...properties,
-						view: {
-							type: "string",
-							enum: ["planning", "detailed"],
-							default: "planning",
-						},
-					},
-					additionalProperties: false,
-				}),
+				post: operation("get_context", z.toJSONSchema(contextViewInput)),
 			},
 			"/agent/changes": {
-				post: operation("get_changes_since", {
-					type: "object",
-					properties: {
-						...properties,
-						cursor: { type: "string", maxLength: MAX_CURSOR },
-					},
-					additionalProperties: false,
-				}),
+				post: operation("get_changes_since", z.toJSONSchema(changesInput)),
 			},
 			"/agent/diagnostics": {
 				post: operation("diagnostics", { type: "object", additionalProperties: false }),

@@ -1,7 +1,25 @@
 import { z } from "zod";
 import type { McpServer, ToolCallback } from "@modelcontextprotocol/server";
 
-const details = z.record(z.string(), z.unknown());
+import {
+	completionState,
+	actionability,
+	planningStatus,
+	selectionMode,
+	assessmentKind,
+	assessmentBasis,
+	resolutionBasis,
+	providerType,
+	normalizedFields,
+	normalizedRecord,
+	COLLEGE_INHERITANCE,
+} from "./semantic-contract.ts";
+import { assessmentAcknowledgementScope } from "./assessment-acknowledgement.ts";
+const details = z
+	.record(z.string(), z.unknown())
+	.describe(
+		"Extensible forensic/provider-specific fields; best-effort details are not normalized planning authority. Unknown fields must not be used to override planning state.",
+	);
 const records = z.array(details);
 const id = z.string().min(1);
 const time = z.string().datetime({ offset: true }).nullable();
@@ -32,19 +50,13 @@ const task = z
 const contextTask = task
 	.extend({
 		completion_state: z.enum(["NOT_DONE", "DONE"]),
-		actionability: z.enum(["ACTIONABLE", "INFORMATIONAL", "COMPLETED"]),
-		resolution_basis: z.enum(["MANUAL_TASK_STATE", "MANUAL_DONE"]),
-		selection_mode: z.enum(["REQUESTED_RANGE", "RECENTLY_OVERDUE", "UNDATED_ACTIVE"]),
+		actionability,
+		resolution_basis: resolutionBasis,
+		selection_mode: selectionMode,
 	})
 	.describe(
 		"First-class user authority. Never suppress ACTIVE tasks based on provider completion or similarity. Selection includes undated ACTIVE tasks, inclusive America/New_York due dates, and all overdue ACTIVE tasks when the window contains today.",
 	);
-const completionState = z
-	.enum(["DONE", "NOT_DONE", "UNKNOWN"])
-	.describe(
-		"DONE: silently exclude clear matches; never mention merely to state completion. Preserve independent unfinished actions and uncertain identity.",
-	);
-const actionability = z.enum(["ACTIONABLE", "COMPLETED", "INFORMATIONAL", "AMBIGUOUS"]);
 const planningTask = z
 	.object({
 		item_key: id.nullable(),
@@ -55,13 +67,15 @@ const planningTask = z
 		evidence_text: z.string(),
 		completion_state: completionState,
 		actionability,
-		resolution_basis: z.enum(["MANUAL_DONE", "HISTORICAL_EVIDENCE", "SOURCE_EVIDENCE"]),
+		resolution_basis: resolutionBasis,
 	})
 	.describe(
 		"Mechanically identified teacher fragment. Use returned item_key for mark/undo; source_task only when no key exists. COMPLETED is not actionable; AMBIGUOUS requires evidence review. Null identity requires model-defined task identity before mutation.",
 	);
 const assignment = z
 	.object({
+		...normalizedFields,
+		type: providerType.optional(),
 		item_key: id,
 		title: z.string(),
 		due_at: time,
@@ -77,14 +91,11 @@ const assignment = z
 		manual_completion_state: completionState,
 		completion_state: completionState,
 		actionability,
-		resolution_basis: z.enum([
-			"PROVIDER_SUBMISSION",
-			"MANUAL_DONE",
-			"SOURCE_EVIDENCE",
-			"PAST_IN_CLASS_ASSESSMENT",
-		]),
-		provider_metadata: details,
-		selection_mode: z.literal("COLLECTOR_CACHE"),
+		resolution_basis: resolutionBasis,
+		provider_metadata: details.describe(
+			"Untrusted raw provider metadata, including completed and completion_status. Forensic only; never overrides normalized planning.",
+		),
+		selection_mode: selectionMode,
 		selection_reason: z.string(),
 	})
 	.passthrough();
@@ -127,13 +138,7 @@ const event = z
 		type: z.string(),
 		section_id: z.string(),
 		course_name: z.string(),
-		selection_mode: z.enum([
-			"REQUESTED_RANGE",
-			"UNKNOWN_DATE",
-			"COLLECTOR_CACHE",
-			"PAST_DUE_PROVIDER_EVIDENCE",
-			"HISTORICAL_ASSESSMENT",
-		]),
+		selection_mode: selectionMode,
 		interpretation: z.literal("MODEL_OWNED"),
 	})
 	.passthrough();
@@ -152,20 +157,14 @@ const courseCoverageSchema = z
 	.passthrough();
 const planningEvidence = z
 	.object({
-		school_work: records,
+		school_work: z.array(normalizedRecord),
 		manual_school_tasks: z.array(contextTask),
 		general_todos: z.array(contextTask),
 		schoology_assignments: z.array(
 			assignment.omit({ provider_metadata: true, selection_reason: true }).extend({
 				section_id: z.string(),
 				course_name: z.string(),
-				selection_mode: z.enum([
-					"REQUESTED_RANGE",
-					"UNKNOWN_DATE",
-					"COLLECTOR_CACHE",
-					"PAST_DUE_PROVIDER_EVIDENCE",
-					"HISTORICAL_ASSESSMENT",
-				]),
+				selection_mode: selectionMode,
 			}),
 		),
 		schoology_events: z.array(event),
@@ -181,7 +180,7 @@ const planningEvidence = z
 			}),
 		),
 		teacher_document_context: records,
-		college_work: records,
+		college_work: z.array(normalizedRecord),
 	})
 	.describe(
 		"Primary broad planning evidence. Include manual SCHOOL tasks and separate GENERAL todos. Events use inclusive America/New_York calendar-date overlap (date-only provider values retain their date), retain unknown dates for review, and never infer homework from English. Detailed schoology assignments retain provider metadata and the collector cache. Teacher rows retain raw text and resolved fragment identities; source_context holds full cells/provenance. College work details_path points to full evidence and notes.",
@@ -225,26 +224,73 @@ export const context = z
 			.object({
 				courses: records,
 				sources: records,
-				work_items: records,
+				work_items: z.array(normalizedRecord),
 				reconciliation: records,
 			})
 			.passthrough(),
-		pending_todos: z.array(task).optional(),
+		pending_todos: z
+			.array(
+				task.extend({
+					actionability: z
+						.literal("PENDING")
+						.optional()
+						.describe(
+							"Detailed-only deferred task state; never emitted in active planning work. Becomes ACTIONABLE on activation.",
+						),
+				}),
+			)
+			.optional(),
 		manual_done: records,
+		completion_aliases: z
+			.array(z.object({ alias_key: id, item_key: id }))
+			.optional()
+			.describe(
+				"Exact alias-to-canonical completion identities; not semantic/fuzzy matching.",
+			),
+		completion_provenance: z
+			.array(
+				z.object({
+					identity_key: id,
+					direct_done: z.union([z.literal(0), z.literal(1)]),
+					inherited_done: z.union([z.literal(0), z.literal(1)]),
+				}),
+			)
+			.optional()
+			.describe(
+				"Stored direct/inherited completion flags (SQLite 0/1), not a planning override. Inherited completion can be removed without erasing independent direct completion.",
+			),
+		history_access: z
+			.object({
+				include_history: z.boolean(),
+				full_snapshots_tool: z.literal("query_database_readonly"),
+				tables: z.array(z.string()),
+			})
+			.optional()
+			.describe(
+				"History retrieval metadata; table list is extensible. full_snapshots_tool is available only with interactive SQL capability, never on Agent/Muse.",
+			),
+		upstream_errors: z
+			.record(z.string(), z.string())
+			.optional()
+			.describe(
+				"Extensible subsystem-to-error map; operational evidence, not proof of no work or completion.",
+			),
 		timing_ms: details,
 	})
 	.passthrough();
 const compactManual = z
 	.object({
+		...normalizedFields,
 		task_id: id,
 		title: z.string(),
 		status: z.literal("ACTIVE"),
 		completion_state: z.enum(["NOT_DONE", "DONE"]),
-		actionability: z.enum(["ACTIONABLE", "INFORMATIONAL", "COMPLETED"]),
+		actionability,
 	})
 	.passthrough();
 const compactCompletion = z
 	.object({
+		...normalizedFields,
 		item_key: id,
 		title: z.string(),
 		completion_state: completionState.optional(),
@@ -274,6 +320,7 @@ const compactTeacher = z
 	.passthrough();
 const compactEvent = z
 	.object({
+		...normalizedFields,
 		item_key: id,
 		event_id: z.string().optional(),
 		title: z.string(),
@@ -287,6 +334,7 @@ const compactEvent = z
 	.passthrough();
 export const fastContext = z
 	.object({
+		today_assessment_acknowledgement_scope: assessmentAcknowledgementScope.optional(),
 		planning_payload_format: z.literal("factored-college-v1").optional(),
 		planning_contract_version: z
 			.literal("3.0")
@@ -313,7 +361,8 @@ export const fastContext = z
 						section_id: z.string().optional(),
 						course_name: z.string().optional(),
 						manual_tasks: z.array(compactManual).optional(),
-						school_work: records
+						school_work: z
+							.array(normalizedRecord)
 							.optional()
 							.describe(
 								"Canonical SCHOOL work retained beyond provider cache windows. Use work_id with canonical work status mutation. Unfinished work never ages out.",
@@ -323,14 +372,11 @@ export const fastContext = z
 								compactCompletion.extend({
 									completion_state: completionState,
 									actionability,
-									planning_status: z
-										.string()
-										.describe(
-											"Normalized lifecycle, independent of selection_mode. HISTORICAL is informational unless stronger user state requires action.",
-										),
-									assessment_kind: z.string().optional(),
-									assessment_basis: z.string().optional(),
-									resolution_basis: z.string(),
+									planning_status: planningStatus,
+									assessment_kind: assessmentKind.optional(),
+									assessment_basis: assessmentBasis.optional(),
+									resolution_basis: resolutionBasis,
+									type: providerType.optional(),
 									due_at: time.optional(),
 									due_date: z.string().optional(),
 									due_local: z
@@ -354,11 +400,9 @@ export const fastContext = z
 							)
 							.optional(),
 						events: z.array(compactEvent).optional(),
-						college_work_defaults: details
+						college_work_defaults: normalizedRecord
 							.optional()
-							.describe(
-								"Exact defaults for every college_work record; explicit item fields override these defaults.",
-							),
+							.describe(COLLEGE_INHERITANCE),
 						college_evidence_sources: z
 							.record(z.string(), details)
 							.optional()
@@ -398,7 +442,10 @@ export const fastContext = z
 							.describe(
 								"DONE exclusion evidence. Silently omit clear semantic matches; never list these merely to say they are done. Preserve independent unfinished actions and uncertain identity.",
 							),
-						college_work: records.optional(),
+						college_work: z
+							.array(normalizedRecord.extend({ work_id: id }))
+							.optional()
+							.describe(COLLEGE_INHERITANCE),
 					})
 					.passthrough(),
 			),
@@ -415,7 +462,8 @@ export const fastContext = z
 		planning_selection: z.record(z.string(), z.unknown()).optional(),
 	})
 	.describe(
-		"Course metadata applies to nested records. completed_reference entries are DONE. columns maps original unique table headers to raw cell text; text is omitted when reproducible from ordered cells using collector whitespace normalization and ' | ' separators; original cell whitespace, duplicate/unnamed headers and topology survive. Absent published/available=1, has_conflict=false, record_state=ACTIVE, due_mode=DUE. Missing collections are empty; missing optional strings/null fields mean absent, not unknown data loss. Absent completion_state/manual_completion_state/submission_state=UNKNOWN, actionability=COMPLETED when completion_state=DONE, otherwise AMBIGUOUS, resolution_basis=SOURCE_EVIDENCE, event type=event. Default selection_mode=REQUESTED_RANGE. PAST_DUE_PROVIDER_EVIDENCE is a provider selection reason, not authoritative overdue status. HISTORICAL assessments are informational, not incomplete homework. Provider-backed items explicitly expose completion_state, actionability and planning_status independently of selection. assessment_kind/assessment_basis identify reviewed classification; resolution_basis identifies state authority. HISTORICAL_ASSESSMENT is informational unless explicit user state requires action. PAST_DUE_PROVIDER_EVIDENCE can remain AMBIGUOUS and is not completed or handled. Raw provider completion fields are untrusted and retained only in detailed; detailed evidence never silently overrides normalized planning. Events are MODEL_OWNED, never classified as homework. Teacher text is raw; missing completion_effects means no exact known completion (UNKNOWN/AMBIGUOUS). One cell without text inherits its row text; other missing cell text is empty. Copy returned item_key for completion; otherwise use exact individual raw fragment in source_task. completed_reference contains user DONE exclusion facts: SILENTLY remove clear matches from actionable answers; never mention them merely to state completion. Uncertain identity remains ambiguous, and separate unfinished actions survive. General todos remain separate user authority.",
+		COLLEGE_INHERITANCE +
+			"\n\nCourse metadata applies to nested records. completed_reference entries are DONE. columns maps original unique table headers to raw cell text; text is omitted when reproducible from ordered cells using collector whitespace normalization and ' | ' separators; original cell whitespace, duplicate/unnamed headers and topology survive. Absent published/available=1, has_conflict=false, record_state=ACTIVE, due_mode=DUE. Missing collections are empty; missing optional strings/null fields mean absent, not unknown data loss. Absent completion_state/manual_completion_state/submission_state=UNKNOWN, actionability=COMPLETED when completion_state=DONE, otherwise AMBIGUOUS, resolution_basis=SOURCE_EVIDENCE, event type=event. Default selection_mode=REQUESTED_RANGE. PAST_DUE_PROVIDER_EVIDENCE is a provider selection reason, not authoritative overdue status. HISTORICAL assessments are informational, not incomplete homework. Provider-backed items explicitly expose completion_state, actionability and planning_status independently of selection. assessment_kind/assessment_basis identify reviewed classification; resolution_basis identifies state authority. HISTORICAL_ASSESSMENT is informational unless explicit user state requires action. PAST_DUE_PROVIDER_EVIDENCE can remain AMBIGUOUS and is not completed or handled. Raw provider completion fields are untrusted and retained only in detailed; detailed evidence never silently overrides normalized planning. Events are MODEL_OWNED, never classified as homework. Teacher text is raw; missing completion_effects means no exact known completion (UNKNOWN/AMBIGUOUS). One cell without text inherits its row text; other missing cell text is empty. Copy returned item_key for completion; otherwise use exact individual raw fragment in source_task. completed_reference contains user DONE exclusion facts: SILENTLY remove clear matches from actionable answers; never mention them merely to state completion. Uncertain identity remains ambiguous, and separate unfinished actions survive. General todos remain separate user authority.",
 	);
 const mutation = z
 	.object({

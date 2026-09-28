@@ -9,6 +9,41 @@ const rows = (v: unknown): Row[] => (Array.isArray(v) ? v.map(row) : []);
 export const assessmentAcknowledgementInput = z
 	.object({ action: z.enum(["ACKNOWLEDGE", "UNDO"]), token: z.string().min(20).max(8000) })
 	.strict();
+export const assessmentAcknowledgementScope = z
+	.array(
+		z.object({
+			item_key: z.string().min(1),
+			title: z.string(),
+			section_id: z.string(),
+			source_ref: z.string().nullable(),
+			token: z
+				.string()
+				.min(20)
+				.max(8000)
+				.describe(
+					"Opaque signed SCC candidate token, bound to exact identity, target.today (America/New_York) and evidence digest. Copy verbatim; never construct or edit.",
+				),
+		}),
+	)
+	.describe(
+		"Agent-only structural candidates for target.today, not assessment classifications or permission to mark arbitrary work done. Empty outside the requested day range or when no candidate qualifies. Issuance does not imply the after-3-PM execution gate is open. ACKNOWLEDGE rechecks weekday/time, same day, current evidence digest, coverage and completion guards atomically; stale evidence requires a fresh read. Retry the same token after uncertain delivery. UNDO uses the returned undo_token, not the candidate token, and rejects intervening completion changes; explicit reopening prevents re-acknowledgement.",
+	);
+export const assessmentAcknowledgementResult = z
+	.object({
+		ack_id: z.string(),
+		item_key: z.string(),
+		done: z.boolean(),
+		changed: z.boolean(),
+		replay: z.boolean(),
+		undo_token: z
+			.string()
+			.optional()
+			.describe(
+				"Returned for ACKNOWLEDGE including replay; retain for UNDO. No same-day expiry for undo; intervening completion changes are guarded.",
+			),
+		provenance: z.enum(["MUSE_ASSESSMENT_ACKNOWLEDGEMENT", "MUSE_ASSESSMENT_UNDO"]).optional(),
+	})
+	.passthrough();
 export const ASSESSMENT_ACK_INSTRUCTIONS =
 	"Muse is the semantic classifier. acknowledge_today_assessment is the only permitted write: use an SCC-issued candidate token only after strong evidence that this exact item was an in-class assessment TODAY and occurred, with no missed/absent/postponed/makeup evidence in any source. Candidates are structural scope, NOT assessment classifications; never acknowledge homework, review/preparation, composites or unrelated work. Only available after 3 PM Eastern on school weekdays. Do not acknowledge merely because a due date passed. Tell the user what was acknowledged. Keep the returned undo_token; if the user was absent or did not take it, call the same operation with action UNDO and that token. Never create equivalences or edit source data. Explicit reopen prevents another acknowledgement.";
 export async function assessmentDigest(value: unknown): Promise<string> {

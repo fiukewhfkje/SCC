@@ -1,3 +1,4 @@
+import { GET_CONTEXT_TOOL_DESCRIPTION } from "../src/index.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { selectPlanningInput, buildPlanningResponse } from "../src/planning-selection.ts";
@@ -317,7 +318,7 @@ test("tool contracts explicitly reserve diagnostics and SQL for debugging", () =
 	const source = fs.readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
 	const description = (name) =>
 		source.match(new RegExp(`export const ${name} =\\s*"([^"]+)"`))[1];
-	const primary = description("GET_CONTEXT_TOOL_DESCRIPTION");
+	const primary = GET_CONTEXT_TOOL_DESCRIPTION;
 	assert.match(primary, /PRIMARY READ/);
 	assert.match(primary, /One get_context call is normally sufficient/);
 	assert.match(primary, /raw teacher rows/);
