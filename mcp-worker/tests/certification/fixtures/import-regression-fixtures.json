@@ -216,7 +216,7 @@
 			["Color key", "Blue means prepare", "Green means submit"],
 			["Canvas card", "Positioned visually", "No textual date anchor"]
 		],
-		"expected_error": "SOURCE_LAYOUT_UNSUPPORTED"
+		"expected_behavior": "PRESERVE_LITERAL_SOURCE"
 	},
 	"synthetic_visibility": {
 		"finding": "F6",

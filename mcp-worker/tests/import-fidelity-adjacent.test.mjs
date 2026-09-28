@@ -31,10 +31,13 @@ test("structural dispatch retains explicit dated blocks beside a recognized date
 		[{ blockIndex: 1, anchor: "8/31", text: "8/31 — Paragraph task" }],
 	);
 	assert.equal(parsed.layout, "ROW_PER_DATE_TABLE");
-	assert.deepEqual(parsed.items.map((item) => item.content.date).sort(), [
-		"2026-08-31",
-		"2026-09-01",
-	]);
+	assert.deepEqual(
+		parsed.items
+			.filter((item) => item.content.date)
+			.map((item) => item.content.date)
+			.sort(),
+		["2026-08-31", "2026-09-01"],
+	);
 });
 
 test("academic-year anchoring rolls January forward without altering explicit years", () => {

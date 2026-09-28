@@ -243,7 +243,11 @@ test("SCHOOL bridge parses a successful minimal read payload", async () => {
 	);
 	assert.equal(result.complete, true);
 	assert.equal(result.health.status, "HEALTHY");
-	assert.equal(result.items[0].content.text, "Sep 2 — Quiz");
+	assert.equal(result.items.find((item) => item.content.date).content.text, "Quiz");
+	assert.equal(
+		result.items.find((item) => item.kind === "GOOGLE_SOURCE_PARAGRAPHS").content.text,
+		"Sep 2 — Quiz",
+	);
 });
 
 test("SCHOOL bridge carries generic Doc table headers into canonical row structure", async () => {
@@ -269,9 +273,14 @@ test("SCHOOL bridge carries generic Doc table headers into canonical row structu
 		},
 		{ target: schoolTarget, observed_at: OBSERVED_AT },
 	);
-	assert.equal(result.items.length, 1);
-	assert.equal(result.items[0].content.text, "Limits graphically");
-	assert.deepEqual(result.items[0].content.structure, {
+	assert.equal(result.items.length, 2);
+	assert.ok(
+		result.items
+			.find((item) => item.kind === "GOOGLE_SOURCE_PARAGRAPHS")
+			.content.text.includes("Limits graphically"),
+	);
+	assert.equal(result.items.find((item) => item.content.date).content.text, "Limits graphically");
+	assert.deepEqual(result.items.find((item) => item.content.date).content.structure, {
 		kind: "TABLE_ROW",
 		cells: [{ index: 0, header: "What we are doing...", text: "Limits graphically" }],
 	});
@@ -310,7 +319,7 @@ test("SCHOOL bridge composes table rows with unrelated dated prose in physical o
 		{ target: schoolTarget, observed_at: OBSERVED_AT },
 	);
 	assert.deepEqual(
-		result.items.map((item) => item.content.text),
+		result.items.filter((item) => item.content.date).map((item) => item.content.text),
 		["Read the lab overview", "Limits graphically"],
 	);
 });
@@ -384,9 +393,17 @@ test("SCHOOL bridge does not double emit prose already represented by a table ro
 		},
 		{ target: schoolTarget, observed_at: OBSERVED_AT },
 	);
-	assert.equal(result.items.length, 1);
-	assert.equal(result.items[0].content.text, "Limits graphically");
-	assert.equal(result.items[0].content.structure.kind, "TABLE_ROW");
+	assert.equal(result.items.length, 2);
+	assert.ok(
+		result.items
+			.find((item) => item.kind === "GOOGLE_SOURCE_PARAGRAPHS")
+			.content.text.includes("Limits graphically"),
+	);
+	assert.equal(result.items.find((item) => item.content.date).content.text, "Limits graphically");
+	assert.equal(
+		result.items.find((item) => item.content.date).content.structure.kind,
+		"TABLE_ROW",
+	);
 });
 
 test("SCHOOL bridge preserves multiple tables and intervening prose without cross-table headers", async () => {
@@ -436,11 +453,13 @@ test("SCHOOL bridge preserves multiple tables and intervening prose without cros
 		{ target: schoolTarget, observed_at: OBSERVED_AT },
 	);
 	assert.deepEqual(
-		result.items.map((item) => item.content.text),
+		result.items.filter((item) => item.content.date).map((item) => item.content.text),
 		["First table", "Between tables", "Second table"],
 	);
 	assert.deepEqual(
-		result.items.filter((item) => item.content.structure).map((item) => item.content.structure),
+		result.items
+			.filter((item) => item.content.date && item.content.structure)
+			.map((item) => item.content.structure),
 		[
 			{
 				kind: "TABLE_ROW",
@@ -478,7 +497,7 @@ test("SCHOOL bridge keeps valid prose when a sibling table is unusable", async (
 		{ target: schoolTarget, observed_at: OBSERVED_AT },
 	);
 	assert.deepEqual(
-		result.items.map((item) => item.content.text),
+		result.items.filter((item) => item.content.date).map((item) => item.content.text),
 		["Valid prose"],
 	);
 });
@@ -506,7 +525,7 @@ test("SCHOOL bridge isolates one malformed item without masking healthy siblings
 	assert.equal(result.health.status, "PARTIAL");
 	assert.equal(result.health.errors[0].code, "malformed_bridge_item");
 	assert.deepEqual(
-		result.items.map((item) => item.content.text),
+		result.items.filter((item) => item.content.date).map((item) => item.content.text),
 		["Healthy sibling"],
 	);
 });

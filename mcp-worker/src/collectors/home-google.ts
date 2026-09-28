@@ -8,7 +8,6 @@ import {
 } from "./result.ts";
 import {
 	classifyGoogleStructure,
-	inferGoogleTableRowStructures,
 	type StructuralBlock,
 	type StructuralRow,
 } from "./google-structure.ts";
@@ -180,14 +179,20 @@ function validateTarget(target: HomeGoogleTarget): void {
 }
 
 function collectText(value: unknown, chunks: string[]): void {
-	if (chunks.join("").length >= MAX_DOCUMENT_CHARS) return;
+	if (chunks.join("").length > MAX_DOCUMENT_CHARS)
+		throw new GoogleCollectorError(200, "document_content_too_large");
 	if (Array.isArray(value)) {
 		for (const child of value) collectText(child, chunks);
 		return;
 	}
 	if (!isRecord(value)) return;
-	if (isRecord(value.textRun) && typeof value.textRun.content === "string")
-		chunks.push(value.textRun.content.slice(0, MAX_DOCUMENT_CHARS));
+	if (isRecord(value.textRun) && typeof value.textRun.content === "string") {
+		const style = isRecord(value.textRun.textStyle) ? value.textRun.textStyle : {};
+		const link = isRecord(style.link) ? style.link : {};
+		chunks.push(value.textRun.content);
+		if (typeof link.url === "string" && /^https?:\/\//i.test(link.url))
+			chunks.push(` <${link.url}>`);
+	}
 	for (const [key, child] of Object.entries(value)) {
 		if (key !== "textRun") collectText(child, chunks);
 	}
@@ -253,8 +258,8 @@ function normalizeDocument(
 					cells,
 					anchor: cells[0] ?? "",
 					rowIndex,
-					sourceOrder: [startIndex, rowIndex],
-					tableId: String(startIndex),
+					sourceOrder: [index, rowIndex],
+					tableId: String(index),
 					providerMetadata: { start_index: startIndex },
 				});
 			});
@@ -268,8 +273,8 @@ function normalizeDocument(
 		blocks.push({
 			text,
 			anchor: text.split(/\r?\n/, 1)[0] ?? "",
-			blockIndex: startIndex,
-			sourceOrder: [startIndex],
+			blockIndex: index,
+			sourceOrder: [index],
 		});
 	});
 	if (totalChars > MAX_DOCUMENT_CHARS)
@@ -290,14 +295,17 @@ function normalizeSheet(
 	tabKey = "sheet",
 	rowOffset = 0,
 	tabOrder = 0,
-): { items: CollectorItem[]; returnedRange: string } {
+): { items: CollectorItem[]; returnedRange: string; rowCount: number } {
 	const returnedRange = safeString(data.range, 300);
-	if (!returnedRange || !Array.isArray(data.values) || data.values.length > MAX_SHEET_ROWS)
+	if (
+		!returnedRange ||
+		(data.values !== undefined && !Array.isArray(data.values)) ||
+		(Array.isArray(data.values) && data.values.length > MAX_SHEET_ROWS)
+	)
 		throw new GoogleCollectorError(200, "malformed_sheet_response");
 	let cells = 0;
-	const items: CollectorItem[] = [];
 	const structuralRows: StructuralRow[] = [];
-	data.values.forEach((row, rowIndex) => {
+	((data.values ?? []) as unknown[]).forEach((row, rowIndex) => {
 		if (!Array.isArray(row)) throw new GoogleCollectorError(200, "malformed_sheet_response");
 		const values = row.map((value) => {
 			cells += 1;
@@ -314,31 +322,16 @@ function normalizeSheet(
 			sourceOrder: [tabOrder, rowIndex + rowOffset],
 			tableId: tabKey,
 		});
-		items.push({
-			item_id: `google-sheet:${fileId}:${encodeURIComponent(tabKey)}:${rowIndex + 1 + rowOffset}`,
-			kind: "GOOGLE_SHEET_ROW",
-			content: { cells: values },
-			source_order: [tabOrder, rowIndex + rowOffset],
-			provider_metadata: {
-				row_number: rowIndex + 1,
-				row_index: rowIndex + rowOffset,
-				table_id: tabKey,
-				range: returnedRange,
-			},
-		});
 	});
-	const structures = new Map(
-		inferGoogleTableRowStructures(structuralRows, observedAt).map((entry) => [
-			`${entry.tableId}\u0000${entry.rowIndex}`,
-			entry.structure,
-		]),
-	);
-	for (const item of items) {
-		const key = `${String(item.provider_metadata?.table_id ?? "")}\u0000${Number(item.provider_metadata?.row_index)}`;
-		const structure = structures.get(key);
-		if (structure) item.content = { ...item.content, structure };
-	}
-	return { items, returnedRange };
+	return {
+		items: classifyGoogleStructure(structuralRows, fileId, observedAt).items.map((item) => ({
+			...item,
+			item_id: `${item.item_id}:${encodeURIComponent(tabKey)}`,
+			provider_metadata: { ...item.provider_metadata, range: returnedRange },
+		})),
+		returnedRange,
+		rowCount: structuralRows.length,
+	};
 }
 
 function quoteSheetTitle(title: string): string {
@@ -489,7 +482,9 @@ export async function collectHomeGoogle(input: HomeGoogleCollectorInput): Promis
 			if (!tabs.length) throw new GoogleCollectorError(200, "malformed_spreadsheet_metadata");
 			const allItems: CollectorItem[] = [];
 			const ranges: string[] = [];
-			for (const [tabOrder, properties] of tabs.slice(0, 100).entries()) {
+			let totalRows = 0;
+			if (tabs.length > 100) throw new GoogleCollectorError(200, "sheet_content_too_large");
+			for (const [tabOrder, properties] of tabs.entries()) {
 				const title = safeString(properties.title, 200) as string;
 				const range = boundedTabRange(title, input.target.sheet_range ?? "A:ZZ");
 				const url = new URL(
@@ -507,8 +502,9 @@ export async function collectHomeGoogle(input: HomeGoogleCollectorInput): Promis
 					tabOrder,
 				);
 				allItems.push(...sheet.items);
+				totalRows += sheet.rowCount;
 				ranges.push(sheet.returnedRange);
-				if (allItems.length > MAX_SHEET_ROWS)
+				if (totalRows > MAX_SHEET_ROWS)
 					throw new GoogleCollectorError(200, "sheet_content_too_large");
 			}
 			normalized = { items: allItems, details: { ranges, tab_count: tabs.length } };

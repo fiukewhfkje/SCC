@@ -210,7 +210,7 @@ function contextUnits(item: CollectorItem, observedAt: string): ContextUnit[] {
 	}
 	const cells = Array.isArray(content.cells) ? content.cells.map((cell) => text(cell)) : [];
 	if (cells.length) {
-		const dateIndex = cells.slice(0, 3).findIndex((cell) => Boolean(dateKey(cell, observedAt)));
+		const dateIndex = cells.findIndex((cell) => Boolean(dateKey(cell, observedAt)));
 		const date = dateIndex >= 0 ? dateKey(cells[dateIndex], observedAt) : null;
 		const unitText = cells.filter((cell, index) => index !== dateIndex && cell).join(" | ");
 		return date && unitText ? [{ date, text: unitText, structure }] : [];
@@ -241,7 +241,13 @@ function documentContextUnit(item: CollectorItem): DocumentContextUnit | null {
 	const content = record(item.content);
 	const structure = normalizeSourceDocumentStructure(content.structure);
 	const contextText = text(content.text);
-	return structure && contextText ? { text: contextText, structure } : null;
+	if (!contextText) return null;
+	// Text is authoritative; absent, invalid or divergent optional metadata must not discard it.
+	const paragraphs =
+		structure?.paragraphs.map((paragraph) => paragraph.text).join("\n") === contextText
+			? structure
+			: { kind: "PARAGRAPHS" as const, paragraphs: [{ index: 0, text: contextText }] };
+	return { text: contextText, structure: paragraphs };
 }
 
 function workObservation(

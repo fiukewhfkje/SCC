@@ -89,10 +89,10 @@ test("calendar grids preserve literal text and never fabricate headers", () => {
 	);
 	assert.equal(parsed.layout, "PAIRED_ROW_CALENDAR_GRID");
 	assert.deepEqual(
-		parsed.items.map((item) => item.content.text),
+		parsed.items.filter((item) => item.content.date).map((item) => item.content.text),
 		["HW: Genetics", "7", "Lab prep"],
 	);
-	for (const item of parsed.items)
+	for (const item of parsed.items.filter((item) => item.content.date))
 		assert.deepEqual(item.content.structure, { kind: "CALENDAR_CELL" });
 });
 

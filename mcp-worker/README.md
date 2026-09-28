@@ -281,3 +281,29 @@ raw Schoology completion metadata stays forensic. Exact legacy completion shadow
 manufacture course groups, and unscoped completion references remain outside course groups.
 Agent API 1.1.0 supports optional detailed context without widening write permissions.
 See [the contract, mirror fix and deployment notes](../docs/backend-cleanup-2026-09-27.md).
+
+### Teacher-source evidence contract
+
+SCC exists so a fresh ChatGPT or Muse conversation can reconstruct essentially all
+meaningful school work, instructions and schedule information from `get_context`,
+without prior knowledge of the teachers or repeated manual syllabus checks.
+Preserve source evidence first; infer structure second. Unrecognized rows, blank
+continuations and changed headers must remain readable evidence, never disappear.
+
+`source_context` provides confidently dated interpretations. Dates are source-row
+anchors, not necessarily due dates. `source_document_context` preserves the current
+literal source, including tables serialized as ordered cell arrays with row numbers
+and optional parsed-date annotations. Its existing `PARAGRAPHS` envelope contains
+readable source blocks, which may be tables as well as prose. It is source-scoped,
+not date-filtered: earlier/later rows can mention deadlines inside the requested
+window. Models must inspect both, deduplicate repeated evidence, and interpret
+explicit due dates and uncertainty from literal text. Blank date cells are retained
+in their observed positions; no automatic date inheritance is claimed.
+
+No history schema or retention policy changed. The existing document-context row
+and history now also preserve table evidence; unchanged refreshes still write no
+application rows. Incomplete reads retain last-known-good context and report health
+failure/partial status. Parser limits must fail visibly, never silently truncate.
+
+The screenshot corpus and validation scope are documented in
+[`teacher-source-hardening.md`](../docs/teacher-source-hardening.md).

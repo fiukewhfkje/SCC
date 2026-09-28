@@ -50,6 +50,7 @@ test("undated paragraphs before and after a dated table survive in source order"
 			"GENERAL INSTRUCTIONS",
 			"Bring your calculator every day.",
 			"Homework is due before the next class.",
+			'Observed table 20 (cells are in source order; blank dates are not inferred):\nRow 1: ["Date","Classwork","Homework"]\nRow 2: ["9/1","Notes","Problems 1–10"] [parsed date: 2026-09-01]',
 			"Extra note after the table.",
 		].join("\n"),
 		structure: {
@@ -58,13 +59,17 @@ test("undated paragraphs before and after a dated table survive in source order"
 				{ index: 0, text: "GENERAL INSTRUCTIONS" },
 				{ index: 1, text: "Bring your calculator every day." },
 				{ index: 2, text: "Homework is due before the next class." },
-				{ index: 3, text: "Extra note after the table." },
+				{
+					index: 3,
+					text: 'Observed table 20 (cells are in source order; blank dates are not inferred):\nRow 1: ["Date","Classwork","Homework"]\nRow 2: ["9/1","Notes","Problems 1–10"] [parsed date: 2026-09-01]',
+				},
+				{ index: 4, text: "Extra note after the table." },
 			],
 		},
 	});
 });
 
-test("empty prose is ignored and an explicit dated paragraph is not duplicated", () => {
+test("empty prose is ignored and explicit dated paragraphs retain literal source evidence", () => {
 	const parsed = classifyGoogleStructure([], FILE_ID, OBSERVED_AT, [
 		block("  \n ", 1),
 		block("9/1 — Explicitly dated paragraph", 2),
@@ -75,7 +80,11 @@ test("empty prose is ignored and an explicit dated paragraph is not duplicated",
 		parsed.items.map((item) => [item.kind, item.content.date ?? null, item.content.text]),
 		[
 			["GOOGLE_STRUCTURED_DATE_UNIT", "2026-09-01", "Explicitly dated paragraph"],
-			["GOOGLE_SOURCE_PARAGRAPHS", null, "No date carries from the previous paragraph."],
+			[
+				"GOOGLE_SOURCE_PARAGRAPHS",
+				null,
+				"9/1 — Explicitly dated paragraph\nNo date carries from the previous paragraph.",
+			],
 		],
 	);
 });
@@ -100,13 +109,15 @@ test("table-only Docs retain the existing dated item shape", () => {
 		FILE_ID,
 		OBSERVED_AT,
 	);
-	assert.equal(parsed.items.length, 1);
-	assert.equal(parsed.items[0].kind, "GOOGLE_STRUCTURED_DATE_UNIT");
-	assert.equal(parsed.items[0].content.text, "Table task");
-	assert.equal(parsed.items[0].content.structure.kind, "TABLE_ROW");
+	assert.equal(parsed.items.length, 2);
+	const dated = parsed.items.find((item) => item.content.date);
+	assert.equal(dated.kind, "GOOGLE_STRUCTURED_DATE_UNIT");
+	assert.equal(dated.content.text, "Table task");
+	assert.equal(dated.content.structure.kind, "TABLE_ROW");
+	assert.match(sourceItem(parsed).content.text, /Table task/);
 });
 
-test("calendar anchor headings are not duplicated while unrelated prose survives", () => {
+test("calendar anchor headings and literal cells survive alongside unrelated prose", () => {
 	const parsed = classifyGoogleStructure(
 		table("20", 20, [
 			["Monday", "Tuesday", "Wednesday"],
@@ -122,7 +133,11 @@ test("calendar anchor headings are not duplicated while unrelated prose survives
 		parsed.items.filter((item) => item.content.date).map((item) => item.content.text),
 		["Draft outline", "Workshop", "Submit outline"],
 	);
-	assert.equal(sourceItem(parsed)?.content.text, "Read the calendar carefully.");
+	assert.match(
+		sourceItem(parsed)?.content.text,
+		/^Read the calendar carefully.\nAugust 2026\nObserved table/,
+	);
+	assert.match(sourceItem(parsed)?.content.text, /Submit outline/);
 });
 
 test("multiple tables and unsupported table siblings cannot destroy independent prose", () => {
@@ -146,7 +161,10 @@ test("multiple tables and unsupported table siblings cannot destroy independent 
 		parsed.items.filter((item) => item.content.date).map((item) => item.content.text),
 		["First table", "Second table"],
 	);
-	assert.equal(sourceItem(parsed)?.content.text, "Before tables\nBetween tables\nAfter tables");
+	assert.match(
+		sourceItem(parsed)?.content.text,
+		/^Before tables[\s\S]*Between tables[\s\S]*Unsupported undated table[\s\S]*After tables$/,
+	);
 });
 
 test("SCHOOL bridge preserves undated prose and dated rows through the shared classifier", async () => {
@@ -206,7 +224,7 @@ test("SCHOOL bridge preserves undated prose and dated rows through the shared cl
 	);
 	assert.equal(
 		result.items[0].content.text,
-		"Bring your calculator every day.\nExtra note after the table.",
+		'Bring your calculator every day.\nObserved table table-1 (cells are in source order; blank dates are not inferred):\nRow 1: ["Date","Task"]\nRow 2: ["9/1","Table task"] [parsed date: 2026-09-01]\nExtra note after the table.',
 	);
 });
 

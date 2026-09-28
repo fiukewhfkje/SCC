@@ -1,0 +1,137 @@
+{
+	"provenance": "Manually transcribed visible text from the four user-supplied screenshots, 2026-09-28. URLs are not visible and are not invented. Biology month is corroborated by the visible Oct 1 rollover; year uses the observation's academic year. Color/bold/italics are not interpreted as additional deadlines.",
+	"courses": [
+		{
+			"name": "Physics",
+			"type": "SHEET",
+			"provider": "HOME_GOOGLE",
+			"rows": [
+				["Date", "Classwork", "Homework", "Quiz/Test"],
+				[
+					"9/25",
+					"Go over Free Body Diagrams & Newton's 2nd Law Practice\nAtwood Machine Lab",
+					"Free Body Diagrams & Newton's 2nd Law Practice",
+					""
+				],
+				["", "", "", ""],
+				["9/28", "Attwood Machine Lab", "Attwood's Machine Lab", ""],
+				[
+					"9/29",
+					"2-D Kinematics Quiz 2\n1-D Kinematics Quiz 3",
+					"Attwood's Machine Lab",
+					"2-D Kinematics Quiz 2\n1-D Kinematics Quiz 3"
+				],
+				[
+					"9/30",
+					"Go over Quizzes\nGo over Attwood's Machine Lab\nNewton's Laws Notes Part 2",
+					"Attwood's Machine Lab\nComponent Forces & Newton's 2nd Law",
+					""
+				],
+				[
+					"10/1",
+					"Newton's Laws Notes Part 2\nComponent Forces & Newton's 2nd Law",
+					"Component Forces & Newton's 2nd Law",
+					""
+				],
+				[
+					"10/2",
+					"Go over Component Forces & Newton's 2nd Law\nNewton's Laws Notes Part 3",
+					"Component Forces & Newton's 2nd Law",
+					""
+				]
+			],
+			"dates": [
+				"2026-09-25",
+				"2026-09-28",
+				"2026-09-29",
+				"2026-09-30",
+				"2026-10-01",
+				"2026-10-02"
+			]
+		},
+		{
+			"name": "AP CSA",
+			"type": "DOC",
+			"provider": "HOME_GOOGLE",
+			"rows": [
+				["Day", "Date", "Lesson & Activities", "Exit Ticket/Homework"],
+				[
+					"M",
+					"09/28",
+					"How to take a FRQ Test for AP CS A Activity\nFlipping back to the College Board Packet: College Board Java Basics Unit #1 Notes. Please look these over and complete them for your test Review. This is extra credit due by 10/2.\nStudent Notes\nTeacher Notes\nBarron’s Review Guide: This is a requirement! You must bring in your book by Oct. 9th for a grade.\nLINK to book",
+					"All Static Methods Labs are due Today!\nUnit #1 Capstone Assigned and due 10/5.\nDocument\nStarter Code\nHWK:This is required to be turned in by Friday, Oct. 2nd.\nStudent Code Worksheets\nUse this to check your answers\nTeacher Key for Code Worksheets"
+				],
+				[
+					"Tu",
+					"09/29",
+					"Practice MCQ Day",
+					"Juicemind Static Methods and Strings are Due today"
+				],
+				["W", "09/30", "Lab Day for Code", "Begin Capstone Unit #1 Project"],
+				["Th", "10/01", "MC Test Questions (30)", ""],
+				[
+					"F",
+					"10/02",
+					"FRQ Test Questions (5-6 parts)",
+					"HWK:This is required to be turned in by Friday, Oct. 2nd.\nStudent Code Worksheets\nUse this to check your answers\nTeacher Key for Code Worksheets"
+				]
+			],
+			"dates": ["2026-09-28", "2026-09-29", "2026-09-30", "2026-10-01", "2026-10-02"]
+		},
+		{
+			"name": "AP Calculus BC",
+			"type": "DOC",
+			"provider": "SCHOOL_GOOGLE_BRIDGE",
+			"rows": [
+				["Date", "What we are doing..."],
+				[
+					"Monday, 9/28",
+					"Chapter 2.6: Derivatives of Inverse Functions\nNotes\nHomework: Pg 187 1-53 EOO, 63, 65, 85-88"
+				],
+				["Tuesday, 9/29", "Work Day\n2.4-2.6 WebAssign\nDue 10/1 at 8 PM"],
+				["Wednesday, 9/30", "Chapter 2.7: Related Rates\nNotes\nHomework"],
+				[
+					"Thursday, 10/1",
+					"Chapter 2.7: Related Rates Day 2\n2.7 WebAssign\nDue 10/3 at 8 PM"
+				],
+				["Friday, 10/2", "Review Day"]
+			],
+			"dates": ["2026-09-28", "2026-09-29", "2026-09-30", "2026-10-01", "2026-10-02"]
+		},
+		{
+			"name": "AP Biology",
+			"type": "DOC",
+			"provider": "HOME_GOOGLE",
+			"rows": [
+				["21", "22", "23", "24", "25"],
+				[
+					"Ch 7.1 Membrane Structure Notes\nStart Pre-Lab and Notebook Outline (Complete Steps #1-5)\nHW: Ch 7.2 Reading and Qs",
+					"Vegetables DUE\nCh 7.2 Membrane Permeability Notes\nSet Up Labs + Add to NB\nHW: Ch 7.3 Reading and Qs",
+					"Ch 7.3 Osmosis and Water Potential Notes (IMPT!!)\nCollect Data ONLY\nHW: Ch 7.4 and 7.5 Reading and Qs",
+					"Ch 7.4 + 7.5 Active and Bulk Transport Notes\nOsmosis Practice Day 1\nBegin Post Lab Qs (if time)\nHW: Study for Ch 7 Quick Check\n** EC AP Classroom Unit 2 Practice Test due 9/28",
+					"Ch 7 Quick Check\nFINISH Post Lab Qs (STAMP)\nOsmosis Practice Day 2 (if time)\n** EC AP Classroom Unit 2 Practice Test due 9/28"
+				],
+				["28", "29", "30", "Oct 1", "2"],
+				[
+					"Review Day!\nDiscuss Lab/Quick Check\nOsmosis Practice Day 3 (check with KEY)\n** EC AP Classroom Unit 2 Practice Test due tonight\n8",
+					"Unit 2 Cell Structure and Function Test\nNB Check Unit 2 - 14pts",
+					"Start Unit 3\nIntro to Metabolism Online Activity (NB outline)\nBegin Reading HW\nHW: Ch 8.3 Reading and Qs (Review Chemistry 8.1/8.2)",
+					"Ch (Review 8.1/8/3)+ 8.3 Metabolism and ATP Notes\nIntro to Enzymes Activity\nHW: Ch 8.4 Reading and Qs",
+					"Ch 8.4 Enzymes Notes\nEnzymes Pre-Lab (NB outline)\nHW: Ch 8.5 Reading and Qs"
+				]
+			],
+			"dates": [
+				"2026-09-21",
+				"2026-09-22",
+				"2026-09-23",
+				"2026-09-24",
+				"2026-09-25",
+				"2026-09-28",
+				"2026-09-29",
+				"2026-09-30",
+				"2026-10-01",
+				"2026-10-02"
+			]
+		}
+	]
+}

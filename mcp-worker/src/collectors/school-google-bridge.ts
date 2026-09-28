@@ -475,6 +475,8 @@ export async function parseSchoolBridgePayload(
 	if (!isRecord(payload) || payload.ok !== true || payload.contract_version !== 1)
 		throw new Error("malformed_bridge_response");
 	const safe = safeItems(payload.items);
+	const incomplete =
+		safe.rejected > 0 || payload.complete === false || payload.truncated === true;
 	let items = safe.items;
 	const metadata = isRecord(payload.provider_metadata) ? payload.provider_metadata : {};
 	if (metadata.file_id !== undefined && metadata.file_id !== input.target.file_id)
@@ -522,7 +524,6 @@ export async function parseSchoolBridgePayload(
 			structuralBlocks,
 		);
 		if (parsed.items.length) {
-			const represented = new Set(parsed.items.map((item) => item.source_order?.[0]));
 			const representedContent = new Set(
 				parsed.items.map(
 					(item) =>
@@ -532,7 +533,6 @@ export async function parseSchoolBridgePayload(
 			const passthrough = items.filter(
 				(item) =>
 					item.content.date &&
-					!represented.has(item.source_order?.[0]) &&
 					!representedContent.has(
 						`${String(item.content.date)}\u0000${String(item.content.text).trim()}`,
 					),
@@ -544,9 +544,8 @@ export async function parseSchoolBridgePayload(
 	return createCollectorResult({
 		source,
 		observed_at: observedAt,
-		complete: safe.rejected === 0,
-		disappeared:
-			safe.rejected === 0 && (input.previous_item_count ?? 0) > 0 && items.length === 0,
+		complete: !incomplete,
+		disappeared: !incomplete && (input.previous_item_count ?? 0) > 0 && items.length === 0,
 		items,
 		provider_metadata: {
 			bridge_contract_version: 1,
@@ -554,24 +553,25 @@ export async function parseSchoolBridgePayload(
 			...metadata,
 		},
 		health: {
-			status: safe.rejected === 0 ? "HEALTHY" : "PARTIAL",
+			status: !incomplete ? "HEALTHY" : "PARTIAL",
 			observed_at: observedAt,
 			fresh_until: new Date(Date.parse(observedAt) + freshnessSeconds * 1_000).toISOString(),
 			last_modified:
 				typeof metadata.modified_time === "string" ? metadata.modified_time : null,
 			etag: typeof metadata.etag === "string" ? metadata.etag : null,
 			retry_after_seconds: null,
-			errors:
-				safe.rejected === 0
-					? []
-					: [
-							collectorError(
-								"malformed_bridge_item",
-								200,
-								false,
-								`${safe.rejected} bridge item(s) rejected`,
-							),
-						],
+			errors: !incomplete
+				? []
+				: [
+						collectorError(
+							safe.rejected
+								? "malformed_bridge_item"
+								: "incomplete_bridge_extraction",
+							200,
+							false,
+							`${safe.rejected} bridge item(s) rejected`,
+						),
+					],
 		},
 		previous_fingerprint: input.previous_fingerprint,
 	});

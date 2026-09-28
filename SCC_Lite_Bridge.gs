@@ -118,8 +118,10 @@ function bridgeCollectSource_(target) {
     throw new Error('Invalid collect_source target.');
   }
   var extracted = bridgeExtractSource_(fileId, sourceType);
-  var items = (extracted.blocks || []).slice(0, 2000).map(function(block, index) {
-    var cells = Array.isArray(block.cells) ? block.cells.slice(0, 200) : null;
+  if ((extracted.blocks || []).length > 2000) throw new Error('Source block limit exceeded; incomplete extraction.');
+  var items = (extracted.blocks || []).map(function(block, index) {
+    if (Array.isArray(block.cells) && block.cells.length > 200) throw new Error('Source cell limit exceeded; incomplete extraction.');
+    var cells = Array.isArray(block.cells) ? block.cells : null;
     return {
       item_id: 'school-google:' + fileId + ':' + index,
       kind: cells ? 'GOOGLE_SHEET_ROW' : 'GOOGLE_DOC_BLOCK',
@@ -329,6 +331,19 @@ function bridgeReadDocumentTab_(tab, parentTitles, output) {
 }
 
 
+// Keep resource destinations alongside their labels without interpreting teacher semantics.
+function bridgeLiteralText_(element) {
+  var text = element.editAsText ? element.editAsText() : element.asText ? element.asText() : element;
+  var literal = text.getText();
+  if (!text.getTextAttributeIndices || !text.getLinkUrl) return literal;
+  var starts = text.getTextAttributeIndices();
+  return starts.map(function(start, index) {
+    var value = literal.slice(start, index + 1 < starts.length ? starts[index + 1] : literal.length);
+    var url = text.getLinkUrl(start);
+    return value + (url && /^https?:\/\//i.test(url) ? ' <' + url + '>' : '');
+  }).join('');
+}
+
 function bridgeReadDocumentContainer_(container, output, tabLabel) {
   for (var index = 0; index < container.getNumChildren(); index += 1) {
     var child = container.getChild(index);
@@ -339,13 +354,13 @@ function bridgeReadDocumentContainer_(container, output, tabLabel) {
       for (var rowIndex = 0; rowIndex < table.getNumRows(); rowIndex += 1) {
         var row = table.getRow(rowIndex);
         var cells = [];
-        for (var cellIndex = 0; cellIndex < row.getNumCells(); cellIndex += 1) cells.push(row.getCell(cellIndex).getText());
+        for (var cellIndex = 0; cellIndex < row.getNumCells(); cellIndex += 1) cells.push(bridgeLiteralText_(row.getCell(cellIndex)));
         var rowText = cells.join('\t').trim();
         output.push({kind: 'DOC_TABLE_ROW', tableId: tableId, rowIndex: rowIndex,
           cells: cells, anchor: '', text: rowText});
       }
     } else if (type === DocumentApp.ElementType.PARAGRAPH || type === DocumentApp.ElementType.LIST_ITEM) {
-      var paragraphText = child.asText ? child.asText().getText() : child.getText();
+      var paragraphText = bridgeLiteralText_(child);
       if (paragraphText && paragraphText.trim()) output.push({kind: 'DOC_PARAGRAPH', anchor: paragraphText, text: paragraphText});
     }
   }

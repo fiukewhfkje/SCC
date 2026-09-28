@@ -182,12 +182,15 @@ test("refreshes access, rotates encrypted refresh credentials, and normalizes st
 	);
 	assert.equal(result.health.status, "HEALTHY");
 	assert.equal(result.complete, true);
-	assert.equal(result.items.length, 2);
+	assert.equal(result.items.length, 3);
 	assert.equal(result.provider_metadata.layout, "ROW_PER_DATE_TABLE");
-	assert.deepEqual(result.items.map((item) => item.content.date).sort(), [
-		"2026-08-31",
-		"2026-09-01",
-	]);
+	assert.deepEqual(
+		result.items
+			.filter((item) => item.content.date)
+			.map((item) => item.content.date)
+			.sort(),
+		["2026-08-31", "2026-09-01"],
+	);
 	assert.equal(result.health.etag, '"drive-v8"');
 	assert.equal(requests.length, 3);
 	assert.equal(
@@ -259,7 +262,11 @@ test("HOME Google Docs preserve undated body paragraphs and list items outside d
 		paragraphs: [
 			{ index: 0, text: "Bring your calculator every day." },
 			{ index: 1, text: "Homework is due before the next class." },
-			{ index: 2, text: "Extra note after the table." },
+			{
+				index: 2,
+				text: 'Observed table 2 (cells are in source order; blank dates are not inferred):\nRow 1: ["Date","Task"]\nRow 2: ["9/1","Problems 1–10"] [parsed date: 2026-09-01]',
+			},
+			{ index: 3, text: "Extra note after the table." },
 		],
 	});
 });
@@ -351,4 +358,118 @@ test("malformed Google responses are degraded and do not erase prior content", a
 	assert.equal(result.disappeared, false);
 	assert.equal(result.health.status, "MALFORMED_RESPONSE");
 	assert.equal(result.health.errors[0].status, 502);
+});
+
+test("HOME refuses truncated-sized documents and excessive tab counts, but accepts empty tabs", async () => {
+	for (const mode of ["huge-doc", "many-tabs", "empty-tab"]) {
+		const store = await grantStore();
+		const result = await collectHomeGoogle(
+			baseInput(
+				store,
+				async (input) => {
+					const url = new URL(String(input));
+					if (url.hostname === "oauth2.googleapis.com")
+						return json({ access_token: "fixture" });
+					if (url.hostname === "www.googleapis.com")
+						return json({ id: "document-id", name: "Fixture" });
+					if (mode === "huge-doc")
+						return json({
+							documentId: "document-id",
+							title: "Fixture",
+							body: {
+								content: [
+									{
+										paragraph: {
+											elements: [
+												{ textRun: { content: "x".repeat(200001) } },
+											],
+										},
+									},
+								],
+							},
+						});
+					if (!url.pathname.includes("/values/"))
+						return json({
+							sheets: Array.from(
+								{ length: mode === "many-tabs" ? 101 : 1 },
+								(_, index) => ({ properties: { title: `Tab ${index}` } }),
+							),
+						});
+					return json({ range: "'Tab 0'!A:ZZ" });
+				},
+				mode === "huge-doc" ? {} : { source_type: "SHEET", sheet_range: "A:ZZ" },
+			),
+		);
+		assert.equal(result.complete, mode === "empty-tab");
+		if (mode !== "empty-tab") assert.equal(result.health.status, "MALFORMED_RESPONSE");
+	}
+});
+
+test("HOME Doc text preserves hyperlink destinations and keeps tabs with identical indexes separate", async () => {
+	const store = await grantStore();
+	const result = await collectHomeGoogle(
+		baseInput(store, async (input) => {
+			const url = new URL(String(input));
+			if (url.hostname === "oauth2.googleapis.com") return json({ access_token: "fixture" });
+			if (url.hostname === "www.googleapis.com")
+				return json({ id: "document-id", name: "Fixture" });
+			return json({
+				documentId: "document-id",
+				title: "Fixture",
+				tabs: ["First", "Second"].map((label) => ({
+					documentTab: {
+						body: {
+							content: [
+								{
+									startIndex: 1,
+									paragraph: {
+										elements: [
+											{
+												textRun: {
+													content: label + " Notes",
+													textStyle: {
+														link: {
+															url: `https://example.test/${label}`,
+														},
+													},
+												},
+											},
+										],
+									},
+								},
+								{
+									startIndex: 10,
+									table: {
+										tableRows: [
+											["Date", "Task"],
+											["9/1", label + " task"],
+										].map((cells) => ({
+											tableCells: cells.map((content) => ({
+												content: [
+													{
+														paragraph: {
+															elements: [{ textRun: { content } }],
+														},
+													},
+												],
+											})),
+										})),
+									},
+								},
+							],
+						},
+					},
+				})),
+			});
+		}),
+	);
+	assert.equal(result.complete, true);
+	const document = result.items.find((item) => item.kind === "GOOGLE_SOURCE_PARAGRAPHS").content
+		.text;
+	for (const label of ["First", "Second"]) {
+		assert.ok(document.includes(`https://example.test/${label}`));
+		assert.ok(document.includes(label + " task"));
+	}
+	assert.equal(result.items.filter((item) => item.content.date).length, 2);
+	assert.equal(new Set(result.items.map((item) => item.item_id)).size, result.items.length);
 });

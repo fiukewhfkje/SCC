@@ -80,12 +80,12 @@ function dateKey(year: number, month: number, day: number): string | null {
 }
 
 export function parseStructuralDate(value: unknown, observedAt: string): string | null {
-	const text = clean(value);
+	const text = clean(value).replace(/^(?:due|date)\s*:\s*/i, "");
 	if (!text) return null;
 	const iso = /^(20\d{2})[-/](\d{1,2})[-/](\d{1,2})(?:\b|\D)/.exec(text);
 	if (iso) return dateKey(Number(iso[1]), Number(iso[2]), Number(iso[3]));
 	const named = new RegExp(
-		`^(?:${WEEKDAY.source},?\\s+)?(January|February|March|April|May|June|July|August|September|October|November|December)\\s+(\\d{1,2})(?!\\d)(?:,?\\s+(20\\d{2}))?`,
+		`^(?:${WEEKDAY.source},?\\s+)?(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\.?\\s+(\\d{1,2})(?!\\d)(?:,?\\s+(20\\d{2}))?`,
 		"i",
 	).exec(text);
 	if (named) {
@@ -126,7 +126,7 @@ function precedingMonthHeading(
 	blocks: StructuralBlock[],
 	table: StructuralRow[],
 ): { blockIndex: number; heading: MonthContext } | null {
-	const tableIndex = Number(table[0]?.tableId);
+	const tableIndex = table[0]?.sourceOrder?.[0] ?? Number(table[0]?.tableId);
 	if (!Number.isFinite(tableIndex)) return null;
 	let closest: { blockIndex: number; heading: MonthContext } | null = null;
 	for (const block of blocks) {
@@ -266,6 +266,7 @@ function item(
 			anchor: row.anchor ?? row.cells[0] ?? "",
 			table_id: row.tableId,
 			row_index: row.rowIndex,
+			...(suffix ? { column_index: Number(suffix.slice(1)) } : {}),
 			...row.providerMetadata,
 		},
 	};
@@ -305,14 +306,23 @@ function dateTables(rows: StructuralRow[], observedAt: string): DateTable[] {
 				const dates = table.filter((row) =>
 					parseStructuralDate(row.cells[column], observedAt),
 				).length;
-				if (dates >= 2 && dates / populated >= 0.6 && (!best || dates > best.dates))
+				if (
+					dates >= 1 &&
+					dates / populated >= (dates === 1 ? 0.5 : 0.6) &&
+					(!best || dates > best.dates)
+				)
 					best = { column, start: 0, dates };
 			}
 			if (best)
 				match = {
 					dateColumn: best.column,
 					start: best.start,
-					headers: null,
+					headers:
+						best.start === 0 &&
+						table.length > 1 &&
+						!table[0].cells.some((cell) => parseStructuralDate(cell, observedAt))
+							? table[0].cells.map(literal)
+							: null,
 				};
 		}
 		if (match) parsed.push({ table, ...match });
@@ -348,7 +358,10 @@ export function inferGoogleTableRowStructures(
 		table.slice(start).flatMap((row) => {
 			const date = parseStructuralDate(row.cells[dateColumn], observedAt);
 			const text = row.cells
-				.filter((cell, index) => index !== dateColumn && clean(cell))
+				.map((cell, index) =>
+					index === dateColumn ? dateCellContent(cell, observedAt) : cell,
+				)
+				.filter((cell) => clean(cell))
 				.map(clean)
 				.join(" | ");
 			return date && text
@@ -364,6 +377,21 @@ export function inferGoogleTableRowStructures(
 	);
 }
 
+// The date prefix is descriptive; any remaining instructions remain evidence.
+function dateCellContent(value: string, observedAt: string): string {
+	if (!parseStructuralDate(value, observedAt)) return value;
+	return clean(value)
+		.replace(/^(?:due|date)\s*:\s*/i, "")
+		.replace(
+			new RegExp(
+				`^(?:${WEEKDAY.source},?\\s+)?(?:20\\d{2}[-/]\\d{1,2}[-/]\\d{1,2}|\\d{1,2}[/-]\\d{1,2}(?:[/-]\\d{2,4})?|[A-Za-z]+\\.?\\s+\\d{1,2}(?:,?\\s+20\\d{2})?)\\s*[:–—-]?\\s*`,
+				"i",
+			),
+			"",
+		)
+		.trim();
+}
+
 function parseRowTables(
 	rows: StructuralRow[],
 	fileId: string,
@@ -374,7 +402,10 @@ function parseRowTables(
 		for (const row of table.slice(start)) {
 			const date = parseStructuralDate(row.cells[dateColumn], observedAt);
 			const text = row.cells
-				.filter((cell, index) => index !== dateColumn && clean(cell))
+				.map((cell, index) =>
+					index === dateColumn ? dateCellContent(cell, observedAt) : cell,
+				)
+				.filter((cell) => clean(cell))
 				.map(clean)
 				.join(" | ");
 			if (date && text)
@@ -390,16 +421,35 @@ function parseCalendarTables(
 	rows: StructuralRow[],
 	fileId: string,
 	blocks: StructuralBlock[],
-): { items: CollectorItem[]; consumedBlockIndexes: Set<number> } {
+	observedAt: string,
+): { items: CollectorItem[]; tableIds: Set<string> } {
 	const items: CollectorItem[] = [];
-	const consumedBlockIndexes = new Set<number>();
+	const tableIds = new Set<string>();
 	let context: MonthContext | null = null;
 	const seenMonths = new Set<string>();
 	for (const table of groupRows(rows)) {
 		const headerIndex = table.findIndex(isCalendarHeader);
-		if (headerIndex < 0) continue;
 		const preceding = precedingMonthHeading(blocks, table);
-		context = preceding?.heading ?? context;
+		context = preceding?.heading ?? monthHeading(table[0]) ?? context;
+		if (!context) {
+			const cells = table.flatMap((row) => row.cells);
+			const tokens = cells
+				.map(calendarToken)
+				.filter((token): token is CalendarToken => token !== null);
+			const explicit = cells
+				.filter((cell) => /[a-z]/i.test(cell))
+				.map(calendarToken)
+				.find((token) => token !== null && token.month !== null);
+			if (explicit?.month) {
+				context = {
+					month: explicit.month,
+					year: explicit.year ?? academicYear(explicit.month, observedAt),
+				};
+				if (tokens[0] !== explicit && tokens[0].day > explicit.day)
+					context = shiftMonth(context, -1);
+			}
+		}
+		if (headerIndex < 0 && !context) continue;
 		const itemCountBeforeTable = items.length;
 		for (let index = 0; index < table.length; index += 1) {
 			const heading = monthHeading(table[index]);
@@ -410,11 +460,34 @@ function parseCalendarTables(
 			const dates = parseCalendarDateRow(table[index].cells, context, !seenMonths.has(key));
 			if (!dates) continue;
 			const next = table[index + 1];
-			const hasContent = Boolean(next && !monthHeading(next) && !isCalendarHeader(next));
+			const inline = table[index].cells.map((cell) => {
+				const text = clean(cell);
+				const separator = /\s+[-–—]\s*|[–—]\s*/.exec(text);
+				return separator ? text.slice(separator.index + separator[0].length) : text;
+			});
+			const hasInline = table[index].cells.some(
+				(cell, column) => inline[column] !== clean(cell),
+			);
+			const hasContent = Boolean(
+				!hasInline &&
+				next &&
+				!monthHeading(next) &&
+				!isCalendarHeader(next) &&
+				next.cells.length === table[index].cells.length &&
+				next.cells.filter((cell) => calendarToken(cell)).length < 2,
+			);
 			const sourceOrder = table[index].sourceOrder;
 			dates.forEach((date, column) => {
 				if (!date) return;
-				const text = clean(hasContent ? next.cells[column] : "");
+				const text = clean(
+					hasInline
+						? inline[column] !== clean(table[index].cells[column])
+							? inline[column]
+							: ""
+						: hasContent
+							? next.cells[column]
+							: "",
+				);
 				if (text)
 					items.push(
 						item(
@@ -433,69 +506,16 @@ function parseCalendarTables(
 			seenMonths.add(key);
 			if (hasContent) index += 1;
 		}
-		if (preceding && items.length > itemCountBeforeTable)
-			consumedBlockIndexes.add(preceding.blockIndex);
+		if (items.length > itemCountBeforeTable) {
+			tableIds.add(table[0].tableId);
+		}
 	}
-	return { items, consumedBlockIndexes };
-}
-
-function sourceParagraphItems(
-	blocks: StructuralBlock[],
-	fileId: string,
-	observedAt: string,
-	excludedBlockIndexes = new Set<number>(),
-): CollectorItem[] {
-	const undatedBlocks = blocks
-		.filter(
-			(block) =>
-				!excludedBlockIndexes.has(block.blockIndex) &&
-				!parseStructuralDate(block.anchor || block.text, observedAt),
-		)
-		.sort((left, right) => {
-			const leftItem: CollectorItem = {
-				item_id: String(left.blockIndex),
-				kind: "BLOCK",
-				content: {},
-				source_order: left.sourceOrder,
-			};
-			const rightItem: CollectorItem = {
-				item_id: String(right.blockIndex),
-				kind: "BLOCK",
-				content: {},
-				source_order: right.sourceOrder,
-			};
-			return compareCollectorItems(leftItem, rightItem);
-		})
-		.map((block) => ({ text: clean(block.text), sourceOrder: block.sourceOrder }))
-		.filter((block) => Boolean(block.text));
-	return undatedBlocks.length
-		? [
-				{
-					item_id: `google-structure:${fileId}:source-paragraphs`,
-					kind: "GOOGLE_SOURCE_PARAGRAPHS",
-					content: {
-						text: undatedBlocks.map((block) => block.text).join("\n"),
-						structure: {
-							kind: "PARAGRAPHS",
-							paragraphs: undatedBlocks.map((block, index) => ({
-								index,
-								text: block.text,
-							})),
-						},
-					},
-					...(undatedBlocks[0].sourceOrder
-						? { source_order: undatedBlocks[0].sourceOrder }
-						: {}),
-					provider_metadata: { context_scope: "SOURCE" },
-				} satisfies CollectorItem,
-			]
-		: [];
+	return { items, tableIds };
 }
 
 function composeStructuralItems(
 	parsed: CollectorItem[],
 	explicit: CollectorItem[],
-	undated: CollectorItem[],
 ): CollectorItem[] {
 	const represented = new Set(
 		parsed.map(
@@ -511,11 +531,10 @@ function composeStructuralItems(
 					`${String(candidate.content.date)}\u0000${clean(candidate.content.text)}`,
 				),
 		),
-		...undated,
 	].sort(compareCollectorItems);
 }
 
-export function classifyGoogleStructure(
+function classifyDatedGoogleStructure(
 	rows: StructuralRow[],
 	fileId: string,
 	observedAt: string,
@@ -534,10 +553,7 @@ export function classifyGoogleStructure(
 	};
 	const explicit = blocks.flatMap((block) => {
 		const date = parseStructuralDate(block.anchor || block.text, observedAt);
-		const text = clean(block.text).replace(
-			/^(?:(?:Monday|Mon|Tuesday|Tue|Tues|Tu|Wednesday|Wed|W|Thursday|Thu|Thur|Th|Friday|Fri|F|Saturday|Sat|Sunday|Sun),?\s+)?(?:\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?|(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2}(?:,?\s+20\d{2})?)\s*[:\-–—]?\s*/i,
-			"",
-		);
+		const text = dateCellContent(block.text, observedAt);
 		return date && text
 			? [
 					{
@@ -550,32 +566,92 @@ export function classifyGoogleStructure(
 				]
 			: [];
 	});
-	const undated = sourceParagraphItems(blocks, fileId, observedAt);
-	if (diagnostic.calendar_header_rows) {
-		const { items, consumedBlockIndexes } = parseCalendarTables(rows, fileId, blocks);
-		if (items.length)
+	const calendar = parseCalendarTables(rows, fileId, blocks, observedAt);
+	const rowItems = parseRowTables(
+		rows.filter((row) => !calendar.tableIds.has(row.tableId)),
+		fileId,
+		observedAt,
+	);
+	return {
+		layout: calendar.items.length
+			? "PAIRED_ROW_CALENDAR_GRID"
+			: rowItems.length
+				? "ROW_PER_DATE_TABLE"
+				: explicit.length
+					? "EXPLICIT_DATED_BLOCKS"
+					: null,
+		items: composeStructuralItems([...calendar.items, ...rowItems], explicit),
+		diagnostic,
+	};
+}
+
+/** Preserve the observed table, including headers, blanks and unrecognized rows.
+ * Dated items are an optional index into this evidence, never its replacement. */
+export function classifyGoogleStructure(
+	rows: StructuralRow[],
+	fileId: string,
+	observedAt: string,
+	blocks: StructuralBlock[] = [],
+): StructuralParse {
+	const parsed = classifyDatedGoogleStructure(rows, fileId, observedAt, blocks);
+	const evidence = groupRows(rows)
+		.filter((table) => table.some((row) => row.cells.some((cell) => clean(cell))))
+		.map((table) => {
+			const dates = parsed.items.filter(
+				(entry) => entry.provider_metadata?.table_id === table[0].tableId,
+			);
 			return {
-				layout: "PAIRED_ROW_CALENDAR_GRID",
-				items: composeStructuralItems(
-					items,
-					explicit,
-					sourceParagraphItems(blocks, fileId, observedAt, consumedBlockIndexes),
-				),
-				diagnostic,
+				text:
+					`Observed table ${table[0].tableId} (cells are in source order; blank dates are not inferred):\n` +
+					table
+						.map(
+							(row) =>
+								`Row ${row.rowIndex + 1}: ${JSON.stringify(row.cells)}${dates
+									.filter(
+										(entry) =>
+											entry.provider_metadata?.row_index === row.rowIndex,
+									)
+									.map(
+										(entry) =>
+											` [parsed date: ${entry.content.date}${entry.provider_metadata?.column_index !== undefined ? `; column: ${Number(entry.provider_metadata.column_index) + 1}` : ""}]`,
+									)
+									.join("")}`,
+						)
+						.join("\n"),
+				sourceOrder: table[0].sourceOrder ?? [Number(table[0].tableId) || 0],
 			};
-	}
-	const rowItems = parseRowTables(rows, fileId, observedAt);
-	if (rowItems.length)
-		return {
-			layout: "ROW_PER_DATE_TABLE",
-			items: composeStructuralItems(rowItems, explicit, undated),
-			diagnostic,
-		};
-	return explicit.length || undated.length
-		? {
-				layout: explicit.length ? "EXPLICIT_DATED_BLOCKS" : "SOURCE_PARAGRAPHS",
-				items: [...explicit, ...undated].sort(compareCollectorItems),
-				diagnostic,
-			}
-		: { layout: null, items: [], diagnostic };
+		});
+	evidence.push(
+		...blocks
+			.filter((block) => clean(block.text))
+			.map((block) => ({
+				text: block.text,
+				sourceOrder: block.sourceOrder ?? [block.blockIndex],
+			})),
+	);
+	evidence.sort((a, b) =>
+		compareCollectorItems(
+			{ item_id: "", kind: "", content: {}, source_order: a.sourceOrder },
+			{ item_id: "", kind: "", content: {}, source_order: b.sourceOrder },
+		),
+	);
+	if (evidence.length)
+		parsed.items.push({
+			item_id: `google-structure:${fileId}:source-paragraphs`,
+			kind: "GOOGLE_SOURCE_PARAGRAPHS",
+			content: {
+				text: evidence.map((entry) => entry.text).join("\n"),
+				structure: {
+					kind: "PARAGRAPHS",
+					paragraphs: evidence.map((entry, index) => ({ index, text: entry.text })),
+				},
+			},
+			source_order: evidence[0].sourceOrder,
+			provider_metadata: { context_scope: "SOURCE" },
+		});
+	if (evidence.length > 2000 || evidence.some((entry) => entry.text.length > 200_000))
+		throw new Error("source_evidence_too_large");
+	parsed.items.sort(compareCollectorItems);
+	if (!parsed.layout && parsed.items.length) parsed.layout = "SOURCE_PARAGRAPHS";
+	return parsed;
 }

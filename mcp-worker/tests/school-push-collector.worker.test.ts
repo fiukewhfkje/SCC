@@ -90,7 +90,8 @@ describe("outbound SCHOOL collector canonical ingestion", () => {
 			body: {
 				ok: true,
 				status: "APPLIED",
-				application_rows_written: 2,
+				application_rows_written: 3,
+				upserted_document_context: 1,
 				upserted_context: 1,
 			},
 		});
@@ -112,9 +113,12 @@ describe("outbound SCHOOL collector canonical ingestion", () => {
 			const rows = (object.repository as SccRepository).queryDatabaseReadonly(
 				`SELECT context_date, context_text FROM source_context WHERE source_id = '${SOURCE_ID}' AND active = 1`,
 			).rows;
-			expect(rows).toEqual([
-				{ context_date: "2026-09-07", context_text: "2026-09-07 Limits practice" },
-			]);
+			expect(rows).toEqual([{ context_date: "2026-09-07", context_text: "Limits practice" }]);
+			expect(
+				object.repository.queryDatabaseReadonly(
+					"SELECT context_text FROM source_document_context WHERE active = 1",
+				).rows,
+			).toEqual([{ context_text: "2026-09-07 Limits practice" }]);
 		});
 	});
 });

@@ -208,37 +208,50 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 		const fixture = fixtures.multi_tab_sheet;
 		const store = await grantStore();
 		const sheetRequests: string[] = [];
-		const collected = await collectHomeGoogle({
-			target: {
-				source_id: fixture.source_id,
-				section_id: fixture.section_id,
-				file_id: fixture.file_id,
-				source_type: "SHEET",
-				sheet_range: "A:ZZ",
-			},
-			grant_store: store,
-			client_id: "fixture-client",
-			client_secret: "fixture-secret",
-			token_encryption_key: KEY,
-			observed_at: NOW,
-			fetch_impl: async (input) => {
-				const url = new URL(String(input));
-				if (url.hostname === "oauth2.googleapis.com")
-					return response({ access_token: "fixture" });
-				if (url.hostname === "www.googleapis.com")
-					return response(googleMetadata(fixture.file_id, "SHEET"));
-				sheetRequests.push(decodeURIComponent(url.pathname));
-				if (!url.pathname.includes("/values/"))
+		const collect = (observedAt = NOW, revised = false) =>
+			collectHomeGoogle({
+				target: {
+					source_id: fixture.source_id,
+					section_id: fixture.section_id,
+					file_id: fixture.file_id,
+					source_type: "SHEET",
+					sheet_range: "A:ZZ",
+				},
+				grant_store: store,
+				client_id: "fixture-client",
+				client_secret: "fixture-secret",
+				token_encryption_key: KEY,
+				observed_at: observedAt,
+				fetch_impl: async (input) => {
+					const url = new URL(String(input));
+					if (url.hostname === "oauth2.googleapis.com")
+						return response({ access_token: "fixture" });
+					if (url.hostname === "www.googleapis.com")
+						return response(googleMetadata(fixture.file_id, "SHEET"));
+					sheetRequests.push(decodeURIComponent(url.pathname));
+					if (!url.pathname.includes("/values/"))
+						return response({
+							sheets: fixture.tabs.map((tab) => ({
+								properties: { title: tab.title },
+							})),
+						});
+					const tab =
+						fixture.tabs.find((candidate) =>
+							decodeURIComponent(url.pathname).includes(candidate.title),
+						) ?? fixture.tabs[0];
 					return response({
-						sheets: fixture.tabs.map((tab) => ({ properties: { title: tab.title } })),
+						range: `${tab.title}!A:ZZ`,
+						values: tab.values.map((row) =>
+							row.map((cell) =>
+								revised && cell === "Practice set"
+									? "Practice set — revised once"
+									: cell,
+							),
+						),
 					});
-				const tab =
-					fixture.tabs.find((candidate) =>
-						decodeURIComponent(url.pathname).includes(candidate.title),
-					) ?? fixture.tabs[0];
-				return response({ range: `${tab.title}!A:ZZ`, values: tab.values });
-			},
-		});
+				},
+			});
+		const collected = await collect();
 
 		expect
 			.soft(new Set(collected.items.map((item) => item.provider_metadata?.range)))
@@ -318,25 +331,7 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 				application_rows_written: 0,
 			});
 
-			const revisedItems = structuredClone(collected.items);
-			const revisedRow = revisedItems.find(
-				(item) =>
-					Array.isArray(item.content.cells) &&
-					item.content.cells.includes("Practice set"),
-			);
-			expect.soft(revisedRow).toBeDefined();
-			if (revisedRow && Array.isArray(revisedRow.content.cells))
-				revisedRow.content.cells[2] = "Practice set — revised once";
-			const revised = await createCollectorResult({
-				source: collected.source,
-				observed_at: "2026-08-30T12:20:00.000Z",
-				complete: true,
-				disappeared: false,
-				items: revisedItems,
-				provider_metadata: collected.provider_metadata,
-				health: { ...collected.health, observed_at: "2026-08-30T12:20:00.000Z" },
-				previous_fingerprint: replay.semantic_fingerprint,
-			});
+			const revised = await collect("2026-08-30T12:20:00.000Z", true);
 			const revision = object.collectorIngestor.ingest(revised);
 			expect.soft(revision.upserted_context).toBe(1);
 			expect.soft(repository.count("source_context")).toBe(fixture.expected.length);
@@ -1071,14 +1066,12 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 		});
 	});
 
-	it("F1 unsupported layout is an explicit incomplete source state, never valid empty", async () => {
+	it("F1 unrecognized layout retains literal source evidence without inventing dated context", async () => {
 		const fixture = fixtures.unsupported_layout;
 		const collected = await collectDocument(fixture);
-		expect.soft(collected.complete).toBe(false);
-		expect.soft(collected.health.status).toBe("PARSE_FAILURE");
-		expect
-			.soft(collected.health.errors.map((error) => error.code))
-			.toContain(fixture.expected_error);
+		expect.soft(collected.complete).toBe(true);
+		expect.soft(collected.health.status).toBe("HEALTHY");
+		expect.soft(collected.health.errors).toEqual([]);
 		expect
 			.soft(collected.provider_metadata.structural_diagnostic)
 			.toEqual(expect.objectContaining({ block_count: expect.any(Number) }));
@@ -1154,9 +1147,14 @@ describe("opt-in import discovery/parsing certification regressions", () => {
 				(row: Record<string, any>) => row.section_id === fixture.section_id,
 			);
 			expect.soft(failedHealth).toMatchObject({
-				status: "INCOMPLETE",
-				warning_code: fixture.expected_error,
+				status: "HEALTHY",
+				warning_code: "",
 			});
+			const literal = context.source_document_context.find(
+				(row: Record<string, any>) => row.section_id === fixture.section_id,
+			)?.text;
+			for (const row of fixture.rows)
+				for (const cell of row) expect.soft(literal).toContain(cell);
 		});
 	});
 
