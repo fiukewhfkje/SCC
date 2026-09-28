@@ -2454,7 +2454,9 @@ export function createServer(
 					.string()
 					.min(1)
 					.max(240)
-					.describe("The exact item_key returned by the planning read."),
+					.describe(
+						"The exact item_key returned by the planning read, or an equivalence_members identity_key copied verbatim (including work: or manual: prefix) for equivalence correction.",
+					),
 				course_name: z.string().max(240).optional(),
 				title: z.string().max(500).optional(),
 				note: z.string().max(1000).optional(),
@@ -2851,7 +2853,7 @@ export function createServer(
 		SCC_TOOL_NAMES.LINK_EQUIVALENCE,
 		{
 			description:
-				"Persist exact assignment equivalence independently of completion. After reading planning evidence, ChatGPT selects high-confidence equivalent representations; the backend never infers meaning. Supports canonical work_id, provider item_key, teacher source_task, and first-class manual task_id (including raw GENERAL captures). Does not rewrite captures. If any new semantic equivalence is persisted, the assistant MUST immediately disclose each newly linked representation to the user using new_equivalence_links. Existing direct DONE propagates inherited completion. To correct a link use the undo-completion mutation with the returned identity_key and clear_equivalence=true; direct completion survives. Never call this for merely similar or ambiguous assignments. The planning read remains read-only.",
+				"Persist exact assignment equivalence independently of completion. After reading planning evidence, ChatGPT selects high-confidence equivalent representations; the backend never infers meaning. Supports canonical work_id, provider item_key, teacher source_task, and first-class manual task_id (including raw GENERAL captures). Does not rewrite captures. If any new semantic equivalence is persisted, the assistant MUST immediately disclose each newly linked representation to the user using new_equivalence_links. Existing direct DONE propagates inherited completion. To correct a link, pass an equivalence_members entry's identity_key verbatim as item_key to the Unmark SCC Item Done tool, with clear_equivalence=true; retain any work: or manual: prefix. Alternatively, for source_type=CANONICAL_WORK, use the canonical work-status tool with work_id equal to identity_key after removing exactly one leading work:, status=NOT_DONE and clear_equivalence=true. There is no identity_key input parameter. Direct completion survives correction; ordinary undo without clear_equivalence retains links. Never call this for merely similar or ambiguous assignments. The planning read remains read-only.",
 			inputSchema: z.object({
 				mutation_id: z
 					.string()

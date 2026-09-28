@@ -58,6 +58,13 @@ for (const [surface, path, token] of [
 		assert.match(contextTool.description, /Factoring\/default inheritance/);
 		assert.match(contextTool.description, /must never silently override/);
 		if (surface === "ChatGPT") {
+			const link = tools.find((t) => t.name === "link_equivalence");
+			const undo = tools.find((t) => t.name === "unmark_done");
+			assert.match(link.description, /identity_key verbatim as item_key/);
+			assert.ok(link.description.includes(undo.annotations.title));
+			assert.ok(undo.inputSchema.properties.item_key);
+			assert.ok(undo.inputSchema.properties.clear_equivalence);
+			assert.match(contextTool.description, /only after completion succeeds/);
 			for (const name of ["get_context", "mark_done", "set_work_status", "set_manual_note"]) {
 				const d = tools.find((t) => t.name === name).description;
 				assert.match(d, /call the normal manual-note mutation/);
@@ -83,6 +90,21 @@ for (const [surface, path, token] of [
 			assert.ok(validate(data), JSON.stringify(validate.errors));
 			if (view === "planning") {
 				const expanded = expandPlanningPayload(data);
+				const items = expanded.planning_evidence.courses
+					.flatMap((c) => [
+						...(c.school_work ?? []),
+						...(c.college_work ?? []),
+						...(c.assignments ?? []),
+						...(c.events ?? []),
+						...(c.manual_tasks ?? []),
+					])
+					.concat(expanded.planning_evidence.general_todos);
+				for (const item of items)
+					if (item.completion_state !== "DONE")
+						assert.ok(
+							!item.completed_at,
+							"Unfinished work must not expose current completed_at",
+						);
 				const rm = expanded.planning_evidence.courses
 					.flatMap((c) => c.college_work ?? [])
 					.find((w) => w.title === "RM Readiness Test and System Check");
@@ -93,6 +115,7 @@ for (const [surface, path, token] of [
 					);
 				results.planning = {
 					schema_valid: true,
+					unfinished_completion_timestamps_absent: true,
 					coverage: data.coverage_state,
 					health: data.system_health,
 					rm_readiness: rm

@@ -80,6 +80,27 @@ test("actual MCP listings publish shared schemas, explicit cleanup, and separate
 			"get_context",
 			"health",
 		]);
+		const link = chat.find((t) => t.name === "link_equivalence");
+		const undo = chat.find((t) => t.name === "unmark_done");
+		const work = chat.find((t) => t.name === "set_work_status");
+		assert.match(link.description, /identity_key verbatim as item_key/);
+		assert.ok(link.description.includes(undo.annotations.title));
+		assert.match(link.description, /removing exactly one leading work:/);
+		assert.match(link.description, /status=NOT_DONE and clear_equivalence=true/);
+		assert.ok(undo.inputSchema.properties.item_key);
+		assert.ok(undo.inputSchema.properties.clear_equivalence);
+		assert.ok(!undo.inputSchema.properties.identity_key);
+		assert.ok(work.inputSchema.properties.work_id);
+		assert.ok(work.inputSchema.properties.status.enum.includes("NOT_DONE"));
+		assert.ok(work.inputSchema.properties.clear_equivalence);
+		assert.match(
+			chat.find((t) => t.name === "set_manual_note").description,
+			/only after completion succeeds/,
+		);
+		assert.match(
+			chat.find((t) => t.name === "set_manual_note").description,
+			/If completion fails, do not change the note/,
+		);
 		const chatSchema = chat.find((t) => t.name === "get_context").outputSchema;
 		const museSchema = muse.find((t) => t.name === "get_context").outputSchema;
 		assert.ok(museSchema);

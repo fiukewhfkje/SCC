@@ -627,7 +627,9 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 							? "AMBIGUOUS"
 							: "ACTIONABLE",
 					has_conflict: work.has_conflict,
-					completed_at: state.status_set_at,
+					...(completed
+						? { completed_at: transitions[0]?.marked_at ?? state.status_set_at }
+						: {}),
 					record_state: work.canonical_status,
 					manual_note: state.manual_note,
 				},

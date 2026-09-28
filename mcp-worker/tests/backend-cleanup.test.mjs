@@ -160,3 +160,39 @@ test("published Agent schema exposes views and the authoritative interpretation 
 	])
 		assert.ok(operation.description.includes(phrase), phrase);
 });
+
+test("DONE then reopened SCHOOL work has no current completed_at; stored state remains forensic", async () => {
+	const input = base();
+	input.school_work = [
+		{
+			work_id: "capstone",
+			section_id: "csa",
+			course_name: "CSA",
+			title: "Capstone",
+			provider_keys: ["capstone-provider"],
+			has_conflict: true,
+			manual_state: { status: "DONE", status_set_at: "2026-09-25T12:00:00Z" },
+		},
+	];
+	const project = async () =>
+		fastPlanningContext(await planningContext(input))
+			.planning_evidence.courses.flatMap((c) => c.school_work ?? [])
+			.find((w) => w.work_id === "capstone");
+	assert.equal((await project()).completed_at, "2026-09-25T12:00:00Z");
+	input.school_work[0].has_conflict = false;
+	// A newer exact reopen outranks retained canonical completion metadata.
+	input.manual_done.push({
+		item_key: "capstone-provider",
+		done: false,
+		marked_at: "2026-09-26T12:00:00Z",
+	});
+	const reopened = await project();
+	assert.equal(reopened.completion_state, "NOT_DONE");
+	assert.equal(reopened.actionability, "ACTIONABLE");
+	assert.equal(reopened.planning_status, "ACTION_REQUIRED");
+	assert.ok(!("completed_at" in reopened));
+	assert.equal(input.school_work[0].manual_state.status_set_at, "2026-09-25T12:00:00Z");
+	input.manual_done = [];
+	input.school_work[0].manual_state.status = "NOT_DONE";
+	assert.ok(!("completed_at" in (await project())));
+});
