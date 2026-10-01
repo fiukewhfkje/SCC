@@ -1,4 +1,5 @@
 import { decryptCredential, encryptCredential, type GoogleGrantStore } from "./credentials.ts";
+import { readBoundedText, ResponseTooLargeError } from "./response-body.ts";
 import {
 	collectorError,
 	createCollectorResult,
@@ -17,6 +18,7 @@ const GOOGLE_DRIVE_ENDPOINT = "https://www.googleapis.com/drive/v3";
 const GOOGLE_DOCS_ENDPOINT = "https://docs.googleapis.com/v1";
 const GOOGLE_SHEETS_ENDPOINT = "https://sheets.googleapis.com/v4";
 const MAX_RESPONSE_CHARS = 2_000_000;
+const REQUEST_TIMEOUT_MS = 30_000;
 const MAX_DOCUMENT_BLOCKS = 2_000;
 const MAX_DOCUMENT_CHARS = 200_000;
 const MAX_SHEET_ROWS = 2_000;
@@ -87,10 +89,18 @@ function safeProviderCode(value: unknown): string {
 		: "provider_error";
 }
 
-async function readJson(response: Response): Promise<JsonRecord> {
-	const body = await response.text();
-	if (body.length > MAX_RESPONSE_CHARS)
-		throw new GoogleCollectorError(response.status, "response_too_large");
+async function readJson(response: Response): Promise<{ data: JsonRecord; characters: number }> {
+	let body: string;
+	try {
+		body = await readBoundedText(response, MAX_RESPONSE_CHARS);
+	} catch (error) {
+		throw new GoogleCollectorError(
+			response.status,
+			error instanceof ResponseTooLargeError
+				? "response_too_large"
+				: "response_body_read_failed",
+		);
+	}
 	let value: unknown;
 	try {
 		value = JSON.parse(body);
@@ -104,7 +114,7 @@ async function readJson(response: Response): Promise<JsonRecord> {
 			safeProviderCode(value.error),
 			parseRetryAfter(response.headers.get("Retry-After")),
 		);
-	return value;
+	return { data: value, characters: body.length };
 }
 
 function parseRetryAfter(value: string | null): number | null {
@@ -117,7 +127,7 @@ async function googleRequest(
 	accessToken: string,
 	fetchImpl: FetchLike,
 	conditional: { etag?: string | null; last_modified?: string | null } = {},
-): Promise<{ data: JsonRecord; headers: Headers }> {
+): Promise<{ data: JsonRecord; headers: Headers; characters: number }> {
 	const headers = new Headers({
 		Accept: "application/json",
 		Authorization: `Bearer ${accessToken}`,
@@ -126,12 +136,17 @@ async function googleRequest(
 	if (conditional.last_modified) headers.set("If-Modified-Since", conditional.last_modified);
 	let response: Response;
 	try {
-		response = await fetchImpl(url, { method: "GET", headers, redirect: "manual" });
+		response = await fetchImpl(url, {
+			method: "GET",
+			headers,
+			redirect: "manual",
+			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+		});
 	} catch {
 		throw new GoogleCollectorError(null, "network_error");
 	}
 	if (response.status === 304) throw new GoogleCollectorError(304, "not_modified");
-	return { data: await readJson(response), headers: response.headers };
+	return { ...(await readJson(response)), headers: response.headers };
 }
 
 async function refreshAccessToken(
@@ -152,11 +167,12 @@ async function refreshAccessToken(
 				refresh_token: refreshToken,
 				grant_type: "refresh_token",
 			}).toString(),
+			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 		});
 	} catch {
 		throw new GoogleCollectorError(null, "token_network_error");
 	}
-	const data = await readJson(response);
+	const { data } = await readJson(response);
 	const accessToken = safeString(data.access_token, 4_000);
 	if (!accessToken) throw new GoogleCollectorError(response.status, "malformed_token_response");
 	return {
@@ -416,7 +432,42 @@ export async function collectHomeGoogle(input: HomeGoogleCollectorInput): Promis
 				`${GOOGLE_DOCS_ENDPOINT}/documents/${encodeURIComponent(input.target.file_id)}`,
 			);
 			url.searchParams.set("includeTabsContent", "true");
-			const response = await googleRequest(url.toString(), tokens.accessToken, fetchImpl);
+			let response: Awaited<ReturnType<typeof googleRequest>>;
+			try {
+				response = await googleRequest(url.toString(), tokens.accessToken, fetchImpl);
+			} catch (error) {
+				if (
+					!(error instanceof GoogleCollectorError) ||
+					error.status !== 200 ||
+					error.code !== "response_too_large"
+				)
+					throw error;
+				// Google's default indentation can dwarf the literal source. Retry the
+				// full document once without JSON whitespace; no fields/date filters,
+				// limit increase, pagination or combination of separate revisions.
+				url.searchParams.set("prettyPrint", "false");
+				try {
+					response = await googleRequest(url.toString(), tokens.accessToken, fetchImpl);
+					console.info("HOME_GOOGLE_COMPACT_TRANSPORT", {
+						source_id: source.source_id,
+						status: "COMPLETE",
+						request_count: 2,
+						response_characters: response.characters,
+						character_limit: MAX_RESPONSE_CHARS,
+					});
+				} catch (compactError) {
+					console.warn("HOME_GOOGLE_COMPACT_TRANSPORT", {
+						source_id: source.source_id,
+						status: "FAILED",
+						request_count: 2,
+						code:
+							compactError instanceof GoogleCollectorError
+								? compactError.code
+								: "malformed_response",
+					});
+					throw compactError;
+				}
+			}
 			const document = normalizeDocument(response.data, input.target.file_id, observedAt);
 			if (!document.layout) {
 				return createCollectorResult({
