@@ -49,3 +49,54 @@ measurement script.
 If a complete compact document exceeds the existing cap, refresh remains safely
 degraded. The authorized next design is a bounded, immutable HOME snapshot/chunk
 bridge, rather than further transport workarounds or truncation.
+
+## Production verification, October 1, 2026
+
+Implementation commit: `a262dcbc5b5a7fa8cf3a0ae97fb28f27458ea302`.
+Worker version: `95f569da-614a-455a-b63c-f414bb038863`.
+The required zero-traffic SCHOOL bridge gate passed before promotion to 100%.
+Existing bindings/secrets and configuration were preserved. Only the Worker was
+deployed; no Apps Script, schema or scheduling deployment was performed.
+
+The normal 13:50 Eastern refresh recovered Biology at
+`2026-10-01T17:50:16.643Z` (13:50:16.643 EDT). Compact transport was observed in
+production: two document requests, complete response 538,734 characters, unchanged
+2,000,000-character cap. HOME collector health is HEALTHY and Biology planning
+coverage is COMPLETE. `response_too_large` cleared. The accepted Biology snapshot
+contains 67 items (previously 65) and 77,609 normalized characters.
+
+Physics and CSA refreshed at `17:50:20.201Z` and `17:50:23.161Z` respectively.
+Their normalized items and fingerprints match the predeployment snapshots exactly;
+both wrote zero canonical application rows (three SQL rows per normal observation).
+Biology's 15 application writes / 49 SQL rows reflect two new dated rows, five
+changed rows and their history, one source metadata update and the document update
+and its history. HOME active dated rows rose from 161 to 163; all 161 prior active
+rows remain. Sources remain 10, HOME documents remain three, and outbox remains
+empty. Biology retains ten tables, 94 table rows and all 21 document blocks with
+the same block indexes. SQLite integrity is clean. Normal planning returns the
+exact current stored document text, including tables and links.
+
+The first broad planning smoke matched selected facts and preserved all returned
+evidence, but its overall result was FAIL solely for SCHOOL source health:
+Calculus's 13:50 refresh received a Google HTML error page with HTTP 200
+(`malformed_bridge_response`), retained last-known-good, and made global coverage
+INCOMPLETE. SCHOOL code was not changed. The existing read-only source-access probe
+passed afterward against this deployed version.
+
+The normal 14:00 refresh cleared that transient SCHOOL warning without code or
+configuration changes. Biology's new last-success is
+`2026-10-01T18:00:07.899Z` (14:00:07.899 EDT); Physics and CSA succeeded at
+`18:00:11.764Z` and `18:00:14.473Z`. All three HOME sources wrote zero application
+rows and three normal SQL observation rows each. Biology again used the complete
+538,734-character compact response. No further document/row history or outbox
+entries were created.
+
+Final HOME verification and `verify-live-reliability.mjs` both report PASS.
+Overall health is HEALTHY; global and Biology coverage are COMPLETE. Integrity is
+clean; 17 tools expose their output schemas; six live schema checks pass. Normal
+default planning matches the expected selected projection, with ten active-item
+and 165 teacher/document checks, zero validation failures, all 114 current stored
+planning rows returned, and all four active planning documents returned. Physics
+and CSA stored text, structure and all context rows remain byte-identical to the
+predeployment read. Failed-read atomic retention is verified locally; no deliberate
+failure was injected into production.
