@@ -1,5 +1,8 @@
 # SCC Lite production MCP
 
+The [October 2 repository audit](../docs/repository-audit-2026-10-02.md) records
+the latest focused local validation and its production-verification limits.
+
 This Worker exposes the existing school tools plus additive college LMS tools:
 
 - `get_context` — live Schoology facts, first-class dated teacher evidence, undated source-level Google Doc paragraphs, machine-readable source health, `ManualDone`, and compact college work. If a college course has no work in the requested window, it returns up to three nearest unfinished upcoming items instead of silently omitting the course. Broad current-work answers must account for every distinct plausibly actionable teacher-source item in every relevant course; ambiguity is surfaced with a qualification instead of silently omitted.
