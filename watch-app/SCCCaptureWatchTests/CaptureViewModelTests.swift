@@ -339,7 +339,8 @@ final class CaptureDeliveryRegressionTests: XCTestCase {
 		XCTAssertEqual(try queue.all().count, 1)
 		credentials.state = .available("existing-secret")
 		model.retryPending(trigger: "activation")
-		await until { uploader.uploaded.count == 1 }
+		// Recording an upload precedes the model's acknowledgement/queue cleanup.
+		await until { uploader.uploaded.count == 1 && model.pendingCount == 0 && !model.isSyncing }
 		XCTAssertGreaterThanOrEqual(credentials.reads, 3)
 		XCTAssertTrue(try queue.all().isEmpty)
 		XCTAssertEqual(credentials.read(), "existing-secret")
@@ -366,7 +367,7 @@ final class CaptureDeliveryRegressionTests: XCTestCase {
 			credentialStore: credentials,
 			uploaderFactory: { _ in uploader }, monitorConnectivity: false)
 		second.start()
-		await until { uploader.uploaded.count == 1 }
+		await until { uploader.uploaded.count == 1 && second.pendingCount == 0 && !second.isSyncing }
 		XCTAssertEqual(uploader.uploaded, [queued])
 		XCTAssertEqual(uploader.uploaded[0].rawText, "  多行\nnaïve 🧪  ")
 	}

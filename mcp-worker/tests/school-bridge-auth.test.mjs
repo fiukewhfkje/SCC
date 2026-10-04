@@ -1,3 +1,4 @@
+import { jsonResponse as json } from "./helpers/http.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
@@ -38,13 +39,6 @@ const TARGET = {
 	file_id: "fixture-document-id",
 	source_type: "DOC",
 };
-
-function json(value, status = 200) {
-	return new Response(JSON.stringify(value), {
-		status,
-		headers: { "content-type": "application/json" },
-	});
-}
 
 const BRIDGE_URL = "https://script.google.com/macros/s/fixture/exec";
 const REDIRECTED_BRIDGE_URL =

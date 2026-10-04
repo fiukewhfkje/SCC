@@ -1,8 +1,7 @@
 const assert = require('assert');
 const crypto = require('crypto');
-const fs = require('fs');
 const path = require('path');
-const vm = require('vm');
+const {loadAppsScript, formatDate} = require('./helpers/apps-script.cjs');
 
 const HEADERS = {
   LmsCourses: ['course_id', 'institution', 'course_code', 'course_name', 'term', 'lms', 'lms_course_id', 'timezone', 'active', 'notes', 'created_at', 'updated_at'],
@@ -14,19 +13,9 @@ const HEADERS = {
   LmsDataModel: ['area', 'rule', 'notes'],
 };
 
-function formatDate(date, timeZone, pattern) {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
-    timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-  }).formatToParts(date).map((part) => [part.type, part.value]));
-  if (pattern === "yyyy-MM-dd'T'HH:mm:ss'Z'") return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}Z`;
-  if (pattern === 'yyyy-MM-dd') return `${parts.year}-${parts.month}-${parts.day}`;
-  return parts.year;
-}
-
 function loadHooks() {
   let uuid = 0;
-  const context = {
+  const context = loadAppsScript(path.join(__dirname, '..', 'SCC_Lite_Main.gs'), {
     console,
     SpreadsheetApp: { flush: () => {} },
     Utilities: {
@@ -38,9 +27,7 @@ function loadHooks() {
       computeHmacSha256Signature: (value, secret) => Array.from(crypto.createHmac('sha256', String(secret)).update(String(value), 'utf8').digest()),
       base64Encode: (bytes) => Buffer.from(bytes.map((byte) => byte < 0 ? byte + 256 : byte)).toString('base64'),
     },
-  };
-  vm.createContext(context);
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'SCC_Lite_Main.gs'), 'utf8'), context);
+  });
   return { hooks: context.SCC_LITE_TEST_HOOKS, context };
 }
 

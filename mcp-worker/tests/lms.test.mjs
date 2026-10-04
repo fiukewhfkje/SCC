@@ -1,3 +1,4 @@
+import { jsonResponse as json } from "./helpers/http.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -50,13 +51,6 @@ test("retains only bounded explicit course metadata as structured hints", () => 
 		"X-BLACKBOARD-COURSE-ID=college:psy1100:au26",
 	]);
 });
-
-function json(value, status = 200) {
-	return new Response(JSON.stringify(value), {
-		status,
-		headers: { "content-type": "application/json" },
-	});
-}
 
 test("refresh uses canonical SQLite ingestion and sends only structured events", async () => {
 	const requests = [];

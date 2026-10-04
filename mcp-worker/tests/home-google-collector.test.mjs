@@ -1,3 +1,4 @@
+import { jsonResponse as json } from "./helpers/http.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -10,13 +11,6 @@ import {
 
 const OBSERVED_AT = "2026-08-29T12:00:00.000Z";
 const KEY = encodeCredentialKeyForTest(new Uint8Array(32).fill(9));
-
-function json(value, status = 200, headers = {}) {
-	return new Response(JSON.stringify(value), {
-		status,
-		headers: { "Content-Type": "application/json", ...headers },
-	});
-}
 
 async function grantStore(refreshToken = "fixture-refresh-token") {
 	let grant = {
