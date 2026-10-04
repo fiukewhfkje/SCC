@@ -1,4 +1,5 @@
 import { readBoundedText, ResponseTooLargeError } from "./response-body.ts";
+import { retryAfterSeconds } from "./policy.ts";
 import { parseBlackboardIcs } from "../lms.ts";
 import { collectorError, createCollectorResult, type CollectorResult } from "./result.ts";
 
@@ -18,9 +19,6 @@ export type BlackboardCollectorInput = {
 	fetch_impl?: FetchLike;
 };
 
-function parseRetryAfter(value: string | null): number | null {
-	return value && /^\d+$/.test(value.trim()) ? Number(value.trim()) : null;
-}
 export async function collectBlackboardIcs(
 	input: BlackboardCollectorInput,
 ): Promise<CollectorResult> {
@@ -133,7 +131,7 @@ export async function collectBlackboardIcs(
 				fresh_until: null,
 				last_modified: response.headers.get("Last-Modified"),
 				etag: response.headers.get("ETag"),
-				retry_after_seconds: parseRetryAfter(response.headers.get("Retry-After")),
+				retry_after_seconds: retryAfterSeconds(response.headers.get("Retry-After")),
 				errors: [
 					collectorError(
 						`blackboard_http_${status}`,

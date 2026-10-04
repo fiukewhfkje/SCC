@@ -1,5 +1,6 @@
 import { decryptCredential, encryptCredential, type GoogleGrantStore } from "./credentials.ts";
 import { readBoundedText, ResponseTooLargeError } from "./response-body.ts";
+import { retryAfterSeconds } from "./policy.ts";
 import {
 	collectorError,
 	createCollectorResult,
@@ -112,14 +113,9 @@ async function readJson(response: Response): Promise<{ data: JsonRecord; charact
 		throw new GoogleCollectorError(
 			response.status,
 			safeProviderCode(value.error),
-			parseRetryAfter(response.headers.get("Retry-After")),
+			retryAfterSeconds(response.headers.get("Retry-After")),
 		);
 	return { data: value, characters: body.length };
-}
-
-function parseRetryAfter(value: string | null): number | null {
-	if (!value) return null;
-	return /^\d+$/.test(value.trim()) ? Number(value.trim()) : null;
 }
 
 async function googleRequest(

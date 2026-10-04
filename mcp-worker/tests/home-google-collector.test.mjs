@@ -46,6 +46,24 @@ function baseInput(store, fetchImpl, target = {}) {
 	};
 }
 
+test("Google preserves HTTP-date throttling and rejects oversized delays", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: Date.parse(OBSERVED_AT) });
+	for (const [header, expected] of [
+		["Sat, 29 Aug 2026 12:00:17 GMT", 17],
+		["9".repeat(400), null],
+	]) {
+		const result = await collectHomeGoogle(
+			baseInput(await grantStore(), async () =>
+				json({ error: "rate_limited" }, 429, { "Retry-After": header }),
+			),
+		);
+		assert.equal(result.complete, false);
+		assert.equal(result.disappeared, false);
+		assert.equal(result.health.status, "THROTTLED");
+		assert.equal(result.health.retry_after_seconds, expected);
+	}
+});
+
 test("refreshes access, rotates encrypted refresh credentials, and normalizes structured Docs", async () => {
 	const store = await grantStore();
 	const requests = [];
