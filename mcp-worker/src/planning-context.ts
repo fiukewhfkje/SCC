@@ -1,4 +1,5 @@
-import { assessmentLifecycle } from "./assessment-policy.ts";
+import { provisionalAssessment } from "./assessment-workflow.ts";
+import { assessmentLifecycle, trustedCourseAssessment } from "./assessment-policy.ts";
 import {
 	sourceTaskItemKey,
 	canonicalCompletionKey,
@@ -61,12 +62,27 @@ export function planningTime(value: string): string {
 	const fraction = at.slice(19, 23) === ".000" ? "" : at.slice(19, 23);
 	return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}${fraction}${parts.timeZoneName.replace("GMT", "") || "+00:00"}`;
 }
-export function resolvedAssignment(assignment: Row, overlay: Row | undefined) {
+export function resolvedAssignment(assignment: Row, overlay?: Row) {
 	const submitted =
 		assignment.submission_state === "SUBMITTED" ||
 		assignment.submitted === true ||
 		instant(assignment.submitted_at) !== null;
 	const done = overlay ? overlay.done === true : submitted;
+	const conflict = assignment.has_conflict || assignment.requirement === "CONDITIONAL";
+	const optional = assignment.requirement === "OPTIONAL" && !conflict;
+	const historical = !overlay && assignment.pre_cutover_history;
+	const informational = historical || assignment.informational_event || optional;
+	const actionability = done
+		? "COMPLETED"
+		: optional
+			? "INFORMATIONAL"
+			: overlay
+				? "ACTIONABLE"
+				: conflict
+					? "AMBIGUOUS"
+					: informational
+						? "INFORMATIONAL"
+						: "ACTIONABLE";
 	return {
 		...assignment,
 		manual_completion_state: overlay
@@ -74,14 +90,28 @@ export function resolvedAssignment(assignment: Row, overlay: Row | undefined) {
 				? "DONE"
 				: "NOT_DONE"
 			: "UNKNOWN",
-		completion_state: done ? "DONE" : overlay ? "NOT_DONE" : "UNKNOWN",
-		actionability: done ? "COMPLETED" : overlay ? "ACTIONABLE" : "AMBIGUOUS",
-		planning_status: done ? "COMPLETED" : overlay ? "ACTION_REQUIRED" : "AMBIGUOUS",
+		completion_state: done
+			? "DONE"
+			: !overlay && (historical || assignment.informational_event)
+				? "UNKNOWN"
+				: "NOT_DONE",
+		actionability,
+		planning_status: done
+			? "COMPLETED"
+			: historical
+				? "HISTORICAL"
+				: actionability === "INFORMATIONAL"
+					? "INFORMATIONAL"
+					: actionability === "AMBIGUOUS"
+						? "AMBIGUOUS"
+						: "ACTION_REQUIRED",
 		resolution_basis: overlay
 			? "MANUAL_DONE"
 			: submitted
 				? "PROVIDER_SUBMISSION"
-				: "SOURCE_EVIDENCE",
+				: historical
+					? "PRE_CUTOVER_HISTORY"
+					: "SOURCE_EVIDENCE",
 	};
 }
 
@@ -140,7 +170,52 @@ export async function resolveSourceTasks(row: Row, done: Map<string, Row>) {
 	);
 }
 
-export async function planningContext<T extends Row>(input: T, includeHistory = false) {
+export async function planningContext<T extends Row>(
+	input: T,
+	includeHistory = false,
+	now = new Date(),
+) {
+	const cutover = text(input.planning_v4_cutover_date);
+	const classifications = new Map(
+		rows(input.assessment_classifications).map((row) => [text(row.work_id), row]),
+	);
+	const prompts = new Set(
+		rows(input.assessment_prompts).map((row) =>
+			JSON.stringify([row.work_id, row.assessment_date]),
+		),
+	);
+	const normalizeLifecycle = (item: Row, section: string, today: string, date: string): Row => {
+		const decision = classifications.get(text(item.work_id));
+		const classification = text(decision?.classification) || "UNCLASSIFIED";
+		const assessmentDate =
+			classification === "ASSESSMENT" ? text(decision?.assessment_date) || date : date;
+		const resolved = assessmentLifecycle(
+			{ ...item, assessment_classification: classification },
+			section,
+			today,
+			assessmentDate,
+		);
+		if (
+			item.resolution_basis === "PRE_CUTOVER_HISTORY" &&
+			classification === "UNCLASSIFIED" &&
+			!resolved.assessment_kind
+		)
+			return resolved;
+		return provisionalAssessment(
+			resolved,
+			assessmentDate,
+			today,
+			now,
+			prompts.has(JSON.stringify([item.work_id, assessmentDate])),
+		);
+	};
+	const preCutover = (date: unknown, work?: Row) => {
+		const key =
+			planningCalendarDate(date) ||
+			(work?.provider_only === true ? planningCalendarDate(work?.created_at) : null);
+		return Boolean(cutover && key && key < cutover && work?.provider_only !== false);
+	};
+
 	// A zero-traffic Worker may read a Durable Object still running the previous
 	// version. Explicit ACTIVE lifecycle is sufficient authority across that boundary.
 	const activeManualTasks = (value: unknown) =>
@@ -336,11 +411,20 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 			const providerAssignment = rows(course.assignments).find(
 				(assignment) => identity.canonical(text(assignment.item_key)) === item_key,
 			);
-			return assessmentLifecycle(
+			return normalizeLifecycle(
 				resolvedAssignment(
 					{
 						...event,
 						grading_category: providerAssignment?.grading_category,
+						informational_event: !providerAssignment && event.type !== "assignment",
+						pre_cutover_history: preCutover(
+							providerAssignment?.due ?? event.start,
+							workByKey.get(item_key),
+						),
+						requirement:
+							record(workByKey.get(item_key)?.manual_state).requirement_override ||
+							workByKey.get(item_key)?.requirement,
+						has_conflict: workByKey.get(item_key)?.has_conflict,
 						manual_note: record(workByKey.get(item_key)?.manual_state).manual_note,
 						item_key,
 						...(workByKey.get(item_key)
@@ -371,10 +455,16 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 						assignment.due_date);
 			const item_key = identity.canonical(text(assignment.item_key));
 			relevantKeys.add(identity.canonical(item_key));
-			const result: Row = assessmentLifecycle(
+			const result: Row = normalizeLifecycle(
 				resolvedAssignment(
 					{
 						...assignment,
+						pre_cutover_history: preCutover(sourceDue, workByKey.get(item_key)),
+						requirement:
+							record(workByKey.get(item_key)?.manual_state).requirement_override ||
+							workByKey.get(item_key)?.requirement ||
+							assignment.requirement,
+						has_conflict: workByKey.get(item_key)?.has_conflict,
 						manual_note: record(workByKey.get(item_key)?.manual_state).manual_note,
 						item_key,
 						...(workByKey.get(item_key)
@@ -461,44 +551,53 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 				({ status, canonical_status, ...row }) => {
 					const completed =
 						status === undefined ? row.completion_state === "DONE" : status === "DONE";
-					return {
-						...row,
-						source_evidence: rows(row.evidence ?? row.source_evidence)
-							.map((evidence) =>
-								Object.fromEntries(
-									[
-										"evidence_id",
-										"source_id",
-										"source_type",
-										"source_item_id",
-										"observed_title",
-										"observed_due_at",
-										"observed_assessment_date",
-										"observed_available_from",
-										"observed_available_until",
-										"source_anchor",
-										"source_text",
-										"active",
-									]
-										.filter(
-											(key) =>
-												evidence[key] !== undefined && evidence[key] !== "",
-										)
-										.map((key) => [key, evidence[key]]),
-								),
-							)
-							.filter((evidence) => Object.keys(evidence).length),
-						record_state: canonical_status ?? row.record_state,
-						completion_state: completed ? "DONE" : "NOT_DONE",
-						actionability: completed
-							? "COMPLETED"
-							: row.has_conflict
-								? "AMBIGUOUS"
-								: row.requirement === "OPTIONAL"
-									? "INFORMATIONAL"
-									: "ACTIONABLE",
-						resolution_basis: completed ? "MANUAL_STATE" : "SOURCE_EVIDENCE",
-					};
+					return normalizeLifecycle(
+						{
+							...row,
+							trusted_assessment: trustedCourseAssessment(row),
+							source_evidence: rows(row.evidence ?? row.source_evidence)
+								.map((evidence) =>
+									Object.fromEntries(
+										[
+											"evidence_id",
+											"source_id",
+											"source_type",
+											"source_item_id",
+											"observed_title",
+											"observed_due_at",
+											"observed_assessment_date",
+											"observed_available_from",
+											"observed_available_until",
+											"source_anchor",
+											"source_text",
+											"source_text_excerpt",
+											"source_text_truncated",
+											"active",
+										]
+											.filter(
+												(key) =>
+													evidence[key] !== undefined &&
+													evidence[key] !== "",
+											)
+											.map((key) => [key, evidence[key]]),
+									),
+								)
+								.filter((evidence) => Object.keys(evidence).length),
+							record_state: canonical_status ?? row.record_state,
+							completion_state: completed ? "DONE" : "NOT_DONE",
+							actionability: completed
+								? "COMPLETED"
+								: row.has_conflict
+									? "AMBIGUOUS"
+									: row.requirement === "OPTIONAL"
+										? "INFORMATIONAL"
+										: "ACTIONABLE",
+							resolution_basis: completed ? "MANUAL_STATE" : "SOURCE_EVIDENCE",
+						},
+						text(row.section_id),
+						text(record(input.target).today),
+						text(row.assessment_date) || planningCalendarDate(row.due_at) || "",
+					);
 				},
 			),
 		},
@@ -527,7 +626,8 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 		rows(course.events).flatMap((event) => {
 			const mode =
 				selection(event.start, event.end) ||
-				(event.completion_state !== "DONE" &&
+				(event.actionability === "ACTIONABLE" &&
+				event.completion_state !== "DONE" &&
 				date(event.start) &&
 				date(event.start)! < text(range.from)
 					? "PAST_DUE_PROVIDER_EVIDENCE"
@@ -548,11 +648,13 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 	const assignments = courses.flatMap((course) =>
 		course.assignments.flatMap((assignment) => {
 			const mode =
-				(record(assignment).planning_status === "HISTORICAL"
+				(record(assignment).planning_status === "HISTORICAL" &&
+				record(assignment).assessment_kind
 					? "HISTORICAL_ASSESSMENT"
 					: null) ||
 				selection(assignment.due_date, assignment.due_date) ||
 				(record(assignment).completion_state !== "DONE" &&
+				record(assignment).actionability !== "INFORMATIONAL" &&
 				assignment.due_date &&
 				assignment.due_date < text(range.from)
 					? "PAST_DUE_PROVIDER_EVIDENCE"
@@ -606,7 +708,7 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 				? transitions[0].done === true
 				: state.status === "DONE";
 			const provider = rows(work.provider_assignments)[0] ?? {};
-			return assessmentLifecycle(
+			return normalizeLifecycle(
 				{
 					provider_metadata: provider,
 					manual_completion_state: transitions[0]
@@ -620,12 +722,35 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 					title: work.title,
 					due_at: work.due_at,
 					provider_keys: keys,
-					completion_state: completed ? "DONE" : "NOT_DONE",
+					completion_state: completed
+						? "DONE"
+						: state.status || transitions[0] || !preCutover(work.due_at, work)
+							? "NOT_DONE"
+							: "UNKNOWN",
+					planning_status: completed
+						? "COMPLETED"
+						: state.status || transitions[0] || !preCutover(work.due_at, work)
+							? undefined
+							: "HISTORICAL",
+					resolution_basis:
+						state.status || transitions[0]
+							? "MANUAL_STATE"
+							: preCutover(work.due_at, work)
+								? "PRE_CUTOVER_HISTORY"
+								: "SOURCE_EVIDENCE",
+					requirement: state.requirement_override || work.requirement,
 					actionability: completed
 						? "COMPLETED"
-						: work.has_conflict
+						: work.has_conflict ||
+							  (state.requirement_override || work.requirement) === "CONDITIONAL"
 							? "AMBIGUOUS"
-							: "ACTIONABLE",
+							: (state.requirement_override || work.requirement) === "OPTIONAL" ||
+								  (!state.status &&
+										!transitions[0] &&
+										preCutover(work.due_at, work)) ||
+								  work.work_type === "EVENT"
+								? "INFORMATIONAL"
+								: "ACTIONABLE",
 					has_conflict: work.has_conflict,
 					...(completed
 						? { completed_at: transitions[0]?.marked_at ?? state.status_set_at }
@@ -655,6 +780,11 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 	const sourceEvidence: Row[] = [...sourceRows, ...sourceDocumentRows];
 	const normalizedMention = (value: unknown) =>
 		text(value).normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
+	// Normalize large literal documents once, not once per completion reference.
+	const sourceMentions = sourceEvidence.map((source) => ({
+		section_id: source.section_id,
+		mentions: [source.text, source.manual_note].map(normalizedMention),
+	}));
 	const completionRelevant = (row: Row) => {
 		const key = identity.canonical(text(row.item_key));
 		if (relevantKeys.has(key)) return true;
@@ -663,22 +793,46 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 			key.match(/^(?:source|section):([^:]+):/)?.[1] ||
 			key.match(/^schoology:assignment:([^:]+):/)?.[1];
 		const title = normalizedMention(row.title);
-		return sourceEvidence.some(
+		return sourceMentions.some(
 			(source) =>
-				(section && source.section_id === section) ||
-				(row.course_name && source.course_name === row.course_name) ||
-				(title &&
-					[source.text, source.manual_note].some((value) =>
-						normalizedMention(value).includes(title),
-					)),
+				title &&
+				(!section || source.section_id === section) &&
+				source.mentions.some((value) => value.includes(title)),
 		);
 	};
+	// A few older same-course exclusion references allow semantic repeats to be
+	// recognized without shipping the entire ledger. This selects evidence only;
+	// it does not establish equivalence or propagate completion.
+	const oldReferences = new Set<Row>();
+	const retainedBySection = new Map<string, number>();
+	for (const row of [...canonicalDone.values()].sort((a, b) =>
+		text(b.marked_at).localeCompare(text(a.marked_at)),
+	)) {
+		const section =
+			text(workByKey.get(identity.canonical(text(row.item_key)))?.section_id) ||
+			text(row.item_key).match(/^(?:source|section):([^:]+):/)?.[1] ||
+			text(row.item_key).match(/^schoology:assignment:([^:]+):/)?.[1] ||
+			text(row.course_name);
+		if (
+			row.done === true &&
+			section &&
+			sourceEvidence.some(
+				(source) => source.section_id === section || source.course_name === section,
+			) &&
+			(retainedBySection.get(section) ?? 0) < 5
+		) {
+			oldReferences.add(row);
+			retainedBySection.set(section, (retainedBySection.get(section) ?? 0) + 1);
+		}
+	}
+
 	const completed_reference = [...canonicalDone.values()]
 		.filter((row) => {
 			if (row.done !== true) return false;
 			const day = planningCalendarDate(row.marked_at);
 			return (
 				completionRelevant(row) ||
+				oldReferences.has(row) ||
 				(!!day && !!cutoff && day >= cutoff && (!to || day <= to))
 			);
 		})
@@ -735,8 +889,30 @@ export async function planningContext<T extends Row>(input: T, includeHistory = 
 		} else representatives.set(root, key);
 	}
 
+	const unresolved = [
+		...new Map(
+			[
+				...courses.flatMap((course) => course.assignments),
+				...school_work,
+				...rows(result.college.work_items),
+			]
+				.filter((item) => record(item).assessment_candidate)
+				.map((item) => [record(item).work_id, item]),
+		).values(),
+	].map((value) => {
+		const item = record(value);
+		return {
+			work_id: item.work_id,
+			item_key: item.item_key,
+			title: item.title,
+			section_id: item.section_id,
+			course_name: item.course_name,
+			...record(item.assessment_candidate),
+		};
+	});
 	return {
 		...result,
+		assessment_questions: unresolved,
 		completed_reference,
 		manual_done: rows(input.manual_done).filter(
 			(row) => includeHistory || completionRelevant(row),

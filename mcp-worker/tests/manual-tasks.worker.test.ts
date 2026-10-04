@@ -105,6 +105,10 @@ describe("ManualTask schema and canonical mutations", () => {
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version=17");
 			state.storage.sql.exec("DROP TABLE IF EXISTS assessment_acknowledgements");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version=18");
+			state.storage.sql.exec("DROP TABLE IF EXISTS assessment_classifications");
+			state.storage.sql.exec("DROP TABLE IF EXISTS assessment_prompts");
+			state.storage.sql.exec("DROP TABLE IF EXISTS work_notes");
+			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version=19");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 16");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 15");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 14");

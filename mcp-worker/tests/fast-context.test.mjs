@@ -86,7 +86,7 @@ test("compact planning preserves independent manual authority and exact partial 
 		manual_school_tasks: group.manual_tasks,
 		general_todos: result.planning_evidence.general_todos,
 		teacher_rows: group.teacher_sources[0].rows,
-		teacher_document_context: group.teacher_sources[0].document_context,
+		teacher_document_context: group.teacher_sources[0].document_excerpts,
 		schoology_events: group.events,
 	};
 	assert.equal(e.manual_school_tasks[0].task_id, "manual");

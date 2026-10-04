@@ -33,35 +33,60 @@ export function inClassAssessmentPolicy(item: Row, section: string, date: string
 			date <= p.valid_to,
 	);
 }
+export function trustedCourseAssessment(item: Row) {
+	return (
+		Boolean(item.assessment_date) &&
+		["QUIZ", "TEST", "MIDTERM", "EXAM", "FINAL_EXAM"].includes(String(item.work_type))
+	);
+}
 export function assessmentLifecycle(item: Row, section: string, today: string, date: string): Row {
-	if (!inClassAssessmentPolicy(item, section, date)) return item;
+	const classification = item.assessment_classification ?? "UNCLASSIFIED";
+	// Lifecycle/candidate fields are projections, never stored classification authority.
+	const {
+		assessment_candidate: _candidate,
+		assessment_kind: _kind,
+		assessment_basis: _basis,
+		...base
+	} = item;
+	if (classification === "NOT_ASSESSMENT") return base;
+	const user = classification === "ASSESSMENT";
+	const trusted =
+		user ||
+		Boolean(item.trusted_assessment) ||
+		Boolean(inClassAssessmentPolicy(item, section, date));
+	if (!trusted || !date) return item;
 	const blocked =
 		item.manual_completion_state === "NOT_DONE" ||
 		item.action_required === true ||
 		item.makeup_required === true ||
-		item.postponed === true ||
-		Boolean(item.manual_note);
-	const historical = date < today && !blocked && item.completion_state !== "DONE";
+		item.postponed === true;
+	const completed = item.completion_state === "DONE";
 	return {
-		...item,
+		...base,
 		assessment_kind: "IN_CLASS",
-		assessment_basis: "REVIEWED_PROVIDER_CATEGORY",
+		assessment_basis: user
+			? "USER_CLASSIFICATION"
+			: item.trusted_assessment
+				? "TRUSTED_COURSE_PLAN"
+				: "REVIEWED_PROVIDER_CATEGORY",
 		assessment_date: date,
-		...(historical
-			? {
-					actionability: "INFORMATIONAL",
-					resolution_basis: "PAST_IN_CLASS_ASSESSMENT",
-					planning_status: "HISTORICAL",
-				}
-			: {
-					planning_status:
-						item.completion_state === "DONE"
-							? "COMPLETED"
-							: blocked
-								? "ACTION_REQUIRED"
-								: date === today
-									? "TODAY"
-									: "UPCOMING",
-				}),
+		completion_state: completed ? "DONE" : blocked ? "NOT_DONE" : "UNKNOWN",
+		actionability: completed ? "COMPLETED" : blocked ? "ACTIONABLE" : "INFORMATIONAL",
+		planning_status: completed
+			? "COMPLETED"
+			: blocked
+				? "ACTION_REQUIRED"
+				: date < today
+					? "HISTORICAL"
+					: date === today
+						? "TODAY"
+						: "UPCOMING",
+		resolution_basis: completed
+			? item.resolution_basis
+			: blocked
+				? item.resolution_basis
+				: date < today
+					? "PAST_IN_CLASS_ASSESSMENT"
+					: "ASSESSMENT_LIFECYCLE",
 	};
 }

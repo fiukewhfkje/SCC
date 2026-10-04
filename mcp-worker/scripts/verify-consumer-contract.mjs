@@ -9,9 +9,13 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { expandPlanningPayload } from "../src/planning-payload.ts";
 const origin = "https://scc-mcp.example.workers.dev";
 const credentialPath = os.homedir() + "/.scc-lite/agent-credentials.json";
-const stat = fs.lstatSync(credentialPath);
-assert.ok(stat.isFile() && !stat.isSymbolicLink() && !(stat.mode & 0o077));
-const agentToken = JSON.parse(fs.readFileSync(credentialPath)).SCC_AGENT_READ_TOKEN;
+const agentToken =
+	process.env.SCC_AGENT_READ_TOKEN ||
+	(() => {
+		const stat = fs.lstatSync(credentialPath);
+		assert.ok(stat.isFile() && !stat.isSymbolicLink() && !(stat.mode & 0o077));
+		return JSON.parse(fs.readFileSync(credentialPath)).SCC_AGENT_READ_TOKEN;
+	})();
 const { accessToken } = createRequire(import.meta.url)("../../benchmark");
 const chatToken = await accessToken(origin + "/mcp");
 const candidateIndex = process.argv.indexOf("--candidate");
@@ -36,9 +40,9 @@ const get = async (route, body) => {
 	return result.json();
 };
 const spec = await get("/agent/openapi.json");
-assert.equal(spec.info.version, "1.2.0");
+assert.equal(spec.info.version, "4.0.0");
 const validate = new Ajv2020({ strict: false, validateFormats: false }).compile(
-	spec.paths["/agent/context"].post.responses[200].content["application/json"].schema,
+	spec.paths["/agent/tools/get_context"].post.responses[200].content["application/json"].schema,
 );
 const summary = { api_version: spec.info.version, surfaces: {} };
 for (const [surface, path, token] of [
@@ -57,37 +61,28 @@ for (const [surface, path, token] of [
 		assert.ok(contextTool.outputSchema);
 		assert.match(contextTool.description, /Factoring\/default inheritance/);
 		assert.match(contextTool.description, /must never silently override/);
-		if (surface === "ChatGPT") {
-			const link = tools.find((t) => t.name === "link_equivalence");
-			const undo = tools.find((t) => t.name === "unmark_done");
-			assert.match(link.description, /identity_key verbatim as item_key/);
-			assert.ok(link.description.includes(undo.annotations.title));
-			assert.ok(undo.inputSchema.properties.item_key);
-			assert.ok(undo.inputSchema.properties.clear_equivalence);
-			assert.match(contextTool.description, /only after completion succeeds/);
-			for (const name of ["get_context", "mark_done", "set_work_status", "set_manual_note"]) {
-				const d = tools.find((t) => t.name === name).description;
-				assert.match(d, /call the normal manual-note mutation/);
-				assert.match(d, /MUST explicitly tell the user/);
-				assert.match(d, /preserve that information/);
-			}
-			assert.ok(!tools.some((t) => t.name === "acknowledge_today_assessment"));
-		} else
-			assert.deepEqual(tools.map((t) => t.name).sort(), [
-				"acknowledge_today_assessment",
-				"diagnostics",
-				"get_changes_since",
-				"get_context",
-				"health",
-			]);
+		const toolsKey = JSON.stringify(tools);
+		if (!summary.tool_contract) summary.tool_contract = toolsKey;
+		else assert.equal(toolsKey, summary.tool_contract, "ChatGPT/Muse contract parity");
+		for (const name of [
+			"set_work_status",
+			"set_manual_note",
+			"set_assessment_classification",
+			"claim_assessment_prompt",
+			"query_database_readonly",
+		])
+			assert.ok(
+				tools.some((t) => t.name === name),
+				name,
+			);
+		assert.ok(!tools.some((t) => t.name === "acknowledge_today_assessment"));
 		const results = {};
 		for (const view of ["planning", "detailed"]) {
 			// The SDK also validates structuredContent against this live tools/list output schema.
 			const reply = await client.callTool({ name: "get_context", arguments: { view } });
 			assert.ok(!reply.isError);
-			const data =
-				surface === "ChatGPT" ? reply.structuredContent.data : reply.structuredContent;
-			assert.ok(validate(data), JSON.stringify(validate.errors));
+			const data = reply.structuredContent.data;
+			assert.ok(validate(reply.structuredContent), JSON.stringify(validate.errors));
 			if (view === "planning") {
 				const expanded = expandPlanningPayload(data);
 				const items = expanded.planning_evidence.courses
@@ -138,7 +133,8 @@ for (const [surface, path, token] of [
 		await client.close();
 	}
 }
-const diagnostic = await get("/agent/diagnostics", {});
+delete summary.tool_contract;
+const diagnostic = (await get("/agent/diagnostics", {})).data;
 summary.diagnostics = {
 	overall: diagnostic.overall,
 	worker_version: diagnostic.worker_version,

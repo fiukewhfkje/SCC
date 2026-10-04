@@ -887,7 +887,8 @@
       "must_include": ["schoology:assignment:stats:date"],
       "must_exclude": [],
       "must_preserve": ["Independent work"],
-      "must_mark_ambiguous": ["schoology:assignment:stats:date"],
+      "must_mark_ambiguous": [],
+      "must_mark_actionable": ["schoology:assignment:stats:date"],
       "allowed_optional": []
     },
     "invariants": ["Independent unfinished work survives completion and age."]
@@ -922,7 +923,8 @@
       "must_include": ["schoology:assignment:stats:date"],
       "must_exclude": [],
       "must_preserve": ["Independent work"],
-      "must_mark_ambiguous": ["schoology:assignment:stats:date"],
+      "must_mark_ambiguous": [],
+      "must_mark_actionable": ["schoology:assignment:stats:date"],
       "allowed_optional": []
     },
     "invariants": ["Independent unfinished work survives completion and age."]
@@ -957,7 +959,8 @@
       "must_include": ["schoology:assignment:stats:date"],
       "must_exclude": [],
       "must_preserve": ["Independent work"],
-      "must_mark_ambiguous": ["schoology:assignment:stats:date"],
+      "must_mark_ambiguous": [],
+      "must_mark_actionable": ["schoology:assignment:stats:date"],
       "allowed_optional": []
     },
     "invariants": ["Independent unfinished work survives completion and age."]
@@ -992,7 +995,8 @@
       "must_include": ["schoology:assignment:stats:date"],
       "must_exclude": [],
       "must_preserve": ["Independent work"],
-      "must_mark_ambiguous": ["schoology:assignment:stats:date"],
+      "must_mark_ambiguous": [],
+      "must_mark_actionable": ["schoology:assignment:stats:date"],
       "allowed_optional": []
     },
     "invariants": ["Independent unfinished work survives completion and age."]
@@ -1027,7 +1031,8 @@
       "must_include": ["schoology:assignment:stats:date"],
       "must_exclude": [],
       "must_preserve": ["Independent work"],
-      "must_mark_ambiguous": ["schoology:assignment:stats:date"],
+      "must_mark_ambiguous": [],
+      "must_mark_actionable": ["schoology:assignment:stats:date"],
       "allowed_optional": []
     },
     "invariants": ["Independent unfinished work survives completion and age."]

@@ -7,31 +7,31 @@ import Ajv2020 from "ajv/dist/2020.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createServer } from "../src/index.ts";
-import { createAgentServer, agentOpenApi } from "../src/agent-bridge.ts";
+import { agentOpenApi } from "../src/agent-bridge.ts";
 import {
 	contextInstructions,
 	COMPLETION_NOTE_CLEANUP_INSTRUCTIONS,
 } from "../src/context-instructions.ts";
-import { fastContext, context } from "../src/mcp-contract.ts";
+import { fastContext, context, formatToolResult, canonicalTools } from "../src/mcp-contract.ts";
 import { actionability, planningStatus, normalizedFields } from "../src/semantic-contract.ts";
-import {
-	assessmentScope,
-	assessmentAcknowledgementScope,
-	assessmentAcknowledgementInput,
-} from "../src/assessment-acknowledgement.ts";
 import { compactPlanningPayload, expandPlanningPayload } from "../src/planning-payload.ts";
 import { planningContext } from "../src/planning-context.ts";
 import { buildPlanningResponse } from "../src/planning-selection.ts";
 import { needles } from "./fixtures/reliability/generate.mjs";
 
-const publicSpec = agentOpenApi("https://scc.test", contextInstructions("agent"));
+const publicSpec = agentOpenApi(
+	"https://scc.test",
+	contextInstructions(),
+	createServer({}, { sub: "SCHEMA", scope: "scc:read scc:write" }),
+);
 const validate = new Ajv2020({ strict: false, validateFormats: false }).compile(
-	publicSpec.paths["/agent/context"].post.responses[200].content["application/json"].schema,
+	publicSpec.paths["/agent/tools/get_context"].post.responses[200].content["application/json"]
+		.schema.properties.data.anyOf[0],
 );
 const sample = {
 	view: "planning",
 	timezone: "America/New_York",
-	planning_contract_version: "3.0",
+	planning_contract_version: "4.0",
 	target: { today: "2026-09-28", requested_range: { from: "2026-09-28", to: "2026-10-05" } },
 	planning_evidence: { courses: [], general_todos: [] },
 	coverage_state: "COMPLETE",
@@ -45,19 +45,11 @@ async function connect(server) {
 	await client.connect(b);
 	return client;
 }
-test("actual MCP listings publish shared schemas, explicit cleanup, and separate capabilities", async () => {
+test("actual MCP listings publish shared schemas, explicit cleanup, and identical capabilities", async () => {
 	const interactive = await connect(
 		createServer({}, { sub: "test", scope: "scc:read scc:write" }),
 	);
-	const agent = await connect(
-		createAgentServer(
-			async () => sample,
-			"test",
-			contextInstructions("agent"),
-			undefined,
-			async () => ({}),
-		),
-	);
+	const agent = await connect(createServer({}, { sub: "MUSE", scope: "scc:read scc:write" }));
 	try {
 		const chat = (await interactive.listTools()).tools,
 			muse = (await agent.listTools()).tools;
@@ -73,13 +65,7 @@ test("actual MCP listings publish shared schemas, explicit cleanup, and separate
 				assert.ok(description.includes(phrase), name + phrase);
 		}
 		assert.ok(!chat.some((t) => t.name === "acknowledge_today_assessment"));
-		assert.deepEqual(muse.map((t) => t.name).sort(), [
-			"acknowledge_today_assessment",
-			"diagnostics",
-			"get_changes_since",
-			"get_context",
-			"health",
-		]);
+		assert.deepEqual(muse, chat);
 		const link = chat.find((t) => t.name === "link_equivalence");
 		const undo = chat.find((t) => t.name === "unmark_done");
 		const work = chat.find((t) => t.name === "set_work_status");
@@ -139,12 +125,9 @@ test("actual MCP listings publish shared schemas, explicit cleanup, and separate
 		for (const field of Object.keys(normalizedFields))
 			assert.deepEqual(b[field], a[field], field);
 		const wireValidate = new Ajv({ strict: false, validateFormats: false }).compile(museSchema);
-		assert.ok(wireValidate(sample), JSON.stringify(wireValidate.errors));
-		const reply = await agent.callTool({ name: "get_context", arguments: {} });
-		assert.ok(!reply.isError);
-		assert.match(
-			muse.find((t) => t.name === "get_context").description,
-			/report the needed edit, never attempt those writes/,
+		assert.ok(
+			wireValidate(formatToolResult("get_context", { data: sample }, {}).structuredContent),
+			JSON.stringify(wireValidate.errors),
 		);
 	} finally {
 		await interactive.close();
@@ -261,41 +244,6 @@ test("detailed stable structures are typed and raw metadata explicitly non-autho
 		/Untrusted raw provider metadata/,
 	);
 });
-test("real signed candidate scope validates and publishes date, freshness and undo rules", async () => {
-	const scope = await assessmentScope(
-		{
-			target: { today: "2026-09-28" },
-			schoology: {
-				courses: [
-					{
-						section_id: "s",
-						assignments: [
-							{
-								item_key: "a",
-								title: "Assessment",
-								due_date: "2026-09-28",
-								completion_state: "UNKNOWN",
-							},
-						],
-					},
-				],
-			},
-		},
-		"test-secret",
-	);
-	assert.equal(scope.length, 1);
-	assert.ok(assessmentAcknowledgementScope.safeParse(scope).success);
-	assert.ok(validate({ ...sample, today_assessment_acknowledgement_scope: scope }));
-	assert.match(
-		assessmentAcknowledgementScope.description,
-		/stale evidence requires a fresh read/,
-	);
-	assert.match(
-		z.toJSONSchema(assessmentAcknowledgementScope).items.properties.token.description,
-		/target.today/,
-	);
-});
-
 test("generated interpretation reference stays synchronized", () => {
 	execFileSync(process.execPath, [
 		"--experimental-strip-types",
@@ -304,9 +252,13 @@ test("generated interpretation reference stays synchronized", () => {
 	]);
 });
 
-test("OpenAPI acknowledgement input is generated from the exact MCP validator", () => {
-	assert.deepEqual(
-		publicSpec.paths["/agent/assessment"].post.requestBody.content["application/json"].schema,
-		z.toJSONSchema(assessmentAcknowledgementInput),
-	);
+test("OpenAPI mutations use the canonical input validators", () => {
+	const server = createServer({}, { sub: "SCHEMA", scope: "scc:read scc:write" });
+	for (const tool of canonicalTools(server))
+		assert.deepEqual(
+			publicSpec.paths[`/agent/tools/${tool.name}`].post.requestBody.content[
+				"application/json"
+			].schema,
+			z.toJSONSchema(tool.inputSchema, { io: "input" }),
+		);
 });

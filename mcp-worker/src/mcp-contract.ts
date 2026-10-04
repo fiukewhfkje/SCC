@@ -1,5 +1,6 @@
+import { payloadProfile } from "./performance.ts";
 import { z } from "zod";
-import type { McpServer, ToolCallback } from "@modelcontextprotocol/server";
+import type { McpServer } from "@modelcontextprotocol/server";
 
 import {
 	completionState,
@@ -14,7 +15,6 @@ import {
 	normalizedRecord,
 	COLLEGE_INHERITANCE,
 } from "./semantic-contract.ts";
-import { assessmentAcknowledgementScope } from "./assessment-acknowledgement.ts";
 const details = z
 	.record(z.string(), z.unknown())
 	.describe(
@@ -267,7 +267,7 @@ export const context = z
 			})
 			.optional()
 			.describe(
-				"History retrieval metadata; table list is extensible. full_snapshots_tool is available only with interactive SQL capability, never on Agent/Muse.",
+				"History retrieval metadata; table list is extensible. Full forensic SQL is equally available to ChatGPT and Muse with read authorization.",
 			),
 		upstream_errors: z
 			.record(z.string(), z.string())
@@ -332,12 +332,20 @@ const compactEvent = z
 		actionability: actionability.optional(),
 	})
 	.passthrough();
+const assessmentCandidate = z.object({
+	date: z.string(),
+	state: z.enum(["UPCOMING_CANDIDATE", "AWAITING_CLASSIFICATION", "UNRESOLVED"]),
+	prompt_eligible: z.boolean(),
+	prompted: z.boolean(),
+	expires_at_local: z.string(),
+	timezone: z.literal("America/New_York"),
+	priority: z.enum(["LOW", "NORMAL"]),
+});
 export const fastContext = z
 	.object({
-		today_assessment_acknowledgement_scope: assessmentAcknowledgementScope.optional(),
 		planning_payload_format: z.literal("factored-college-v1").optional(),
 		planning_contract_version: z
-			.literal("3.0")
+			.literal("4.0")
 			.optional()
 			.describe(
 				"Normalized planning semantics version; independent of lossless college encoding.",
@@ -374,6 +382,10 @@ export const fastContext = z
 									actionability,
 									planning_status: planningStatus,
 									assessment_kind: assessmentKind.optional(),
+									assessment_candidate: assessmentCandidate.optional(),
+									assessment_classification: z
+										.enum(["ASSESSMENT", "NOT_ASSESSMENT", "UNCLASSIFIED"])
+										.optional(),
 									assessment_basis: assessmentBasis.optional(),
 									resolution_basis: resolutionBasis,
 									type: providerType.optional(),
@@ -423,7 +435,7 @@ export const fastContext = z
 								z.object({
 									source_id: z.string().optional(),
 									rows: z.array(compactTeacher).optional(),
-									document_context: records.optional(),
+									document_excerpts: records.optional(),
 								}),
 							)
 							.optional(),
@@ -460,10 +472,25 @@ export const fastContext = z
 		system_health: z.string(),
 		coverage_warnings: records,
 		planning_selection: z.record(z.string(), z.unknown()).optional(),
+		assessment_questions: z
+			.array(
+				assessmentCandidate.extend({
+					work_id: id,
+					item_key: id.optional(),
+					title: z.string(),
+					section_id: z.string().optional(),
+					course_name: z.string().optional(),
+				}),
+			)
+			.optional(),
+		assessment_question_policy: details.optional(),
+		timing_ms: details.optional(),
+		forensic_access: details.optional(),
+		document_review_required: z.boolean().optional(),
 	})
 	.describe(
 		COLLEGE_INHERITANCE +
-			"\n\nCourse metadata applies to nested records. completed_reference entries are DONE. columns maps original unique table headers to raw cell text; text is omitted when reproducible from ordered cells using collector whitespace normalization and ' | ' separators; original cell whitespace, duplicate/unnamed headers and topology survive. Absent published/available=1, has_conflict=false, record_state=ACTIVE, due_mode=DUE. Missing collections are empty; missing optional strings/null fields mean absent, not unknown data loss. Absent completion_state/manual_completion_state/submission_state=UNKNOWN, actionability=COMPLETED when completion_state=DONE, otherwise AMBIGUOUS, resolution_basis=SOURCE_EVIDENCE, event type=event. Default selection_mode=REQUESTED_RANGE. PAST_DUE_PROVIDER_EVIDENCE is a provider selection reason, not authoritative overdue status. HISTORICAL assessments are informational, not incomplete homework. Provider-backed items explicitly expose completion_state, actionability and planning_status independently of selection. assessment_kind/assessment_basis identify reviewed classification; resolution_basis identifies state authority. HISTORICAL_ASSESSMENT is informational unless explicit user state requires action. PAST_DUE_PROVIDER_EVIDENCE can remain AMBIGUOUS and is not completed or handled. Raw provider completion fields are untrusted and retained only in detailed; detailed evidence never silently overrides normalized planning. Events are MODEL_OWNED, never classified as homework. Teacher text is raw; missing completion_effects means no exact known completion (UNKNOWN/AMBIGUOUS). One cell without text inherits its row text; other missing cell text is empty. Copy returned item_key for completion; otherwise use exact individual raw fragment in source_task. completed_reference contains user DONE exclusion facts: SILENTLY remove clear matches from actionable answers; never mention them merely to state completion. Uncertain identity remains ambiguous, and separate unfinished actions survive. General todos remain separate user authority.",
+			"\n\nCourse metadata applies to nested records. completed_reference entries are DONE. columns maps original unique table headers to raw cell text; text is omitted when reproducible from ordered cells using collector whitespace normalization and ' | ' separators; original cell whitespace, duplicate/unnamed headers and topology survive. Absent published/available=1, has_conflict=false, record_state=ACTIVE, due_mode=DUE. Missing collections are empty; missing optional strings/null fields mean absent, not unknown data loss. Provider/canonical work explicitly supplies completion_state/actionability/planning_status. Required actionable work defaults NOT_DONE/ACTIONABLE/ACTION_REQUIRED without trusted completion. Informational events, assessments and pre-cutover history may remain UNKNOWN. Manual/submission state absent means no explicit signal, resolution_basis=SOURCE_EVIDENCE, event type=event. Default selection_mode=REQUESTED_RANGE. PAST_DUE_PROVIDER_EVIDENCE is a provider selection reason, not authoritative overdue status. HISTORICAL assessments are informational, not incomplete homework. Provider-backed items explicitly expose completion_state, actionability and planning_status independently of selection. assessment_kind/assessment_basis identify reviewed classification; resolution_basis identifies state authority. HISTORICAL_ASSESSMENT is informational unless explicit user state requires action. PAST_DUE_PROVIDER_EVIDENCE is not semantic ambiguity and is not completed or handled. Raw provider completion fields are untrusted and retained only in detailed; detailed evidence never silently overrides normalized planning. Events are MODEL_OWNED, never classified as homework. Teacher text is raw; missing completion_effects means no exact known completion (UNKNOWN/AMBIGUOUS). One cell without text inherits its row text; other missing cell text is empty. Copy returned item_key for completion; otherwise use exact individual raw fragment in source_task. completed_reference contains user DONE exclusion facts: SILENTLY remove clear matches from actionable answers; never mention them merely to state completion. Uncertain identity remains ambiguous, and separate unfinished actions survive. General todos remain separate user authority.",
 	);
 const mutation = z
 	.object({
@@ -557,7 +584,8 @@ const domains: Record<string, z.ZodType> = {
 		}),
 	]),
 	set_manual_note: mutation.extend({
-		source_ref: id,
+		source_ref: id.optional(),
+		work_id: id.optional(),
 		// Pre-replacement idempotency receipts have no previous_note.
 		previous_note: z.string().nullable().optional(),
 		manual_note: z.string().nullable(),
@@ -593,6 +621,20 @@ const domains: Record<string, z.ZodType> = {
 		.describe(
 			"Preview includes the signed proposal preview token and conflicts; commit includes canonical mutation receipt and imported evidence result.",
 		),
+	set_assessment_classification: mutation.extend({
+		work_id: id,
+		classification: z.enum(["ASSESSMENT", "NOT_ASSESSMENT", "UNCLASSIFIED"]),
+		assessment_date: z.string().nullable(),
+		previous_classification: z.string(),
+	}),
+	claim_assessment_prompt: mutation.extend({
+		work_id: id,
+		assessment_date: z.string(),
+		should_ask: z.boolean(),
+	}),
+	get_changes_since: details,
+	health: details,
+	diagnostics: details,
 	set_work_status: mutation.extend({
 		work_id: id,
 		status: z.enum(["DONE", "NOT_DONE"]),
@@ -617,12 +659,15 @@ const reads = new Set([
 	"diagnose_system",
 	"query_database_readonly",
 	"check_integrity",
+	"get_changes_since",
+	"health",
+	"diagnostics",
 ]);
 export const outputSchemas = Object.fromEntries(
 	Object.entries(domains).map(([name, data]) => [
 		name,
 		z.object({
-			schema_version: z.literal("2.0").describe("MCP contract version."),
+			schema_version: z.literal("4.0").describe("MCP contract version."),
 			ok: z.boolean().describe("Execution success; inspect domain health separately."),
 			operation: z.literal(name),
 			generated_at: z.string().datetime(),
@@ -748,7 +793,7 @@ export function formatToolResult(
 		data?.task && typeof data.task === "object" ? (data.task as Record<string, unknown>) : data;
 	const isWrite = !reads.has(name) && name !== "refresh_blackboard_ics";
 	const envelope = {
-		schema_version: "2.0" as const,
+		schema_version: "4.0" as const,
 		ok: !error,
 		operation: name,
 		generated_at: new Date().toISOString(),
@@ -920,6 +965,28 @@ export function compactWireSchema<S extends z.ZodType>(schema: S) {
 	};
 }
 
+export type ToolExecutionPolicy = { caller: string; scheduled?: boolean };
+const policies = new WeakMap<McpServer, ToolExecutionPolicy>();
+export function setToolExecutionPolicy(server: McpServer, policy: ToolExecutionPolicy) {
+	policies.set(server, policy);
+}
+export type CanonicalTool = {
+	name: string;
+	description: string;
+	inputSchema: z.ZodType;
+	outputSchema: z.ZodType;
+	readOnly: boolean;
+	invoke: (input: unknown) => Promise<ReturnType<typeof formatToolResult>>;
+};
+const registries = new WeakMap<McpServer, Map<string, CanonicalTool>>();
+export function canonicalTools(server: McpServer) {
+	return [...(registries.get(server)?.values() ?? [])];
+}
+export async function invokeCanonicalTool(server: McpServer, name: string, input: unknown) {
+	const tool = registries.get(server)?.get(name);
+	if (!tool) throw new Error("Unknown canonical tool");
+	return tool.invoke(input);
+}
 export function registerSccTool<S extends z.ZodType>(
 	server: McpServer,
 	name: string,
@@ -928,29 +995,80 @@ export function registerSccTool<S extends z.ZodType>(
 ) {
 	const schema = outputSchemas[name];
 	if (!schema) throw new Error(`Missing output schema for ${name}`);
+	const readOnly = reads.has(name);
+	const authorization = z
+		.object({ confirmed: z.literal(true), request: z.string().trim().min(1).max(1000) })
+		.describe(
+			"Explicit user request/confirmation, never inference or disappearance. Required for semantic writes on either client.",
+		);
+	const extendedInputSchema =
+		!readOnly && name !== "claim_assessment_prompt" && config.inputSchema instanceof z.ZodObject
+			? config.inputSchema.safeExtend({ user_authorization: authorization.optional() })
+			: config.inputSchema;
+	const inputSchema =
+		extendedInputSchema instanceof z.ZodObject
+			? extendedInputSchema.strict()
+			: extendedInputSchema;
+	const invoke = async (input: unknown) => {
+		const started = performance.now();
+		const parsed = inputSchema.safeParse(input);
+		const validationMs = performance.now() - started;
+		const args = parsed.success ? { ...(parsed.data as Record<string, unknown>) } : {};
+		if (!readOnly && name !== "refresh_blackboard_ics" && !args.mutation_id)
+			args.mutation_id = crypto.randomUUID();
+		let result: DomainResult;
+		const policy = policies.get(server);
+		const executionStart = performance.now();
+		if (!parsed.success) result = domainFailure("Invalid canonical tool input");
+		else if (!readOnly && name !== "claim_assessment_prompt" && policy?.scheduled)
+			result = domainFailure(
+				"Scheduled execution cannot perform semantic mutations; use a user interaction.",
+			);
+		else if (!readOnly && name !== "claim_assessment_prompt" && !args.user_authorization)
+			result = domainFailure(
+				"Explicit user_authorization is required; inference is not authorization.",
+			);
+		else {
+			try {
+				result = await handler(args as z.infer<S>);
+			} catch {
+				result = domainFailure(
+					"SCC operation failed; retry with the same mutation_id if the outcome is uncertain.",
+				);
+			}
+		}
+		const formatted = formatToolResult(name, result, args);
+		const profile = payloadProfile(formatted.structuredContent);
+		const measurement = {
+			validation_ms: validationMs,
+			execution_ms: performance.now() - executionStart,
+			total_server_ms: performance.now() - started,
+			...profile,
+		};
+		console.log("SCC_TOOL_PERFORMANCE", {
+			operation: name,
+			caller: policy?.caller,
+			...measurement,
+		});
+		return { ...formatted, _meta: { performance: measurement } };
+	};
+	const registry = registries.get(server) ?? new Map<string, CanonicalTool>();
+	registry.set(name, {
+		name,
+		description: String(config.description ?? ""),
+		inputSchema,
+		outputSchema: schema,
+		readOnly,
+		invoke,
+	});
+	registries.set(server, registry);
 	return server.registerTool(
 		name,
 		{
 			...config,
-			inputSchema: compactWireSchema(config.inputSchema),
+			inputSchema: compactWireSchema(inputSchema),
 			outputSchema: compactWireSchema(schema),
 		},
-		(async (input: z.infer<S>) => {
-			// Generate once before execution; canonical receipt machinery remains responsible for replay.
-			const args = { ...(input as Record<string, unknown>) };
-			if (!reads.has(name) && name !== "refresh_blackboard_ics" && !args.mutation_id)
-				args.mutation_id = crypto.randomUUID();
-			try {
-				return formatToolResult(name, await handler(args as z.infer<S>), args);
-			} catch {
-				return formatToolResult(
-					name,
-					{
-						error: "SCC operation failed; retry with the same mutation_id if the outcome is uncertain.",
-					},
-					args,
-				);
-			}
-		}) as ToolCallback<ReturnType<typeof compactWireSchema<S>>>,
+		invoke,
 	);
 }

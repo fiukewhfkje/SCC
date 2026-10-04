@@ -8,10 +8,13 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 const origin = "https://scc-mcp.example.workers.dev";
 const credentialPath = path.join(os.homedir(), ".scc-lite", "agent-credentials.json");
-const stat = fs.lstatSync(credentialPath);
-if (!stat.isFile() || stat.isSymbolicLink() || stat.mode & 0o077)
-	throw Error("Credential file must be a private regular file");
-const { SCC_AGENT_READ_TOKEN: token } = JSON.parse(fs.readFileSync(credentialPath, "utf8"));
+const token =
+	process.env.SCC_AGENT_READ_TOKEN ||
+	(() => {
+		const stat = fs.lstatSync(credentialPath);
+		assert.ok(stat.isFile() && !stat.isSymbolicLink() && !(stat.mode & 0o077));
+		return JSON.parse(fs.readFileSync(credentialPath)).SCC_AGENT_READ_TOKEN;
+	})();
 const candidate = process.argv[process.argv.indexOf("--candidate") + 1];
 const headers = {
 	authorization: `Bearer ${token}`,
@@ -45,13 +48,13 @@ const userAgentChecks = [];
 for (const ua of ["node", "Muse", "scc-agent-smoke/1", "Mozilla/5.0"]) {
 	const result = await rest("/agent/health", undefined, { ...headers, "user-agent": ua });
 	assert.equal(result.status, 200);
-	const health = await result.json();
+	const health = (await result.json()).data;
 	assert.equal(health.diagnostics_recommended, health.overall !== "HEALTHY");
 	userAgentChecks.push({ ua, status: result.status });
 }
 const diagnosticResponse = await rest("/agent/diagnostics", {});
 assert.equal(diagnosticResponse.status, 200);
-const diagnostic = await diagnosticResponse.json();
+const diagnostic = (await diagnosticResponse.json()).data;
 assert.equal(diagnostic.canonical_context_readable, true);
 assert.equal(diagnostic.integrity_ok, true);
 if (process.argv.includes("--candidate")) assert.equal(diagnostic.worker_version, candidate);
@@ -60,14 +63,14 @@ assert.equal((await rest("/agent/diagnostics", { sql: "SELECT 1" })).status, 400
 const read = await rest("/agent/context", {});
 assert.equal(read.status, 200);
 const context = await read.json();
-const baseline = await (await rest("/agent/changes", {})).json();
+const baseline = (await (await rest("/agent/changes", {})).json()).data;
 assert.equal(baseline.baseline, true);
 assert.equal(baseline.has_changes, false);
 assert.ok(baseline.next_cursor);
-const quiet = await (await rest("/agent/changes", { cursor: baseline.next_cursor })).json();
+const quiet = (await (await rest("/agent/changes", { cursor: baseline.next_cursor })).json()).data;
 assert.equal(quiet.has_changes, false);
 assert.equal(quiet.next_cursor, baseline.next_cursor);
-const reset = await (await rest("/agent/changes", { cursor: "invalid" })).json();
+const reset = (await (await rest("/agent/changes", { cursor: "invalid" })).json()).data;
 assert.equal(reset.reset_required, true);
 const client = new Client({ name: "SCC external HTTPS verification", version: "1" });
 await client.connect(
@@ -75,32 +78,44 @@ await client.connect(
 );
 try {
 	const tools = (await client.listTools()).tools;
-	assert.deepEqual(tools.map((t) => t.name).sort(), [
-		"acknowledge_today_assessment",
-		"diagnostics",
-		"get_changes_since",
-		"get_context",
-		"health",
-	]);
+	assert.equal(tools.length, Object.keys(spec.paths).length);
+	for (const name of [
+		"set_work_status",
+		"set_assessment_classification",
+		"claim_assessment_prompt",
+		"query_database_readonly",
+	])
+		assert.ok(tools.some((t) => t.name === name));
 	const mcp = await client.callTool({ name: "get_context", arguments: {} });
 	assert.ok(!mcp.isError);
-	assert.deepEqual(mcp.structuredContent, context);
-	await assert.rejects(
-		client.callTool({ name: "query_database_readonly", arguments: { sql: "SELECT 1" } }),
-		/not found/,
-	);
-	await assert.rejects(client.callTool({ name: "mark_done", arguments: {} }), /not found/);
+	const stable = (value) => {
+		const copy = structuredClone(value);
+		delete copy.generated_at;
+		delete copy.data?.timing_ms;
+		return copy;
+	};
+	assert.deepEqual(stable(mcp.structuredContent), stable(context));
+	const query = await client.callTool({
+		name: "query_database_readonly",
+		arguments: { sql: "SELECT 1" },
+	});
+	assert.equal(query.structuredContent.ok, true);
+	const unauthorized = await client.callTool({
+		name: "set_manual_note",
+		arguments: { work_id: "work:missing", note: "Inference" },
+	});
+	assert.equal(unauthorized.isError, true);
 	const poll = await client.callTool({
 		name: "get_changes_since",
 		arguments: { cursor: quiet.next_cursor },
 	});
-	assert.equal(poll.structuredContent.has_changes, false);
+	assert.equal(poll.structuredContent.data.has_changes, false);
 	const health = await client.callTool({ name: "health", arguments: {} });
 	assert.equal(health.structuredContent.ok, true);
 	const mcpDiagnostic = await client.callTool({ name: "diagnostics", arguments: {} });
 	assert.ok(!mcpDiagnostic.isError);
 	assert.deepEqual(
-		{ ...mcpDiagnostic.structuredContent, generated_at: null },
+		{ ...mcpDiagnostic.structuredContent.data, generated_at: null },
 		{ ...diagnostic, generated_at: null },
 	);
 	console.log(
@@ -121,7 +136,7 @@ try {
 				endpoint: origin + "/agent/mcp",
 				authenticated_rest: true,
 				sdk_streamable_http: true,
-				general_write_isolation: true,
+				canonical_permissions_and_user_confirmation: true,
 				repeated_poll_quiet: true,
 				invalid_cursor_reset: true,
 				context_bytes: JSON.stringify(context).length,

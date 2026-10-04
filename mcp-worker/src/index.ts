@@ -1,24 +1,22 @@
+import { agentHealth, agentDiagnostics, DIAGNOSTICS_DESCRIPTION } from "./agent-diagnostics.ts";
 import {
 	contextInstructions,
 	COMPLETION_NOTE_CLEANUP_INSTRUCTIONS,
 } from "./context-instructions.ts";
 export { COMPLETION_NOTE_CLEANUP_INSTRUCTIONS } from "./context-instructions.ts";
-import {
-	assessmentScope,
-	assessmentDigest,
-	readAssessmentToken,
-	signAssessmentToken,
-	ASSESSMENT_ACK_INSTRUCTIONS,
-} from "./assessment-acknowledgement.ts";
 import { readBoundedText } from "./collectors/response-body.ts";
-import { handleAgentRequest, type AgentEnvironment } from "./agent-bridge.ts";
+import { handleAgentRequest, changesSince, type AgentEnvironment } from "./agent-bridge.ts";
 import { DictationService, type DictationAI } from "./dictation.ts";
 import { configuredGoogleFileId, discoverRotatingSource } from "./collectors/rotating-source.ts";
-import { buildPlanningResponse } from "./planning-selection.ts";
 import { fastDiagnostic } from "./fast-context.ts";
 import { discoverInitialSchoolSources } from "./collectors/initial-source-discovery.ts";
 import { planningContext } from "./planning-context.ts";
-import { registerSccTool, domainResult, domainFailure } from "./mcp-contract.ts";
+import {
+	registerSccTool,
+	domainResult,
+	domainFailure,
+	setToolExecutionPolicy,
+} from "./mcp-contract.ts";
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
@@ -250,7 +248,8 @@ type SccCourse = {
 	courseId?: string;
 };
 
-type SccPrincipal = {
+export type SccPrincipal = {
+	scheduled?: boolean;
 	sub: string;
 	scope: string;
 };
@@ -274,6 +273,9 @@ type AppsScriptContext = {
 	schoology?: Record<string, unknown>;
 	college?: Record<string, unknown>;
 	timing_ms?: Record<string, unknown>;
+	planning_v4_cutover_date?: string;
+	assessment_classifications?: unknown[];
+	assessment_prompts?: unknown[];
 };
 
 export type SccReadAuthorityMode = "SQLITE_PRIMARY";
@@ -291,11 +293,11 @@ const SCHOOLOGY_MAX_PAGES = 100;
 const MAX_CONTEXT_WINDOW_DAYS = 62;
 const MAX_COLLEGE_CONTEXT_WINDOW_DAYS = 370;
 const SCHOOLOGY_TIMEOUT_MS = 15_000;
-const SCC_WORKER_VERSION = "2.0.0";
+const SCC_WORKER_VERSION = "4.0.0";
 const SCC_ROUTINE_CRON = "*/10 * * * *";
 const SCC_WORKER_PLACEMENT = "gcp:us-east4";
 
-export const GET_CONTEXT_TOOL_DESCRIPTION = contextInstructions("interactive");
+export const GET_CONTEXT_TOOL_DESCRIPTION = contextInstructions();
 
 export const CREATE_MANUAL_TASK_TOOL_DESCRIPTION =
 	"Create one first-class manual school task for an exact canonical high-school section_id. Send a concise title and optional exact ISO due_at with a timezone; the Worker stores structured time and does not parse natural-language dates. ChatGPT/caller must interpret day/date language before calling. When a due day is clear but no clock time is given, the caller convention is 11:59 PM America/New_York on that date; use a clearly stated time exactly when one is given. Supply the same mutation_id when retrying the same logical create so the retry is idempotent and returns the same task; different mutation IDs intentionally allow identical tasks.";
@@ -335,7 +337,7 @@ export const RESOLVE_BLACKBOARD_DUE_CONFLICT_TOOL_DESCRIPTION =
 	"Resolve one explicitly audited college due-date conflict by selecting an exact active Blackboard ICS claim as the canonical planning date while preserving the conflicting course-plan PDF evidence and stable work_id. The operation requires the exact course, canonical title, and both expected dates, changes only WorkItems and the matching Reconciliation record, and leaves ManualState and legacy ManualDone untouched. A later change to either source claim reopens conflict detection.";
 
 export const SET_MANUAL_NOTE_TOOL_DESCRIPTION =
-	"Set/create or fully replace the current manual note on exactly one teacher-source row; never appends. note: null clears the note. Pass the exact stable source_ref from the planning read and expected_version from the existing entity version when available; exact retries reuse mutation_id. Scheduling notes based on model inference require explicit user approval before writing: no confirmation means no persistent mutation. User-confirmed manual scheduling notes are authoritative planning overrides above every provider/LMS due date and all other evidence. Later explicit user corrections may replace the note; user deletion restores ordinary source reasoning. Raw teacher content, completion and equivalence state are unchanged. The receipt returns previous_note, manual_note and resulting entity version, so no follow-up context read is needed. SCC stores opaque user-provided/user-confirmed text; semantic teacher-schedule interpretation belongs to the model." +
+	"Set/create or fully replace the current manual note on exactly one canonical work_id or teacher source_ref; pass exactly one target. Strings replace; never appends additional text. note: null clears the note. Pass the exact stable work_id or source_ref from the planning read and expected_version from the existing entity version when available; exact retries reuse mutation_id. Scheduling notes based on model inference require explicit user approval before writing: no confirmation means no persistent mutation. User-confirmed manual scheduling notes are authoritative planning overrides above every provider/LMS due date and all other evidence. Later explicit user corrections may replace the note; user deletion restores ordinary source reasoning. Raw teacher content, completion and equivalence state are unchanged. The receipt returns previous_note, manual_note and resulting entity version, so no follow-up context read is needed. SCC stores opaque user-provided/user-confirmed text; semantic teacher-schedule interpretation belongs to the model." +
 	" " +
 	COMPLETION_NOTE_CLEANUP_INSTRUCTIONS;
 
@@ -364,6 +366,11 @@ export const SCC_TOOL_NAMES = Object.freeze({
 	DELETE_MANUAL_TASK: "delete_manual_task",
 	IMPORT_COURSE_PLAN: "import_course_plan",
 	SET_WORK_STATUS: "set_work_status",
+	SET_ASSESSMENT_CLASSIFICATION: "set_assessment_classification",
+	CLAIM_ASSESSMENT_PROMPT: "claim_assessment_prompt",
+	GET_CHANGES_SINCE: "get_changes_since",
+	HEALTH: "health",
+	DIAGNOSTICS: "diagnostics",
 	LINK_EQUIVALENCE: "link_equivalence",
 	RESOLVE_BLACKBOARD_DUE_CONFLICT: "resolve_blackboard_due_conflict",
 	CHECK_INTEGRITY: "check_integrity",
@@ -1620,6 +1627,7 @@ export async function getProductionContext(
 	to?: string,
 	_scheduleShadow?: (promise: Promise<void>) => void,
 	includeHistory = false,
+	view: "planning" | "detailed" = "detailed",
 ) {
 	const started = Date.now();
 	const today = dateInNewYork();
@@ -1637,6 +1645,32 @@ export async function getProductionContext(
 			? MAX_COLLEGE_CONTEXT_WINDOW_DAYS
 			: MAX_CONTEXT_WINDOW_DAYS,
 	);
+
+	if (view === "planning" && !includeHistory) {
+		const response = await sqliteStub(env).fetch(
+			"https://scc-sqlite.internal/context/planning-v4",
+			{
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ from: requestedFrom, to: requestedTo, today }),
+			},
+		);
+		if (!response.ok) throw new Error("Canonical planning v4 read unavailable");
+		const result = await response.json<{
+			context: Record<string, unknown>;
+			timing_ms: Record<string, unknown>;
+			read_metrics: unknown;
+		}>();
+		return {
+			...result.context,
+			timing_ms: {
+				sqlite_backend: result.timing_ms,
+				sqlite_reads: result.read_metrics,
+				sqlite_round_trip: Date.now() - started,
+				total_worker: Date.now() - started,
+			},
+		};
+	}
 
 	let sqlite: Awaited<ReturnType<typeof getSqlitePrimaryContext>>;
 	try {
@@ -1754,7 +1788,17 @@ export async function getProductionContext(
 		sqlite_ms: sqlite.roundTripMs,
 		total_worker_ms: Date.now() - started,
 	});
-	return planningContext(result, includeHistory);
+	const normalized = await planningContext(
+		{
+			...result,
+			planning_v4_cutover_date: context.planning_v4_cutover_date,
+			assessment_classifications: context.assessment_classifications,
+			assessment_prompts: context.assessment_prompts,
+		},
+		includeHistory,
+	);
+	normalized.timing_ms.total_worker = Date.now() - started;
+	return normalized;
 }
 
 export function safeErrorMessage(error: unknown): string {
@@ -1881,7 +1925,7 @@ function renderAuthorizationForm(parameters: URLSearchParams, agent = false): Re
 		)
 		.join("");
 	return new Response(
-		`<!doctype html><html><head><meta charset="utf-8"><title>SCC Lite sign in</title></head><body><main><h1>SCC Lite</h1><p>${agent ? "Authorize read-only access to your SCC planning context." : "Authorize ChatGPT to read your school context and update your completion overlay."}</p><form method="post" action="${agent ? "/agent/oauth/authorize" : "/oauth/authorize"}">${hidden}<label>Sign-in secret <input type="password" name="login_secret" autocomplete="current-password" required></label><button type="submit">Authorize</button></form></main></body></html>`,
+		`<!doctype html><html><head><meta charset="utf-8"><title>SCC Lite sign in</title></head><body><main><h1>SCC Lite</h1><p>${agent ? "Authorize SCC planning and user-confirmed changes." : "Authorize ChatGPT to read your school context and update your completion overlay."}</p><form method="post" action="${agent ? "/agent/oauth/authorize" : "/oauth/authorize"}">${hidden}<label>Sign-in secret <input type="password" name="login_secret" autocomplete="current-password" required></label><button type="submit">Authorize</button></form></main></body></html>`,
 		{ headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } },
 	);
 }
@@ -1958,11 +2002,7 @@ async function handleAuthorize(request: Request, env: SccEnv, agent = false): Pr
 	const url = new URL(request.url);
 	const parameters =
 		request.method === "POST" ? new URLSearchParams(await request.text()) : url.searchParams;
-	if (agent) {
-		if (parameters.get("scope") && parameters.get("scope") !== READ_SCOPE)
-			return badOAuthRequest("Read-only scope required.");
-		parameters.set("scope", READ_SCOPE);
-	}
+
 	const error = validateAuthorizeParameters(parameters, resourceUrl(request, env));
 	if (error) return badOAuthRequest(error);
 	if (request.method === "GET") return renderAuthorizationForm(parameters, agent);
@@ -2094,7 +2134,11 @@ export async function authenticateRequest(
 		payload.aud !== resourceUrl(request, env)
 	)
 		return null;
-	return { sub: String(payload.sub || ""), scope: String(payload.scope || "") };
+	return {
+		sub: `${new URL(request.url).pathname.startsWith("/agent/") ? "MUSE" : "CHATGPT"}:${String(payload.sub || "")}`,
+		scope: String(payload.scope || ""),
+		scheduled: request.headers.get("x-scc-execution-mode") === "scheduled",
+	};
 }
 
 function hasScope(principal: SccPrincipal, scope: string): boolean {
@@ -2207,7 +2251,11 @@ export function createServer(
 	principal: SccPrincipal,
 	scheduleMirror?: (promise: Promise<void>) => void,
 ) {
-	const server = new McpServer({ name: "SCC Lite MCP", version: "2.0.0" });
+	const server = new McpServer(
+		{ name: "SCC Lite MCP", version: "4.0.0" },
+		{ instructions: contextInstructions() },
+	);
+	setToolExecutionPolicy(server, { caller: principal.sub, scheduled: principal.scheduled });
 	const manualTaskToolHandler =
 		(operation: ManualTaskMutationOperation) => async (input: Record<string, unknown>) => {
 			if (!hasScope(principal, WRITE_SCOPE))
@@ -2295,11 +2343,12 @@ export function createServer(
 					to,
 					scheduleMirror,
 					include_history,
+					view,
 				);
 				return domainResult(
 					view === "detailed" || include_history
 						? { ...context, view: "detailed" }
-						: buildPlanningResponse(context),
+						: context,
 				);
 			} catch (error) {
 				return domainFailure(`SCC Lite context failed: ${safeErrorMessage(error)}`);
@@ -2344,7 +2393,7 @@ export function createServer(
 		SCC_TOOL_NAMES.MARK_DONE,
 		{
 			description:
-				"Compatibility completion for item_key or a teacher fragment without a canonical work_id. When work_id is present use the canonical work status mutation for SCHOOL and college alike. After user confirmation, mark the item DONE inside SCC. Prefer the exact item_key from planning; include title/course_name for future completed_reference. linked_item_keys/linked_source_tasks record exact equivalents explicitly selected by ChatGPT from current same-course evidence; no extra confirmation or read is needed for obvious duplicates. If any new semantic equivalence is persisted, MUST immediately disclose each newly linked representation to the user using new_equivalence_links. Use source_task only for a model-defined task with no returned key; keep its title/date identity unchanged on retries. Never mark an entire multi-action row for one action. No external provider writes; genuine provider submission remains separate." +
+				"Compatibility completion for item_key or a teacher fragment without a canonical work_id. When work_id is present use the canonical work status mutation for SCHOOL and college alike. After user confirmation, mark the item DONE inside SCC. Prefer the exact item_key from planning; include title/course_name for future completed_reference. linked_item_keys/linked_source_tasks record exact equivalents explicitly selected by the assistant from current same-course evidence; no extra confirmation or read is needed for obvious duplicates. If any new semantic equivalence is persisted, MUST immediately disclose each newly linked representation to the user using new_equivalence_links. Use source_task only for a model-defined task with no returned key; keep its title/date identity unchanged on retries. Never mark an entire multi-action row for one action. No external provider writes; genuine provider submission remains separate." +
 				" " +
 				COMPLETION_NOTE_CLEANUP_INSTRUCTIONS,
 			inputSchema: z
@@ -2375,7 +2424,7 @@ export function createServer(
 						.max(20)
 						.optional()
 						.describe(
-							"Exact equivalent item keys selected by ChatGPT from same-course evidence. The backend never matches titles. Linked keys share completion and undo; conflicting independent state rejects the mutation.",
+							"Exact equivalent item keys selected by the assistant from same-course evidence. The backend never matches titles. Linked keys share completion and undo; conflicting independent state rejects the mutation.",
 						),
 					source_task: sourceTaskInput.optional(),
 					linked_source_tasks: z
@@ -2383,7 +2432,7 @@ export function createServer(
 						.max(20)
 						.optional()
 						.describe(
-							"Equivalent individual raw teacher fragments selected by ChatGPT; converted to stable keys with linked_item_keys. Combined limit 20.",
+							"Equivalent individual raw teacher fragments selected by the assistant; converted to stable keys with linked_item_keys. Combined limit 20.",
 						),
 					course_name: z.string().max(240).optional(),
 					title: z.string().max(500).optional(),
@@ -2499,37 +2548,44 @@ export function createServer(
 		SCC_TOOL_NAMES.SET_MANUAL_NOTE,
 		{
 			description: SET_MANUAL_NOTE_TOOL_DESCRIPTION,
-			inputSchema: z.object({
-				mutation_id: z
-					.string()
-					.regex(/^[A-Za-z0-9_-]{8,160}$/)
-					.optional()
-					.describe("Reuse for identical retries; new request, new ID."),
-				expected_version: z
-					.number()
-					.int()
-					.nonnegative()
-					.optional()
-					.describe(
-						"Entity version, not generation; reject mismatch except exact receipt replay.",
-					),
-				source_ref: z
-					.string()
-					.min(1)
-					.max(200)
-					.describe(
-						"Copy source_ref exactly from the intended row; never rewrite its version.",
-					),
-				note: z
-					.string()
-					.trim()
-					.min(1)
-					.max(1000)
-					.nullable()
-					.describe(
-						"The complete current user-provided/user-confirmed note; replaces, never appends. null clears.",
-					),
-			}),
+			inputSchema: z
+				.object({
+					mutation_id: z
+						.string()
+						.regex(/^[A-Za-z0-9_-]{8,160}$/)
+						.optional()
+						.describe("Reuse for identical retries; new request, new ID."),
+					expected_version: z
+						.number()
+						.int()
+						.nonnegative()
+						.optional()
+						.describe(
+							"Entity version, not generation; reject mismatch except exact receipt replay.",
+						),
+					work_id: z.string().min(1).max(240).optional(),
+					source_ref: z
+						.string()
+						.min(1)
+						.max(200)
+						.optional()
+						.describe(
+							"Copy source_ref exactly from the intended row; never rewrite its version.",
+						),
+					note: z
+						.string()
+						.trim()
+						.min(1)
+						.max(1000)
+						.nullable()
+						.describe(
+							"The complete current user-provided/user-confirmed note; replaces, never appends. null clears.",
+						),
+				})
+				.refine(
+					(input) => Boolean(input.work_id) !== Boolean(input.source_ref),
+					"Pass exactly one of work_id or source_ref",
+				),
 			annotations: {
 				title: "Set SCC Manual Note",
 				readOnlyHint: false,
@@ -2858,7 +2914,7 @@ export function createServer(
 		SCC_TOOL_NAMES.LINK_EQUIVALENCE,
 		{
 			description:
-				"Persist exact assignment equivalence independently of completion. After reading planning evidence, ChatGPT selects high-confidence equivalent representations; the backend never infers meaning. Supports canonical work_id, provider item_key, teacher source_task, and first-class manual task_id (including raw GENERAL captures). Does not rewrite captures. If any new semantic equivalence is persisted, the assistant MUST immediately disclose each newly linked representation to the user using new_equivalence_links. Existing direct DONE propagates inherited completion. To correct a link, pass an equivalence_members entry's identity_key verbatim as item_key to the Unmark SCC Item Done tool, with clear_equivalence=true; retain any work: or manual: prefix. Alternatively, for source_type=CANONICAL_WORK, use the canonical work-status tool with work_id equal to identity_key after removing exactly one leading work:, status=NOT_DONE and clear_equivalence=true. There is no identity_key input parameter. Direct completion survives correction; ordinary undo without clear_equivalence retains links. Never call this for merely similar or ambiguous assignments. The planning read remains read-only.",
+				"Persist exact assignment equivalence independently of completion. After reading planning evidence, the assistant selects high-confidence equivalent representations; the backend never infers meaning. Supports canonical work_id, provider item_key, teacher source_task, and first-class manual task_id (including raw GENERAL captures). Does not rewrite captures. If any new semantic equivalence is persisted, the assistant MUST immediately disclose each newly linked representation to the user using new_equivalence_links. Existing direct DONE propagates inherited completion. To correct a link, pass an equivalence_members entry's identity_key verbatim as item_key to the Unmark SCC Item Done tool, with clear_equivalence=true; retain any work: or manual: prefix. Alternatively, for source_type=CANONICAL_WORK, use the canonical work-status tool with work_id equal to identity_key after removing exactly one leading work:, status=NOT_DONE and clear_equivalence=true. There is no identity_key input parameter. Direct completion survives correction; ordinary undo without clear_equivalence retains links. Never call this for merely similar or ambiguous assignments. The planning read remains read-only.",
 			inputSchema: z.object({
 				mutation_id: z
 					.string()
@@ -2964,7 +3020,6 @@ export function createServer(
 					.nullable()
 					.optional(),
 				title_override: z.string().max(500).nullable().optional(),
-				manual_note_append: z.string().max(1000).optional(),
 				updated_by: z
 					.string()
 					.max(120)
@@ -3119,6 +3174,107 @@ export function createServer(
 				);
 			}
 		},
+	);
+
+	for (const name of ["set_assessment_classification", "claim_assessment_prompt"] as const) {
+		registerSccTool(
+			server,
+			name,
+			{
+				description:
+					name === "set_assessment_classification"
+						? "Persist an explicit user assessment decision for exact work_id. ASSESSMENT requires a calendar date, NOT_ASSESSMENT suppresses provider/keyword inference across refreshes, UNCLASSIFIED removes the override and allows evidence resolution to resume. Never persist a model guess. Does not change completion."
+						: "Atomically claim the morning-of assessment question once before 3 PM America/New_York. Ask only if should_ask=true; no classification or completion is persisted. Scheduled briefs may claim notification metadata. After cutoff, answer planning first and ask at most two useful unresolved questions.",
+				inputSchema:
+					name === "set_assessment_classification"
+						? z.object({
+								work_id: z.string().min(1).max(240),
+								classification: z.enum([
+									"ASSESSMENT",
+									"NOT_ASSESSMENT",
+									"UNCLASSIFIED",
+								]),
+								assessment_date: z
+									.string()
+									.regex(/^\d{4}-\d{2}-\d{2}$/)
+									.optional(),
+								mutation_id: z.string().optional(),
+								expected_version: z.number().int().nonnegative().optional(),
+							})
+						: z.object({
+								work_id: z.string().min(1).max(240),
+								assessment_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+								mutation_id: z.string().optional(),
+							}),
+				annotations: {
+					readOnlyHint: false,
+					destructiveHint: false,
+					idempotentHint: true,
+					openWorldHint: false,
+				},
+				...toolAuthWrite,
+			},
+			async (input) => {
+				if (!hasScope(principal, WRITE_SCOPE))
+					return domainFailure("SCC Lite write permission is missing.");
+				try {
+					return domainResult(
+						await runAuthoritativeManualMutation(env, name, input, principal.sub),
+					);
+				} catch (error) {
+					return domainFailure(safeErrorMessage(error));
+				}
+			},
+		);
+	}
+	const reader = (from?: string, to?: string) =>
+		getProductionContext(env, from, to, undefined, false, "planning");
+	registerSccTool(
+		server,
+		"get_changes_since",
+		{
+			description:
+				"Compare canonical planning snapshots. Baseline/reset is not a notification; disappearance and evidence changes never imply completion. Save cursor after handling and deduplicate event_id.",
+			inputSchema: z.object({
+				from: z.string().optional(),
+				to: z.string().optional(),
+				cursor: z.string().max(65536).optional(),
+			}),
+			annotations: { readOnlyHint: true },
+			...toolAuthRead,
+		},
+		async (input) =>
+			hasScope(principal, READ_SCOPE)
+				? domainResult(await changesSince(reader, env.SCC_OAUTH_SIGNING_SECRET, input))
+				: domainFailure("SCC Lite read permission is missing."),
+	);
+	registerSccTool(
+		server,
+		"health",
+		{
+			description: "Optional health-only check. Normal briefs call get_context directly.",
+			inputSchema: z.object({}),
+			annotations: { readOnlyHint: true },
+			...toolAuthRead,
+		},
+		async () =>
+			hasScope(principal, READ_SCOPE)
+				? domainResult(await agentHealth(reader))
+				: domainFailure("SCC Lite read permission is missing."),
+	);
+	registerSccTool(
+		server,
+		"diagnostics",
+		{
+			description: DIAGNOSTICS_DESCRIPTION,
+			inputSchema: z.object({}),
+			annotations: { readOnlyHint: true },
+			...toolAuthRead,
+		},
+		async () =>
+			hasScope(principal, READ_SCOPE)
+				? domainResult(await agentDiagnostics(reader, () => getSystemDiagnostic(env)))
+				: domainFailure("SCC Lite read permission is missing."),
 	);
 
 	return server;
@@ -4143,7 +4299,7 @@ export default {
 				return jsonResponse({
 					resource: agentEnv.SCC_MCP_RESOURCE_URL,
 					authorization_servers: [`${origin}/agent`],
-					scopes_supported: [READ_SCOPE],
+					scopes_supported: [READ_SCOPE, WRITE_SCOPE],
 				});
 			if (path === "/.well-known/oauth-authorization-server/agent")
 				return jsonResponse({
@@ -4155,7 +4311,7 @@ export default {
 					code_challenge_methods_supported: ["S256"],
 					token_endpoint_auth_methods_supported: ["none"],
 					client_id_metadata_document_supported: true,
-					scopes_supported: [READ_SCOPE],
+					scopes_supported: [READ_SCOPE, WRITE_SCOPE],
 				});
 			if (path.startsWith("/agent/oauth/")) {
 				if (new URL(request.url).protocol !== "https:")
@@ -4190,60 +4346,9 @@ export default {
 				request,
 				env,
 				ctx,
-				async (from, to, view) => {
-					const context = await getProductionContext(env, from, to);
-					if (view === "detailed") return { ...context, view: "detailed" };
-					return {
-						...buildPlanningResponse(context),
-						today_assessment_acknowledgement_scope: await assessmentScope(
-							context,
-							env.SCC_OAUTH_SIGNING_SECRET,
-						),
-					};
-				},
-				async () => {
-					const principal = await authenticateRequest(request, agentEnv);
-					return Boolean(
-						principal &&
-						hasScope(principal, READ_SCOPE) &&
-						!hasScope(principal, WRITE_SCOPE),
-					);
-				},
-				`${contextInstructions("agent").replace("Do not call again or escalate to diagnostics or SQL unless required evidence is genuinely absent or the user is explicitly debugging SCC.", "Use agent diagnostics when get_context shows degraded/incomplete coverage, suspicious warnings, a request behaves unexpectedly, or the user is debugging SCC; optional health is not required before get_context. Never use SQL on this bridge.")} This endpoint permits only the narrow assessment acknowledgement described here; all other mutation and SQL tools remain unavailable. ${ASSESSMENT_ACK_INSTRUCTIONS}`,
-				() => getSystemDiagnostic(env),
-				async ({ action, token }) => {
-					const claim = await readAssessmentToken(token, env.SCC_OAUTH_SIGNING_SECRET);
-					if (
-						(action === "ACKNOWLEDGE" && claim.kind !== "today") ||
-						(action === "UNDO" && claim.kind !== "undo")
-					)
-						throw Error("ASSESSMENT_TOKEN_KIND");
-					const ack_id =
-						action === "ACKNOWLEDGE"
-							? `muse_assessment_${await assessmentDigest([claim.day, claim.item_key])}`
-							: String(claim.ack_id);
-					const response = await sqliteStub(env).fetch(
-						"https://scc-sqlite.internal/agent/assessment-acknowledgement",
-						{
-							method: "POST",
-							headers: { "content-type": "application/json" },
-							body: JSON.stringify({ ...claim, action, ack_id }),
-						},
-					);
-					if (!response.ok) throw Error("ASSESSMENT_REJECTED");
-					const { result } = await response.json<{ result: Record<string, unknown> }>();
-					return {
-						...result,
-						...(action === "ACKNOWLEDGE"
-							? {
-									undo_token: await signAssessmentToken(
-										{ kind: "undo", ack_id, item_key: claim.item_key },
-										env.SCC_OAUTH_SIGNING_SECRET,
-									),
-								}
-							: {}),
-					};
-				},
+				() => authenticateRequest(request, agentEnv),
+				contextInstructions(),
+				(principal) => createServer(env, principal, (p) => ctx.waitUntil(p)),
 			);
 		}
 		if (path.startsWith("/dictation/")) {

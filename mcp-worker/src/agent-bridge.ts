@@ -1,23 +1,10 @@
-import {
-	assessmentAcknowledgementInput,
-	assessmentAcknowledgementResult,
-	ASSESSMENT_ACK_INSTRUCTIONS,
-} from "./assessment-acknowledgement.ts";
-/** Transport and snapshot comparison only. SCC's existing planning reader owns semantics. */
-import {
-	agentHealth,
-	agentDiagnostics,
-	AGENT_FLOW,
-	DIAGNOSTICS_DESCRIPTION,
-	type DiagnosticReader,
-} from "./agent-diagnostics.ts";
+/** Authentication and HTTP transport only. All tools execute the canonical registry. */
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
-import { fastContext, context as detailedContext, compactWireSchema } from "./mcp-contract.ts";
+import { canonicalTools, invokeCanonicalTool } from "./mcp-contract.ts";
 import { readBoundedText, ResponseTooLargeError } from "./collectors/response-body.ts";
 import { bytesToBase64Url, hmacBase64Url } from "./apps-script-client.ts";
-
 type Row = Record<string, unknown>;
 export type AgentEnvironment = {
 	SCC_AGENT_READ_TOKEN?: string;
@@ -29,11 +16,7 @@ const date = z
 	.regex(/^\d{4}-\d{2}-\d{2}$/)
 	.optional();
 export const contextInput = z.object({ from: date, to: date }).strict();
-const contextViewInput = contextInput.extend({ view: z.enum(["planning", "detailed"]).optional() });
 const changesInput = contextInput.extend({ cursor: z.string().max(MAX_CURSOR).optional() });
-export type AssessmentWriter = (
-	input: z.infer<typeof assessmentAcknowledgementInput>,
-) => Promise<Row>;
 export type AgentReader = (
 	from?: string,
 	to?: string,
@@ -199,184 +182,55 @@ export async function changesSince(
 			"Net changes to canonical planning context, not a mutation log. Removed/absent work is not proof of completion. Teacher evidence changes are not new assignments. A baseline/reset is not a notification. Persist next_cursor only after handling the response; deduplicate event_id.",
 	};
 }
-const agentOutputSchemas: Record<string, z.ZodType> = {
-	get_context: z
-		.object({})
-		.passthrough()
-		.and(z.union([fastContext, detailedContext])),
-	acknowledge_today_assessment: assessmentAcknowledgementResult,
-};
-export function createAgentServer(
-	reader: AgentReader,
-	secret: string,
-	instructions: string,
-	diagnosticReader?: DiagnosticReader,
-	assessmentWriter?: AssessmentWriter,
-) {
-	instructions = `${AGENT_FLOW}\n\n${instructions}`;
-	const server = new McpServer({ name: "SCC Lite Agents", version: "1.2.0" }, { instructions });
-	const register = (
-		name: string,
-		description: string,
-		schema: z.ZodObject<any>,
-		fn: (input: any) => Promise<Row>,
-		readOnly = true,
-	) =>
-		server.registerTool(
-			name,
-			{
-				description,
-				inputSchema: schema,
-				...(agentOutputSchemas[name]
-					? { outputSchema: compactWireSchema(agentOutputSchemas[name]) }
-					: {}),
-				annotations: {
-					readOnlyHint: readOnly,
-					destructiveHint: false,
-					idempotentHint: true,
-					openWorldHint: false,
-				},
-				_meta: { securitySchemes: [{ type: "oauth2", scopes: ["scc:read"] }] },
-			},
-			async (input: any) => {
-				try {
-					const data = await fn(input);
-					return {
-						content: [{ type: "text" as const, text: JSON.stringify(data) }],
-						structuredContent: data,
-					};
-				} catch {
-					return {
-						content: [
-							{
-								type: "text" as const,
-								text: "SCC context temporarily unavailable. Retain your cursor; diagnostics may help classify the failure.",
-							},
-						],
-						isError: true,
-					};
-				}
-			},
-		);
-	register("get_context", instructions, contextViewInput, (input) =>
-		reader(input.from, input.to, input.view),
-	);
-	register(
-		"get_changes_since",
-		"Compare canonical planning snapshots. First call/reset establishes a baseline. Never infer completion from disappearance. Keep cursor until notification handling succeeds.",
-		changesInput,
-		(input) => changesSince(reader, secret, input),
-	);
-	register(
-		"health",
-		`Optional health-only sanity probe: read canonical context availability and coverage; no upstream refresh. Normal briefs call get_context directly. ${AGENT_FLOW}`,
-		z.object({}).strict(),
-		() => agentHealth(reader),
-	);
-	register("diagnostics", DIAGNOSTICS_DESCRIPTION, z.object({}).strict(), () =>
-		agentDiagnostics(reader, diagnosticReader),
-	);
-	if (assessmentWriter)
-		register(
-			"acknowledge_today_assessment",
-			ASSESSMENT_ACK_INSTRUCTIONS,
-			assessmentAcknowledgementInput,
-			assessmentWriter,
-			false,
-		);
-	return server;
-}
-export function agentOpenApi(origin: string, instructions: string) {
-	instructions = `${AGENT_FLOW}\n\n${instructions}`;
-	const operation = (operationId: string, schema: Row) => ({
-		operationId,
-		description:
-			operationId === "acknowledge_today_assessment"
-				? ASSESSMENT_ACK_INSTRUCTIONS
-				: operationId === "get_context"
-					? instructions
-					: operationId === "diagnostics"
-						? DIAGNOSTICS_DESCRIPTION
-						: "Read-only canonical SCC snapshot. Retain cursors on errors; baseline/reset is not a notification.",
-		security: [{ bearerAuth: [] }],
-		requestBody: { required: true, content: { "application/json": { schema } } },
-		responses: {
-			"200": {
-				description: "Canonical SCC result",
-				content: {
-					"application/json": {
-						schema:
-							operationId === "get_context"
-								? {
-										anyOf: [
-											z.toJSONSchema(fastContext),
-											z.toJSONSchema(detailedContext),
-										],
-									}
-								: operationId === "acknowledge_today_assessment"
-									? z.toJSONSchema(assessmentAcknowledgementResult)
-									: { type: "object", additionalProperties: true },
+
+export type BridgePrincipal = { sub: string; scope: string; scheduled?: boolean };
+export type CanonicalServerFactory = (principal: BridgePrincipal) => McpServer;
+export function agentOpenApi(origin: string, instructions: string, server: McpServer) {
+	const paths: Row = {};
+	for (const tool of canonicalTools(server))
+		paths[`/agent/tools/${tool.name}`] = {
+			post: {
+				operationId: tool.name,
+				description: tool.description,
+				security: [{ bearerAuth: [] }],
+				requestBody: {
+					required: true,
+					content: {
+						"application/json": {
+							schema: z.toJSONSchema(tool.inputSchema, { io: "input" }),
+						},
 					},
 				},
+				responses: {
+					"200": {
+						description: "Canonical SCC v4 result",
+						content: {
+							"application/json": { schema: z.toJSONSchema(tool.outputSchema) },
+						},
+					},
+					"401": { description: "Invalid credential" },
+					"429": { description: "Respect Retry-After" },
+				},
 			},
-			"400": { description: "Invalid input" },
-			"401": { description: "Invalid credential" },
-			"429": { description: "Retry after 60 seconds" },
-			"503": { description: "Unavailable; retain cursor" },
-		},
-	});
-
+		};
 	return {
 		openapi: "3.1.0",
-		info: {
-			title: "SCC Lite Agent API",
-			version: "1.2.0",
-			description: instructions,
-		},
+		info: { title: "SCC Lite Canonical API", version: "4.0.0", description: instructions },
 		servers: [{ url: origin }],
 		components: { securitySchemes: { bearerAuth: { type: "http", scheme: "bearer" } } },
-		paths: {
-			"/agent/assessment": {
-				post: operation(
-					"acknowledge_today_assessment",
-					z.toJSONSchema(assessmentAcknowledgementInput),
-				),
-			},
-			"/agent/context": {
-				post: operation("get_context", z.toJSONSchema(contextViewInput)),
-			},
-			"/agent/changes": {
-				post: operation("get_changes_since", z.toJSONSchema(changesInput)),
-			},
-			"/agent/diagnostics": {
-				post: operation("diagnostics", { type: "object", additionalProperties: false }),
-			},
-			"/agent/health": {
-				get: {
-					operationId: "health",
-					description: AGENT_FLOW,
-					security: [{ bearerAuth: [] }],
-					responses: {
-						"200": { description: "Canonical context readable" },
-						"503": { description: "Canonical context unavailable" },
-					},
-				},
-			},
-		},
+		paths,
 	};
 }
 export async function handleAgentRequest(
 	request: Request,
 	env: AgentEnvironment,
 	ctx: ExecutionContext,
-	reader: AgentReader,
-	oauth: () => Promise<boolean>,
+	oauth: () => Promise<BridgePrincipal | null>,
 	instructions: string,
-	diagnosticReader?: DiagnosticReader,
-	assessmentWriter?: AssessmentWriter,
+	factory: CanonicalServerFactory,
 ): Promise<Response> {
-	const url = new URL(request.url);
-	const secret = env.SCC_AGENT_READ_TOKEN;
+	const url = new URL(request.url),
+		secret = env.SCC_AGENT_READ_TOKEN;
 	if (!secret || secret.length < 43) return response({ error: "not_found" }, 404);
 	if (url.protocol !== "https:") return response({ error: "https_required" }, 400);
 	const origin = request.headers.get("origin");
@@ -390,91 +244,55 @@ export async function handleAgentRequest(
 		).success
 	)
 		return response({ error: "rate_limited" }, 429, { "retry-after": "60" });
-	if (url.pathname === "/agent/openapi.json" && request.method === "GET")
-		return response(agentOpenApi(url.origin, instructions));
+	const publicSchema = url.pathname === "/agent/openapi.json" && request.method === "GET";
 	const token = request.headers.get("authorization")?.match(/^Bearer (\S+)$/)?.[1] ?? "";
-	const bearerAuthorized = await tokenEqual(token, secret);
-	if (!bearerAuthorized && !(await oauth()))
+	const principal = publicSchema
+		? { sub: "SCHEMA", scope: "scc:read scc:write" }
+		: (await tokenEqual(token, secret))
+			? { sub: "MUSE", scope: "scc:read scc:write" }
+			: await oauth();
+	if (!principal)
 		return response({ error: "unauthorized" }, 401, {
-			"www-authenticate": `Bearer resource_metadata="${url.origin}/.well-known/oauth-protected-resource/agent/mcp", scope="scc:read"`,
+			"www-authenticate": `Bearer resource_metadata="${url.origin}/.well-known/oauth-protected-resource/agent/mcp"`,
 		});
-	// Existing read-only OAuth grants never gain mutation authority. Muse uses the
-	// explicitly enabled dedicated bearer credential plus a server-issued capability.
-	const scopedWriter = bearerAuthorized ? assessmentWriter : undefined;
+	const factoryForRequest = () =>
+		factory({
+			...principal,
+			scheduled: request.headers.get("x-scc-execution-mode") === "scheduled",
+		});
+	if (url.pathname === "/agent/mcp")
+		return createMcpHandler(factoryForRequest, { route: "/agent/mcp" })(request, env, ctx);
+	let server: McpServer | undefined;
 	try {
-		if (request.method === "POST") {
-			const body = await readBoundedText(new Response(request.body), 100000);
-			request = new Request(request.url, {
-				method: request.method,
-				headers: request.headers,
-				body,
-			});
-		}
-		if (url.pathname === "/agent/assessment" && request.method === "POST" && scopedWriter) {
-			const parsed = assessmentAcknowledgementInput.safeParse(await request.json());
-			if (!parsed.success) return response({ error: "invalid_input" }, 400);
-			try {
-				return response(await scopedWriter(parsed.data));
-			} catch {
-				return response(
-					{
-						error: "assessment_rejected",
-						message:
-							"Not eligible, stale context, invalid token, or changed since acknowledgement. Read fresh context; do not broaden the write.",
-					},
-					409,
-				);
-			}
-		}
-		if (url.pathname === "/agent/mcp")
-			return await createMcpHandler(
-				() =>
-					createAgentServer(reader, secret, instructions, diagnosticReader, scopedWriter),
-				{
-					route: "/agent/mcp",
-				},
-			)(request, env, ctx);
-		if (url.pathname === "/agent/health" && request.method === "GET") {
-			return response(await agentHealth(reader));
-		}
+		server = factoryForRequest();
+		if (publicSchema) return response(agentOpenApi(url.origin, instructions, server));
+		const aliases: Record<string, string> = {
+			"/agent/context": "get_context",
+			"/agent/changes": "get_changes_since",
+			"/agent/health": "health",
+			"/agent/diagnostics": "diagnostics",
+		};
+		const name = url.pathname.startsWith("/agent/tools/")
+			? url.pathname.slice(13)
+			: aliases[url.pathname];
 		if (
-			(url.pathname === "/agent/context" ||
-				url.pathname === "/agent/changes" ||
-				url.pathname === "/agent/diagnostics") &&
-			request.method === "POST"
-		) {
-			let input: unknown;
-			try {
-				input = await request.json();
-			} catch {
-				return response({ error: "invalid_json" }, 400);
-			}
-			if (url.pathname === "/agent/diagnostics") {
-				if (!z.object({}).strict().safeParse(input).success)
-					return response({ error: "invalid_input" }, 400);
-				return response(await agentDiagnostics(reader, diagnosticReader));
-			}
-			const parsed = (
-				url.pathname === "/agent/context" ? contextViewInput : changesInput
-			).safeParse(input);
-			if (!parsed.success) return response({ error: "invalid_input" }, 400);
-			return response(
-				url.pathname === "/agent/context"
-					? await reader(
-							parsed.data.from,
-							parsed.data.to,
-							"view" in parsed.data ? parsed.data.view : undefined,
-						)
-					: await changesSince(reader, secret, parsed.data),
-			);
-		}
-		return response({ error: "not_found" }, 404);
+			!name ||
+			!canonicalTools(server).some((tool) => tool.name === name) ||
+			!(request.method === "POST" || (name === "health" && request.method === "GET"))
+		)
+			return response({ error: "not_found" }, 404);
+		const input =
+			request.method === "GET"
+				? {}
+				: JSON.parse(await readBoundedText(new Response(request.body), 100000));
+		const result = await invokeCanonicalTool(server, name, input);
+		return response(result.structuredContent, result.isError ? 400 : 200);
 	} catch (error) {
 		if (error instanceof ResponseTooLargeError)
 			return response({ error: "body_too_large" }, 413);
-		return response(
-			{ error: "context_unavailable", retryable: true, diagnostics_recommended: true },
-			503,
-		);
+		if (error instanceof SyntaxError) return response({ error: "invalid_json" }, 400);
+		return response({ error: "operation_unavailable", retryable: true }, 503);
+	} finally {
+		await server?.close();
 	}
 }

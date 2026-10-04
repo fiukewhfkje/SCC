@@ -4,7 +4,7 @@ import { z } from "zod";
 export const completionState = z
 	.enum(["DONE", "NOT_DONE", "UNKNOWN"])
 	.describe(
-		"Normalized completion authority. DONE excludes clear matches from actionable answers; UNKNOWN is not proof of completion. Preserve independent unfinished actions.",
+		"Normalized completion authority. DONE excludes clear matches from actionable answers; Required actionable work defaults to NOT_DONE absent positive trusted completion. UNKNOWN is reserved for informational or genuinely unresolved semantics. Preserve independent unfinished actions.",
 	);
 export const actionability = z
 	.enum(["ACTIONABLE", "COMPLETED", "INFORMATIONAL", "AMBIGUOUS"])
@@ -39,15 +39,15 @@ export const selectionMode = z
 		"OVERDUE_OR_UNDATED",
 	])
 	.describe(
-		"WHY selected, never WHAT to do. Range/cache/unknown-date modes describe retrieval; overdue modes retain evidence, NEAREST_UPCOMING is fallback, ASSESSMENT_WINDOW is assessment lookahead, UNRESOLVED_CONFLICT retains conflicts. PAST_DUE_PROVIDER_EVIDENCE can remain AMBIGUOUS; HISTORICAL_ASSESSMENT does not imply completion. Use actionability/planning_status.",
+		"WHY selected, never WHAT to do. Range/cache/unknown-date modes describe retrieval; overdue modes retain evidence, NEAREST_UPCOMING is fallback, ASSESSMENT_WINDOW is assessment lookahead, UNRESOLVED_CONFLICT retains conflicts. PAST_DUE_PROVIDER_EVIDENCE does not establish ambiguity; HISTORICAL_ASSESSMENT does not imply completion. Use actionability/planning_status.",
 	);
 export const assessmentKind = z
 	.literal("IN_CLASS")
 	.describe(
-		"Reviewed in-class classification; absent means no backend assessment classification, not a negative classification.",
+		"Confirmed in-class classification. User NOT_ASSESSMENT overrides provider evidence.",
 	);
 export const assessmentBasis = z
-	.literal("REVIEWED_PROVIDER_CATEGORY")
+	.enum(["REVIEWED_PROVIDER_CATEGORY", "USER_CLASSIFICATION", "TRUSTED_COURSE_PLAN"])
 	.describe(
 		"Exact section/category and reviewed term policy; never title keyword or fuzzy matching.",
 	);
@@ -60,6 +60,9 @@ export const resolutionBasis = z
 		"SOURCE_EVIDENCE",
 		"HISTORICAL_EVIDENCE",
 		"PAST_IN_CLASS_ASSESSMENT",
+		"ASSESSMENT_LIFECYCLE",
+		"UNRESOLVED_ASSESSMENT_CLASSIFICATION",
+		"PRE_CUTOVER_HISTORY",
 	])
 	.describe(
 		"Authority used to resolve normalized state: exact user completion, canonical work state, manual task state, trusted submission evidence, current/historical source evidence, or reviewed past assessment policy. Raw provider completed/completion_status is never completion authority.",

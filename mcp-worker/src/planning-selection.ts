@@ -1,3 +1,4 @@
+import { planningDocumentExcerpts } from "./document-excerpts.ts";
 import { fastPlanningContext } from "./fast-context.ts";
 import { compactPlanningPayload } from "./planning-payload.ts";
 import { planningCalendarDate } from "./planning-context.ts";
@@ -49,6 +50,10 @@ export function selectPlanningInput(input: Row): { input: Row; summary: Row } {
 		const late = planningCalendarDate(work.late_until);
 		return due < from && (due >= overdueFrom || Boolean(late && late >= today));
 	};
+	const unfinishedInScope = (work: Row) =>
+		work.actionability === "ACTIONABLE" &&
+		(!planningCalendarDate(work.due_at ?? work.due_date) ||
+			planningCalendarDate(work.due_at ?? work.due_date)! <= to);
 	const teacher = [...rows(input.source_context), ...rows(input.historical_source_context)];
 	const latest = new Map<string, Row>();
 	// If a course has no nearby teacher row, keep its latest available anchor as
@@ -101,6 +106,9 @@ export function selectPlanningInput(input: Row): { input: Row; summary: Row } {
 	return {
 		input: {
 			...input,
+			source_document_context: rows(input.source_document_context)
+				.map((doc) => (doc.excerpt ? doc : planningDocumentExcerpts(doc, teacherFrom, to)))
+				.filter((doc) => doc.text),
 			source_context: [...latest.values()].filter((r) => r.source_authority !== "HISTORICAL"),
 			historical_source_context: [...latest.values()].filter(
 				(r) => r.source_authority === "HISTORICAL",
@@ -109,14 +117,16 @@ export function selectPlanningInput(input: Row): { input: Row; summary: Row } {
 			planning_evidence: {
 				...evidence,
 				// Current provider-cache assignments remain evidence even with an old due date.
-				schoology_assignments: rows(evidence.schoology_assignments),
+				schoology_assignments: rows(evidence.schoology_assignments).filter(
+					(work) => unfinishedInScope(work) || relevant(work),
+				),
 				schoology_events: filtered(evidence.schoology_events, true),
 				school_work: rows(evidence.school_work).filter((work) => {
 					const canonical = schoolById.get(text(work.work_id)) ?? {};
 					// Canonical unfinished school work survives cache rotation and age.
 					const keep =
-						canonical.work_type !== "EVENT" ||
-						relevant({ ...canonical, ...work }, true);
+						unfinishedInScope({ ...canonical, ...work }) ||
+						relevant({ ...canonical, ...work }, canonical.work_type === "EVENT");
 					if (!keep) counts.imported_work++;
 					return keep;
 				}),
@@ -132,7 +142,7 @@ export function selectPlanningInput(input: Row): { input: Row; summary: Row } {
 			...(rows(college.unverified_account_events).length
 				? { unverified_account_events: college.unverified_account_events }
 				: {}),
-			policy: "Nearby teacher anchors use latest revisions, with latest available anchor fallback and explicit reopen/manual-note retention. College overdue work uses 30 days before from, extended by an open late window or explicit manual authority. Current provider assignments and canonical unfinished school work survive age and cache rotation. Past events are not overdue assignments. Unverified Blackboard course membership is excluded. Omission is not completion; detailed/history retains stored evidence.",
+			policy: "Nearby teacher anchors use latest revisions, with latest available anchor fallback and explicit reopen/manual-note retention. College overdue work uses 30 days before from, extended by an open late window or explicit manual authority. Post-cutover required unfinished work survives cache rotation; pre-cutover provider-only work is historical unless explicitly reopened. Full documents are detailed-only; planning includes bounded literal excerpts and review warnings for unindexed text. Past events are not overdue assignments. Unverified Blackboard course membership is excluded. Omission is not completion; detailed/history retains stored evidence.",
 		},
 	};
 }
@@ -151,5 +161,39 @@ export function buildPlanningResponse(input: Row): Row {
 			},
 		];
 	}
-	return { ...output, planning_selection: selection.summary };
+	return {
+		...output,
+		planning_selection: selection.summary,
+		assessment_questions: rows(input.assessment_questions)
+			.filter(
+				(question) =>
+					question.state === "UNRESOLVED" ||
+					(text(question.date) >= text(row(row(input.target).requested_range).from) &&
+						text(question.date) <= text(row(row(input.target).requested_range).to)),
+			)
+			.sort(
+				(a, b) =>
+					Number(Boolean(b.prompt_eligible)) - Number(Boolean(a.prompt_eligible)) ||
+					text(b.date).localeCompare(text(a.date)),
+			)
+			.filter(
+				(question, index, all) =>
+					question.state !== "UNRESOLVED" ||
+					all.slice(0, index).filter((row) => row.state === "UNRESOLVED").length < 2,
+			),
+		assessment_question_policy: {
+			max_questions_per_interaction: 2,
+			answer_planning_first: true,
+			claim_morning_prompt_tool: "claim_assessment_prompt",
+			resolution_tool: "set_assessment_classification",
+		},
+		forensic_access: {
+			tool: "get_context",
+			arguments: { view: "detailed" },
+			sql_tool: "query_database_readonly",
+		},
+		...(rows(selection.input.source_document_context).some((doc) => doc.review_required)
+			? { document_review_required: true }
+			: {}),
+	};
 }

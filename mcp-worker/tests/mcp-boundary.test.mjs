@@ -78,12 +78,13 @@ for (const version of ["SCCSRC1", "SCCSRC2"]) {
 				});
 				// Contract v2 presents the evidence once in structured data.
 				const parsed = context.structuredContent.data;
-				assert.equal(context.structuredContent.schema_version, "2.0");
+				assert.equal(context.structuredContent.schema_version, "4.0");
 				assert.equal(parsed.source_context[0].text, row.text);
 				assert.deepEqual(parsed.source_context[0].structure, row.structure);
 				const result = await client.callTool({
 					name: "set_manual_note",
 					arguments: {
+						user_authorization: { confirmed: true, request: "Fixture note change" },
 						source_ref: parsed.source_context[0].source_ref,
 						note: "Bring calculator",
 						mutation_id: "boundary-note-001",
@@ -137,7 +138,19 @@ test("MCP permission failures never reach SQLite", async () => {
 					{ source_ref: "SCCSRC2|SCHOOL|1000000003|2026-09-03", note: "test" },
 				],
 			]) {
-				const result = await client.callTool({ name, arguments: args });
+				const result = await client.callTool({
+					name,
+					arguments:
+						name === "set_manual_note"
+							? {
+									...args,
+									user_authorization: {
+										confirmed: true,
+										request: "Fixture note",
+									},
+								}
+							: args,
+				});
 				assert.equal(result.isError, true);
 				assert.match(result.content[0].text, /permission is missing/);
 			}
