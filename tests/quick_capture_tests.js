@@ -95,6 +95,17 @@ function element(initialValue = '') {
   };
 }
 
+// Escape dispatches a cancelable event, then the browser closes the dialog
+// unless its listener prevents that default action.
+function pressEscape(dialog) {
+  let prevented = false;
+  if (dialog.listeners.cancel) {
+    dialog.listeners.cancel({preventDefault() { prevented = true; }});
+  }
+  if (!prevented) dialog.close();
+  return prevented;
+}
+
 const ids = [
   'captureForm', 'captureText', 'accessKey', 'status', 'reviewDialog', 'reviewText',
   'submitButton', 'cancelButton', 'forgetKeyButton', 'charCount', 'reviewButton', 'reviewTitle',
@@ -153,9 +164,15 @@ elements.captureForm.listeners.submit({preventDefault() {}});
 assert.strictEqual(elements.reviewText.textContent, raw);
 assert.ok(elements.reviewDialog.open);
 assert.strictEqual(calls.length, 0, 'review must not submit');
+assert.strictEqual(pressEscape(elements.reviewDialog), false, 'Escape should dismiss an unsent review');
+assert.strictEqual(elements.reviewDialog.open, false);
+assert.strictEqual(elements.captureText.value, raw, 'dismissing review must preserve the draft');
+elements.captureForm.listeners.submit({preventDefault() {}});
 elements.submitButton.listeners.click();
 elements.submitButton.listeners.click();
 assert.strictEqual(calls.length, 1, 'repeated clicks while pending must not duplicate submission');
+assert.strictEqual(pressEscape(elements.reviewDialog), true, 'Escape must not dismiss a pending upload');
+assert.ok(elements.reviewDialog.open, 'pending dialog must keep the draft inaccessible until upload finishes');
 assert.deepStrictEqual(calls[0].slice(0, 3), [raw, 'capture_11111111_2222_4333_8444_555555555555', 'page-key']);
 assert.match(calls[0][3], /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
 assert.strictEqual(sessionValues.get('sccCaptureCapturedAt'), calls[0][3]);
@@ -165,6 +182,7 @@ assert.strictEqual(elements.status.textContent, 'Saved. Ready for another captur
 assert.ok(elements.captureText.focused);
 assert.strictEqual(localValues.get('sccCaptureAccessKey'), 'page-key', 'successful capture should persist the key');
 assert.strictEqual(sessionValues.has('sccCaptureCapturedAt'), false, 'successful capture should clear the timestamp');
+assert.strictEqual(elements.reviewDialog.open, false, 'success should close the pending dialog');
 
 elements.forgetKeyButton.listeners.click();
 assert.strictEqual(localValues.has('sccCaptureAccessKey'), false, 'forget should clear localStorage');
@@ -180,6 +198,9 @@ assert.strictEqual(elements.captureText.value, 'bio vocab due thurs');
 assert.strictEqual(elements.status.textContent, 'Network unavailable');
 assert.strictEqual(elements.status.className, 'error');
 assert.strictEqual(sessionValues.has('sccCaptureCapturedAt'), true, 'failed capture should keep the timestamp');
+assert.strictEqual(elements.reviewDialog.open, false, 'failure should return to the retained draft');
+elements.captureForm.listeners.submit({preventDefault() {}});
+assert.strictEqual(pressEscape(elements.reviewDialog), false, 'Escape should work again after failure');
 
 elements.accessKey.value = 'stale-key';
 elements.captureText.listeners.input();

@@ -179,6 +179,10 @@
             .submitQuickCapture(text.value, mutationId, accessKey.value, captureTimestamp);
         });
         cancelButton.addEventListener('click', function () { if (!pending) dialog.close(); });
+        dialog.addEventListener('cancel', function (event) {
+          // Escape must not expose a draft that the in-flight callback will clear.
+          if (pending) event.preventDefault();
+        });
         forgetKeyButton.addEventListener('click', function () {
           if (pending) return;
           forgetSavedAccessKey();
