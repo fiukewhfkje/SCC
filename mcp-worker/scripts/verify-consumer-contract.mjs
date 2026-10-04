@@ -7,6 +7,8 @@ import Ajv2020 from "ajv/dist/2020.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { expandPlanningPayload } from "../src/planning-payload.ts";
+import { createServer } from "../src/index.ts";
+import { canonicalTools, toolPolicySchema } from "../src/mcp-contract.ts";
 const origin = "https://scc-mcp.example.workers.dev";
 const credentialPath = os.homedir() + "/.scc-lite/agent-credentials.json";
 const agentToken =
@@ -41,6 +43,48 @@ const get = async (route, body) => {
 };
 const spec = await get("/agent/openapi.json");
 assert.equal(spec.info.version, "4.0.0");
+assert.match(spec.info.description, /one canonical tool registry\/contract/);
+const reference = createServer({}, { sub: "SCHEMA", scope: "scc:read scc:write" });
+const registry = canonicalTools(reference);
+await reference.close();
+const authorityTables = [
+	"work_items",
+	"manual_state",
+	"manual_notes",
+	"legacy_manual_done",
+	"completion_aliases",
+	"completion_provenance",
+	"manual_tasks",
+	"work_notes",
+	"assessment_classifications",
+	"assessment_prompts",
+	"manual_entity_versions",
+	"mutation_receipts",
+];
+const authoritySnapshot = async () => {
+	const rows = {};
+	for (const table of authorityTables) {
+		const result = await get("/agent/tools/query_database_readonly", {
+			sql: `SELECT * FROM ${table}`,
+			max_rows: 1000,
+		});
+		assert.equal(result.ok, true);
+		assert.equal(result.data.truncated, false);
+		rows[table] = result.data.rows.map((row) => JSON.stringify(row)).sort();
+	}
+	return rows;
+};
+const before = await authoritySnapshot();
+const syntheticWorkId = `policy-verification-missing:${crypto.randomUUID()}`;
+const missing = await get("/agent/tools/query_database_readonly", {
+	sql: `SELECT work_id FROM work_items WHERE work_id='${syntheticWorkId}'`,
+});
+assert.deepEqual(missing.data.rows, []);
+const deniedWrites = {
+	set_work_status: { work_id: syntheticWorkId, status: "DONE" },
+	set_manual_note: { work_id: syntheticWorkId, note: "Synthetic verification only" },
+	set_assessment_classification: { work_id: syntheticWorkId, classification: "NOT_ASSESSMENT" },
+};
 const validate = new Ajv2020({ strict: false, validateFormats: false }).compile(
 	spec.paths["/agent/tools/get_context"].post.responses[200].content["application/json"].schema,
 );
@@ -57,6 +101,22 @@ for (const [surface, path, token] of [
 	);
 	try {
 		const tools = (await client.listTools()).tools;
+		assert.deepEqual(tools.map((t) => t.name).sort(), registry.map((t) => t.name).sort());
+		assert.equal(Object.keys(spec.paths).length, registry.length);
+		for (const tool of registry) {
+			const wire = tools.find((t) => t.name === tool.name);
+			assert.ok(toolPolicySchema.safeParse(wire._meta?.["scc/policy"]).success, tool.name);
+			assert.deepEqual(wire._meta["scc/policy"], tool.policy, tool.name);
+			assert.equal(wire.annotations.readOnlyHint, tool.policy.kind === "read");
+			const operation = spec.paths[`/agent/tools/${tool.name}`].post;
+			assert.deepEqual(
+				{
+					kind: operation["x-scc-kind"],
+					scheduled_allowed: operation["x-scc-scheduled-allowed"],
+				},
+				tool.policy,
+			);
+		}
 		const contextTool = tools.find((t) => t.name === "get_context");
 		assert.ok(contextTool.outputSchema);
 		assert.match(contextTool.description, /Factoring\/default inheritance/);
@@ -128,9 +188,62 @@ for (const [surface, path, token] of [
 					].every((k) => k in data),
 				};
 		}
+		for (const [name, args] of Object.entries(deniedWrites)) {
+			const denied = await client.callTool({ name, arguments: args });
+			assert.equal(denied.isError, true);
+			assert.match(
+				denied.structuredContent.issues[0].message,
+				/Explicit user_authorization is required/,
+			);
+		}
+		results.unauthorized_writes_rejected = true;
+		results.canonical_policy_metadata = true;
 		summary.surfaces[surface] = results;
 	} finally {
 		await client.close();
+	}
+	const scheduled = new Client({ name: "SCC scheduled policy verification", version: "1" });
+	await scheduled.connect(
+		new StreamableHTTPClientTransport(new URL(origin + path), {
+			requestInit: {
+				headers: {
+					authorization: `Bearer ${token}`,
+					...extra,
+					"x-scc-execution-mode": "scheduled",
+				},
+			},
+		}),
+	);
+	try {
+		for (const [name, args] of Object.entries(deniedWrites)) {
+			const denied = await scheduled.callTool({
+				name,
+				arguments: {
+					...args,
+					user_authorization: {
+						confirmed: true,
+						request: "Synthetic guard verification only",
+					},
+				},
+			});
+			assert.equal(denied.isError, true);
+			assert.match(denied.structuredContent.issues[0].message, /Scheduled execution cannot/);
+		}
+		// A proven absent identity reaches the existing domain eligibility check without claiming
+		// a real prompt. Successful once-only claims and unchanged coursework are fixture-tested.
+		const claim = await scheduled.callTool({
+			name: "claim_assessment_prompt",
+			arguments: {
+				work_id: syntheticWorkId,
+				assessment_date: new Date().toISOString().slice(0, 10),
+			},
+		});
+		assert.equal(claim.isError, true);
+		assert.match(claim.structuredContent.issues[0].message, /Unknown work_id/);
+		summary.surfaces[surface].scheduled_semantic_writes_rejected = true;
+		summary.surfaces[surface].scheduled_prompt_domain_check_reached_without_write = true;
+	} finally {
+		await scheduled.close();
 	}
 }
 delete summary.tool_contract;
@@ -142,4 +255,13 @@ summary.diagnostics = {
 	issues: diagnostic.issues?.map((i) => i.issue_id),
 };
 if (candidateIndex >= 0) assert.equal(diagnostic.worker_version, process.argv[candidateIndex + 1]);
+assert.equal(diagnostic.overall, "HEALTHY");
+assert.equal(diagnostic.integrity_ok, true);
+assert.deepEqual(
+	await authoritySnapshot(),
+	before,
+	"Verification must preserve stored user authority and prompt metadata",
+);
+summary.canonical_tool_count = registry.length;
+summary.coursework_authority_and_prompts_unchanged = true;
 console.log(JSON.stringify(summary, null, 2));

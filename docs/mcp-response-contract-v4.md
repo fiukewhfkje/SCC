@@ -7,6 +7,12 @@ that registry and reports API version 4.0.0. The Worker version is 4.0.0;
 MCP envelopes and planning semantics are 4.0. The college wire encoding remains
 `factored-college-v1`; expand its defaults and evidence tables before interpreting.
 
+These MCP, REST and OpenAPI surfaces are adapters over that single contract,
+not separate generations or competing APIs. ChatGPT and Muse have tool parity.
+The registry's two-field policy drives shared guards and adapter metadata; see
+the [generated tool-policy reference](consumer-interpretation.md#canonical-tool-policy).
+This additive metadata does not change the v4 envelope or semantic versions.
+
 ## Envelope and failures
 
 Read MCP `structuredContent.data` or REST `data`. The envelope contains

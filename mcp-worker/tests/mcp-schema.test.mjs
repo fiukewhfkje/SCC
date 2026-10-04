@@ -10,6 +10,7 @@ import {
 	formatToolResult,
 	registerSccTool,
 	domainResult,
+	canonicalTools,
 } from "../src/mcp-contract.ts";
 import { planningContext } from "../src/planning-context.ts";
 const receipt = {
@@ -182,12 +183,20 @@ const fixtures = {
 		results: [{ status: "HEALTH_ONLY" }],
 	},
 };
+const canonicalServer = createServer({}, { sub: "SCHEMA", scope: "scc:read scc:write" });
+const toolPolicies = new Map(
+	canonicalTools(canonicalServer).map((tool) => [tool.name, tool.policy]),
+);
+await canonicalServer.close();
 for (const name of Object.values(SCC_TOOL_NAMES)) {
 	test(`${name} advertises and validates structured success and failure`, async () => {
 		assert.ok(fixtures[name]);
 		const server = new McpServer({ name: "schema-test", version: "1" });
-		registerSccTool(server, name, { inputSchema: z.object({}) }, async () =>
-			domainResult(fixtures[name]),
+		registerSccTool(
+			server,
+			name,
+			{ inputSchema: z.object({}), policy: toolPolicies.get(name) },
+			async () => domainResult(fixtures[name]),
 		);
 		const client = new Client({ name: "schema-test", version: "1" });
 		const [a, b] = InMemoryTransport.createLinkedPair();

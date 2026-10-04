@@ -2272,6 +2272,7 @@ export function createServer(
 		server,
 		SCC_TOOL_NAMES.DIAGNOSE_SYSTEM,
 		{
+			policy: { kind: "read", scheduled_allowed: true },
 			description: DIAGNOSE_SYSTEM_TOOL_DESCRIPTION,
 			inputSchema: z.object({ view: z.enum(["summary", "detailed"]).default("summary") }),
 			annotations: {
@@ -2299,6 +2300,7 @@ export function createServer(
 		server,
 		SCC_TOOL_NAMES.GET_CONTEXT,
 		{
+			policy: { kind: "read", scheduled_allowed: true },
 			description: GET_CONTEXT_TOOL_DESCRIPTION,
 			inputSchema: z.object({
 				view: z
@@ -2360,6 +2362,7 @@ export function createServer(
 		server,
 		SCC_TOOL_NAMES.QUERY_DATABASE_READONLY,
 		{
+			policy: { kind: "read", scheduled_allowed: true },
 			description: QUERY_DATABASE_READONLY_TOOL_DESCRIPTION,
 			inputSchema: z.object({
 				sql: z.string().trim().min(1).max(20_000),
@@ -2392,6 +2395,7 @@ export function createServer(
 		server,
 		SCC_TOOL_NAMES.MARK_DONE,
 		{
+			policy: { kind: "user_write", scheduled_allowed: false },
 			description:
 				"Compatibility completion for item_key or a teacher fragment without a canonical work_id. When work_id is present use the canonical work status mutation for SCHOOL and college alike. After user confirmation, mark the item DONE inside SCC. Prefer the exact item_key from planning; include title/course_name for future completed_reference. linked_item_keys/linked_source_tasks record exact equivalents explicitly selected by the assistant from current same-course evidence; no extra confirmation or read is needed for obvious duplicates. If any new semantic equivalence is persisted, MUST immediately disclose each newly linked representation to the user using new_equivalence_links. Use source_task only for a model-defined task with no returned key; keep its title/date identity unchanged on retries. Never mark an entire multi-action row for one action. No external provider writes; genuine provider submission remains separate." +
 				" " +
@@ -2475,6 +2479,7 @@ export function createServer(
 		server,
 		SCC_TOOL_NAMES.UNMARK_DONE,
 		{
+			policy: { kind: "user_write", scheduled_allowed: false },
 			description:
 				"Undo SCC Lite manual completion by setting ManualDone false. With clear_equivalence, remove the mistaken equivalence and inherited completion while preserving direct completion; done may remain true. Use only for explicit user undo or equivalence correction. This does not undo a Schoology submission.",
 			inputSchema: z.object({
@@ -2547,6 +2552,7 @@ export function createServer(
 		server,
 		SCC_TOOL_NAMES.SET_MANUAL_NOTE,
 		{
+			policy: { kind: "user_write", scheduled_allowed: false },
 			description: SET_MANUAL_NOTE_TOOL_DESCRIPTION,
 			inputSchema: z
 				.object({
@@ -2618,6 +2624,7 @@ export function createServer(
 		server,
 		SCC_TOOL_NAMES.CREATE_MANUAL_TASK,
 		{
+			policy: { kind: "user_write", scheduled_allowed: false },
 			description: CREATE_MANUAL_TASK_TOOL_DESCRIPTION,
 			inputSchema: z.object({
 				section_id: z.string().trim().min(1).max(80),
@@ -2646,6 +2653,7 @@ export function createServer(
 		server,
 		SCC_TOOL_NAMES.CREATE_TODO,
 		{
+			policy: { kind: "user_write", scheduled_allowed: false },
 			description: CREATE_TODO_TOOL_DESCRIPTION,
 			inputSchema: z.object({
 				activate_at: z.string().datetime({ offset: true }).max(40).nullable().optional(),
@@ -2675,6 +2683,7 @@ export function createServer(
 		server,
 		SCC_TOOL_NAMES.UPDATE_MANUAL_TASK,
 		{
+			policy: { kind: "user_write", scheduled_allowed: false },
 			description: UPDATE_MANUAL_TASK_TOOL_DESCRIPTION,
 			inputSchema: z
 				.object({
@@ -2726,6 +2735,7 @@ export function createServer(
 		server,
 		SCC_TOOL_NAMES.SET_MANUAL_TASK_STATUS,
 		{
+			policy: { kind: "user_write", scheduled_allowed: false },
 			description: SET_MANUAL_TASK_STATUS_TOOL_DESCRIPTION,
 			inputSchema: z.object({
 				activate_at: z.string().datetime({ offset: true }).max(40).nullable().optional(),
@@ -2759,6 +2769,7 @@ export function createServer(
 		server,
 		SCC_TOOL_NAMES.DELETE_MANUAL_TASK,
 		{
+			policy: { kind: "user_write", scheduled_allowed: false },
 			description: DELETE_MANUAL_TASK_TOOL_DESCRIPTION,
 			inputSchema: z.object({
 				task_id: z.string().trim().min(1).max(200),
@@ -2790,6 +2801,7 @@ export function createServer(
 		server,
 		SCC_TOOL_NAMES.IMPORT_COURSE_PLAN,
 		{
+			policy: { kind: "user_write", scheduled_allowed: false },
 			description: IMPORT_COURSE_PLAN_TOOL_DESCRIPTION,
 			inputSchema: z.object({
 				mode: z.enum(["preview", "commit"]),
@@ -2913,6 +2925,7 @@ export function createServer(
 		server,
 		SCC_TOOL_NAMES.LINK_EQUIVALENCE,
 		{
+			policy: { kind: "user_write", scheduled_allowed: false },
 			description:
 				"Persist exact assignment equivalence independently of completion. After reading planning evidence, the assistant selects high-confidence equivalent representations; the backend never infers meaning. Supports canonical work_id, provider item_key, teacher source_task, and first-class manual task_id (including raw GENERAL captures). Does not rewrite captures. If any new semantic equivalence is persisted, the assistant MUST immediately disclose each newly linked representation to the user using new_equivalence_links. Existing direct DONE propagates inherited completion. To correct a link, pass an equivalence_members entry's identity_key verbatim as item_key to the Unmark SCC Item Done tool, with clear_equivalence=true; retain any work: or manual: prefix. Alternatively, for source_type=CANONICAL_WORK, use the canonical work-status tool with work_id equal to identity_key after removing exactly one leading work:, status=NOT_DONE and clear_equivalence=true. There is no identity_key input parameter. Direct completion survives correction; ordinary undo without clear_equivalence retains links. Never call this for merely similar or ambiguous assignments. The planning read remains read-only.",
 			inputSchema: z.object({
@@ -2988,6 +3001,7 @@ export function createServer(
 		server,
 		SCC_TOOL_NAMES.SET_WORK_STATUS,
 		{
+			policy: { kind: "user_write", scheduled_allowed: false },
 			description: SET_WORK_STATUS_TOOL_DESCRIPTION,
 			inputSchema: z.object({
 				mutation_id: z
@@ -3063,6 +3077,7 @@ export function createServer(
 		server,
 		SCC_TOOL_NAMES.RESOLVE_BLACKBOARD_DUE_CONFLICT,
 		{
+			policy: { kind: "user_write", scheduled_allowed: false },
 			description: RESOLVE_BLACKBOARD_DUE_CONFLICT_TOOL_DESCRIPTION,
 			inputSchema: z.object({
 				mutation_id: z
@@ -3118,6 +3133,7 @@ export function createServer(
 		server,
 		SCC_TOOL_NAMES.CHECK_INTEGRITY,
 		{
+			policy: { kind: "read", scheduled_allowed: true },
 			description: CHECK_INTEGRITY_TOOL_DESCRIPTION,
 			inputSchema: z.object({
 				course_id: z
@@ -3151,6 +3167,7 @@ export function createServer(
 		server,
 		SCC_TOOL_NAMES.REFRESH_BLACKBOARD_ICS,
 		{
+			policy: { kind: "user_write", scheduled_allowed: false },
 			description:
 				"Run the configured Blackboard ICS background collector through canonical SQLite ingestion. The secret feed is parsed into structured evidence and never returned as a raw URL or raw feed. Provider TTL is respected unless force is true; failed refreshes preserve last-known-good evidence and record health.",
 			inputSchema: z.object({ force: z.boolean().optional() }),
@@ -3181,6 +3198,10 @@ export function createServer(
 			server,
 			name,
 			{
+				policy:
+					name === "claim_assessment_prompt"
+						? { kind: "system_write", scheduled_allowed: true }
+						: { kind: "user_write", scheduled_allowed: false },
 				description:
 					name === "set_assessment_classification"
 						? "Persist an explicit user assessment decision for exact work_id. ASSESSMENT requires a calendar date, NOT_ASSESSMENT suppresses provider/keyword inference across refreshes, UNCLASSIFIED removes the override and allows evidence resolution to resume. Never persist a model guess. Does not change completion."
@@ -3233,6 +3254,7 @@ export function createServer(
 		server,
 		"get_changes_since",
 		{
+			policy: { kind: "read", scheduled_allowed: true },
 			description:
 				"Compare canonical planning snapshots. Baseline/reset is not a notification; disappearance and evidence changes never imply completion. Save cursor after handling and deduplicate event_id.",
 			inputSchema: z.object({
@@ -3252,6 +3274,7 @@ export function createServer(
 		server,
 		"health",
 		{
+			policy: { kind: "read", scheduled_allowed: true },
 			description: "Optional health-only check. Normal briefs call get_context directly.",
 			inputSchema: z.object({}),
 			annotations: { readOnlyHint: true },
@@ -3266,6 +3289,7 @@ export function createServer(
 		server,
 		"diagnostics",
 		{
+			policy: { kind: "read", scheduled_allowed: true },
 			description: DIAGNOSTICS_DESCRIPTION,
 			inputSchema: z.object({}),
 			annotations: { readOnlyHint: true },

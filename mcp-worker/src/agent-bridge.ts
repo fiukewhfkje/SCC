@@ -192,6 +192,8 @@ export function agentOpenApi(origin: string, instructions: string, server: McpSe
 			post: {
 				operationId: tool.name,
 				description: tool.description,
+				"x-scc-kind": tool.policy.kind,
+				"x-scc-scheduled-allowed": tool.policy.scheduled_allowed,
 				security: [{ bearerAuth: [] }],
 				requestBody: {
 					required: true,

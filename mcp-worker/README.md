@@ -1,5 +1,14 @@
 # SCC Lite production MCP
 
+SCC has **one canonical tool registry/contract**, registered by `createServer`
+through `src/mcp-contract.ts`. `/mcp`, `/agent/mcp`, `/agent/tools/{tool}`, and
+generated OpenAPI are adapters over that registry, not separate generations or
+competing APIs. ChatGPT and Muse intentionally have identical user-facing tools.
+The registry's minimal policy drives shared authorization/scheduling guards,
+MCP metadata, OpenAPI extensions and the
+[generated tool-policy reference](../docs/consumer-interpretation.md#canonical-tool-policy).
+See [consumer setup](../docs/remote-agents.md) for transports and refresh steps.
+
 The [October 2 repository audit](../docs/repository-audit-2026-10-02.md) records
 the latest focused local validation and its production-verification limits.
 
