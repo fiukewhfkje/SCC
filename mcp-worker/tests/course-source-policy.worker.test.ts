@@ -106,7 +106,7 @@ it("optional Stats teacher source preserves required Schoology coverage and dete
 		expect(
 			planned.planning_evidence.schoology_events.every(
 				(x) =>
-					x.actionability === "AMBIGUOUS" &&
+					x.actionability === "INFORMATIONAL" &&
 					x.completion_state === "UNKNOWN" &&
 					x.interpretation === "MODEL_OWNED",
 			),

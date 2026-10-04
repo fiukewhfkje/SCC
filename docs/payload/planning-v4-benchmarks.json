@@ -1,0 +1,301 @@
+{
+  "scope": "Local Node SQLite and in-memory MCP fixture benchmarks, not deployed performance",
+  "baseline_runtime_commit": "a262dcbc5b5a7fa8cf3a0ae97fb28f27458ea302",
+  "before": {
+    "fixture": "6 synthetic courses, 600 old document lines + current instructions, 100 old completions; Node SQLite; 5 warmups + 20 samples; no transport",
+    "small": {
+      "median_ms": 19.445713000000012,
+      "p95_ms": 22.65832899999998,
+      "serialization": {
+        "median_ms": 0.25484699999998384,
+        "p95_ms": 0.2917410000000018
+      },
+      "response_bytes": 161738
+    },
+    "ordinary": {
+      "median_ms": 18.767278000000033,
+      "p95_ms": 19.80503500000009,
+      "serialization": {
+        "median_ms": 0.2572609999999713,
+        "p95_ms": 0.39841999999998734
+      },
+      "response_bytes": 161738
+    },
+    "detailed": {
+      "median_ms": 17.679769999999962,
+      "p95_ms": 18.553494,
+      "serialization": {
+        "median_ms": 2.6127089999999953,
+        "p95_ms": 2.7970920000000206
+      },
+      "response_bytes": 1477539
+    },
+    "status": {
+      "median_ms": 0.8140759999998863,
+      "p95_ms": 1.0850370000000567,
+      "serialization": {
+        "median_ms": 0.0038750000001073204,
+        "p95_ms": 0.004415999999991982
+      },
+      "response_bytes": 638
+    },
+    "source_note": {
+      "median_ms": 0.173136999999997,
+      "p95_ms": 0.21877400000016678,
+      "serialization": {
+        "median_ms": 0.002352999999857275,
+        "p95_ms": 0.002863999999817679
+      },
+      "response_bytes": 434
+    },
+    "work_note": {
+      "supported": false,
+      "reason": "source_ref is required"
+    },
+    "assessment": {
+      "supported": false,
+      "reason": "unsupported manual mutation operation"
+    },
+    "mcp_writes": {
+      "status": {
+        "median_ms": 1.261006999999836,
+        "p95_ms": 1.4636070000001382,
+        "serialization": {
+          "median_ms": 0.005227999999988242,
+          "p95_ms": 0.005537999999887688
+        },
+        "response_bytes": 764,
+        "transaction": {
+          "median_ms": 0.8059029999999439,
+          "p95_ms": 0.9304280000001199
+        },
+        "server_instrumentation": "not available in v3"
+      },
+      "work_note": {
+        "supported": false,
+        "reason": "Input validation error: Invalid arguments for tool set_manual_note: source_ref: Invalid input: expected string, received undefined"
+      },
+      "assessment": {
+        "supported": false,
+        "reason": "MCP error -32602: Tool set_assessment_classification not found"
+      }
+    }
+  },
+  "after": {
+    "fixture": "6 synthetic courses, 600 old document lines + current instructions, 100 old completions; Node SQLite; 5 warmups + 20 samples; no transport",
+    "small": {
+      "median_ms": 12.216058999999973,
+      "p95_ms": 13.122532000000035,
+      "serialization": {
+        "median_ms": 0.03469200000000683,
+        "p95_ms": 0.0629329999999868
+      },
+      "response_bytes": 14689
+    },
+    "ordinary": {
+      "median_ms": 10.320161999999982,
+      "p95_ms": 14.335827999999992,
+      "serialization": {
+        "median_ms": 0.0328989999999294,
+        "p95_ms": 0.07239700000002358
+      },
+      "response_bytes": 14689
+    },
+    "detailed": {
+      "median_ms": 19.940096999999923,
+      "p95_ms": 21.77807800000005,
+      "serialization": {
+        "median_ms": 2.351382000000058,
+        "p95_ms": 2.467583999999988
+      },
+      "response_bytes": 1450390
+    },
+    "status": {
+      "median_ms": 0.7786129999999503,
+      "p95_ms": 0.9630859999999757,
+      "serialization": {
+        "median_ms": 0.0038159999999152205,
+        "p95_ms": 0.004255999999941196
+      },
+      "response_bytes": 638
+    },
+    "source_note": {
+      "median_ms": 0.18133899999997993,
+      "p95_ms": 0.25359500000013213,
+      "serialization": {
+        "median_ms": 0.002392999999983658,
+        "p95_ms": 0.002774000000044907
+      },
+      "response_bytes": 434
+    },
+    "work_note": {
+      "median_ms": 0.1946179999999913,
+      "p95_ms": 0.2193250000000262,
+      "serialization": {
+        "median_ms": 0.0022839999999177962,
+        "p95_ms": 0.002603999999791995
+      },
+      "response_bytes": 413
+    },
+    "assessment": {
+      "median_ms": 0.14572599999996783,
+      "p95_ms": 0.18531400000006215,
+      "serialization": {
+        "median_ms": 0.0021429999999327265,
+        "p95_ms": 0.002453999999943335
+      },
+      "response_bytes": 449
+    },
+    "mcp_writes": {
+      "status": {
+        "median_ms": 1.4399829999999838,
+        "p95_ms": 1.9407230000001618,
+        "serialization": {
+          "median_ms": 0.004376000000092972,
+          "p95_ms": 0.005948999999873195
+        },
+        "response_bytes": 764,
+        "transaction": {
+          "median_ms": 0.8941839999999956,
+          "p95_ms": 1.0215529999998125
+        },
+        "validation": {
+          "median_ms": 0.0076509999998961575,
+          "p95_ms": 0.01156700000001365
+        },
+        "server": {
+          "median_ms": 1.1491410000000997,
+          "p95_ms": 1.3487770000001547
+        },
+        "response_serialization": {
+          "median_ms": 0.0069100000000617,
+          "p95_ms": 0.009514000000081069
+        }
+      },
+      "work_note": {
+        "median_ms": 0.6776230000000396,
+        "p95_ms": 1.077886000000035,
+        "serialization": {
+          "median_ms": 0.003073999999969601,
+          "p95_ms": 0.003925999999864871
+        },
+        "response_bytes": 537,
+        "transaction": {
+          "median_ms": 0.28094599999985803,
+          "p95_ms": 0.3403840000000855
+        },
+        "validation": {
+          "median_ms": 0.007880999999997584,
+          "p95_ms": 0.011447000000089247
+        },
+        "server": {
+          "median_ms": 0.4419449999998051,
+          "p95_ms": 0.5547010000000228
+        },
+        "response_serialization": {
+          "median_ms": 0.004978000000164684,
+          "p95_ms": 0.006548999999949956
+        }
+      },
+      "assessment": {
+        "median_ms": 0.5096750000000156,
+        "p95_ms": 0.6535980000001018,
+        "serialization": {
+          "median_ms": 0.002484000000094966,
+          "p95_ms": 0.0033350000001064473
+        },
+        "response_bytes": 593,
+        "transaction": {
+          "median_ms": 0.21792299999992792,
+          "p95_ms": 0.3101490000001377
+        },
+        "validation": {
+          "median_ms": 0.0029540000000451982,
+          "p95_ms": 0.003524999999854117
+        },
+        "server": {
+          "median_ms": 0.33683899999982714,
+          "p95_ms": 0.4391200000000026
+        },
+        "response_serialization": {
+          "median_ms": 0.0042759999998907006,
+          "p95_ms": 0.004567000000179178
+        }
+      }
+    }
+  },
+  "live_v3_transport_before": {
+    "small": {
+      "samples_ms": [
+        1888,
+        1373,
+        742
+      ],
+      "median_ms": 1373
+    },
+    "ordinary": {
+      "samples_ms": [
+        887,
+        612,
+        664
+      ],
+      "median_ms": 664
+    },
+    "detailed": {
+      "samples_ms": [
+        1108,
+        1009,
+        901
+      ],
+      "median_ms": 1009
+    }
+  },
+  "local_projection_from_private_live_capture": {
+    "small": {
+      "before_bytes": 226136,
+      "projected_bytes": 69237,
+      "reduction_percent": 69.38258393179326,
+      "median_local_projection_ms": 47.700265,
+      "sections": {
+        "view": 10,
+        "timezone": 18,
+        "planning_contract_version": 5,
+        "target": 80,
+        "planning_evidence": 67734,
+        "coverage_state": 10,
+        "system_health": 9,
+        "coverage_warnings": 2,
+        "planning_payload_format": 21,
+        "planning_selection": 828,
+        "assessment_questions": 2,
+        "assessment_question_policy": 168,
+        "forensic_access": 91
+      },
+      "teacher_rows": 26
+    },
+    "ordinary": {
+      "before_bytes": 245261,
+      "projected_bytes": 102186,
+      "reduction_percent": 58.335813684197646,
+      "median_local_projection_ms": 39.72177099999999,
+      "sections": {
+        "view": 10,
+        "timezone": 18,
+        "planning_contract_version": 5,
+        "target": 80,
+        "planning_evidence": 99526,
+        "coverage_state": 10,
+        "system_health": 9,
+        "coverage_warnings": 2,
+        "planning_payload_format": 21,
+        "planning_selection": 827,
+        "assessment_questions": 1128,
+        "assessment_question_policy": 168,
+        "forensic_access": 91,
+        "document_review_required": 4
+      },
+      "teacher_rows": 61
+    },
+    "detailed_bytes": 2203497
+  }
+}

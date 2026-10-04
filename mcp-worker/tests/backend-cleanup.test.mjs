@@ -1,3 +1,4 @@
+import { createServer } from "../src/index.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { planningContext } from "../src/planning-context.ts";
@@ -56,11 +57,11 @@ test("normalized provider state is explicit across selection paths and raw compl
 	const planning = fastPlanningContext(detail);
 	const items = planning.planning_evidence.courses[0].assignments;
 	const byKey = Object.fromEntries(items.map((item) => [item.item_key, item]));
-	assert.equal(byKey.future.completion_state, "UNKNOWN");
-	assert.equal(byKey.future.actionability, "AMBIGUOUS");
-	assert.equal(byKey.future.planning_status, "AMBIGUOUS");
+	assert.equal(byKey.future.completion_state, "NOT_DONE");
+	assert.equal(byKey.future.actionability, "ACTIONABLE");
+	assert.equal(byKey.future.planning_status, "ACTION_REQUIRED");
 	assert.equal(byKey.past.selection_mode, "PAST_DUE_PROVIDER_EVIDENCE");
-	assert.equal(byKey.past.actionability, "AMBIGUOUS");
+	assert.equal(byKey.past.actionability, "ACTIONABLE");
 	assert.equal(byKey.assessment.selection_mode, "HISTORICAL_ASSESSMENT");
 	assert.equal(byKey.assessment.actionability, "INFORMATIONAL");
 	assert.equal(byKey.assessment.planning_status, "HISTORICAL");
@@ -75,7 +76,7 @@ test("normalized provider state is explicit across selection paths and raw compl
 			assert.equal(item[key], undefined);
 	}
 	assert.equal(detail.schoology.courses[0].assignments[0].provider_metadata.completed, 1);
-	assert.equal(planning.planning_contract_version, "3.0");
+	assert.equal(planning.planning_contract_version, "4.0");
 });
 
 test("legacy alias shadows never create blank or duplicate college course groups; provenance survives", () => {
@@ -143,16 +144,23 @@ test("legacy alias shadows never create blank or duplicate college course groups
 });
 
 test("published Agent schema exposes views and the authoritative interpretation and stale-note contract", () => {
-	const schema = agentOpenApi("https://scc.test", GET_CONTEXT_TOOL_DESCRIPTION);
-	const operation = schema.paths["/agent/context"].post;
+	const schema = agentOpenApi(
+		"https://scc.test",
+		GET_CONTEXT_TOOL_DESCRIPTION,
+		createServer({}, { sub: "SCHEMA", scope: "scc:read scc:write" }),
+	);
+	const operation = schema.paths["/agent/tools/get_context"].post;
 	assert.deepEqual(
 		operation.requestBody.content["application/json"].schema.properties.view.enum,
 		["planning", "detailed"],
 	);
-	assert.ok(operation.responses[200].content["application/json"].schema.anyOf.length === 2);
+	assert.ok(
+		operation.responses[200].content["application/json"].schema.properties.data.anyOf[0].anyOf
+			.length === 2,
+	);
 	for (const phrase of [
 		"must never silently override",
-		"PAST_DUE_PROVIDER_EVIDENCE can remain AMBIGUOUS",
+		"Lack of completion is not semantic ambiguity",
 		"note: null",
 		"preserve that information",
 		"MUST explicitly tell the user",

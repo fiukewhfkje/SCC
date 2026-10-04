@@ -54,7 +54,23 @@ it("real SQLite MCP contracts preserve IDs, receipts, history and manual authori
 	const client = new Client({ name: "mcp-worker-test", version: "1" });
 	const [a, b] = InMemoryTransport.createLinkedPair();
 	const call = async (name: string, args: Record<string, unknown> = {}) => {
-		const result = await client.callTool({ name, arguments: args });
+		const result = await client.callTool({
+			name,
+			arguments: [
+				"get_context",
+				"diagnose_system",
+				"check_integrity",
+				"query_database_readonly",
+			].includes(name)
+				? args
+				: {
+						...args,
+						user_authorization: {
+							confirmed: true,
+							request: "Fixture explicit user write",
+						},
+					},
+		});
 		expect(result.isError, JSON.stringify(result)).not.toBe(true);
 		expect(outputSchemas[name].safeParse(result.structuredContent).success).toBe(true);
 		return result.structuredContent as any;

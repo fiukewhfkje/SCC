@@ -1,10 +1,12 @@
+import { payloadProfile } from "./performance.ts";
+import { buildPlanningResponse } from "./planning-selection.ts";
 import {
-	assessmentClock,
-	assessmentCandidates,
-	assessmentDigest,
-	type AssessmentCandidate,
-} from "./assessment-acknowledgement.ts";
-import { planningContext } from "./planning-context.ts";
+	classificationValues,
+	suggestsAssessment,
+	assessmentClock as classificationClock,
+} from "./assessment-workflow.ts";
+import { assessmentLifecycle, trustedCourseAssessment } from "./assessment-policy.ts";
+import { planningContext, planningCalendarDate, resolvedAssignment } from "./planning-context.ts";
 import { canonicalCompletionKey, schoologyCompletionIdentities } from "./manual-done.ts";
 import { buildSqliteGoogleContext, explicitlySyntheticEvidence } from "./phase4-shadow.ts";
 import { signedAppsScriptRequest, type AppsScriptClientEnv } from "./apps-script-client.ts";
@@ -25,7 +27,7 @@ import {
 	serializeSourceStructure,
 } from "./source-structure.ts";
 
-export const SCC_SQLITE_SCHEMA_VERSION = 18;
+export const SCC_SQLITE_SCHEMA_VERSION = 19;
 export const SCC_SQLITE_BACKFILL_VERSION = 1;
 
 export type SccMirrorCategory =
@@ -45,6 +47,8 @@ export type SccManualMutationOperation =
 	| "unmark_done"
 	| "set_manual_note"
 	| "set_work_status"
+	| "set_assessment_classification"
+	| "claim_assessment_prompt"
 	| "resolve_blackboard_due_conflict";
 
 export type SccManualMutationRequest = {
@@ -679,6 +683,19 @@ const MIGRATIONS: readonly Migration[] = [
 	)`,
 		],
 	},
+	{
+		version: 19,
+		name: "planning_v4_user_classification_and_cutover",
+		statements: [
+			// The fixed deployment cutover is deliberately not a sliding lookback. Older
+			// provider-only dates stay historical until explicit user reopen; refresh does not reset it.
+			`INSERT INTO system_state(state_key,state_value,updated_at) VALUES('planning:v4_cutover_date','2026-10-04','2026-10-04T00:00:00Z') ON CONFLICT(state_key) DO NOTHING`,
+			`CREATE TABLE assessment_classifications(work_id TEXT PRIMARY KEY REFERENCES work_items(work_id), classification TEXT NOT NULL CHECK(classification IN ('ASSESSMENT','NOT_ASSESSMENT')), assessment_date TEXT, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL)`,
+			`CREATE TABLE assessment_prompts(work_id TEXT NOT NULL REFERENCES work_items(work_id), assessment_date TEXT NOT NULL, prompted_at TEXT NOT NULL, prompted_by TEXT NOT NULL, PRIMARY KEY(work_id,assessment_date))`,
+			// Work without a completion override can carry a note without synthesizing NOT_DONE.
+			`CREATE TABLE work_notes(work_id TEXT PRIMARY KEY REFERENCES work_items(work_id), note TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL)`,
+		],
+	},
 ];
 
 function requiredText(value: string, field: string): string {
@@ -702,15 +719,6 @@ function optionalVersion(value: unknown): number | null {
 
 function normalizeLine(value: unknown, field: string, maximum: number): string {
 	return boundedText(value, field, maximum, true).replace(/\s+/g, " ");
-}
-
-function appendUniqueLine(existing: string, addition: string, maximum: number): string {
-	if (!addition) return existing;
-	const lines = existing ? existing.split("\n") : [];
-	if (!lines.includes(addition)) lines.push(addition);
-	const combined = lines.join("\n");
-	if (combined.length > maximum) throw new Error("combined manual note is too long");
-	return combined;
 }
 
 function normalizedTitle(value: unknown): string {
@@ -1994,221 +2002,24 @@ export class SccRepository {
 		};
 	}
 
-	// Only the private Durable Object binding can call this method. Public adapters
-	// must validate the server-signed context token before reaching it.
-	assessmentReadGuard(): string {
-		return stableJson([
-			...[
-				"legacy_manual_done",
-				"completion_aliases",
-				"completion_provenance",
-				"manual_state",
-				"manual_notes",
-				"source_context",
-				"source_document_context",
-				"work_evidence",
-				"courses",
-				"source_health",
-			].map((table) => this.sql.exec(`SELECT * FROM ${table} ORDER BY 1`).toArray()),
-			this.sql
-				.exec(
-					"SELECT source_id,semantic_fingerprint FROM collector_state ORDER BY source_id",
-				)
-				.toArray(),
-		]);
-	}
-	private assessmentCompletionGuard(itemKey: string): string {
-		const identity = this.completionIdentities();
-		const keys = new Set([identity.canonical(itemKey)]);
-		const aliases = this.equivalenceAliases();
-		const evidence = this.sql
-			.exec<SqlRow>(
-				"SELECT work_id,source_item_id FROM work_evidence ORDER BY work_id,source_item_id",
-			)
-			.toArray();
-		let changed = true;
-		while (changed) {
-			const size = keys.size;
-			for (const a of aliases)
-				if (
-					keys.has(identity.canonical(a.item_key)) ||
-					keys.has(identity.canonical(a.alias_key))
-				) {
-					keys.add(identity.canonical(a.item_key));
-					keys.add(identity.canonical(a.alias_key));
-				}
-			for (const e of evidence)
-				if (
-					keys.has(identity.canonical(String(e.source_item_id))) ||
-					keys.has(`work:${e.work_id}`)
-				) {
-					keys.add(identity.canonical(String(e.source_item_id)));
-					keys.add(`work:${e.work_id}`);
-				}
-			changed = keys.size !== size;
-		}
-		return stableJson({
-			keys: [...keys].sort(),
-			ledger: this.sql
-				.exec<SqlRow>("SELECT * FROM legacy_manual_done ORDER BY item_key")
-				.toArray()
-				.filter((r) => keys.has(identity.canonical(String(r.item_key)))),
-			claims: this.completionProvenanceRows()
-				.filter((r) => keys.has(identity.canonical(r.identity_key)))
-				.sort((a, b) => a.identity_key.localeCompare(b.identity_key)),
-			manual: this.sql
-				.exec<SqlRow>("SELECT * FROM manual_state ORDER BY work_id")
-				.toArray()
-				.filter((r) => keys.has(`work:${r.work_id}`)),
-			tasks: this.sql
-				.exec<SqlRow>("SELECT task_id,status,updated_at FROM manual_tasks ORDER BY task_id")
-				.toArray()
-				.filter((r) => keys.has(`manual:${r.task_id}`)),
-		});
-	}
-	async acknowledgeAssessment(input: JsonRecord, now = new Date()): Promise<JsonRecord> {
-		const action = input.action;
-		const clock = assessmentClock(now);
-		const itemKey = boundedText(input.item_key, "item_key", 240, true);
-		const ackId = boundedText(input.ack_id, "ack_id", 160, true);
-		if (!/^muse_assessment_[A-Za-z0-9_-]+$/.test(ackId)) throw Error("ASSESSMENT_ID_INVALID");
-		const existing = one(
-			this.sql.exec<SqlRow>(
-				"SELECT * FROM assessment_acknowledgements WHERE ack_id=?",
-				ackId,
-			),
-		);
-		if (existing && existing.item_key !== itemKey) throw Error("ASSESSMENT_ID_CONFLICT");
-		if (action === "ACKNOWLEDGE" && existing) {
-			if (
-				existing.state !== "ACKNOWLEDGED" ||
-				existing.completion_guard !== this.assessmentCompletionGuard(itemKey)
-			)
-				throw Error("ASSESSMENT_ALREADY_REOPENED_OR_CHANGED");
-			return { ...jsonRecord(existing.result_json), replay: true, changed: false };
-		}
-		if (action === "UNDO") {
-			if (!existing) throw Error("ASSESSMENT_ACK_NOT_FOUND");
-			if (existing.state === "UNDONE")
-				return {
-					ack_id: ackId,
-					item_key: itemKey,
-					done: false,
-					replay: true,
-					changed: false,
-				};
-			return this.commitAssessment(input, null, null, now);
-		}
-		if (action !== "ACKNOWLEDGE" || !clock.allowed || input.day !== clock.day)
-			throw Error("ASSESSMENT_NOT_TODAY_AFTER_SCHOOL");
-		const guard = this.assessmentReadGuard();
-		const raw = this.phase4Context(clock.day, clock.day, clock.day, now).context;
-		const context = await planningContext(raw);
-		const candidate = assessmentCandidates(context, clock.day).find(
-			(c) => c.item_key === itemKey,
-		);
-		if (!candidate || (await assessmentDigest(candidate)) !== input.digest)
-			throw Error("ASSESSMENT_NOT_ELIGIBLE_OR_STALE");
-		return this.commitAssessment(input, candidate, guard, now);
-	}
-	private commitAssessment(
-		input: JsonRecord,
-		candidate: AssessmentCandidate | null,
-		guard: string | null,
-		now: Date,
-	): JsonRecord {
-		if (this.writeBudget && !this.writeBudget.inMutationScope)
-			return this.budgeted(
-				"muse_assessment_acknowledgement",
-				"ESSENTIAL",
-				600,
-				() => this.commitAssessment(input, candidate, guard, now),
-				"muse_assessment",
-			);
-		return this.storage.transactionSync(() => {
-			const ackId = String(input.ack_id),
-				itemKey = String(input.item_key);
-			const existing = one(
-				this.sql.exec<SqlRow>(
-					"SELECT * FROM assessment_acknowledgements WHERE ack_id=?",
-					ackId,
-				),
-			);
-			if (input.action === "ACKNOWLEDGE") {
-				if (!candidate || guard !== this.assessmentReadGuard() || existing)
-					throw Error("ASSESSMENT_STATE_CHANGED");
-				const result = this.mutateManual(
-					{
-						operation: "mark_done",
-						mutation_id: ackId,
-						updated_by: "muse-assessment",
-						input: {
-							item_key: itemKey,
-							title: candidate.title,
-							note: `Muse assessment acknowledgement ${ackId} for ${candidate.day}`,
-							assessment_acknowledgement: {
-								day: candidate.day,
-								source_ref: candidate.source_ref,
-								evidence_digest: input.digest,
-								semantic_classifier: "MUSE",
-							},
-						},
-					},
-					() => now.toISOString(),
-				);
-				const receipt = {
-					...result,
-					ack_id: ackId,
-					item_key: itemKey,
-					provenance: "MUSE_ASSESSMENT_ACKNOWLEDGEMENT",
-				};
-				this.sql.exec(
-					"INSERT INTO assessment_acknowledgements(ack_id,item_key,day,state,evidence_json,completion_guard,result_json,updated_at) VALUES (?,?,?,?,?,?,?,?)",
-					ackId,
-					itemKey,
-					candidate.day,
-					"ACKNOWLEDGED",
-					stableJson(candidate),
-					this.assessmentCompletionGuard(itemKey),
-					stableJson(receipt),
-					now.toISOString(),
-				);
-				return receipt;
-			}
-			if (
-				!existing ||
-				existing.state !== "ACKNOWLEDGED" ||
-				existing.completion_guard !== this.assessmentCompletionGuard(itemKey)
-			)
-				throw Error("ASSESSMENT_CHANGED_SINCE_ACKNOWLEDGEMENT");
-			const result = this.mutateManual(
-				{
-					operation: "unmark_done",
-					mutation_id: `${ackId}_undo`,
-					updated_by: "muse-assessment-undo",
-					input: {
-						item_key: itemKey,
-						note: `User reopened Muse assessment acknowledgement ${ackId}`,
-					},
-				},
-				() => now.toISOString(),
-			);
-			this.sql.exec(
-				"UPDATE assessment_acknowledgements SET state='UNDONE',updated_at=? WHERE ack_id=?",
-				now.toISOString(),
-				ackId,
-			);
-			return {
-				...result,
-				ack_id: ackId,
-				item_key: itemKey,
-				provenance: "MUSE_ASSESSMENT_UNDO",
-			};
-		});
-	}
-
 	phase4Context(from: string, to: string, today: string, now = new Date()) {
 		return buildSqliteGoogleContext(this.sql, from, to, today, now);
+	}
+
+	async planningRead(from: string, to: string, today: string, now = new Date()) {
+		const started = performance.now();
+		const raw = buildSqliteGoogleContext(this.sql, from, to, today, now, true);
+		const buildStart = performance.now();
+		const context = buildPlanningResponse(await planningContext(raw.context, false, now));
+		return {
+			context,
+			timing_ms: {
+				...raw.timing_ms,
+				planning_build: performance.now() - buildStart,
+				total_server: performance.now() - started,
+			},
+			read_metrics: raw.read_metrics,
+		};
 	}
 
 	private insertDataset(dataset: SccBackfillDataset): void {
@@ -4146,6 +3957,8 @@ export class SccRepository {
 				"unmark_done",
 				"set_manual_note",
 				"set_work_status",
+				"set_assessment_classification",
+				"claim_assessment_prompt",
 				"resolve_blackboard_due_conflict",
 			]).has(operation)
 		)
@@ -4201,7 +4014,24 @@ export class SccRepository {
 				};
 			},
 			testHooks,
-			{ enqueueGoogleOutbox: operation !== "link_equivalence" },
+			{
+				enqueueGoogleOutbox:
+					![
+						"link_equivalence",
+						"set_assessment_classification",
+						"claim_assessment_prompt",
+					].includes(operation) &&
+					!(
+						operation === "set_manual_note" &&
+						input.work_id &&
+						!one(
+							this.sql.exec(
+								"SELECT work_id FROM manual_state WHERE work_id=?",
+								String(input.work_id),
+							),
+						)
+					),
+			},
 		);
 	}
 
@@ -5490,6 +5320,229 @@ export class SccRepository {
 			};
 		}
 
+		if (
+			operation === "set_assessment_classification" ||
+			operation === "claim_assessment_prompt"
+		) {
+			const workId = boundedText(input.work_id, "work_id", 240, true);
+			const work = one(
+				this.sql.exec<SqlRow>("SELECT * FROM work_items WHERE work_id=?", workId),
+			);
+			if (!work) throw new Error("Unknown work_id");
+			const entityKey = `assessment_classification:${workId}`;
+			const priorVersion = this.entityVersion(
+				entityKey,
+				optionalVersion(input.expected_version),
+			);
+			const prior = one(
+				this.sql.exec<SqlRow>(
+					"SELECT * FROM assessment_classifications WHERE work_id=?",
+					workId,
+				),
+			);
+			if (operation === "claim_assessment_prompt") {
+				const date = boundedText(input.assessment_date, "assessment_date", 10, true);
+				const clock = classificationClock(new Date(now));
+				const raw = buildSqliteGoogleContext(
+					this.sql,
+					clock.day,
+					clock.day,
+					clock.day,
+					new Date(now),
+					true,
+				).context;
+				// No completion writes: this atomically claims only notification metadata.
+				const candidateWork = [
+					...(raw.school_work as JsonRecord[]),
+					...((raw.college as JsonRecord).work_items as JsonRecord[]),
+				].find((w) => w.work_id === workId);
+				const title = candidateWork?.title ?? work.title;
+				const state = one(
+					this.sql.exec<SqlRow>("SELECT * FROM manual_state WHERE work_id=?", workId),
+				);
+				const identities = this.completionIdentities();
+				const keys = new Set(
+					((candidateWork?.provider_keys as string[]) ?? []).map((key) =>
+						identities.canonical(key),
+					),
+				);
+				const transitions = (raw.manual_done as JsonRecord[])
+					.filter((row) => keys.has(identities.canonical(String(row.item_key))))
+					.sort((a, b) => String(b.marked_at).localeCompare(String(a.marked_at)));
+				const overlay = state ? { done: state.status === "DONE" } : transitions[0];
+				const provider =
+					((candidateWork?.provider_assignments as JsonRecord[]) ?? [])[0] ?? {};
+				const lifecycle = assessmentLifecycle(
+					resolvedAssignment(
+						{
+							...provider,
+							trusted_assessment: trustedCourseAssessment(candidateWork ?? work),
+							title,
+							work_id: workId,
+							requirement: candidateWork?.requirement,
+						},
+						overlay,
+					),
+					String(candidateWork?.section_id ?? ""),
+					clock.day,
+					date,
+				);
+				if (
+					prior ||
+					!suggestsAssessment(title) ||
+					date !== clock.day ||
+					clock.hour >= 15 ||
+					(planningCalendarDate(candidateWork?.due_at ?? work.due_at) ||
+						String(work.assessment_date ?? "")) !== date ||
+					lifecycle.assessment_kind ||
+					lifecycle.completion_state === "DONE" ||
+					overlay ||
+					lifecycle.requirement === "OPTIONAL"
+				)
+					throw new Error("ASSESSMENT_PROMPT_NOT_ELIGIBLE");
+				const claimed = one(
+					this.sql.exec(
+						"SELECT work_id FROM assessment_prompts WHERE work_id=? AND assessment_date=?",
+						workId,
+						date,
+					),
+				);
+				if (!claimed)
+					this.sql.exec(
+						"INSERT INTO assessment_prompts VALUES(?,?,?,?)",
+						workId,
+						date,
+						now,
+						updatedBy,
+					);
+				return {
+					changed: !claimed,
+					applicationRows: claimed ? 0 : 1,
+					entityKey,
+					domain: "assessment_prompts",
+					recordKey: workId,
+					priorEntityVersion: priorVersion,
+					result: { work_id: workId, assessment_date: date, should_ask: !claimed },
+				};
+			}
+			const classification = boundedText(input.classification, "classification", 30, true);
+			if (
+				!classificationValues.includes(
+					classification as (typeof classificationValues)[number],
+				)
+			)
+				throw new Error("Invalid classification");
+			const date =
+				classification === "ASSESSMENT"
+					? boundedText(
+							input.assessment_date ??
+								work.assessment_date ??
+								String(work.due_at ?? "").slice(0, 10),
+							"assessment_date",
+							10,
+							true,
+						)
+					: null;
+			if (
+				date &&
+				(!/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+					new Date(`${date}T12:00:00Z`).toISOString().slice(0, 10) !== date)
+			)
+				throw new Error("Invalid assessment_date");
+			const changed =
+				classification === "UNCLASSIFIED"
+					? Boolean(
+							prior ||
+							one(
+								this.sql.exec(
+									"SELECT work_id FROM assessment_prompts WHERE work_id=?",
+									workId,
+								),
+							),
+						)
+					: prior?.classification !== classification || prior?.assessment_date !== date;
+			if (changed) {
+				if (classification === "UNCLASSIFIED") {
+					this.sql.exec("DELETE FROM assessment_classifications WHERE work_id=?", workId);
+					this.sql.exec("DELETE FROM assessment_prompts WHERE work_id=?", workId);
+				} else
+					this.sql.exec(
+						`INSERT INTO assessment_classifications VALUES(?,?,?,?,?) ON CONFLICT(work_id) DO UPDATE SET classification=excluded.classification,assessment_date=excluded.assessment_date,updated_at=excluded.updated_at,updated_by=excluded.updated_by`,
+						workId,
+						classification,
+						date,
+						now,
+						updatedBy,
+					);
+			}
+			return {
+				changed,
+				applicationRows: changed ? 1 : 0,
+				entityKey,
+				domain: "assessment_classifications",
+				recordKey: workId,
+				priorEntityVersion: priorVersion,
+				result: {
+					work_id: workId,
+					classification,
+					assessment_date: date,
+					previous_classification: prior?.classification ?? "UNCLASSIFIED",
+				},
+			};
+		}
+		if (operation === "set_manual_note" && input.work_id) {
+			if (input.source_ref) throw new Error("Pass exactly one of work_id or source_ref");
+			const workId = boundedText(input.work_id, "work_id", 240, true);
+			if (!one(this.sql.exec("SELECT work_id FROM work_items WHERE work_id=?", workId)))
+				throw new Error("Unknown work_id");
+			const note = input.note === null ? "" : normalizeLine(input.note, "note", 1000);
+			const state = one(
+				this.sql.exec<SqlRow>("SELECT * FROM manual_state WHERE work_id=?", workId),
+			);
+			const annotation = one(
+				this.sql.exec<SqlRow>("SELECT * FROM work_notes WHERE work_id=?", workId),
+			);
+			const priorNote = textValue(annotation?.note ?? state?.manual_note);
+			const entityKey = state ? `manual_state:${workId}` : `work_note:${workId}`;
+			const priorVersion = this.entityVersion(
+				entityKey,
+				optionalVersion(input.expected_version),
+			);
+			const changed = priorNote !== note;
+			if (changed) {
+				if (state)
+					this.sql.exec(
+						"UPDATE manual_state SET manual_note=?,updated_at=?,updated_by=? WHERE work_id=?",
+						note,
+						now,
+						updatedBy,
+						workId,
+					);
+				if (state || !note) this.sql.exec("DELETE FROM work_notes WHERE work_id=?", workId);
+				else
+					this.sql.exec(
+						`INSERT INTO work_notes VALUES(?,?,?,?) ON CONFLICT(work_id) DO UPDATE SET note=excluded.note,updated_at=excluded.updated_at,updated_by=excluded.updated_by`,
+						workId,
+						note,
+						now,
+						updatedBy,
+					);
+			}
+			return {
+				changed,
+				applicationRows: changed ? 1 : 0,
+				entityKey,
+				domain: state ? "manual_state" : "work_notes",
+				recordKey: workId,
+				priorEntityVersion: priorVersion,
+				result: {
+					work_id: workId,
+					previous_note: priorNote || null,
+					manual_note: note || null,
+				},
+			};
+		}
+
 		if (operation === "set_manual_note") {
 			const sourceRef = boundedText(input.source_ref, "source_ref", 200, true);
 			// Keep the empty row so the existing outbox can mirror a cleared cell.
@@ -5611,10 +5664,10 @@ export class SccRepository {
 				"title_override",
 				500,
 			);
-			const append = input.manual_note_append
-				? normalizeLine(input.manual_note_append, "manual_note_append", 1000)
-				: "";
-			const manualNote = appendUniqueLine(textValue(prior?.manual_note), append, 2000);
+			const annotation = one(
+				this.sql.exec<SqlRow>("SELECT note FROM work_notes WHERE work_id=?", workId),
+			);
+			const manualNote = textValue(annotation?.note ?? prior?.manual_note);
 			const changed =
 				!prior ||
 				priorStatus !== status ||
@@ -5642,6 +5695,8 @@ export class SccRepository {
 					},
 					completionProvenance,
 				);
+			if (changed && annotation)
+				this.sql.exec("DELETE FROM work_notes WHERE work_id=?", workId);
 			const manualState = {
 				work_id: workId,
 				status,
@@ -6494,33 +6549,6 @@ export class SccDurableObject {
 	async fetch(request: Request): Promise<Response> {
 		const path = new URL(request.url).pathname;
 		try {
-			if (path === "/agent/assessment-acknowledgement" && request.method === "POST") {
-				try {
-					const result = await this.repository.acknowledgeAssessment(
-						await request.json<JsonRecord>(),
-					);
-					if (result.changed === true && result.replay !== true)
-						await this.writeBudget.runKnownWrite(
-							{
-								category: "manual_outbox_alarm",
-								importance: "BACKGROUND",
-								source: "google_outbox",
-							},
-							1,
-							() => this.state.storage.setAlarm(Date.now()),
-						);
-					return Response.json({ ok: true, result });
-				} catch (error) {
-					return Response.json(
-						{
-							ok: false,
-							error: error instanceof Error ? error.message : "ASSESSMENT_REJECTED",
-						},
-						{ status: 409 },
-					);
-				}
-			}
-
 			if (path === "/diagnostics" && request.method === "GET") {
 				const alarm = await this.state.storage.getAlarm();
 				let budget: SqliteDiagnosticSnapshot["write_budget"];
@@ -6617,7 +6645,10 @@ export class SccDurableObject {
 			if (path === "/course-plan/commit" && request.method === "POST") {
 				const body = await request.json<SccCoursePlanMutationRequest>();
 				const result = await this.repository.mutateCoursePlan(body);
-				const scheduledAlarm = result.changed === true && result.replay !== true;
+				const scheduledAlarm =
+					result.changed === true &&
+					result.replay !== true &&
+					this.repository.pendingGoogleOutbox(1).entries.length > 0;
 				if (scheduledAlarm)
 					await this.writeBudget.runKnownWrite(
 						{
@@ -6655,8 +6686,17 @@ export class SccDurableObject {
 						{ ok: false, error: "Completion operation required" },
 						{ status: 400 },
 					);
+				const transactionStart = performance.now();
 				const result = this.repository.mutateManual(body);
-				const scheduledAlarm = result.changed === true && result.replay !== true;
+				console.log("SCC_WRITE_PERFORMANCE", {
+					operation: body.operation,
+					transaction_ms: performance.now() - transactionStart,
+					...payloadProfile(result),
+				});
+				const scheduledAlarm =
+					result.changed === true &&
+					result.replay !== true &&
+					this.repository.pendingGoogleOutbox(1).entries.length > 0;
 				if (scheduledAlarm)
 					await this.writeBudget.runKnownWrite(
 						{
@@ -6727,6 +6767,15 @@ export class SccDurableObject {
 			}
 			if (path === "/phase6/status" && request.method === "GET")
 				return Response.json(this.repository.phase6Status());
+			if (path === "/context/planning-v4" && request.method === "POST") {
+				const body = await request.json<{ from: string; to: string; today: string }>();
+				if (![body.from, body.to, body.today].every((v) => /^\d{4}-\d{2}-\d{2}$/.test(v)))
+					throw new Error("Invalid context range");
+				return Response.json(
+					await this.repository.planningRead(body.from, body.to, body.today),
+				);
+			}
+
 			if (path === "/phase4/context" && request.method === "POST") {
 				const body = await request.json<{ from?: string; to?: string; today?: string }>();
 				const from = String(body.from || "");

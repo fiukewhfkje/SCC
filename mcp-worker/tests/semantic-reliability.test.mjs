@@ -125,6 +125,11 @@ for (const scenario of scenarios)
 			assert.ok(item);
 			assert.ok(item.actionability === undefined || item.actionability === "AMBIGUOUS");
 		}
+		for (const id of scenario.expected.must_mark_actionable ?? []) {
+			const item = items.find((i) => (i.task_id ?? i.work_id ?? i.item_key) === id);
+			assert.equal(item?.actionability, "ACTIONABLE");
+			assert.equal(item.completion_state, "NOT_DONE");
+		}
 		assert.equal(new Set(ids).size, ids.length, "distinct identity count");
 	});
 
@@ -407,7 +412,7 @@ test("undated document retains explicit reopen state independently of completed 
 		}),
 	);
 	const doc = result.planning_evidence.courses.find((c) => c.section_id === "stats")
-		.teacher_sources[0].document_context[0];
+		.teacher_sources[0].document_excerpts[0];
 	assert.ok(
 		doc.completion_effects?.some(
 			(item) => item.item_key === keys[1] && item.completion_state === "NOT_DONE",

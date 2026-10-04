@@ -123,7 +123,7 @@ it("undated document evidence also survives beyond its former 250-source cap", a
 		const compact = fastPlanningContext(await planningContext(raw));
 		expect(
 			(compact.planning_evidence.courses[0].teacher_sources as any[]).flatMap(
-				(source) => source.document_context,
+				(source) => source.document_excerpts,
 			),
 		).toHaveLength(251);
 	});

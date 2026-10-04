@@ -269,44 +269,65 @@ Planning authority is: user-confirmed manual scheduling note > every provider/LM
 
 Compatibility: callers that previously sent additions must now send the entire desired note. Existing stored notes are not rewritten. Historical idempotency receipts replay unchanged and may omit `previous_note`. No database migration is needed. Clearing uses the existing empty-note storage representation so downstream mirroring can clear its cell; context may omit the empty note. Raw source, canonical/provider deadlines, completion, and equivalence remain unchanged. Approval and semantic reasoning are model instructions, not backend-verifiable conversational guarantees. See [the multi-day scenario](../docs/teacher-scheduling-notes.md).
 
-## Read-only personal agents
+## Canonical MCP and planning contract v4
 
-The optional `/agent/mcp` and `/agent/context` interfaces reuse the existing planning reader,
-with isolated read credentials and signed snapshot cursors. See
-[remote agent setup, Muse prompts, OAuth, polling and rollout](../docs/remote-agents.md).
-They are disabled unless the separate `SCC_AGENT_READ_TOKEN` secret is configured.
+ChatGPT `/mcp`, Muse `/agent/mcp`, and `/agent/tools/{tool_name}` use one
+registry, schemas, validation, responses, descriptions and mutation implementation.
+Both user-facing integrations support the same read/write tools. Writes preserve
+authenticated caller attribution and require explicit `user_authorization`;
+scheduled requests reject semantic writes and may claim only question metadata.
+Old read-only OAuth grants require reauthorization. Refresh consumer tool lists
+and API schemas after deployment. See [remote integration setup](../docs/remote-agents.md).
 
-## Normalized planning contract 3.0
+Required actionable work defaults to NOT_DONE/ACTIONABLE/ACTION_REQUIRED until
+explicit user DONE or trusted positive completion evidence. Weak Schoology
+metadata is not proof. Optional work/events remain informational; genuine
+requirement, identity or evidence conflicts remain ambiguous. Schema 19 stores a
+fixed 2026-10-04 cutover: earlier provider-only work stays HISTORICAL/INFORMATIONAL
+unless explicitly reopened. Teacher-backed and user work retain their authority.
+Refresh does not change the cutover or reopen history. Existing manual states,
+equivalence links and source histories are preserved.
 
-Planning is authoritative; detailed evidence never silently overrides normalized state.
-Provider items explicitly expose completion/actionability/status on every selection path;
-raw Schoology completion metadata stays forensic. Exact legacy completion shadows cannot
-manufacture course groups, and unscoped completion references remain outside course groups.
-Agent API 1.1.0 supports optional detailed context without widening write permissions.
-See [the contract, mirror fix and deployment notes](../docs/backend-cleanup-2026-09-27.md).
+Confirmed in-class assessments are informational UPCOMING/TODAY/HISTORICAL;
+they never need DONE to avoid overdue status. Makeups and explicit reopens remain
+actionable. `set_assessment_classification` persists ASSESSMENT, NOT_ASSESSMENT,
+or removes the override with UNCLASSIFIED. User decisions outrank providers.
+Keyword candidates are provisional questions only. Morning-of prompts are claimed
+once; at 15:00 Eastern an unanswered candidate becomes low-priority informational
+UNRESOLVED, without completion or homework inference. Answer planning first and
+ask at most two useful unresolved questions.
 
-### Teacher-source evidence contract
+`set_manual_note` accepts exactly one `work_id` or `source_ref`: a string replaces
+the current annotation, null clears. Canonical notes never create completion
+state. Clearing a DONE work note leaves status and its completion timestamp intact.
+Imported teacher/source text is immutable. Note appending through work status is
+retired; use the same note tool for either target.
 
-SCC exists so a fresh ChatGPT or Muse conversation can reconstruct essentially all
-meaningful school work, instructions and schedule information from `get_context`,
-without prior knowledge of the teachers or repeated manual syllabus checks.
-Preserve source evidence first; infer structure second. Unrecognized rows, blank
-continuations and changed headers must remain readable evidence, never disappear.
+### Compact planning and forensic access
 
-`source_context` provides confidently dated interpretations. Dates are source-row
-anchors, not necessarily due dates. `source_document_context` preserves the current
-literal source, including tables serialized as ordered cell arrays with row numbers
-and optional parsed-date annotations. Its existing `PARAGRAPHS` envelope contains
-readable source blocks, which may be tables as well as prose. It is source-scoped,
-not date-filtered: earlier/later rows can mention deadlines inside the requested
-window. Models must inspect both, deduplicate repeated evidence, and interpret
-explicit due dates and uncertainty from literal text. Blank date cells are retained
-in their observed positions; no automatic date inheritance is claimed.
+Normal `get_context(view="planning")` is built inside SQLite's Durable Object
+and crosses the internal boundary already compact. It contains relevant work,
+nearby teacher rows, manual notes, completion exclusion references, college work,
+coverage warnings, and assessment questions. Literal document excerpts select
+explicit date mentions plus neighboring undated context; no blank-date inheritance
+is asserted. Excerpts are bounded to 40 lines/8,000 characters per source; unknown
+dates or limits produce a review flag and detailed retrieval instructions.
 
-No history schema or retention policy changed. The existing document-context row
-and history now also preserve table evidence; unchanged refreshes still write no
-application rows. Incomplete reads retain last-known-good context and report health
-failure/partial status. Parser limits must fail visibly, never silently truncate.
+Full documents, parsed structures, raw provider evidence, completion provenance,
+and stored histories remain available in detailed context and read-only SQL.
+No source information is deleted to compact planning. Row dates remain source
+anchors, not automatic due dates. Current sources outrank historical snapshots;
+manual scheduling notes remain user authority. [Teacher-source hardening](../docs/teacher-source-hardening.md)
+remains the ingestion preservation contract.
 
-The screenshot corpus and validation scope are documented in
-[`teacher-source-hardening.md`](../docs/teacher-source-hardening.md).
+Lightweight performance logs and MCP `_meta.performance` expose validation,
+execution, serialization, bytes and section sizes; reads also expose SQLite/build
+and internal round-trip timings. No telemetry database rows are written. Run the
+fixture-only benchmark with:
+
+```sh
+node --experimental-strip-types scripts/benchmark-planning-v4.mjs
+```
+
+See [the v4 release report](../docs/planning-v4-release.md) for measured results,
+migration/rollback boundaries and pending production verification.

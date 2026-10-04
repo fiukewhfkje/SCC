@@ -99,7 +99,7 @@ test("past events are not overdue assignments; manual tasks and completion refer
 	input.completed_reference = [{ item_key: "done", title: "Done" }];
 	const out = selectPlanningInput(input).input;
 	assert.equal(out.planning_evidence.schoology_events.length, 1);
-	assert.equal(out.planning_evidence.schoology_assignments.length, 2);
+	assert.equal(out.planning_evidence.schoology_assignments.length, 1);
 	assert.deepEqual(out.completed_reference, input.completed_reference);
 	assert.deepEqual(
 		out.planning_evidence.manual_school_tasks,
@@ -248,7 +248,7 @@ test("new planning entry point preserves every original structural needle and ra
 	}
 	assert.equal(count, 1080);
 });
-test("new planning entry point preserves all curated reliability expectations unchanged", async () => {
+test("new planning entry point preserves all curated reliability v4 expectations", async () => {
 	const scenarios = JSON.parse(
 		fs.readFileSync(new URL("./fixtures/reliability/curated.json", import.meta.url)),
 	);
@@ -279,6 +279,11 @@ test("new planning entry point preserves all curated reliability expectations un
 				scenario.id,
 			);
 		}
+		for (const id of scenario.expected.must_mark_actionable ?? []) {
+			const item = items.find((i) => (i.task_id ?? i.work_id ?? i.item_key) === id);
+			assert.equal(item?.actionability, "ACTIONABLE");
+			assert.equal(item.completion_state, "NOT_DONE");
+		}
 		assert.equal(new Set(ids).size, ids.length, scenario.id);
 	}
 });
@@ -301,9 +306,16 @@ test("all saved semantic and holdout required evidence survives the new planning
 			for (let n = 1; n < (scenario.projection_passes ?? 1); n++)
 				detail = await planningContext(detail);
 			const output = expandPlanningPayload(buildPlanningResponse(detail));
-			delete output.planning_selection;
+			for (const key of [
+				"planning_selection",
+				"assessment_questions",
+				"assessment_question_policy",
+				"forensic_access",
+				"document_review_required",
+			])
+				delete output[key];
 			try {
-				assert.deepEqual(output, fastPlanningContext(detail));
+				assert.deepEqual(output, fastPlanningContext(selectPlanningInput(detail).input));
 			} catch {
 				failures.push(`${name}/${scenario.id}: projected evidence changed`);
 			}
@@ -366,13 +378,33 @@ test("multi-day events retain requested date overlap", () => {
 	assert.equal(selectPlanningInput(input).input.planning_evidence.schoology_events.length, 1);
 });
 
-test('six-course accumulated planning has a realistic 60 KB budget',async()=>{
- const input=base();
- input.source_context=Array.from({length:5},(_,course)=>Array.from({length:20},(_,day)=>({
-  ...teacher(`2026-09-${String(day+1).padStart(2,'0')}`,`Teacher instructions ${course}/${day}: read the chapter, complete the practice problems, and bring your notes.`),
-  source_id:`teacher-${course}`,source_ref:`teacher-${course}-${day}`,section_id:`school-${course}`,course_name:`School course ${course}`,source_authority:'CURRENT',
- }))).flat();
- input.college.work_items=[work,...Array.from({length:5000},(_,i)=>({...work,work_id:`account-${i}`,blackboard_scope:'UNVERIFIED',due_at:'2026-06-01',has_conflict:true,source_evidence:[{source_text:'Historical account evidence '.repeat(30)}]}))];
- const response=buildPlanningResponse(await planningContext(input,true));
- assert.equal(response.planning_evidence.courses.length,6);assert.ok(Buffer.byteLength(JSON.stringify(response))<60000);
+test("six-course accumulated planning has a realistic 60 KB budget", async () => {
+	const input = base();
+	input.source_context = Array.from({ length: 5 }, (_, course) =>
+		Array.from({ length: 20 }, (_, day) => ({
+			...teacher(
+				`2026-09-${String(day + 1).padStart(2, "0")}`,
+				`Teacher instructions ${course}/${day}: read the chapter, complete the practice problems, and bring your notes.`,
+			),
+			source_id: `teacher-${course}`,
+			source_ref: `teacher-${course}-${day}`,
+			section_id: `school-${course}`,
+			course_name: `School course ${course}`,
+			source_authority: "CURRENT",
+		})),
+	).flat();
+	input.college.work_items = [
+		work,
+		...Array.from({ length: 5000 }, (_, i) => ({
+			...work,
+			work_id: `account-${i}`,
+			blackboard_scope: "UNVERIFIED",
+			due_at: "2026-06-01",
+			has_conflict: true,
+			source_evidence: [{ source_text: "Historical account evidence ".repeat(30) }],
+		})),
+	];
+	const response = buildPlanningResponse(await planningContext(input, true));
+	assert.equal(response.planning_evidence.courses.length, 6);
+	assert.ok(Buffer.byteLength(JSON.stringify(response)) < 60000);
 });

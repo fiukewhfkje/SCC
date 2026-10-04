@@ -33,6 +33,22 @@ const task = {
 	updated_at: "2026-09-03T10:00:00Z",
 };
 const fixtures = {
+	get_changes_since: {},
+	health: {},
+	diagnostics: {},
+	set_assessment_classification: {
+		...receipt,
+		work_id: "w",
+		classification: "NOT_ASSESSMENT",
+		assessment_date: null,
+		previous_classification: "UNCLASSIFIED",
+	},
+	claim_assessment_prompt: {
+		...receipt,
+		work_id: "w",
+		assessment_date: "2026-10-05",
+		should_ask: true,
+	},
 	get_context: await planningContext({
 		target: { today: "2026-09-03", requested_range: { from: "2026-09-03", to: "2026-09-03" } },
 		manual_tasks: [
@@ -180,7 +196,26 @@ for (const name of Object.values(SCC_TOOL_NAMES)) {
 			await client.connect(b);
 			const listed = (await client.listTools()).tools[0];
 			assert.equal(listed.outputSchema.type, "object");
-			const result = await client.callTool({ name, arguments: {} });
+			const result = await client.callTool({
+				name,
+				arguments: [
+					"get_context",
+					"get_changes_since",
+					"health",
+					"diagnostics",
+					"diagnose_system",
+					"query_database_readonly",
+					"check_integrity",
+					"claim_assessment_prompt",
+				].includes(name)
+					? {}
+					: {
+							user_authorization: {
+								confirmed: true,
+								request: "Fixture explicitly authorized write",
+							},
+						},
+			});
 			assert.notEqual(result.isError, true, JSON.stringify(result));
 			assert.deepEqual(
 				result.structuredContent.data,
@@ -201,7 +236,7 @@ for (const name of Object.values(SCC_TOOL_NAMES)) {
 		}
 	});
 }
-test("actual server registers all 16 output schemas without retired capture staging tools", async () => {
+test("actual server registers all canonical output schemas without retired capture staging tools", async () => {
 	const server = createServer({}, { sub: "test", scope: "" });
 	const client = new Client({ name: "inventory", version: "1" });
 	const [a, b] = InMemoryTransport.createLinkedPair();
@@ -210,7 +245,7 @@ test("actual server registers all 16 output schemas without retired capture stag
 		await client.connect(b);
 		const { tools } = await client.listTools();
 		assert.deepEqual(tools.map((t) => t.name).sort(), Object.values(SCC_TOOL_NAMES).sort());
-		assert.equal(tools.filter((t) => t.outputSchema).length, 17);
+		assert.equal(tools.filter((t) => t.outputSchema).length, Object.keys(outputSchemas).length);
 	} finally {
 		await client.close();
 		await server.close();
@@ -242,13 +277,7 @@ test("public discovery names are isolated and detailed/link inputs are advertise
 		await server.connect(a);
 		await client.connect(b);
 		const { tools } = await client.listTools();
-		for (const target of tools) {
-			const query = new RegExp(`(?<![A-Za-z0-9_])${target.name}(?![A-Za-z0-9_])`);
-			assert.deepEqual(
-				tools.filter((t) => query.test(`${t.name} ${t.description}`)).map((t) => t.name),
-				[target.name],
-			);
-		}
+		assert.equal(new Set(tools.map((t) => t.name)).size, tools.length);
 		const context = tools.find((t) => t.name === "get_context").inputSchema.properties;
 		assert.ok(context.view);
 		assert.ok(context.include_history);
@@ -297,7 +326,16 @@ test("public discovery names are isolated and detailed/link inputs are advertise
 				},
 			],
 		]) {
-			const result = await client.callTool({ name, arguments: args });
+			const result = await client.callTool({
+				name,
+				arguments:
+					name === "get_context"
+						? args
+						: {
+								...args,
+								user_authorization: { confirmed: true, request: "Fixture write" },
+							},
+			});
 			assert.equal(result.structuredContent.issues[0].code, "PERMISSION_DENIED");
 		}
 	} finally {

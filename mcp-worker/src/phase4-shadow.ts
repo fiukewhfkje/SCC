@@ -1,3 +1,4 @@
+import { planningDocumentExcerpts } from "./document-excerpts.ts";
 import {
 	createBlackboardScopeResolver,
 	blackboardWorkScope,
@@ -127,6 +128,24 @@ const SOURCE_PRECEDENCE = [
 
 function text(value: unknown): string {
 	return value == null ? "" : String(value);
+}
+
+/** Keep relevant college instructions, not entire provider/source documents. */
+function planningEvidenceExcerpt(value: unknown) {
+	const literal = text(value);
+	const parsed = json(literal);
+	const facts = (parsed.provider_facts ?? parsed) as Json;
+	const instruction = literal.trim().startsWith("{")
+		? ["description", "instructions", "notes"]
+				.map((key) => text(facts[key]))
+				.filter(Boolean)
+				.join("\n")
+		: literal;
+	return {
+		source_text: instruction.slice(0, 2000),
+		...(instruction.length > 2000 ? { source_text_truncated: true } : {}),
+		source_text_excerpt: true,
+	};
 }
 
 function truthy(value: unknown): boolean {
@@ -630,9 +649,10 @@ export function buildSqliteGoogleContext(
 	to: string,
 	today: string,
 	now = new Date(),
+	planning = false,
 ): SqliteContextResult {
 	const totalStarted = performance.now();
-	const retrievalStarted = performance.now();
+	let retrievalMs = 0;
 	const readMetrics = {
 		queries: 0,
 		rows_read: 0 as number | null,
@@ -640,8 +660,10 @@ export function buildSqliteGoogleContext(
 		rows_returned: 0,
 	};
 	const readRows = (query: string, ...bindings: (string | number | null)[]): SqlRow[] => {
+		const queryStarted = performance.now();
 		const cursor = sql.exec<SqlRow>(query, ...bindings);
 		const result = cursor.toArray();
+		retrievalMs += performance.now() - queryStarted;
 		readMetrics.queries++;
 		readMetrics.rows_returned += result.length;
 		readMetrics.rows_read =
@@ -751,12 +773,44 @@ export function buildSqliteGoogleContext(
 		Number(systemRows.find((row) => row.state_key === "schema_version")?.state_value ?? 0) >= 14
 			? readRows("SELECT alias_key, item_key FROM completion_aliases ORDER BY alias_key")
 			: [];
-	const retrievalMs = performance.now() - retrievalStarted;
+	const system = stateMap(systemRows);
+	const v4 = Number(system.schema_version) >= 19;
+	const workNotes = v4 ? readRows("SELECT * FROM work_notes ORDER BY work_id") : [];
+	const assessmentClassifications = v4
+		? readRows("SELECT * FROM assessment_classifications ORDER BY work_id")
+		: [];
+	const assessmentPrompts = v4
+		? readRows("SELECT * FROM assessment_prompts ORDER BY work_id,assessment_date")
+		: [];
 
 	const assemblyStarted = performance.now();
-	const system = stateMap(systemRows);
 	const sourceById = new Map(sources.map((row) => [text(row.source_id), row]));
+	// Source disappearance never finishes post-cutover required work or discards
+	// a user's note/classification/prompt. The old inactive-provider audit remains
+	// forensic; only pre-cutover provider history may age out of planning.
+	const explicitlyRelevant = new Set(
+		[...workNotes, ...assessmentClassifications, ...assessmentPrompts].map((row) =>
+			text(row.work_id),
+		),
+	);
+	for (const work of works) {
+		const day = planningCalendarDate(work.due_at) || planningCalendarDate(work.created_at);
+		if (
+			explicitlyRelevant.has(text(work.work_id)) ||
+			(v4 &&
+				day &&
+				day >= system["planning:v4_cutover_date"] &&
+				["REQUIRED", "CATCH_UP"].includes(text(work.requirement)) &&
+				work.work_type !== "EVENT")
+		)
+			inactiveProviderWorkIds.delete(text(work.work_id));
+	}
 	const manualByWork = new Map(manuals.map((row) => [text(row.work_id), row]));
+	for (const note of workNotes)
+		manualByWork.set(text(note.work_id), {
+			...(manualByWork.get(text(note.work_id)) ?? {}),
+			manual_note: note.note,
+		});
 	const evidenceOwners = new Map<string, Set<string>>();
 	for (const evidence of evidences) {
 		if (!evidence.work_id || !evidence.source_item_id) continue;
@@ -829,7 +883,9 @@ export function buildSqliteGoogleContext(
 			source_title: text(row.source_title),
 			source_url: text(row.source_locator),
 			text: text(row.context_text),
-			structure: parseSourceDocumentStructureJson(row.structure_json).structure,
+			structure: planning
+				? undefined
+				: parseSourceDocumentStructureJson(row.structure_json).structure,
 			last_success_at: apiValue(row.last_success_at),
 			source_authority: "CURRENT",
 		}));
@@ -1205,7 +1261,9 @@ export function buildSqliteGoogleContext(
 					observed_available_from: text(row.observed_available_from),
 					observed_available_until: text(row.observed_available_until),
 					source_anchor: text(row.source_anchor),
-					source_text: text(row.source_text),
+					...(planning
+						? planningEvidenceExcerpt(row.source_text)
+						: { source_text: text(row.source_text) }),
 					observed_at: apiValue(row.observed_at),
 					active: true,
 				})),
@@ -1349,7 +1407,19 @@ export function buildSqliteGoogleContext(
 			timing_ms: { branch_total: 0, source: "SQLITE_COLLECTOR_CACHE" },
 		},
 		source_context: sourceContext,
-		source_document_context: sourceDocumentContext,
+		source_document_context: planning
+			? sourceDocumentContext
+					.map((doc) =>
+						planningDocumentExcerpts(
+							doc,
+							new Date(Date.parse(`${from}T12:00:00Z`) - 7 * 86400000)
+								.toISOString()
+								.slice(0, 10),
+							to,
+						),
+					)
+					.filter((doc) => doc.text)
+			: sourceDocumentContext,
 		source_health: sourceHealth,
 		source_system: Object.fromEntries(
 			[
@@ -1379,6 +1449,13 @@ export function buildSqliteGoogleContext(
 			return [
 				{
 					...work,
+					provider_only: evidences
+						.filter((e) => e.work_id === work.work_id)
+						.every((e) =>
+							["SCHOOLOGY_API", "BLACKBOARD_ICS"].includes(
+								text(sourceById.get(text(e.source_id))?.source_type),
+							),
+						),
 					section_id: text(json(course.metadata_json).section_id),
 					course_name: text(course.course_name),
 					provider_keys: evidences
@@ -1427,6 +1504,9 @@ export function buildSqliteGoogleContext(
 				},
 			];
 		}),
+		planning_v4_cutover_date: system["planning:v4_cutover_date"] || "",
+		assessment_classifications: assessmentClassifications,
+		assessment_prompts: assessmentPrompts,
 		configured_courses: configuredCourses,
 		course_coverage: courseCoverage,
 		configured_courses_error: "",

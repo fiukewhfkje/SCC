@@ -116,7 +116,7 @@ export function auditPlanningReliability(detail, encoded) {
 		),
 	);
 	const documents = courses.flatMap((c) =>
-		rows(c.teacher_sources).flatMap((s) => rows(s.document_context)),
+		rows(c.teacher_sources).flatMap((s) => rows(s.document_excerpts)),
 	);
 	const legacy = {
 		full_projection_fact_mismatch: Number(
@@ -170,7 +170,7 @@ export function auditPlanningReliability(detail, encoded) {
 	for (const row of teacherRows(selected))
 		if (!projectedRows.some((p) => sameTeacher(p, row)))
 			failures.push("selected_teacher_evidence_preservation");
-	for (const doc of rows(detail.source_document_context)) {
+	for (const doc of rows(selected.source_document_context)) {
 		evidenceChecks++;
 		if (
 			!documents.some(

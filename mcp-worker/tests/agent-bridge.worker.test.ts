@@ -3,8 +3,7 @@ import { createExecutionContext, runInDurableObject } from "cloudflare:test";
 import { expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import worker, { getProductionContext, signOAuthPayload } from "../src/index.ts";
-import { buildPlanningResponse } from "../src/planning-selection.ts";
+import worker, { SCC_TOOL_NAMES, signOAuthPayload } from "../src/index.ts";
 import { changesSince, handleAgentRequest } from "../src/agent-bridge.ts";
 import type { SccDurableObject } from "../src/scc-sqlite.ts";
 const secret = "test-only-agent-credential-".repeat(3);
@@ -81,18 +80,18 @@ it("fails closed, limits traffic, rejects origins, and never exposes other SCC r
 		await worker.fetch(request("/agent/openapi.json", undefined, ""), configuration, ctx())
 	).json<any>();
 	expect(openapi.openapi).toBe("3.1.0");
-	expect(openapi.info.description).toContain(
-		"For a normal brief, call get_context directly once",
+	expect(openapi.info.description).toContain("One get_context call is normally sufficient");
+	expect(openapi.paths["/agent/tools/diagnostics"].post.description).toContain(
+		"get_context shows",
 	);
-	expect(openapi.paths["/agent/diagnostics"].post.description).toContain("get_context shows");
-	expect(openapi.paths["/agent/health"].get.description).toContain("not a prerequisite");
-	expect(Object.keys(openapi.paths)).toEqual([
-		"/agent/assessment",
-		"/agent/context",
-		"/agent/changes",
-		"/agent/diagnostics",
-		"/agent/health",
-	]);
+	expect(openapi.paths["/agent/tools/health"].post.description).toContain(
+		"Normal briefs call get_context directly",
+	);
+	expect(Object.keys(openapi.paths).sort()).toEqual(
+		Object.values(SCC_TOOL_NAMES)
+			.map((name) => `/agent/tools/${name}`)
+			.sort(),
+	);
 });
 it("read OAuth audience cannot cross into legacy MCP and legacy tokens cannot cross into the agent", async () => {
 	const token = await signOAuthPayload(
@@ -128,7 +127,7 @@ it("read OAuth audience cannot cross into legacy MCP and legacy tokens cannot cr
 			ctx(),
 		)
 	).json<any>();
-	expect(metadata.scopes_supported).toEqual(["scc:read"]);
+	expect(metadata.scopes_supported).toEqual(["scc:read", "scc:write"]);
 	const params = new URLSearchParams({ scope: "scc:read scc:write" });
 	expect(
 		(
@@ -210,11 +209,11 @@ it("unavailable database yields a fixed error without advancing cursors or leaki
 		request("/agent/changes", {}),
 		configuration,
 		ctx(),
-		async () => {
+		async () => null,
+		"instructions",
+		() => {
 			throw Error("sensitive database detail");
 		},
-		async () => false,
-		"instructions",
 	);
 	expect(result.status).toBe(503);
 	expect(await result.text()).not.toContain("sensitive");
@@ -270,12 +269,19 @@ it("real SQLite context is identical, preserves notes and unknown dates, detects
 	const actual = await (
 		await worker.fetch(request("/agent/context", {}), testEnv, ctx())
 	).json<any>();
-	expect({ ...actual, today_assessment_acknowledgement_scope: undefined }).toEqual({
-		...buildPlanningResponse(await getProductionContext(testEnv)),
-		today_assessment_acknowledgement_scope: undefined,
-	});
-	expect(actual.today_assessment_acknowledgement_scope).toEqual([]);
-	const course = actual.planning_evidence.courses[0];
+	const detailed = await worker.fetch(
+		request("/agent/context", { view: "detailed" }),
+		testEnv,
+		ctx(),
+	);
+	expect((await detailed.json<any>()).data.view).toBe("detailed");
+	expect(
+		(await worker.fetch(request("/agent/changes", { view: "detailed" }), testEnv, ctx()))
+			.status,
+	).toBe(400);
+	expect(actual.ok).toBe(true);
+	expect(actual.schema_version).toBe("4.0");
+	const course = actual.data.planning_evidence.courses[0];
 	expect(course.teacher_sources[0].rows[0].manual_note).toBe(
 		"Confirmed: needed for class Thursday",
 	);
@@ -290,48 +296,41 @@ it("real SQLite context is identical, preserves notes and unknown dates, detects
 	try {
 		const tools = (await client.listTools()).tools;
 		expect(tools.find((t) => t.name === "get_context")?.description).toContain(
-			"For a normal brief, call get_context directly once",
+			"One get_context call is normally sufficient",
 		);
 		expect(tools.find((t) => t.name === "health")?.description).toContain(
-			"Optional health-only sanity probe",
+			"Optional health-only check",
 		);
 		expect(tools.find((t) => t.name === "diagnostics")?.description).toContain(
 			"get_context shows",
 		);
-		expect(tools.map((t) => t.name).sort()).toEqual([
-			"acknowledge_today_assessment",
-			"diagnostics",
-			"get_changes_since",
-			"get_context",
-			"health",
-		]);
+		expect(tools.map((t) => t.name).sort()).toEqual(Object.values(SCC_TOOL_NAMES).sort());
 		const restDiagnostic = await (
 			await worker.fetch(request("/agent/diagnostics", {}), testEnv, ctx())
 		).json<any>();
 		const mcpDiagnostic = (await client.callTool({ name: "diagnostics", arguments: {} }))
 			.structuredContent as any;
-		expect({ ...mcpDiagnostic, generated_at: null }).toEqual({
-			...restDiagnostic,
+		expect({ ...mcpDiagnostic.data, generated_at: null }).toEqual({
+			...restDiagnostic.data,
 			generated_at: null,
 		});
-		expect(restDiagnostic.integrity_ok).toBe(true);
+		expect(restDiagnostic.data.integrity_ok).toBe(true);
 		const context = await client.callTool({ name: "get_context", arguments: {} });
-		expect(context.structuredContent).toEqual(actual);
-		for (const name of [
-			"mark_done",
-			"unmark_done",
-			"set_manual_note",
-			"create_manual_task",
-			"query_database_readonly",
-		])
-			await expect(client.callTool({ name, arguments: {} })).rejects.toThrow("not found");
+		const { timing_ms: _beforeTiming, ...beforeData } = actual.data;
+		const { timing_ms: _afterTiming, ...afterData } = (context.structuredContent as any).data;
+		expect(afterData).toEqual(beforeData);
+		const denied = await client.callTool({
+			name: "set_manual_note",
+			arguments: { source_ref: `SCCSRC2|SCHOOL|agent|${today}`, note: "Inference" },
+		});
+		expect(denied.isError).toBe(true);
 		const poll = async (cursor?: string) =>
 			(
 				await client.callTool({
 					name: "get_changes_since",
 					arguments: cursor ? { cursor } : {},
 				})
-			).structuredContent as any;
+			).structuredContent?.data as any;
 		let previous = await poll();
 		for (const status of ["DONE", "ACTIVE"]) {
 			await runInDurableObject(stub, (object: SccDurableObject) =>
@@ -353,7 +352,7 @@ it("real SQLite context is identical, preserves notes and unknown dates, detects
 		await client.close();
 	}
 });
-it("ChatGPT OAuth PKCE flow grants only read scope with a separate resource audience", async () => {
+it("ChatGPT OAuth PKCE flow grants requested parity scopes with a separate resource audience", async () => {
 	const { bytesToBase64Url } = await import("../src/apps-script-client.ts");
 	const verifier = "test-verifier-".repeat(5);
 	const challenge = bytesToBase64Url(
@@ -368,6 +367,7 @@ it("ChatGPT OAuth PKCE flow grants only read scope with a separate resource audi
 		code_challenge_method: "S256",
 		code_challenge: challenge,
 		state: "test-state",
+		scope: "scc:read scc:write",
 	});
 	const form = await worker.fetch(
 		new Request(origin + "/agent/oauth/authorize?" + params),
@@ -399,7 +399,7 @@ it("ChatGPT OAuth PKCE flow grants only read scope with a separate resource audi
 			ctx(),
 		)
 	).json<any>();
-	expect(tokens.scope).toBe("scc:read");
+	expect(tokens.scope).toBe("scc:read scc:write");
 	expect(tokens.access_token).toBeTruthy();
 	expect(
 		(
@@ -434,7 +434,7 @@ it("ChatGPT OAuth PKCE flow grants only read scope with a separate resource audi
 			ctx(),
 		)
 	).json<any>();
-	expect(renewed.scope).toBe("scc:read");
+	expect(renewed.scope).toBe("scc:read scc:write");
 });
 
 it("diagnostics validates empty input and preserves authentication, rate and User-Agent behavior", async () => {
@@ -466,44 +466,14 @@ it("diagnostics validates empty input and preserves authentication, rate and Use
 	for (const ua of ["", "node", "Muse", "scc-test/1", "Mozilla/5.0"]) {
 		const req = request("/agent/diagnostics", {});
 		if (ua) req.headers.set("user-agent", ua);
-		const response = await handleAgentRequest(
-			req,
-			configuration,
-			ctx(),
-			async () => ({ coverage_state: "COMPLETE" }),
-			async () => false,
-			"instructions",
-			async () => ({ integrity: { ok: true }, overall: { status: "HEALTHY", reasons: [] } }),
-		);
+		const response = await worker.fetch(req, configuration, ctx());
 		expect(response.status).toBe(200);
 	}
 });
-it("assessment REST rejects arbitrary writes and read-only OAuth never acquires write authority", async () => {
+it("obsolete assessment acknowledgement is retired; read-only OAuth cannot mutate", async () => {
 	expect(
-		(
-			await worker.fetch(
-				request("/agent/assessment", {
-					action: "ACKNOWLEDGE",
-					token: "invalid-token-padding",
-				}),
-				configuration,
-				ctx(),
-			)
-		).status,
-	).toBe(409);
-	expect(
-		(
-			await worker.fetch(
-				request("/agent/assessment", {
-					action: "ACKNOWLEDGE",
-					token: "invalid-token-padding",
-					item_key: "arbitrary",
-				}),
-				configuration,
-				ctx(),
-			)
-		).status,
-	).toBe(400);
+		(await worker.fetch(request("/agent/assessment", {}), configuration, ctx())).status,
+	).toBe(404);
 	const token = await signOAuthPayload(
 		{
 			typ: "access",
@@ -513,38 +483,19 @@ it("assessment REST rejects arbitrary writes and read-only OAuth never acquires 
 		},
 		configuration.SCC_OAUTH_SIGNING_SECRET,
 	);
-	expect(
-		(
-			await worker.fetch(
-				request(
-					"/agent/assessment",
-					{ action: "ACKNOWLEDGE", token: "invalid-token-padding" },
-					token,
-				),
-				configuration,
-				ctx(),
-			)
-		).status,
-	).toBe(404);
-});
-
-it("Agent detailed context is optional and changes polling remains planning-only", async () => {
-	const reader = vi.fn(async (_from?: string, _to?: string, view?: string) => ({
-		view: view ?? "planning",
-	}));
-	const invoke = (path: string, body: unknown) =>
-		handleAgentRequest(
-			request(path, body),
-			configuration,
-			ctx(),
-			reader,
-			async () => false,
-			"fixture",
-		);
-	const detailed = await invoke("/agent/context", { view: "detailed" });
-	expect(detailed.status).toBe(200);
-	expect(await detailed.json()).toEqual({ view: "detailed" });
-	expect(reader).toHaveBeenLastCalledWith(undefined, undefined, "detailed");
-	expect(await (await invoke("/agent/context", {})).json()).toEqual({ view: "planning" });
-	expect((await invoke("/agent/changes", { view: "detailed" })).status).toBe(400);
+	const response = await worker.fetch(
+		request(
+			"/agent/tools/set_assessment_classification",
+			{
+				work_id: "work:test",
+				classification: "NOT_ASSESSMENT",
+				user_authorization: { confirmed: true, request: "This is submitted work" },
+			},
+			token,
+		),
+		configuration,
+		ctx(),
+	);
+	expect(response.status).toBe(400);
+	expect((await response.json<any>()).issues[0].code).toBe("PERMISSION_DENIED");
 });

@@ -209,7 +209,7 @@ test("window overlap uses New York for explicit event instants and preserves raw
 
 test("unknown submission timestamps cannot complete work and exact not-done overlays resolve it", () => {
 	const item = { submission_state: "UNKNOWN", submitted_at: "not available" };
-	assert.equal(resolvedAssignment(item).completion_state, "UNKNOWN");
+	assert.equal(resolvedAssignment(item).completion_state, "NOT_DONE");
 	const reopened = resolvedAssignment(item, { done: false });
 	assert.equal(reopened.completion_state, "NOT_DONE");
 	assert.equal(reopened.actionability, "ACTIONABLE");

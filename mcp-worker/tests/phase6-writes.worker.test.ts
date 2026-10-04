@@ -485,7 +485,6 @@ describe("Phase 6 SQLite-first manual writes", () => {
 							status: "DONE",
 							expected_version: 0,
 							requirement_override: "OPTIONAL",
-							manual_note_append: "Student decision",
 						},
 					},
 					() => T2,
@@ -500,7 +499,7 @@ describe("Phase 6 SQLite-first manual writes", () => {
 				expect(repository.getById("manual_state", "work_id", WORK)).toMatchObject({
 					status: "DONE",
 					requirement_override: "OPTIONAL",
-					manual_note: "Student decision",
+					manual_note: "",
 				});
 				expect(repository.count("legacy_manual_done")).toBe(0);
 			});

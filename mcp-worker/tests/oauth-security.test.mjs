@@ -67,7 +67,7 @@ test("expired and wrong-audience access tokens cannot authenticate", async () =>
 		},
 		"secret",
 	);
-	assert.equal((await authenticateRequest(requestWith(valid), env))?.sub, "user");
+	assert.equal((await authenticateRequest(requestWith(valid), env))?.sub, "CHATGPT:user");
 
 	const expired = await signOAuthPayload(
 		{

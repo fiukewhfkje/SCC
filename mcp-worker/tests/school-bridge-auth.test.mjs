@@ -22,9 +22,14 @@ import {
 	validatePushReadinessResponse,
 	validateSourceProbeResponse,
 	zeroTrafficVersionSpecs,
+	localLoginSecret,
 } from "../scripts/pretraffic-school-bridge-gate.mjs";
 
 const SECRET = "fixture-school-bridge-secret";
+
+test("pretraffic gate accepts the configured runtime login credential", () => {
+	assert.equal(localLoginSecret({ SCC_MCP_LOGIN_SECRET: SECRET }), SECRET);
+});
 const VERSION = "11111111-2222-4333-8444-555555555555";
 const RELAY_URL = "https://scc-mcp.example.workers.dev/internal/school-collector-relay";
 const TARGET = {

@@ -496,6 +496,10 @@ it("schema 17 conservatively preserves historical completion and normalizes lega
 		sql.exec("DELETE FROM _sql_schema_migrations WHERE version=17");
 		sql.exec("DROP TABLE IF EXISTS assessment_acknowledgements");
 		sql.exec("DELETE FROM _sql_schema_migrations WHERE version=18");
+		sql.exec("DROP TABLE IF EXISTS assessment_classifications");
+		sql.exec("DROP TABLE IF EXISTS assessment_prompts");
+		sql.exec("DROP TABLE IF EXISTS work_notes");
+		sql.exec("DELETE FROM _sql_schema_migrations WHERE version=19");
 		for (const key of ["section:stats:assignment:a", "schoology:assignment:stats:a"])
 			sql.exec(
 				"INSERT INTO legacy_manual_done(item_key,done,marked_at,updated_at) VALUES (?,1,?,?)",

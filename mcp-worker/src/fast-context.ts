@@ -85,6 +85,8 @@ export function flatPlanningContext(input: Row) {
 						"grade_item_id",
 						"assessment_kind",
 						"assessment_basis",
+						"assessment_classification",
+						"assessment_candidate",
 						"assessment_date",
 						"planning_status",
 						"work_id",
@@ -136,6 +138,10 @@ export function flatPlanningContext(input: Row) {
 					"source_id",
 					"section_id",
 					"course_name",
+					"excerpt",
+					"omitted_lines",
+					"review_required",
+					"detail_access",
 					"text",
 				]),
 				...(compactStructure(row.structure, row.text)
@@ -460,7 +466,7 @@ export function fastPlanningContext(input: Row) {
 		const key = JSON.stringify([group.section_id || group.course_id, row.source_id]);
 		let source = sources.get(key);
 		if (!source) {
-			source = { ...omit(pick(row, ["source_id"]), []), rows: [], document_context: [] };
+			source = { ...omit(pick(row, ["source_id"]), []), rows: [], document_excerpts: [] };
 			sources.set(key, source);
 			(group.teacher_sources as Row[]).push(source);
 		}
@@ -523,7 +529,7 @@ export function fastPlanningContext(input: Row) {
 				delete item.text;
 			delete item.structure;
 		}
-		const destination = row.source_ref ? "rows" : "document_context";
+		const destination = row.source_ref ? "rows" : "document_excerpts";
 		(source[destination] as Row[]).push(item);
 	}
 	for (const item of rows(input.completed_reference)) {
@@ -584,13 +590,13 @@ export function fastPlanningContext(input: Row) {
 		])
 			if (!(group[key] as Row[]).length) delete group[key];
 		for (const source of rows(group.teacher_sources))
-			for (const key of ["rows", "document_context"])
+			for (const key of ["rows", "document_excerpts"])
 				if (!(source[key] as Row[]).length) delete source[key];
 	}
 	return {
 		view: "planning",
 		timezone: "America/New_York",
-		planning_contract_version: "3.0",
+		planning_contract_version: "4.0",
 		target: flat.target,
 		planning_evidence: {
 			courses: [...groups.values()],

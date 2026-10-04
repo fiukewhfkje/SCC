@@ -31,7 +31,7 @@ test("overlap without persisted equivalence does not merge", async () => {
 	const input = fixture("Progress Checks A and B", false);
 	input.manual_done[0].title = "Progress Check B";
 	const result = await planningContext(input);
-	assert.equal(result.schoology.courses[0].assignments[0].completion_state, "UNKNOWN");
+	assert.equal(result.schoology.courses[0].assignments[0].completion_state, "NOT_DONE");
 });
 test("newer alias reopen wins over old root completion and completion references", async () => {
 	const input = fixture();
@@ -49,7 +49,7 @@ test("provider selection is not authoritative overdue classification", async () 
 		result.planning_evidence.schoology_assignments[0].selection_mode,
 		"PAST_DUE_PROVIDER_EVIDENCE",
 	);
-	assert.equal(result.planning_evidence.schoology_assignments[0].actionability, "AMBIGUOUS");
+	assert.equal(result.planning_evidence.schoology_assignments[0].actionability, "ACTIONABLE");
 });
 for (const [section, category] of [
 	["1000000003", "40000001"],

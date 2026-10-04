@@ -140,7 +140,7 @@ for (const mutation of ["text", "manual_note", "document", "coverage", "completi
 				"Lost required problems";
 		if (mutation === "manual_note")
 			delete sources.flatMap((s) => s.rows ?? []).find((r) => r.manual_note).manual_note;
-		if (mutation === "document") sources.flatMap((s) => s.document_context ?? [])[0].text = "";
+		if (mutation === "document") sources.flatMap((s) => s.document_excerpts ?? [])[0].text = "";
 		if (mutation === "coverage") output.coverage_state = "INCORRECT";
 		if (mutation === "completion")
 			output.planning_evidence.general_todos[0].completion_state = "DONE";
