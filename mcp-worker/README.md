@@ -271,6 +271,9 @@ Compatibility: callers that previously sent additions must now send the entire d
 
 ## Canonical MCP and planning contract v4
 
+The current [response contract](../docs/mcp-response-contract-v4.md) and
+[release verification](../docs/planning-v4-release.md) describe the deployed interfaces.
+
 ChatGPT `/mcp`, Muse `/agent/mcp`, and `/agent/tools/{tool_name}` use one
 registry, schemas, validation, responses, descriptions and mutation implementation.
 Both user-facing integrations support the same read/write tools. Writes preserve

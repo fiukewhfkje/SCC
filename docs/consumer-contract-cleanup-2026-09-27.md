@@ -1,5 +1,8 @@
 # Shared SCC consumer contract cleanup
 
+Historical September 27 release record. See the [current v4 contract](mcp-response-contract-v4.md)
+for unified permissions, schema versions, notes and assessment questions.
+
 ## Architecture and audit
 
 Planning semantics remain 3.0 and factored-college-v1. Agent/OpenAPI is 1.2.0;

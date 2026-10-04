@@ -92,8 +92,36 @@ function collegeOmission(work, detail) {
 
 export function auditPlanningReliability(detail, encoded) {
 	const compact = expandPlanningPayload(encoded);
-	const selected = selectPlanningInput(detail).input;
-	const expected = expandPlanningPayload(buildPlanningResponse(detail));
+	// Timing is observation metadata, not a planning fact. v4 bounds college
+	// instructions before the DO transport; replay that documented boundary from
+	// detailed evidence, while retaining exact text and truncation checks.
+	delete compact.timing_ms;
+	const replay = structuredClone(detail);
+	if (encoded.planning_contract_version === "4.0")
+		for (const work of rows(replay.college?.work_items))
+			for (const evidence of rows(work.source_evidence)) {
+				let instruction = String(evidence.source_text ?? "");
+				if (instruction.trim().startsWith("{")) {
+					let parsed = {};
+					try {
+						parsed = JSON.parse(instruction);
+					} catch {
+						/* Invalid structured evidence has no extracted instructions. */
+					}
+					const facts = parsed.provider_facts ?? parsed;
+					instruction = ["description", "instructions", "notes"]
+						.map((key) => String(facts[key] ?? ""))
+						.filter(Boolean)
+						.join("\n");
+				}
+				if (instruction) evidence.source_text = instruction.slice(0, 2000);
+				else delete evidence.source_text;
+				evidence.source_text_excerpt = true;
+				if (instruction.length > 2000) evidence.source_text_truncated = true;
+			}
+	const selected = selectPlanningInput(replay).input;
+	const expected = expandPlanningPayload(buildPlanningResponse(replay));
+	delete expected.timing_ms;
 	const reference = fastPlanningContext(selected);
 	const failures = [];
 	const selectedMatch = isDeepStrictEqual(compact, expected);

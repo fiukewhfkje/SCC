@@ -1,5 +1,9 @@
 # SCC MCP response contract v2
 
+Historical reference, superseded by the [current v4 contract](mcp-response-contract-v4.md)
+deployed on October 4, 2026. The tool count, permissions, assessment workflow,
+planning defaults and note API below describe the older release.
+
 This supersedes the response-contract status in `mcp-audit-checkpoint-2026-09-07.md`.
 All 16 current tools advertise a domain-specific `outputSchema` and return
 `structuredContent`. Names, authentication scopes, SQLite authority, and write

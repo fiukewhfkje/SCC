@@ -1,0 +1,589 @@
+{
+  "checked_at": "2026-10-04",
+  "worker_version": "35e8703b-39fc-4576-818a-3425597195ce",
+  "commit": "a7f5d6a0ac12a4a7d07f68c1553fac7cc5da7f9e",
+  "measurements": {
+    "small": {
+      "samples": [
+        {
+          "round_trip_ms": 443,
+          "bytes": 70215,
+          "timing_ms": {
+            "sqlite_backend": {
+              "sqlite_retrieval": 0,
+              "normalization_assembly": 0,
+              "evidence_selection": 0,
+              "total_sqlite_shadow": 0,
+              "planning_build": 0,
+              "total_server": 0
+            },
+            "sqlite_reads": {
+              "queries": 21,
+              "rows_read": 4875,
+              "rows_written": 0,
+              "rows_returned": 1946
+            },
+            "sqlite_round_trip": 240,
+            "total_worker": 240
+          },
+          "performance": {
+            "validation_ms": 0,
+            "execution_ms": 240,
+            "total_server_ms": 240,
+            "response_bytes": 70353,
+            "serialization_ms": 0,
+            "section_bytes": {
+              "view": 10,
+              "timezone": 18,
+              "planning_contract_version": 5,
+              "target": 80,
+              "planning_evidence": 68420,
+              "coverage_state": 10,
+              "system_health": 9,
+              "coverage_warnings": 2,
+              "planning_payload_format": 21,
+              "planning_selection": 828,
+              "assessment_questions": 2,
+              "assessment_question_policy": 168,
+              "forensic_access": 91,
+              "timing_ms": 279
+            }
+          }
+        },
+        {
+          "round_trip_ms": 420,
+          "bytes": 70215,
+          "timing_ms": {
+            "sqlite_backend": {
+              "sqlite_retrieval": 0,
+              "normalization_assembly": 0,
+              "evidence_selection": 0,
+              "total_sqlite_shadow": 0,
+              "planning_build": 0,
+              "total_server": 0
+            },
+            "sqlite_reads": {
+              "queries": 21,
+              "rows_read": 4875,
+              "rows_written": 0,
+              "rows_returned": 1946
+            },
+            "sqlite_round_trip": 182,
+            "total_worker": 182
+          },
+          "performance": {
+            "validation_ms": 0,
+            "execution_ms": 182,
+            "total_server_ms": 182,
+            "response_bytes": 70353,
+            "serialization_ms": 0,
+            "section_bytes": {
+              "view": 10,
+              "timezone": 18,
+              "planning_contract_version": 5,
+              "target": 80,
+              "planning_evidence": 68420,
+              "coverage_state": 10,
+              "system_health": 9,
+              "coverage_warnings": 2,
+              "planning_payload_format": 21,
+              "planning_selection": 828,
+              "assessment_questions": 2,
+              "assessment_question_policy": 168,
+              "forensic_access": 91,
+              "timing_ms": 279
+            }
+          }
+        },
+        {
+          "round_trip_ms": 832,
+          "bytes": 70215,
+          "timing_ms": {
+            "sqlite_backend": {
+              "sqlite_retrieval": 0,
+              "normalization_assembly": 0,
+              "evidence_selection": 0,
+              "total_sqlite_shadow": 0,
+              "planning_build": 0,
+              "total_server": 0
+            },
+            "sqlite_reads": {
+              "queries": 21,
+              "rows_read": 4875,
+              "rows_written": 0,
+              "rows_returned": 1946
+            },
+            "sqlite_round_trip": 514,
+            "total_worker": 514
+          },
+          "performance": {
+            "validation_ms": 0,
+            "execution_ms": 514,
+            "total_server_ms": 514,
+            "response_bytes": 70353,
+            "serialization_ms": 0,
+            "section_bytes": {
+              "view": 10,
+              "timezone": 18,
+              "planning_contract_version": 5,
+              "target": 80,
+              "planning_evidence": 68420,
+              "coverage_state": 10,
+              "system_health": 9,
+              "coverage_warnings": 2,
+              "planning_payload_format": 21,
+              "planning_selection": 828,
+              "assessment_questions": 2,
+              "assessment_question_policy": 168,
+              "forensic_access": 91,
+              "timing_ms": 279
+            }
+          }
+        }
+      ],
+      "median_round_trip_ms": 443,
+      "coverage": "COMPLETE",
+      "health": "HEALTHY",
+      "required_not_done_actionable": 5,
+      "assessment_questions": [],
+      "teacher_rows": 26,
+      "document_excerpts": 4
+    },
+    "ordinary": {
+      "samples": [
+        {
+          "round_trip_ms": 428,
+          "bytes": 103045,
+          "timing_ms": {
+            "sqlite_backend": {
+              "sqlite_retrieval": 0,
+              "normalization_assembly": 0,
+              "evidence_selection": 0,
+              "total_sqlite_shadow": 0,
+              "planning_build": 0,
+              "total_server": 0
+            },
+            "sqlite_reads": {
+              "queries": 21,
+              "rows_read": 4890,
+              "rows_written": 0,
+              "rows_returned": 1968
+            },
+            "sqlite_round_trip": 171,
+            "total_worker": 171
+          },
+          "performance": {
+            "validation_ms": 0,
+            "execution_ms": 171,
+            "total_server_ms": 171,
+            "response_bytes": 103183,
+            "serialization_ms": 0,
+            "section_bytes": {
+              "view": 10,
+              "timezone": 18,
+              "planning_contract_version": 5,
+              "target": 80,
+              "planning_evidence": 100093,
+              "coverage_state": 10,
+              "system_health": 9,
+              "coverage_warnings": 2,
+              "planning_payload_format": 21,
+              "planning_selection": 827,
+              "assessment_questions": 1128,
+              "assessment_question_policy": 168,
+              "forensic_access": 91,
+              "document_review_required": 4,
+              "timing_ms": 279
+            }
+          }
+        },
+        {
+          "round_trip_ms": 360,
+          "bytes": 103045,
+          "timing_ms": {
+            "sqlite_backend": {
+              "sqlite_retrieval": 0,
+              "normalization_assembly": 0,
+              "evidence_selection": 0,
+              "total_sqlite_shadow": 0,
+              "planning_build": 0,
+              "total_server": 0
+            },
+            "sqlite_reads": {
+              "queries": 21,
+              "rows_read": 4890,
+              "rows_written": 0,
+              "rows_returned": 1968
+            },
+            "sqlite_round_trip": 154,
+            "total_worker": 154
+          },
+          "performance": {
+            "validation_ms": 0,
+            "execution_ms": 154,
+            "total_server_ms": 154,
+            "response_bytes": 103183,
+            "serialization_ms": 0,
+            "section_bytes": {
+              "view": 10,
+              "timezone": 18,
+              "planning_contract_version": 5,
+              "target": 80,
+              "planning_evidence": 100093,
+              "coverage_state": 10,
+              "system_health": 9,
+              "coverage_warnings": 2,
+              "planning_payload_format": 21,
+              "planning_selection": 827,
+              "assessment_questions": 1128,
+              "assessment_question_policy": 168,
+              "forensic_access": 91,
+              "document_review_required": 4,
+              "timing_ms": 279
+            }
+          }
+        },
+        {
+          "round_trip_ms": 420,
+          "bytes": 103045,
+          "timing_ms": {
+            "sqlite_backend": {
+              "sqlite_retrieval": 0,
+              "normalization_assembly": 0,
+              "evidence_selection": 0,
+              "total_sqlite_shadow": 0,
+              "planning_build": 0,
+              "total_server": 0
+            },
+            "sqlite_reads": {
+              "queries": 21,
+              "rows_read": 4890,
+              "rows_written": 0,
+              "rows_returned": 1968
+            },
+            "sqlite_round_trip": 159,
+            "total_worker": 159
+          },
+          "performance": {
+            "validation_ms": 0,
+            "execution_ms": 159,
+            "total_server_ms": 159,
+            "response_bytes": 103183,
+            "serialization_ms": 0,
+            "section_bytes": {
+              "view": 10,
+              "timezone": 18,
+              "planning_contract_version": 5,
+              "target": 80,
+              "planning_evidence": 100093,
+              "coverage_state": 10,
+              "system_health": 9,
+              "coverage_warnings": 2,
+              "planning_payload_format": 21,
+              "planning_selection": 827,
+              "assessment_questions": 1128,
+              "assessment_question_policy": 168,
+              "forensic_access": 91,
+              "document_review_required": 4,
+              "timing_ms": 279
+            }
+          }
+        }
+      ],
+      "median_round_trip_ms": 420,
+      "coverage": "COMPLETE",
+      "health": "HEALTHY",
+      "required_not_done_actionable": 10,
+      "assessment_questions": [
+        {
+          "state": "UPCOMING_CANDIDATE",
+          "prompt_eligible": false
+        },
+        {
+          "state": "UPCOMING_CANDIDATE",
+          "prompt_eligible": false
+        },
+        {
+          "state": "UPCOMING_CANDIDATE",
+          "prompt_eligible": false
+        }
+      ],
+      "teacher_rows": 61,
+      "document_excerpts": 4
+    },
+    "detailed": {
+      "samples": [
+        {
+          "round_trip_ms": 730,
+          "bytes": 2227710,
+          "timing_ms": {
+            "apps_script_round_trip": 0,
+            "apps_script_backend": null,
+            "course_config_round_trip": 0,
+            "course_config_backend": null,
+            "course_config_source": "sqlite",
+            "schoology_speculative_reused": false,
+            "worker_merge_filter": 0,
+            "worker_serialization": null,
+            "sqlite_backend": {
+              "sqlite_retrieval": 0,
+              "normalization_assembly": 0,
+              "evidence_selection": 0,
+              "total_sqlite_shadow": 0
+            },
+            "sqlite_reads": {
+              "queries": 21,
+              "rows_read": 4890,
+              "rows_written": 0,
+              "rows_returned": 1968
+            },
+            "sqlite_round_trip": 117,
+            "total_worker": 117
+          },
+          "performance": {
+            "validation_ms": 0,
+            "execution_ms": 117,
+            "total_server_ms": 117,
+            "response_bytes": 2227848,
+            "serialization_ms": 0,
+            "section_bytes": {
+              "target": 80,
+              "course_coverage": 1748,
+              "manual_tasks": 2,
+              "todos": 1289,
+              "source_health_summary": 34,
+              "schoology": 145873,
+              "source_context": 364209,
+              "source_document_context": 485328,
+              "source_health": 1617,
+              "school_work": 152950,
+              "manual_done": 17388,
+              "completion_provenance": 22541,
+              "completion_aliases": 8690,
+              "college": 91553,
+              "upstream_errors": 2,
+              "timing_ms": 476,
+              "planning_v4_cutover_date": 12,
+              "assessment_classifications": 2,
+              "assessment_prompts": 2,
+              "pending_todos": 2,
+              "historical_source_context": 95798,
+              "historical_source_health": 3288,
+              "system_health": 9,
+              "coverage_state": 10,
+              "history_access": 204,
+              "assessment_questions": 1128,
+              "completed_reference": 43979,
+              "planning_evidence": 788928,
+              "view": 10
+            }
+          }
+        },
+        {
+          "round_trip_ms": 805,
+          "bytes": 2227710,
+          "timing_ms": {
+            "apps_script_round_trip": 0,
+            "apps_script_backend": null,
+            "course_config_round_trip": 0,
+            "course_config_backend": null,
+            "course_config_source": "sqlite",
+            "schoology_speculative_reused": false,
+            "worker_merge_filter": 0,
+            "worker_serialization": null,
+            "sqlite_backend": {
+              "sqlite_retrieval": 0,
+              "normalization_assembly": 0,
+              "evidence_selection": 0,
+              "total_sqlite_shadow": 0
+            },
+            "sqlite_reads": {
+              "queries": 21,
+              "rows_read": 4890,
+              "rows_written": 0,
+              "rows_returned": 1968
+            },
+            "sqlite_round_trip": 125,
+            "total_worker": 125
+          },
+          "performance": {
+            "validation_ms": 0,
+            "execution_ms": 125,
+            "total_server_ms": 125,
+            "response_bytes": 2227848,
+            "serialization_ms": 0,
+            "section_bytes": {
+              "target": 80,
+              "course_coverage": 1748,
+              "manual_tasks": 2,
+              "todos": 1289,
+              "source_health_summary": 34,
+              "schoology": 145873,
+              "source_context": 364209,
+              "source_document_context": 485328,
+              "source_health": 1617,
+              "school_work": 152950,
+              "manual_done": 17388,
+              "completion_provenance": 22541,
+              "completion_aliases": 8690,
+              "college": 91553,
+              "upstream_errors": 2,
+              "timing_ms": 476,
+              "planning_v4_cutover_date": 12,
+              "assessment_classifications": 2,
+              "assessment_prompts": 2,
+              "pending_todos": 2,
+              "historical_source_context": 95798,
+              "historical_source_health": 3288,
+              "system_health": 9,
+              "coverage_state": 10,
+              "history_access": 204,
+              "assessment_questions": 1128,
+              "completed_reference": 43979,
+              "planning_evidence": 788928,
+              "view": 10
+            }
+          }
+        },
+        {
+          "round_trip_ms": 876,
+          "bytes": 2227710,
+          "timing_ms": {
+            "apps_script_round_trip": 0,
+            "apps_script_backend": null,
+            "course_config_round_trip": 0,
+            "course_config_backend": null,
+            "course_config_source": "sqlite",
+            "schoology_speculative_reused": false,
+            "worker_merge_filter": 0,
+            "worker_serialization": null,
+            "sqlite_backend": {
+              "sqlite_retrieval": 0,
+              "normalization_assembly": 0,
+              "evidence_selection": 0,
+              "total_sqlite_shadow": 0
+            },
+            "sqlite_reads": {
+              "queries": 21,
+              "rows_read": 4890,
+              "rows_written": 0,
+              "rows_returned": 1968
+            },
+            "sqlite_round_trip": 301,
+            "total_worker": 301
+          },
+          "performance": {
+            "validation_ms": 0,
+            "execution_ms": 301,
+            "total_server_ms": 301,
+            "response_bytes": 2227848,
+            "serialization_ms": 0,
+            "section_bytes": {
+              "target": 80,
+              "course_coverage": 1748,
+              "manual_tasks": 2,
+              "todos": 1289,
+              "source_health_summary": 34,
+              "schoology": 145873,
+              "source_context": 364209,
+              "source_document_context": 485328,
+              "source_health": 1617,
+              "school_work": 152950,
+              "manual_done": 17388,
+              "completion_provenance": 22541,
+              "completion_aliases": 8690,
+              "college": 91553,
+              "upstream_errors": 2,
+              "timing_ms": 476,
+              "planning_v4_cutover_date": 12,
+              "assessment_classifications": 2,
+              "assessment_prompts": 2,
+              "pending_todos": 2,
+              "historical_source_context": 95798,
+              "historical_source_health": 3288,
+              "system_health": 9,
+              "coverage_state": 10,
+              "history_access": 204,
+              "assessment_questions": 1128,
+              "completed_reference": 43979,
+              "planning_evidence": 788928,
+              "view": 10
+            }
+          }
+        }
+      ],
+      "median_round_trip_ms": 805,
+      "coverage": "COMPLETE",
+      "health": "HEALTHY",
+      "required_not_done_actionable": 0,
+      "assessment_questions": [
+        {
+          "state": "UPCOMING_CANDIDATE",
+          "prompt_eligible": false
+        },
+        {
+          "state": "UPCOMING_CANDIDATE",
+          "prompt_eligible": false
+        },
+        {
+          "state": "UPCOMING_CANDIDATE",
+          "prompt_eligible": false
+        }
+      ]
+    }
+  },
+  "reliability": {
+    "status": "PASS",
+    "checked_at": "2026-10-04T05:46:51.944Z",
+    "version": "35e8703b-39fc-4576-818a-3425597195ce",
+    "commit": "a7f5d6a0ac12a4a7d07f68c1553fac7cc5da7f9e",
+    "health": "HEALTHY",
+    "integrity_ok": true,
+    "tool_count": 22,
+    "output_schema_count": 22,
+    "schema_checks": 6,
+    "selected_projection_fact_match": true,
+    "legacy_failure_counts": {
+      "full_projection_fact_mismatch": 1,
+      "active_item_preservation": 2,
+      "teacher_evidence_preservation": 109
+    },
+    "legacy_failure_count": 112,
+    "intentional_omissions": {
+      "college_future_outside_selection": 2,
+      "teacher_outside_anchor_window": 103,
+      "teacher_superseded_revision": 6
+    },
+    "item_preservation_checks": 14,
+    "teacher_and_document_checks": 174,
+    "failures": [],
+    "storage_counts": {
+      "current_rows": 116,
+      "documents": 4
+    },
+    "returned_current_rows": 116,
+    "returned_historical_rows": 54,
+    "detailed_bytes": 2227708,
+    "planning_bytes": 103045,
+    "default_planning_bytes": 103045,
+    "default_selected_projection_fact_match": true,
+    "coverage_state": "COMPLETE",
+    "failure_count": 0
+  },
+  "oauth_verification": {
+    "status": "PASS",
+    "Muse_OAuth_read_write_grant_supported": true,
+    "read_only_grant_cannot_mutate": true,
+    "existing_consumer_grants_not_modified": true
+  },
+  "final_health": {
+    "overall": "HEALTHY",
+    "schema_version": 19,
+    "integrity_ok": true,
+    "authority_generation": 182,
+    "google_generation": 182,
+    "outbox_pending": 0,
+    "outbox_failed": 0,
+    "outbox_converged": true
+  }
+}

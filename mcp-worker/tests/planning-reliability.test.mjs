@@ -86,6 +86,47 @@ async function fixture() {
 const courseRows = (out) => out.planning_evidence.courses;
 const teacherSources = (out) => courseRows(out).flatMap((c) => c.teacher_sources ?? []);
 const clean = (detail) => expandPlanningPayload(buildPlanningResponse(detail));
+test("live v4 audit accepts timing and bounded instructions but detects instruction loss", async () => {
+	const detail = await fixture();
+	const work = detail.college.work_items.find((item) => item.work_id === "recent");
+	work.source_evidence = [
+		{ evidence_id: "long", source_text: "Literal instruction. ".repeat(150) },
+		{
+			evidence_id: "json",
+			source_text: JSON.stringify({
+				provider_facts: {
+					instructions: "Submit the lab report",
+					description: "Use the rubric",
+				},
+			}),
+		},
+	];
+	const output = clean(detail);
+	const projected = output.planning_evidence.courses
+		.flatMap((course) => course.college_work ?? [])
+		.find((item) => item.work_id === "recent");
+	projected.source_evidence = [
+		{
+			evidence_id: "long",
+			source_text: work.source_evidence[0].source_text.slice(0, 2000),
+			source_text_excerpt: true,
+			source_text_truncated: true,
+		},
+		{
+			evidence_id: "json",
+			source_text: "Use the rubric\nSubmit the lab report",
+			source_text_excerpt: true,
+		},
+	];
+	output.timing_ms = { sqlite_round_trip: 105, total_worker: 106 };
+	assert.deepEqual(auditPlanningReliability(detail, output).failures, []);
+	projected.source_evidence[1].source_text = "Use the rubric";
+	assert.ok(
+		auditPlanningReliability(detail, output).failures.includes(
+			"selected_projection_fact_mismatch",
+		),
+	);
+});
 test("checker explains bounded omissions and superseded evidence", async () => {
 	const detail = await fixture(),
 		before = structuredClone(detail);

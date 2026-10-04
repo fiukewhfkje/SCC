@@ -1,17 +1,20 @@
 # SCC planning/MCP v4 release report
 
-Status: implemented, committed and validated. [PR #1](https://github.com/fiukewhfkje/SCC-Lite/pull/1)
-is **open and unmerged**.
-The user requested leaving merge/deployment to a fresh thread tomorrow because
-published environment credentials are not visible in this session. No production
-migration, deployment, consumer reconfiguration or coursework mutation was made.
+Status: [PR #1](https://github.com/fiukewhfkje/SCC-Lite/pull/1) was reviewed,
+merged and deployed on **October 4, 2026**. Production MCP/OpenAPI verification,
+schema 19 migration checks, read-only measurements and the authorized Respondus
+note clearing passed. Consumer account-side refresh, old OAuth reconnection and
+external Muse scheduled-job configuration remain pending because this session
+has no access to those settings. See the production results below.
 
 Implementation commit: `d8a1a45e21881aab356a3170c7c9fd047ceb4dac`.
-Branch: `feat/unified-planning-v4`; base/production branch: `main`.
-The branch preserves the separate HOME compact transport production fix/history
+Merged/deployed code: `a7f5d6a0ac12a4a7d07f68c1553fac7cc5da7f9e` on `main`.
+Worker version: `35e8703b-39fc-4576-818a-3425597195ce` at 100% traffic.
+The merged history preserves the separate HOME compact transport production fix/history
 (`a262dcb` and its verification documentation) through a normal merge. It does
 not overwrite that deployed change with main's older collector implementation.
-The PR's head includes this report; use its final commit as deployment identity.
+The merged commit above is the deployed code identity; subsequent verification
+and documentation commits do not change the deployed Worker code.
 
 ## Architecture and behavior
 
@@ -179,7 +182,10 @@ fixture preserves manual state and equivalence; repeat migration preserves the
 cutover. Older provider-only due days stay HISTORICAL/INFORMATIONAL unless
 explicitly reopened; undated provider-only records use their persisted creation
 age. Teacher-backed/user work keeps its existing authority. Refresh never slides
-the cutover. **No production migration has been performed.**
+the cutover. **Production migrated to schema 19 on October 4, 2026.** A private
+pre-deployment snapshot of all 26 application tables was saved before promotion;
+exact live comparisons confirmed existing manual/completion authority and work
+items were preserved.
 
 Record the active Worker version and available SQLite recovery bookmark/backup
 before rollout. Prefer a forward fix retaining v4 authority. A code rollback can
@@ -190,69 +196,96 @@ resume automatically. The compact planning route fails closed while an older
 Durable Object version lacks it; verify both Worker and Durable Object readiness
 before resuming integrations after rollout.
 
-## Production state and tomorrow's handoff
+## Production verification — October 4, 2026
 
-Observed production commit remains
-`a262dcbc5b5a7fa8cf3a0ae97fb28f27458ea302`, Worker version
-`95f569da-614a-455a-b63c-f414bb038863`, schema 18, Worker 2.0.0.
-SCC is healthy, coverage complete, integrity healthy, no orphaned canonical
-states/evidence or new reconciliation findings in the baseline; outbox pending
-0, failed 0, converged at generation 181. No production data was changed.
+The previous version was `95f569da-614a-455a-b63c-f414bb038863`, commit
+`a262dcbc5b5a7fa8cf3a0ae97fb28f27458ea302`, schema 18. The release now runs
+`35e8703b-39fc-4576-818a-3425597195ce`, merged commit
+`a7f5d6a0ac12a4a7d07f68c1553fac7cc5da7f9e`, schema 19, Worker 4.0.0.
+The SCHOOL authentication/configuration/real-source gate passed with the candidate
+at 0% before promotion. Existing secrets, bindings, runtime and placement were
+preserved. Existing SCHOOL/HOME collectors and Apps Script deployments are used.
 
-The deployment target is the existing `scc-lite-mcp` Cloudflare Worker with both
-MCP routes and generated REST/OpenAPI in that same release. Existing SCHOOL and
-HOME collectors remain in place. No Apps Script schema/protocol change requires
-a new Apps Script deployment. Actual deployed v4 identity is **pending**.
+Live candidate and unpinned production checks passed for ChatGPT MCP, Muse MCP,
+REST and generated OpenAPI: all 22 tool contracts match, all output schemas are
+present, both planning and detailed responses validate, SDK/REST results agree,
+signed cursors reset safely and repeated polls are quiet. Invalid credentials,
+wrong resource audiences and unauthorized writes are rejected. Both MCP surfaces
+reject semantic writes with `x-scc-execution-mode: scheduled`, including requests
+with an authorization declaration. The retired acknowledgement tool is absent.
+Fresh Muse OAuth grants support `scc:read scc:write`; a live read-only grant's
+attempted mutation was rejected with PERMISSION_DENIED before storage access.
+Existing consumer grants were not modified.
 
-1. Merge this PR to main using normal GitHub flow, retaining HOME transport history.
-2. In a fresh credential-aware environment, run the checked-in validation path;
-   preserve all existing Worker secret/binding values and upload a candidate
-   tagged with the final merged `SCC_BUILD_COMMIT`. Do not replace production
-   secrets with benchmark credentials or rotate them.
-3. Run the existing gate at 0% candidate traffic:
-   `npm run deploy:pretraffic-school-guard -- --candidate <new-version> --current
-   <current-version> --expected-commit <merged-sha>`. Only promote after PASS.
-4. Verify both Worker and SQLite DO versions/schema; run
-   `scripts/verify-consumer-contract.mjs` and `scripts/verify-agent-bridge.mjs`
-   through Node's `--experimental-strip-types`. Both support candidate overrides;
-   MCP checks may require the new DO version to be active. Verify deployed build
-   identity, provider health, integrity and outbox convergence after promotion.
-5. Refresh ChatGPT's MCP tool list and Muse's MCP/OpenAPI schema. Reauthorize old
-   read-only OAuth connections. Scheduled Muse must send the scheduled-mode
-   header and use the new prompt/confirmation workflow. External schedules and
-   consumer caches were **not changed** by this PR preparation.
-6. Benchmark production-safe planning/detailed reads, check teacher rows and review
-   flags, and inspect a current required item without marking real schoolwork DONE.
-   Verify assessment lifecycle/override/candidate behavior and production timings.
-7. Clear the authorized stale Respondus note and physically verify it, then rerun
-   health/integrity/outbox checks. The item was confirmed to exist and be DONE with
-   the exact stale note during the baseline. **It is not cleared yet.**
+The live reliability audit passed with zero failures, exact selected projection
+agreement and explicit bounded omission reasons. It checked 14 active work items,
+174 teacher/document facts and stored source counts: 116 current teacher rows,
+54 historical rows and four source documents in detailed access. Current planning
+retains the selected teacher facts and literal excerpts. Current required work
+was verified NOT_DONE/ACTIONABLE without completing coursework. Assessment
+decision precedence, once-only claims, cutoff and disappearance behavior are
+covered by fixtures; no real classification or prompt was written as a test.
 
-Canonical clearing request, after confirming the note still matches:
+Migration comparisons preserved all 65 manual states, 133 compatibility completion
+rows, 60 aliases, 198 provenance rows, five source notes, 39 manual tasks and 342
+work items exactly. The fixed cutover is 2026-10-04. The private 5,079,746-byte
+SQL snapshot and detailed capture remain in the execution workspace, outside Git.
+They are retained under the ignored `.migration-backups/planning-v4-2026-10-04/`.
+The snapshot is a sequential read export, not an atomic database/PITR backup.
+Its collector timestamps may differ across tables; manual authority was also
+compared directly after migration.
 
-```json
-{
-  "work_id": "work:7dae6d90:173d9bc7-7365-4d88-865e-0c3747dbddc3",
-  "note": null,
-  "mutation_id": "v4_respondus_stale_note_clear_01",
-  "user_authorization": {
-    "confirmed": true,
-    "request": "Clear the stale Respondus canonical note; leave the item DONE."
-  }
-}
-```
+The stale Respondus note was rechecked against the exact expected text and cleared
+through `set_manual_note` with optimistic entity version and mutation ID
+`v4_respondus_stale_note_clear_01`. Canonical work ID:
+`work:7dae6d90:173d9bc7-7365-4d88-865e-0c3747dbddc3`. Direct SQL verified
+`manual_note=''`, no `work_notes` row, DONE unchanged, and `status_set_at` still
+`2026-10-04T02:34:47.186Z`. All completion provenance remained identical.
+The final health/integrity checks passed; outbox pending=0, failed=0, converged
+at authority/Google generation **182**.
 
-Use `set_manual_note` or POST `/agent/tools/set_manual_note`; include the current
-entity version if available. Expected old text: “Already submitted. After it is
-returned/processed, the remaining step is to get/download the PDF certificate.”
-Then read manual_state directly via canonical read-only SQL for that exact work_id:
-manual_note must be empty, status must remain DONE, status_set_at must match the
-pre-clear value, and work_notes must have no remaining note row. An empty string
-is the existing NOT NULL storage representation of an absent canonical note.
-Do not mutate completion as part of this check.
+Three sequential authenticated samples per view measured actual production reads:
 
-Remaining risks are deployment/consumer refresh verification, the conversational
-nature of caller-declared authorization, bounded excerpt review when source dates
-are unindexed or instructions long, and the intentionally rich detailed payload.
-No production after benchmark, mutation verification, migration, deployment, or
-note-clear success is claimed in this report.
+| View/window | Payload bytes | Median round trip | Selected teacher rows |
+| --- | ---: | ---: | ---: |
+| Planning, Oct 4–5 | 70,215 | 443 ms | 26 |
+| Planning, Sep 27–Oct 11 | 103,045 | 420 ms | 61 |
+| Detailed, Sep 27–Oct 11 | 2,227,710 | 805 ms | all retained rows |
+
+Planning reads report zero SQLite writes and preserve four document excerpts.
+These are this environment's observed round trips, not a same-time latency
+comparison with the older release. The earlier v3 payload measurements came
+from separate snapshots. Zero synchronous CPU-stage clocks remain a runtime
+measurement limitation. Aggregate samples are in
+[planning-v4-production.json](payload/planning-v4-production.json).
+
+Review/verification follow-ups corrected the pre-traffic gate's runtime credential
+lookup, benchmark v4-envelope unwrapping, and live audit's timing/excerpt comparison.
+The audit still rejects literal instruction loss. Final Node checks passed
+**434/434**; Worker **226/226**, certification **17/17**, Apps Script checks,
+TypeScript, lint, generated-contract consistency and bundle dry run also passed.
+Both merged feature branches and the temporary local branch were deleted;
+HOME transport history remains reachable from main.
+
+## Remaining consumer account actions
+
+The server-side contract and deployment are complete. This session can verify
+fresh protocol clients but cannot refresh account-managed ChatGPT/Muse tool caches,
+reconnect existing OAuth grants, or edit Muse's existing external scheduled job.
+Available connector management capabilities and plugin discovery provided no
+applicable account-refresh or Muse configuration tool. No account-side completion
+is claimed.
+
+1. Refresh ChatGPT's SCC MCP tools and Muse's OpenAPI from
+   `https://scc-mcp.example.workers.dev/agent/openapi.json` (4.0.0),
+   or refresh Muse MCP `/agent/mcp` if that is its configured transport.
+2. Reconnect old read-only OAuth integrations with `scc:read scc:write` if user
+   interactions need writes. Existing Muse bearer credentials remain valid.
+3. Preserve Muse's chosen schedule and configure its scheduled SCC requests with
+   `x-scc-execution-mode: scheduled`. Read `data`, remove the retired automatic
+   assessment acknowledgement workflow, and use `assessment_questions` plus
+   `claim_assessment_prompt`; persist classifications only after explicit YES/NO.
+
+See the [current response contract](mcp-response-contract-v4.md) and
+[consumer instructions](remote-agents.md). External notification delivery remains
+unverified; the Worker does not create notification jobs.
