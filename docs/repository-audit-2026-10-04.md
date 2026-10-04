@@ -121,6 +121,9 @@ regressions:
 - The `Verify` GitHub workflow runs the complete verifier on Linux plus native
   Watch delivery tests on macOS. Actions are pinned to retrieved commit SHAs,
   and jobs use read-only repository permissions without production credentials.
+- Watch recovery and relaunch regressions wait for acknowledgement processing
+  and queue drain completion before checking persistence. Their assertions and
+  the application delivery code remain unchanged.
 
 All pre-existing Node test titles and assertion-method sequences were compared
 before and after the consolidation and are identical. The consolidation-only
@@ -153,6 +156,20 @@ invalid JSON, and a nonzero runner exit still fail. The real source-rotation
 fixtures execute in those tests. Actual Worker certification also passes with
 `FORCE_COLOR=1`. The 15+2 release requirement was preserved; no assertions or
 frozen cases were relaxed to obtain a green run.
+
+**Finding: a Watch fixture observed dispatch before acknowledgement cleanup**
+
+After the certification fix, Linux CI passed. A second macOS run failed the
+existing temporary-credential recovery test intermittently: the fake uploader
+had recorded the capture, but the model had not yet resumed from its await to
+remove the acknowledged queue item. The test asserted queue emptiness at that
+intermediate point.
+
+The recovery test and the relaunch test with the same wait pattern now require
+the upload to be recorded, zero pending captures, and `isSyncing == false`.
+That observes the completed drain already used by neighboring delivery tests.
+Every existing Swift assertion and test remains in place. No Watch application,
+persistence, credential, timer, or retry behavior was changed.
 
 **Dependency advisories and compatible updates**
 
