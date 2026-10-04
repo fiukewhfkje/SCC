@@ -74,4 +74,93 @@ prove transport/storage behavior; they do not constitute native client language
 understanding tests. Actual ChatGPT/Muse refreshes and native utterance tests must
 be recorded separately.
 
-Deployment and final smoke-test evidence are appended after verification.
+## Deployment and smoke-test evidence
+
+[PR #7](https://github.com/fiukewhfkje/SCC-Lite/pull/7) was merged as
+`9057c211bbbf48c74e16f15b7d51429277a707c9`. The deployed source commit is
+`6eedbafd0b0b41b4aa7325d34992219cbcc456e5`, rebased onto current main to preserve
+the already merged repository fixes. Production version
+`681063e7-81ee-4e82-a155-d177216f4d8e` now receives 100% traffic.
+
+The initial pretraffic authentication attempt failed closed. Subsequent explicit
+probes returned authentication and source-access success with the exact candidate
+version ID; the rerun pretraffic gate passed while the candidate remained at 0%.
+Configuration comparison preserved existing bindings, credentials and placement.
+Candidate and post-promotion raw contract verification both passed with the same
+registry fingerprint:
+
+```text
+sha256:e80fdf60d7169d18ed92ea8f1d795422acc0498677689962b60abde617e6e588
+```
+
+Both endpoints published 22 tools, including all 14 required user_authorization
+properties. Canonical schemas, descriptions, security metadata, policies,
+fingerprints and OpenAPI matched. Unauthorized and scheduled semantic writes were
+rejected. Authority and prompt snapshots were unchanged during verification.
+Diagnostics reported HEALTHY and integrity OK. The existing native ChatGPT grant
+allowed both read and write calls; Muse bearer mapping retains both scopes. No
+credential rotation, permission-mode change, schedule edit or provider-derived
+completion occurred.
+
+Source verification passed 447 Node tests and 237 Worker tests. GitHub Linux
+repository verification and macOS Watch tests also passed. Fixture tests include
+10 contextual authorization successes (five instructions across two identities),
+scheduled and missing-authorization zero-storage checks, one receipt per exact
+retry, and changed-input idempotency conflict. The native Watch suite passed in
+CI; it was not run on the Linux execution environment.
+
+After post-promotion raw verification, the registered ChatGPT dispatch performed
+the authorized production smoke write with the formerly hidden field supplied
+explicitly:
+
+```json
+{
+  "mutation_id": "csa-barrons-done-20261004",
+  "work_id": "work:collector:collector%3Aschoology:schoology%3Aassignment%3A1000000002%3A3000000009",
+  "status": "DONE",
+  "user_authorization": {
+    "confirmed": true,
+    "request": "Mark the Barron’s review book check done in SCC."
+  }
+}
+```
+
+Tool response: `ok:true`, `mutation.applied:true`, entity version 1, no new
+equivalence links. Envelope generated at `2026-10-04T22:56:47.209Z`; receipt
+committed at `2026-10-04T22:56:47.223Z`, generation 187, author
+`CHATGPT:scc-user`. Readback confirmed DONE and that exact authorization. Final
+diagnostics at `2026-10-04T22:57:16.635Z` remained HEALTHY. The current provider
+title spells the book check “Barrow's”; the authoritative work ID was unchanged,
+and no title override was introduced.
+
+## Remaining consumer rollout
+
+This session's advertised ChatGPT signature still omits authorization and shows
+the old output version. Neither an account-refresh API nor Muse adapter source or
+registered-cache exports were available. Plugin management discovery found no
+applicable refresh/configuration capability. No refresh/re-registration is claimed.
+Running `npm run release:verify-consumers` correctly failed with
+`Release incomplete: --chatgpt-tools export from the actual registered consumer is
+required; raw Worker discovery cannot substitute.`
+
+The remaining account actions are to refresh/re-register ChatGPT `/mcp`, Muse
+`/agent/mcp`, and Muse's imported `/agent/openapi.json`, retain `scc:read scc:write`,
+inspect all three loaded schemas, and run the registered-consumer release gate.
+Then test ordinary contextual utterances in fresh native ChatGPT and Muse
+interactions. If those loaded schemas still omit the field, that establishes a
+consumer transform problem requiring its implementation/request traces. Worker
+guards must remain intact.
+
+| Acceptance | Status and evidence |
+| --- | --- |
+| A: raw contract | PASS on both live endpoints and OpenAPI, all 14 writes |
+| B: native ChatGPT contextual utterance with refreshed schema | PENDING account refresh and new interaction; explicit registered-dispatch smoke passed |
+| C: native Muse interactive instruction | PENDING access to Muse registration/client; raw protocol and real SQLite fixture passed |
+| D: scheduled Muse rejection | PASS on live `/agent/mcp`, including supplied authorization; fixtures verify zero storage access |
+| E: no authorization | PASS on both raw live transports; fixtures verify zero storage access |
+| F: Barron's production scenario | PASS through registered ChatGPT dispatch with original mutation ID and verified DONE receipt |
+
+The server upgrade and production smoke are complete. Deterministic native
+consumer behavior across future interactions is not certified until B/C and the
+registered-consumer release gate pass. Local evidence artifacts are under
+`/workspace/scratch/scc-authorization`; no tokens or credentials are included.
