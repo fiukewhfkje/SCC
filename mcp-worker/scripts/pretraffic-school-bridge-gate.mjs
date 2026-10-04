@@ -245,7 +245,8 @@ function attachCandidateAtZero(currentVersion, candidateVersion) {
 		throw new Error("Candidate was not attached at zero traffic");
 }
 
-function localLoginSecret() {
+export function localLoginSecret(environment = process.env) {
+	if (environment.SCC_MCP_LOGIN_SECRET) return environment.SCC_MCP_LOGIN_SECRET;
 	const credentialsPath = path.join(os.homedir(), ".scc-lite", "credentials.json");
 	const metadata = fs.lstatSync(credentialsPath);
 	if (!metadata.isFile() || metadata.isSymbolicLink())
