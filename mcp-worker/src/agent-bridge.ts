@@ -2,7 +2,8 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
-import { canonicalTools, invokeCanonicalTool } from "./mcp-contract.ts";
+import { canonicalTools, canonicalContract, invokeCanonicalTool } from "./mcp-contract.ts";
+import { SCC_CONTRACT_REVISION } from "./contract-revision.ts";
 import { readBoundedText, ResponseTooLargeError } from "./collectors/response-body.ts";
 import { bytesToBase64Url, hmacBase64Url } from "./apps-script-client.ts";
 type Row = Record<string, unknown>;
@@ -194,6 +195,10 @@ export function agentOpenApi(origin: string, instructions: string, server: McpSe
 				description: tool.description,
 				"x-scc-kind": tool.policy.kind,
 				"x-scc-scheduled-allowed": tool.policy.scheduled_allowed,
+				"x-scc-contract": {
+					revision: SCC_CONTRACT_REVISION,
+					schema_fingerprint: tool.schemaFingerprint,
+				},
 				security: [{ bearerAuth: [] }],
 				requestBody: {
 					required: true,
@@ -217,7 +222,12 @@ export function agentOpenApi(origin: string, instructions: string, server: McpSe
 		};
 	return {
 		openapi: "3.1.0",
-		info: { title: "SCC Lite Canonical API", version: "4.0.0", description: instructions },
+		info: {
+			title: "SCC Lite Canonical API",
+			version: SCC_CONTRACT_REVISION,
+			description: instructions,
+		},
+		"x-scc-contract": canonicalContract(server),
 		servers: [{ url: origin }],
 		components: { securitySchemes: { bearerAuth: { type: "http", scheme: "bearer" } } },
 		paths,

@@ -1,4 +1,5 @@
 import { COLLEGE_INHERITANCE } from "./semantic-contract.ts";
+import { SCC_CONTRACT_REVISION, USER_AUTHORIZATION_INSTRUCTIONS } from "./contract-revision.ts";
 
 export const COMPLETION_NOTE_CLEANUP_INSTRUCTIONS =
 	"On explicit user completion, inspect manual notes already in current planning context. The model owns semantic note cleanup: if a note purely says the SAME exact work still needs to be finished, first mark that work DONE through the appropriate exact mutation; only after completion succeeds, call the normal manual-note mutation with its exact work_id or source_ref and note: null in the same interaction. If completion fails, do not change the note. No additional confirmation is needed for this completion cleanup. Never clear a note containing additional still-useful unrelated information; preserve that information if rewriting only the obsolete clause is clearly supported. Whenever clearing or rewriting a manual note as completion cleanup, MUST explicitly tell the user which note was cleared or changed, after the mutation succeeds. Do not claim cleanup succeeded if the mutation failed. Backend note storage stays opaque: no NLP or fuzzy parsing. For example, finished Bio 7.3 supersedes a pure still-need-to-finish Bio 7.3 note, but not an unrelated reminder on the same row.";
@@ -36,6 +37,9 @@ const sections = [
 
 export function contextInstructions() {
 	const paragraphs = sections.map(([title, body]) => `${title}\n${body}`);
+	paragraphs.unshift(
+		`SCC contract revision ${SCC_CONTRACT_REVISION}. Refresh registered tools when this revision or the scc/contract schema fingerprint changes.`,
+	);
 	paragraphs.splice(2, 0, COLLEGE_INHERITANCE);
 	paragraphs.push(`Stale-note behavior\n${COMPLETION_NOTE_CLEANUP_INSTRUCTIONS}`);
 
@@ -45,5 +49,6 @@ export function contextInstructions() {
 	paragraphs.push(
 		"Permission boundaries\nChatGPT and Muse use the same canonical read/write tools, schemas, responses and semantics. user_write tools require explicit user_authorization with confirmed=true and the user request; inference and disappearing data are never authorization. Scheduled clients must send x-scc-execution-mode: scheduled. That mode rejects semantic writes; only claim_assessment_prompt may record notification metadata. A caller declaration is not server proof of a conversation. Use work_id for canonical state/classification, item_key for exact compatibility completion, and set_manual_note with exactly one work_id or source_ref. Strings replace, null clears; preserve imported text and completion. Old OAuth read-only grants require reauthorization to gain write scope.",
 	);
+	paragraphs.push(USER_AUTHORIZATION_INSTRUCTIONS);
 	return paragraphs.join("\n\n");
 }

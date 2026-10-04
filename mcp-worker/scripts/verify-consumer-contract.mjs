@@ -8,7 +8,13 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { expandPlanningPayload } from "../src/planning-payload.ts";
 import { createServer } from "../src/index.ts";
-import { canonicalTools, toolPolicySchema } from "../src/mcp-contract.ts";
+import {
+	canonicalTools,
+	canonicalContract,
+	compactWireSchema,
+	toolPolicySchema,
+} from "../src/mcp-contract.ts";
+import { SCC_CONTRACT_REVISION } from "../src/contract-revision.ts";
 const origin = "https://scc-mcp.example.workers.dev";
 const credentialPath = os.homedir() + "/.scc-lite/agent-credentials.json";
 const agentToken =
@@ -42,10 +48,11 @@ const get = async (route, body) => {
 	return result.json();
 };
 const spec = await get("/agent/openapi.json");
-assert.equal(spec.info.version, "4.0.0");
+assert.equal(spec.info.version, SCC_CONTRACT_REVISION);
 assert.match(spec.info.description, /one canonical tool registry\/contract/);
 const reference = createServer({}, { sub: "SCHEMA", scope: "scc:read scc:write" });
 const registry = canonicalTools(reference);
+assert.deepEqual(spec["x-scc-contract"], canonicalContract(reference));
 await reference.close();
 const authorityTables = [
 	"work_items",
@@ -100,6 +107,8 @@ for (const [surface, path, token] of [
 		}),
 	);
 	try {
+		assert.equal(client.getServerVersion().version, SCC_CONTRACT_REVISION);
+		assert.equal(client.getServerCapabilities().tools.listChanged, true);
 		const tools = (await client.listTools()).tools;
 		assert.deepEqual(tools.map((t) => t.name).sort(), registry.map((t) => t.name).sort());
 		assert.equal(Object.keys(spec.paths).length, registry.length);
@@ -108,7 +117,30 @@ for (const [surface, path, token] of [
 			assert.ok(toolPolicySchema.safeParse(wire._meta?.["scc/policy"]).success, tool.name);
 			assert.deepEqual(wire._meta["scc/policy"], tool.policy, tool.name);
 			assert.equal(wire.annotations.readOnlyHint, tool.policy.kind === "read");
+			assert.equal(
+				Boolean(wire.inputSchema.properties?.user_authorization),
+				tool.policy.kind === "user_write",
+				`${surface}/${tool.name}: authorization property`,
+			);
+			assert.equal(
+				wire.inputSchema.required?.includes("user_authorization") ?? false,
+				tool.policy.kind === "user_write",
+				`${surface}/${tool.name}: authorization required`,
+			);
+			assert.deepEqual(
+				wire.inputSchema,
+				compactWireSchema(tool.inputSchema)["~standard"].jsonSchema.input(),
+			);
+			assert.deepEqual(
+				wire.outputSchema,
+				compactWireSchema(tool.outputSchema)["~standard"].jsonSchema.output(),
+			);
+			assert.deepEqual(wire._meta["scc/contract"], {
+				revision: SCC_CONTRACT_REVISION,
+				schema_fingerprint: tool.schemaFingerprint,
+			});
 			const operation = spec.paths[`/agent/tools/${tool.name}`].post;
+			assert.deepEqual(operation["x-scc-contract"], wire._meta["scc/contract"]);
 			assert.deepEqual(
 				{
 					kind: operation["x-scc-kind"],
@@ -191,13 +223,12 @@ for (const [surface, path, token] of [
 		for (const [name, args] of Object.entries(deniedWrites)) {
 			const denied = await client.callTool({ name, arguments: args });
 			assert.equal(denied.isError, true);
-			assert.match(
-				denied.structuredContent.issues[0].message,
-				/Explicit user_authorization is required/,
-			);
+			assert.match(JSON.stringify(denied), /user_authorization/);
 		}
 		results.unauthorized_writes_rejected = true;
 		results.canonical_policy_metadata = true;
+		results.all_user_writes_require_authorization = true;
+		results.contract = spec["x-scc-contract"];
 		summary.surfaces[surface] = results;
 	} finally {
 		await client.close();

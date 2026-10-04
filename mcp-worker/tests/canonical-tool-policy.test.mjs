@@ -9,6 +9,7 @@ import { agentOpenApi } from "../src/agent-bridge.ts";
 import { contextInstructions } from "../src/context-instructions.ts";
 import {
 	canonicalTools,
+	canonicalContract,
 	outputSchemas,
 	toolPolicySchema,
 	invokeCanonicalTool,
@@ -16,6 +17,12 @@ import {
 	setToolExecutionPolicy,
 	domainFailure,
 } from "../src/mcp-contract.ts";
+import {
+	SCC_CONTRACT_REVISION,
+	USER_AUTHORIZATION_INSTRUCTIONS,
+	schemaFingerprint,
+} from "../src/contract-revision.ts";
+import { verifyRegisteredConsumers } from "../scripts/verify-release-consumers.mjs";
 
 const authorization = { confirmed: true, request: "Explicit fixture user instruction" };
 // Valid inputs exercise guards rather than failing schema validation first.
@@ -93,6 +100,8 @@ test("every canonical policy is valid and exhaustively shared by MCP, OpenAPI an
 		assert.match(spec.info.description, /not separate generations or competing APIs/);
 		const tools = await listing(chat);
 		assert.deepEqual(await listing(muse), tools);
+		assert.deepEqual(canonicalContract(chat), canonicalContract(muse));
+		assert.deepEqual(spec["x-scc-contract"], canonicalContract(chat));
 		assert.equal(Object.keys(spec.paths).length, registry.length);
 		assert.equal(tools.length, registry.length);
 		for (const tool of registry) {
@@ -118,6 +127,16 @@ test("every canonical policy is valid and exhaustively shared by MCP, OpenAPI an
 				tool.policy.kind === "user_write",
 				tool.name,
 			);
+			assert.equal(
+				wire.inputSchema.required?.includes("user_authorization") ?? false,
+				tool.policy.kind === "user_write",
+				tool.name,
+			);
+			assert.equal(wire._meta["scc/contract"].revision, SCC_CONTRACT_REVISION);
+			assert.match(wire._meta["scc/contract"].schema_fingerprint, /^sha256:[a-f0-9]{64}$/);
+			assert.deepEqual(operation["x-scc-contract"], wire._meta["scc/contract"]);
+			if (tool.policy.kind === "user_write")
+				assert.ok(wire.description.includes(USER_AUTHORIZATION_INSTRUCTIONS), tool.name);
 			assert.deepEqual(wire._meta.securitySchemes[0].scopes, [
 				tool.policy.kind === "read" ? "scc:read" : "scc:write",
 			]);
@@ -156,7 +175,12 @@ test("all actual user_write registrations reject unauthorized and scheduled call
 				if (tool.name === "import_course_plan")
 					inputs.push({ ...inputs[0], mode: "commit", preview_token: "fixture-token" });
 				for (const input of inputs) {
-					assert.ok(tool.inputSchema.safeParse(input).success, tool.name);
+					assert.ok(
+						tool.inputSchema.safeParse({ ...input, user_authorization: authorization })
+							.success,
+						tool.name,
+					);
+					assert.equal(tool.inputSchema.safeParse(input).success, false, tool.name);
 					const denied = await invokeCanonicalTool(interactive, tool.name, input);
 					assert.equal(denied.isError, true);
 					assert.match(
@@ -166,6 +190,8 @@ test("all actual user_write registrations reject unauthorized and scheduled call
 					for (const invalid of [
 						{ confirmed: false, request: "No" },
 						{ confirmed: true, request: " " },
+						{ confirmed: true },
+						{ confirmed: true, request: "a".repeat(1001) },
 					]) {
 						const result = await invokeCanonicalTool(interactive, tool.name, {
 							...input,
@@ -189,6 +215,94 @@ test("all actual user_write registrations reject unauthorized and scheduled call
 			await interactive.close();
 			await scheduled.close();
 		}
+	}
+});
+
+test("contract fingerprints survive key ordering and detect schema and policy changes", () => {
+	assert.equal(
+		schemaFingerprint({ a: 1, b: { c: 2, d: 3 } }),
+		schemaFingerprint({ b: { d: 3, c: 2 }, a: 1 }),
+	);
+	assert.notEqual(
+		schemaFingerprint({ required: ["work_id"] }),
+		schemaFingerprint({ required: ["work_id", "user_authorization"] }),
+	);
+	assert.notEqual(
+		schemaFingerprint({ scheduled_allowed: false }),
+		schemaFingerprint({ scheduled_allowed: true }),
+	);
+});
+
+test("release completion rejects stale consumer schemas even when raw endpoints are current", async () => {
+	const server = createServer({}, { sub: "SCHEMA", scope: "scc:read scc:write" });
+	const spec = agentOpenApi(
+		"https://scc-mcp.example.workers.dev",
+		contextInstructions(),
+		server,
+	);
+	const loaded = { tools: await listing(server) };
+	assert.equal(verifyRegisteredConsumers(loaded, loaded, spec).status, "PASS");
+	const stale = structuredClone(loaded);
+	delete stale.tools.find((t) => t.name === "set_work_status").inputSchema.properties
+		.user_authorization;
+	assert.throws(
+		() => verifyRegisteredConsumers(stale, loaded, spec),
+		/ChatGPT\/set_work_status: stale input schema/,
+	);
+	assert.throws(
+		() => verifyRegisteredConsumers(loaded, stale, spec),
+		/Muse\/set_work_status: stale input schema/,
+	);
+	const oldApi = structuredClone(spec);
+	oldApi.info.version = "4.0.0";
+	assert.throws(
+		() => verifyRegisteredConsumers(loaded, loaded, oldApi),
+		/Muse OpenAPI integration: stale revision/,
+	);
+	await server.close();
+});
+
+test("the MCP stack emits tools/list_changed on a connected contract update", async () => {
+	const server = new McpServer({
+		name: "contract-invalidation-fixture",
+		version: SCC_CONTRACT_REVISION,
+	});
+	registerSccTool(
+		server,
+		"get_context",
+		{ inputSchema: z.object({}), policy: { kind: "read", scheduled_allowed: true } },
+		async () => domainFailure("Fixture"),
+	);
+	const client = new Client({ name: "invalidation-test", version: "1" });
+	const [a, b] = InMemoryTransport.createLinkedPair();
+	await server.connect(a);
+	await client.connect(b);
+	try {
+		assert.equal(client.getServerCapabilities().tools.listChanged, true);
+		const changed = new Promise((resolve) =>
+			client.setNotificationHandler(
+				z.object({ method: z.literal("notifications/tools/list_changed") }),
+				resolve,
+			),
+		);
+		registerSccTool(
+			server,
+			"set_work_status",
+			{
+				inputSchema: z.object({
+					work_id: z.string(),
+					status: z.enum(["DONE", "NOT_DONE"]),
+				}),
+				policy: { kind: "user_write", scheduled_allowed: false },
+			},
+			async () => domainFailure("Fixture"),
+		);
+		await changed;
+		const tool = (await client.listTools()).tools.find((t) => t.name === "set_work_status");
+		assert.ok(tool.inputSchema.required.includes("user_authorization"));
+	} finally {
+		await client.close();
+		await server.close();
 	}
 });
 
