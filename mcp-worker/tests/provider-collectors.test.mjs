@@ -204,6 +204,41 @@ test("Schoology throttling is structured and one failed subroute yields PARTIAL"
 	assert.equal(partial.health.errors[0].status, 503);
 });
 
+test("Schoology and Blackboard preserve HTTP-date throttling and reject oversized delays", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: Date.parse(OBSERVED_AT) });
+	for (const [header, expected] of [
+		["Sat, 29 Aug 2026 12:00:17 GMT", 17],
+		["9".repeat(400), null],
+	]) {
+		const fetch_impl = async () =>
+			json({ error: "rate_limited" }, 429, { "Retry-After": header });
+		const schoology = await collectSchoology({
+			consumer_key: "key",
+			consumer_secret: "secret",
+			base_url: "https://api.schoology.test",
+			source_id: "source:schoology",
+			scope_id: "student:42",
+			events_from: "2026-08-29",
+			events_to: "2026-09-30",
+			observed_at: OBSERVED_AT,
+			fetch_impl,
+		});
+		const blackboard = await collectBlackboardIcs({
+			source_id: "source:blackboard",
+			course_id: "course:fixture",
+			feed_url: "https://blackboard.test/calendar.ics",
+			observed_at: OBSERVED_AT,
+			fetch_impl,
+		});
+		for (const result of [schoology, blackboard]) {
+			assert.equal(result.complete, false);
+			assert.equal(result.disappeared, false);
+			assert.equal(result.health.status, "THROTTLED");
+			assert.equal(result.health.retry_after_seconds, expected);
+		}
+	}
+});
+
 const schoolTarget = {
 	source_id: "source:school:stats",
 	section_id: "section:stats",

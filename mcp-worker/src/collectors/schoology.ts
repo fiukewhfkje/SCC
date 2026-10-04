@@ -1,4 +1,5 @@
 import { readBoundedText, ResponseTooLargeError } from "./response-body.ts";
+import { retryAfterSeconds } from "./policy.ts";
 import {
 	collectorError,
 	createCollectorResult,
@@ -160,9 +161,7 @@ async function parseResponse(response: Response): Promise<JsonRecord> {
 		throw new SchoologyCollectorError(
 			response.status,
 			safeCode(value.error ?? value.code),
-			/^\d+$/.test(response.headers.get("Retry-After") ?? "")
-				? Number(response.headers.get("Retry-After"))
-				: null,
+			retryAfterSeconds(response.headers.get("Retry-After")),
 		);
 	return value;
 }

@@ -138,11 +138,12 @@ function normalizeItems(items: CollectorItem[]): CollectorItem[] {
 			throw new Error("invalid_collector_source_order");
 	}
 	const sorted = [...items].sort(compareCollectorItems);
-	for (let index = 0; index < sorted.length; index += 1) {
-		if (!sorted[index].item_id || !sorted[index].kind)
-			throw new Error("collector_item_identity_required");
-		if (index > 0 && sorted[index - 1].item_id === sorted[index].item_id)
-			throw new Error("duplicate_collector_item_id");
+	const seen = new Set<string>();
+	for (const item of sorted) {
+		if (!item.item_id || !item.kind) throw new Error("collector_item_identity_required");
+		// Explicit source order can place duplicate identifiers far apart.
+		if (seen.has(item.item_id)) throw new Error("duplicate_collector_item_id");
+		seen.add(item.item_id);
 	}
 	return sorted;
 }

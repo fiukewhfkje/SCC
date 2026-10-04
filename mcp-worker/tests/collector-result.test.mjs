@@ -83,6 +83,36 @@ test("explicit numeric source order wins over lexical item identifiers", async (
 	);
 });
 
+test("rejects duplicate identifiers separated by source order in every input permutation", async () => {
+	const items = [
+		{ item_id: "duplicate", kind: "ROW", content: { text: "First" }, source_order: [0] },
+		{ item_id: "middle", kind: "ROW", content: { text: "Middle" }, source_order: [1] },
+		{ item_id: "duplicate", kind: "ROW", content: { text: "Conflicting" }, source_order: [2] },
+	];
+	for (const order of [
+		[0, 1, 2],
+		[0, 2, 1],
+		[1, 0, 2],
+		[1, 2, 0],
+		[2, 0, 1],
+		[2, 1, 0],
+	]) {
+		await assert.rejects(
+			createCollectorResult(healthyInput({ items: order.map((index) => items[index]) })),
+			/duplicate_collector_item_id/,
+		);
+	}
+});
+
+test("still rejects duplicate identifiers without explicit source order", async () => {
+	await assert.rejects(
+		createCollectorResult(
+			healthyInput({ items: [...healthyInput().items, healthyInput().items[0]] }),
+		),
+		/duplicate_collector_item_id/,
+	);
+});
+
 test("marks a complete semantic no-change as UNCHANGED", async () => {
 	const baseline = await createCollectorResult(healthyInput());
 	const repeated = await createCollectorResult(
@@ -143,6 +173,15 @@ test("retry policy handles exponential jitter and Retry-After deterministically"
 	);
 	assert.equal(retryAfterSeconds("12"), 12);
 	assert.equal(retryAfterSeconds("not-a-date"), null);
+});
+
+test("Retry-After accepts HTTP dates and rejects delays that cannot form a timestamp", () => {
+	const now = Date.parse(OBSERVED_AT);
+	assert.equal(retryAfterSeconds("Sat, 29 Aug 2026 12:00:17 GMT", now), 17);
+	assert.equal(retryAfterSeconds("Sat, 29 Aug 2026 11:59:59 GMT", now), 0);
+	assert.equal(retryAfterSeconds(" 17 ", now), 17);
+	assert.equal(retryAfterSeconds("9".repeat(400), now), null);
+	assert.equal(retryAfterSeconds("8640000000000", now), null);
 });
 
 test("orchestration uses natural slots and retry gates", () => {

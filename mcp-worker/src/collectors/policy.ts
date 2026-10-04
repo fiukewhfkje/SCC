@@ -20,7 +20,13 @@ export const DEFAULT_RETRY_POLICY: RetryPolicy = {
 
 export function retryAfterSeconds(value: string | null, nowMs = Date.now()): number | null {
 	if (!value) return null;
-	if (/^\d+$/.test(value.trim())) return Math.max(0, Number(value.trim()));
+	if (/^\d+$/.test(value.trim())) {
+		const seconds = Number(value.trim());
+		return Number.isSafeInteger(seconds) &&
+			Number.isFinite(new Date(nowMs + seconds * 1000).getTime())
+			? seconds
+			: null;
+	}
 	const at = Date.parse(value);
 	return Number.isNaN(at) ? null : Math.max(0, Math.ceil((at - nowMs) / 1000));
 }
