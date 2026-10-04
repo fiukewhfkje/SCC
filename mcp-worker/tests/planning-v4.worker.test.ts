@@ -1,6 +1,8 @@
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { expect, it } from "vitest";
+import { createServer } from "../src/index.ts";
+import { invokeCanonicalTool } from "../src/mcp-contract.ts";
 import {
 	applySccMigrations,
 	type SccDurableObject,
@@ -43,6 +45,57 @@ const write = (r: SccRepository, id: string, operation: any, input: Record<strin
 		{ mutation_id: `v4_fixture_${id}`, operation, input, updated_by: "MUSE" },
 		() => now,
 	) as any;
+it("scheduled canonical prompt claim writes only notification metadata and stays once-only", () =>
+	fixture("scheduled-prompt-policy", async (r, state) => {
+		const server = createServer(
+			{
+				...env,
+				SCC_SQLITE: {
+					getByName: () => ({
+						fetch: async (_url: string, init: RequestInit) =>
+							Response.json({
+								ok: true,
+								result: r.mutateManual(JSON.parse(String(init.body)), () => now),
+							}),
+					}),
+				} as unknown as DurableObjectNamespace,
+			},
+			{ sub: "MUSE", scope: "scc:read scc:write", scheduled: true },
+		);
+		const tables = [
+			"work_items",
+			"manual_state",
+			"legacy_manual_done",
+			"completion_aliases",
+			"completion_provenance",
+			"work_notes",
+			"assessment_classifications",
+		];
+		const snapshot = () =>
+			tables.map((table) => state.storage.sql.exec(`SELECT * FROM ${table}`).toArray());
+		const before = snapshot();
+		try {
+			for (const [id, expected] of [
+				["first", true],
+				["second", false],
+			] as const) {
+				const result = await invokeCanonicalTool(server, "claim_assessment_prompt", {
+					work_id: "quiz",
+					assessment_date: day,
+					mutation_id: `scheduled_prompt_${id}`,
+				});
+				expect(result.isError).not.toBe(true);
+				expect(result.structuredContent.data?.should_ask).toBe(expected);
+			}
+			expect(
+				state.storage.sql.exec("SELECT * FROM assessment_prompts").toArray(),
+			).toHaveLength(1);
+			expect(snapshot()).toEqual(before);
+			expect(r.pendingGoogleOutbox().entries).toHaveLength(0);
+		} finally {
+			await server.close();
+		}
+	}));
 it("user YES/NO overrides survive repeated reads, correction and removal; no completion is written", () =>
 	fixture("classification", async (r, state) => {
 		expect(

@@ -1,9 +1,21 @@
 # ChatGPT and Muse: canonical SCC MCP v4
 
-Both integrations use `createServer` and the same registry in `mcp-contract.ts`.
+SCC has **one canonical tool registry/contract**, registered by `createServer`
+through `mcp-contract.ts`. `/mcp`, `/agent/mcp`, `/agent/tools/{tool}`, and generated
+OpenAPI are adapters over that registry, not separate generations or competing APIs.
+Both integrations use `createServer` and that same registry.
 Their tool lists, input/output schemas, descriptions, validation, permissions,
 mutation handlers and interpretation instructions are identical. Authentication
 and transport are adapters; they do not implement another planning model.
+
+Each registration declares only `policy: {kind: "read" | "user_write" |
+"system_write", scheduled_allowed: boolean}`. `user_write` implies explicit user
+authorization. The shared guards enforce these fields, MCP publishes them through
+supported `_meta["scc/policy"]` plus derived `annotations.readOnlyHint`, and OpenAPI
+publishes `x-scc-kind` and `x-scc-scheduled-allowed` on each operation. See the
+[generated reference](consumer-interpretation.md#canonical-tool-policy) for every
+tool's values and the preview/collector invocation policy. No per-tool OAuth
+scopes or consumer-specific tool sets are added.
 
 | Consumer | Endpoint | Authentication |
 | --- | --- | --- |

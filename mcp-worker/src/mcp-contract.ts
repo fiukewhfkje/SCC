@@ -970,12 +970,19 @@ const policies = new WeakMap<McpServer, ToolExecutionPolicy>();
 export function setToolExecutionPolicy(server: McpServer, policy: ToolExecutionPolicy) {
 	policies.set(server, policy);
 }
+export const toolPolicySchema = z
+	.object({
+		kind: z.enum(["read", "user_write", "system_write"]),
+		scheduled_allowed: z.boolean(),
+	})
+	.strict();
+export type ToolPolicy = z.infer<typeof toolPolicySchema>;
 export type CanonicalTool = {
 	name: string;
 	description: string;
 	inputSchema: z.ZodType;
 	outputSchema: z.ZodType;
-	readOnly: boolean;
+	policy: ToolPolicy;
 	invoke: (input: unknown) => Promise<ReturnType<typeof formatToolResult>>;
 };
 const registries = new WeakMap<McpServer, Map<string, CanonicalTool>>();
@@ -990,19 +997,29 @@ export async function invokeCanonicalTool(server: McpServer, name: string, input
 export function registerSccTool<S extends z.ZodType>(
 	server: McpServer,
 	name: string,
-	config: { inputSchema: S; [key: string]: unknown },
+	config: {
+		inputSchema: S;
+		policy: ToolPolicy;
+		annotations?: Record<string, unknown>;
+		_meta?: Record<string, unknown>;
+		[key: string]: unknown;
+	},
 	handler: (input: z.infer<S>) => Promise<DomainResult>,
 ) {
 	const schema = outputSchemas[name];
 	if (!schema) throw new Error(`Missing output schema for ${name}`);
-	const readOnly = reads.has(name);
+	const { policy: declaredPolicy, ...mcpConfig } = config;
+	const toolPolicy = Object.freeze(toolPolicySchema.parse(declaredPolicy));
+	const readOnly = toolPolicy.kind === "read";
+	// The existing v4 result/receipt convention is unchanged; reject contradictory declarations.
+	if (readOnly !== reads.has(name)) throw new Error(`Inconsistent read policy for ${name}`);
 	const authorization = z
 		.object({ confirmed: z.literal(true), request: z.string().trim().min(1).max(1000) })
 		.describe(
 			"Explicit user request/confirmation, never inference or disappearance. Required for semantic writes on either client.",
 		);
 	const extendedInputSchema =
-		!readOnly && name !== "claim_assessment_prompt" && config.inputSchema instanceof z.ZodObject
+		toolPolicy.kind === "user_write" && config.inputSchema instanceof z.ZodObject
 			? config.inputSchema.safeExtend({ user_authorization: authorization.optional() })
 			: config.inputSchema;
 	const inputSchema =
@@ -1020,11 +1037,11 @@ export function registerSccTool<S extends z.ZodType>(
 		const policy = policies.get(server);
 		const executionStart = performance.now();
 		if (!parsed.success) result = domainFailure("Invalid canonical tool input");
-		else if (!readOnly && name !== "claim_assessment_prompt" && policy?.scheduled)
+		else if (!toolPolicy.scheduled_allowed && policy?.scheduled)
 			result = domainFailure(
 				"Scheduled execution cannot perform semantic mutations; use a user interaction.",
 			);
-		else if (!readOnly && name !== "claim_assessment_prompt" && !args.user_authorization)
+		else if (toolPolicy.kind === "user_write" && !args.user_authorization)
 			result = domainFailure(
 				"Explicit user_authorization is required; inference is not authorization.",
 			);
@@ -1058,14 +1075,16 @@ export function registerSccTool<S extends z.ZodType>(
 		description: String(config.description ?? ""),
 		inputSchema,
 		outputSchema: schema,
-		readOnly,
+		policy: toolPolicy,
 		invoke,
 	});
 	registries.set(server, registry);
 	return server.registerTool(
 		name,
 		{
-			...config,
+			...mcpConfig,
+			annotations: { ...config.annotations, readOnlyHint: readOnly },
+			_meta: { ...config._meta, "scc/policy": toolPolicy },
 			inputSchema: compactWireSchema(inputSchema),
 			outputSchema: compactWireSchema(schema),
 		},
