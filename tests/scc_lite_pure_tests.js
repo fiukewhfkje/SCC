@@ -1,26 +1,10 @@
 const assert = require('assert');
 const crypto = require('crypto');
-const fs = require('fs');
 const path = require('path');
-const vm = require('vm');
-
-function formatDate(date, timeZone, pattern) {
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-  }).formatToParts(date).map((part) => [part.type, part.value]));
-  if (pattern === 'yyyy') return parts.year;
-  if (pattern === 'M') return String(Number(parts.month));
-  if (pattern === 'yyyy-MM-dd') return `${parts.year}-${parts.month}-${parts.day}`;
-  if (pattern === "yyyy-MM-dd'T'HH:mm:ss'Z'") {
-    return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}Z`;
-  }
-  throw new Error(`Unsupported test format: ${pattern}`);
-}
+const {loadAppsScript, formatDate} = require('./helpers/apps-script.cjs');
 
 function loadHooks(file, hookName, overrides = {}) {
-  const context = Object.assign({
+  const context = loadAppsScript(file, Object.assign({
     console,
     Utilities: {
       formatDate,
@@ -29,9 +13,7 @@ function loadHooks(file, hookName, overrides = {}) {
       DigestAlgorithm: {SHA_256: 'SHA_256'},
       computeDigest: (_algorithm, value) => Array.from(crypto.createHash('sha256').update(String(value), 'utf8').digest()),
     },
-  }, overrides);
-  vm.createContext(context);
-  vm.runInContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
+  }, overrides));
   return context[hookName];
 }
 

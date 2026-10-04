@@ -1,3 +1,4 @@
+import { jsonResponse as json } from "./helpers/http.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -26,13 +27,6 @@ const workerEnv = {
 	SCC_APPS_SCRIPT_URL: "https://script.google.com/macros/s/test/exec",
 	SCC_APPS_SCRIPT_SHARED_SECRET: "shared-secret",
 };
-
-function json(value, status = 200) {
-	return new Response(JSON.stringify(value), {
-		status,
-		headers: { "content-type": "application/json" },
-	});
-}
 
 async function withFetch(mock, callback) {
 	const original = globalThis.fetch;

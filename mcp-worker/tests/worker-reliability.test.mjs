@@ -1,3 +1,4 @@
+import { jsonResponse as json } from "./helpers/http.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -31,13 +32,6 @@ async function withFetch(mock, callback) {
 	} finally {
 		globalThis.fetch = original;
 	}
-}
-
-function json(value, status = 200, headers = {}) {
-	return new Response(JSON.stringify(value), {
-		status,
-		headers: { "content-type": "application/json", ...headers },
-	});
 }
 
 function sqliteNamespace(handler) {

@@ -1,3 +1,4 @@
+import { jsonResponse as json } from "./helpers/http.mjs";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -15,13 +16,6 @@ import {
 
 const OBSERVED_AT = "2026-08-29T12:00:00.000Z";
 const fixtureUrl = new URL("./fixtures/blackboard-collector.ics", import.meta.url);
-
-function json(value, status = 200, headers = {}) {
-	return new Response(JSON.stringify(value), {
-		status,
-		headers: { "Content-Type": "application/json", ...headers },
-	});
-}
 
 function oauthDecode(header) {
 	return Object.fromEntries(

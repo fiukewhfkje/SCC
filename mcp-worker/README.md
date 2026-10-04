@@ -1,5 +1,8 @@
 # SCC Lite production MCP
 
+See the [local testing guide](../docs/testing.md) for the complete repository
+verifier, focused suite commands, and shared test helpers.
+
 SCC has **one canonical tool registry/contract**, registered by `createServer`
 through `src/mcp-contract.ts`. `/mcp`, `/agent/mcp`, `/agent/tools/{tool}`, and
 generated OpenAPI are adapters over that registry, not separate generations or

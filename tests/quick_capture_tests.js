@@ -3,23 +3,20 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const {loadAppsScript} = require('./helpers/apps-script.cjs');
 
 const root = path.resolve(__dirname, '..');
-const quickCaptureSource = fs.readFileSync(path.join(root, 'SCC_Quick_Capture.gs'), 'utf8');
 const html = fs.readFileSync(path.join(root, 'QuickCapture.html'), 'utf8');
 
 function loadQuickCapture(overrides) {
-  const context = Object.assign({
+  return loadAppsScript(path.join(root, 'SCC_Quick_Capture.gs'), Object.assign({
     console,
     Utilities: {
       Charset: {UTF_8: 'UTF_8'},
       DigestAlgorithm: {SHA_256: 'SHA_256'},
       computeDigest: (_algorithm, value) => Array.from(crypto.createHash('sha256').update(String(value)).digest()),
     },
-  }, overrides);
-  vm.createContext(context);
-  vm.runInContext(quickCaptureSource, context, {filename: 'SCC_Quick_Capture.gs'});
-  return context;
+  }, overrides));
 }
 
 const properties = {

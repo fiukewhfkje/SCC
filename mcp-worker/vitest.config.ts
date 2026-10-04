@@ -1,14 +1,3 @@
-import { cloudflareTest } from "@cloudflare/vitest-plugin";
-import { defineConfig } from "vitest/config";
+import { workerTestConfig } from "./vitest.shared.ts";
 
-export default defineConfig({
-	plugins: [
-		cloudflareTest({
-			remoteBindings: false, // Tests must never invoke production AI.
-			wrangler: { configPath: "./wrangler.jsonc" },
-		}),
-	],
-	test: {
-		include: ["tests/**/*.worker.test.ts"],
-	},
-});
+export default workerTestConfig(["tests/**/*.worker.test.ts"]);
