@@ -20,6 +20,7 @@ import {
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
+import { SCC_CONTRACT_REVISION } from "./contract-revision.ts";
 import { bytesToBase64Url, hmacBase64Url, signedAppsScriptRequest } from "./apps-script-client.ts";
 import { prepareManualDoneRequest } from "./manual-done.ts";
 import type { CoursePlanProposal } from "./course-plan-import.ts";
@@ -293,7 +294,7 @@ const SCHOOLOGY_MAX_PAGES = 100;
 const MAX_CONTEXT_WINDOW_DAYS = 62;
 const MAX_COLLEGE_CONTEXT_WINDOW_DAYS = 370;
 const SCHOOLOGY_TIMEOUT_MS = 15_000;
-const SCC_WORKER_VERSION = "4.0.0";
+const SCC_WORKER_VERSION = SCC_CONTRACT_REVISION;
 const SCC_ROUTINE_CRON = "*/10 * * * *";
 const SCC_WORKER_PLACEMENT = "gcp:us-east4";
 
@@ -2252,7 +2253,7 @@ export function createServer(
 	scheduleMirror?: (promise: Promise<void>) => void,
 ) {
 	const server = new McpServer(
-		{ name: "SCC Lite MCP", version: "4.0.0" },
+		{ name: "SCC Lite MCP", version: SCC_CONTRACT_REVISION },
 		{ instructions: contextInstructions() },
 	);
 	setToolExecutionPolicy(server, { caller: principal.sub, scheduled: principal.scheduled });

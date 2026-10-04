@@ -170,7 +170,7 @@ test("both consumers publish one canonical contract, writes require user confirm
 			canonicalTools(muse).map((t) => [t.name, t.description]),
 		);
 		const spec = agentOpenApi("https://scc.test", contextInstructions(), muse);
-		assert.equal(spec.info.version, "4.0.0");
+		assert.equal(spec.info.version, "4.0.1");
 		assert.ok(spec.paths["/agent/tools/set_work_status"]);
 		assert.ok(spec.paths["/agent/tools/query_database_readonly"]);
 		assert.ok(!spec.paths["/agent/assessment"]);

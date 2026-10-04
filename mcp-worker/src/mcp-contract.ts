@@ -1,6 +1,11 @@
 import { payloadProfile } from "./performance.ts";
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
+import {
+	SCC_CONTRACT_REVISION,
+	USER_AUTHORIZATION_INSTRUCTIONS,
+	schemaFingerprint,
+} from "./contract-revision.ts";
 
 import {
 	completionState,
@@ -948,14 +953,17 @@ export function compactNullableSchema(value: unknown): any {
 
 // Standard Schema adapter changes only JSON Schema serialization; validation remains Zod's.
 export function compactWireSchema<S extends z.ZodType>(schema: S) {
+	const cache = new Map<string, ReturnType<typeof compactNullableSchema>>();
 	const convert = (io: "input" | "output") => {
+		if (cache.has(io)) return cache.get(io)!;
 		const inline = compactNullableSchema(z.toJSONSchema(schema, { io, target: "draft-7" }));
 		const referenced = compactNullableSchema(
 			z.toJSONSchema(schema, { io, target: "draft-7", reused: "ref" }),
 		);
-		return JSON.stringify(referenced).length < JSON.stringify(inline).length
-			? referenced
-			: inline;
+		const result =
+			JSON.stringify(referenced).length < JSON.stringify(inline).length ? referenced : inline;
+		cache.set(io, result);
+		return result;
 	};
 	return {
 		"~standard": {
@@ -983,11 +991,22 @@ export type CanonicalTool = {
 	inputSchema: z.ZodType;
 	outputSchema: z.ZodType;
 	policy: ToolPolicy;
+	schemaFingerprint: string;
 	invoke: (input: unknown) => Promise<ReturnType<typeof formatToolResult>>;
 };
 const registries = new WeakMap<McpServer, Map<string, CanonicalTool>>();
 export function canonicalTools(server: McpServer) {
 	return [...(registries.get(server)?.values() ?? [])];
+}
+export function canonicalContract(server: McpServer) {
+	return {
+		revision: SCC_CONTRACT_REVISION,
+		schema_fingerprint: schemaFingerprint(
+			canonicalTools(server)
+				.map((tool) => ({ name: tool.name, schema_fingerprint: tool.schemaFingerprint }))
+				.sort((a, b) => a.name.localeCompare(b.name)),
+		),
+	};
 }
 export async function invokeCanonicalTool(server: McpServer, name: string, input: unknown) {
 	const tool = registries.get(server)?.get(name);
@@ -1013,38 +1032,71 @@ export function registerSccTool<S extends z.ZodType>(
 	const readOnly = toolPolicy.kind === "read";
 	// The existing v4 result/receipt convention is unchanged; reject contradictory declarations.
 	if (readOnly !== reads.has(name)) throw new Error(`Inconsistent read policy for ${name}`);
+	if (toolPolicy.kind === "user_write" && !(config.inputSchema instanceof z.ZodObject))
+		throw new Error(`user_write requires an extensible object schema: ${name}`);
 	const authorization = z
 		.object({ confirmed: z.literal(true), request: z.string().trim().min(1).max(1000) })
+		.strict()
 		.describe(
-			"Explicit user request/confirmation, never inference or disappearance. Required for semantic writes on either client.",
+			"Required explicit user instruction. Set confirmed=true and copy the actual user request; clear natural-language completion or referential confirmation in context is sufficient. Never inference, provider data, or scheduled execution.",
 		);
 	const extendedInputSchema =
 		toolPolicy.kind === "user_write" && config.inputSchema instanceof z.ZodObject
-			? config.inputSchema.safeExtend({ user_authorization: authorization.optional() })
+			? config.inputSchema.safeExtend({ user_authorization: authorization })
 			: config.inputSchema;
 	const inputSchema =
 		extendedInputSchema instanceof z.ZodObject
 			? extendedInputSchema.strict()
 			: extendedInputSchema;
+	const description = [
+		String(config.description ?? ""),
+		...(toolPolicy.kind === "user_write" ? [USER_AUTHORIZATION_INSTRUCTIONS] : []),
+	].join("\n\n");
+	const wireInput = compactWireSchema(inputSchema);
+	const wireOutput = compactWireSchema(schema);
+	const annotations = { ...config.annotations, readOnlyHint: readOnly };
+	const contract = {
+		revision: SCC_CONTRACT_REVISION,
+		schema_fingerprint: schemaFingerprint({
+			name,
+			description,
+			policy: toolPolicy,
+			annotations,
+			securitySchemes: config._meta?.securitySchemes,
+			inputSchema: wireInput["~standard"].jsonSchema.input(),
+			outputSchema: wireOutput["~standard"].jsonSchema.output(),
+		}),
+	};
 	const invoke = async (input: unknown) => {
 		const started = performance.now();
 		const parsed = inputSchema.safeParse(input);
 		const validationMs = performance.now() - started;
 		const args = parsed.success ? { ...(parsed.data as Record<string, unknown>) } : {};
+		// Validation failures still identify the caller's retry; never replace its valid ID.
+		if (!parsed.success && input && typeof input === "object") {
+			const mutationId = (input as Record<string, unknown>).mutation_id;
+			if (typeof mutationId === "string" && /^[A-Za-z0-9_-]{8,160}$/.test(mutationId))
+				args.mutation_id = mutationId;
+		}
 		if (!readOnly && name !== "refresh_blackboard_ics" && !args.mutation_id)
 			args.mutation_id = crypto.randomUUID();
 		let result: DomainResult;
 		const policy = policies.get(server);
 		const executionStart = performance.now();
-		if (!parsed.success) result = domainFailure("Invalid canonical tool input");
-		else if (!toolPolicy.scheduled_allowed && policy?.scheduled)
+		if (!toolPolicy.scheduled_allowed && policy?.scheduled)
 			result = domainFailure(
 				"Scheduled execution cannot perform semantic mutations; use a user interaction.",
 			);
-		else if (toolPolicy.kind === "user_write" && !args.user_authorization)
+		else if (
+			toolPolicy.kind === "user_write" &&
+			(!input ||
+				typeof input !== "object" ||
+				!(input as Record<string, unknown>).user_authorization)
+		)
 			result = domainFailure(
 				"Explicit user_authorization is required; inference is not authorization.",
 			);
+		else if (!parsed.success) result = domainFailure("Invalid canonical tool input");
 		else {
 			try {
 				result = await handler(args as z.infer<S>);
@@ -1067,15 +1119,27 @@ export function registerSccTool<S extends z.ZodType>(
 			caller: policy?.caller,
 			...measurement,
 		});
-		return { ...formatted, _meta: { performance: measurement } };
+		if (toolPolicy.kind === "user_write")
+			console.log("SCC_USER_WRITE_AUTHORIZATION", {
+				operation: name,
+				caller: policy?.caller,
+				scheduled: Boolean(policy?.scheduled),
+				mutation_id: args.mutation_id ?? null,
+				authorization_source: "arguments",
+				authorization_valid: parsed.success,
+				accepted: formatted.structuredContent.ok,
+				contract_revision: SCC_CONTRACT_REVISION,
+			});
+		return { ...formatted, _meta: { performance: measurement, "scc/contract": contract } };
 	};
 	const registry = registries.get(server) ?? new Map<string, CanonicalTool>();
 	registry.set(name, {
 		name,
-		description: String(config.description ?? ""),
+		description,
 		inputSchema,
 		outputSchema: schema,
 		policy: toolPolicy,
+		schemaFingerprint: contract.schema_fingerprint,
 		invoke,
 	});
 	registries.set(server, registry);
@@ -1083,10 +1147,11 @@ export function registerSccTool<S extends z.ZodType>(
 		name,
 		{
 			...mcpConfig,
-			annotations: { ...config.annotations, readOnlyHint: readOnly },
-			_meta: { ...config._meta, "scc/policy": toolPolicy },
-			inputSchema: compactWireSchema(inputSchema),
-			outputSchema: compactWireSchema(schema),
+			description,
+			annotations,
+			_meta: { ...config._meta, "scc/policy": toolPolicy, "scc/contract": contract },
+			inputSchema: wireInput,
+			outputSchema: wireOutput,
 		},
 		invoke,
 	);
