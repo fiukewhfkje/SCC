@@ -2,7 +2,8 @@
 
 This audit found and fixed a Quick Capture draft-loss path, a collector duplicate
 validation gap, and brittle provider backoff parsing. It also consolidated test
-setup and verification commands, added repository/Watch CI, and refreshed
+setup and verification commands, hardened certification result parsing, added
+repository/Watch CI, and refreshed
 compatible locked dependencies. The baseline and the combined changes pass the
 complete local verifier. Published dependency advisories went from nine entries
 to zero.
@@ -123,14 +124,35 @@ regressions:
 
 All pre-existing Node test titles and assertion-method sequences were compared
 before and after the consolidation and are identical. The consolidation-only
-branch still passes 437 Node and 227 Worker tests. Frozen fixture files and the
+branch initially passed 437 Node and 227 Worker tests. Frozen fixture files and the
 15 Worker + 2 source-rotation certification gate were not changed. The final
-442 Node count comes from five additional collector regression cases, not from
+444 Node count comes from five collector and two certification-runner regression cases, not from
 renaming existing tests or counting helpers as tests.
 
 The setup changes remove repeated boilerplate. Test files remain grouped by
 behavior and runtime; merging them into one large file would make failures
 harder to isolate. Historical fixture campaigns retain their own assertions.
+
+**Finding: colored CI output falsely failed the certification wrapper**
+
+The first GitHub run exposed an existing runner defect that did not appear in
+the uncolored local baseline. All 15 Worker certification tests passed, but
+ANSI control sequences interrupted the console-text regex, so the wrapper
+reported FAIL. The actual source-rotation tests also passed.
+
+The wrapper now checks a temporary Vitest JSON report for successful execution,
+exactly 15 total/passed tests, and zero failed/pending tests. It independently
+requires a zero runner exit. Source rotation uses explicit TAP output and its
+exact two-test/pass/zero-failure summary. Reports are created in a fresh
+temporary directory and removed when the runner exits. `npx --no-install`
+prevents a missing local runner from downloading a substitute.
+
+Two end-to-end runner regressions simulate colored Vitest display output and
+check that structured success passes, while fewer cases, skipped/failed cases,
+invalid JSON, and a nonzero runner exit still fail. The real source-rotation
+fixtures execute in those tests. Actual Worker certification also passes with
+`FORCE_COLOR=1`. The 15+2 release requirement was preserved; no assertions or
+frozen cases were relaxed to obtain a green run.
 
 **Dependency advisories and compatible updates**
 
@@ -176,9 +198,9 @@ All rows below ran in this managed Linux environment with Node 24.19.0.
 | State | Worker Node tests | Worker Vitest tests | Certification |
 | --- | --- | --- | --- |
 | Latest main baseline | 437 passed | 227 passed, 33 files | 17 passed |
-| Test consolidation alone | 437 passed | 227 passed, 33 files | 17 passed |
+| Test consolidation before runner regressions | 437 passed | 227 passed, 33 files | 17 passed |
 | Dependency refresh alone | 437 passed | 227 passed, 33 files | 17 passed |
-| All four branches combined | 442 passed | 227 passed, 33 files | 17 passed |
+| All four branches combined, including runner regressions | 444 passed | 227 passed, 33 files | 17 passed |
 
 The combined verifier additionally passed the benchmark self-test, all three
 Apps Script/frontend suites, all three Apps Script syntax checks, the portable
@@ -206,7 +228,9 @@ A Worker release still requires the existing candidate SCHOOL bridge
 pre-traffic gate. Dry-run builds do not satisfy that live gate.
 
 Native macOS/Watch tests and physical device checks cannot run in this Linux
-executor. The new macOS CI job provides the native test route; physical
+executor. The new macOS CI job passed the widget guard and all 29 native
+delivery tests in the [initial CI run](https://github.com/fiukewhfkje/SCC-Lite/actions/runs/37234564809).
+That run also exposed the colored-output wrapper defect described above. Physical
 Chromebook Escape behavior, Watch rendering/install, dictation delivery and
 live provider collection remain outside the local evidence above.
 

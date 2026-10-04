@@ -61,7 +61,10 @@ Root suites are discovered through `tests/*_tests.js`. Worker Node suites use
 Helpers live outside those patterns so they are not counted as tests.
 
 Certification intentionally retains its separate runner and exact 15 Worker +
-2 source-rotation count gate. See the
+2 source-rotation count gate. The Worker count comes from a temporary Vitest
+JSON report; source rotation uses TAP summary counts. Colored terminal output
+does not decide whether certification passed. Missing/invalid reports, skipped
+or failed cases, wrong counts, and nonzero runner exits fail the gate. See the
 [certification guide](../mcp-worker/tests/certification/README.md) for its frozen
 fixtures, assertions, and release requirements. Do not relax that gate to hide
 a missing or failing case.
