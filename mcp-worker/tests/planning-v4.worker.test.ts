@@ -100,6 +100,17 @@ it("morning prompt is atomically once, cutoff preserves unresolved informational
 		expect(
 			(output.context.planning_evidence as any).courses[0].school_work[0].actionability,
 		).toBe("INFORMATIONAL");
+		state.storage.sql.exec(
+			"UPDATE work_items SET due_at=?,title=?",
+			"2026-10-06T14:00:00Z",
+			"Renamed work",
+		);
+		output = await r.planningRead(day, day, day, new Date(`${day}T19:00:00Z`));
+		expect((output.context.assessment_questions as any[])[0]).toMatchObject({
+			date: day,
+			state: "UNRESOLVED",
+			prompt_eligible: false,
+		});
 		expect(state.storage.sql.exec("SELECT * FROM assessment_prompts").toArray()).toHaveLength(
 			1,
 		);

@@ -184,11 +184,21 @@ export async function planningContext<T extends Row>(
 			JSON.stringify([row.work_id, row.assessment_date]),
 		),
 	);
+	const promptedDates = new Map<string, string>();
+	for (const prompt of rows(input.assessment_prompts))
+		if (text(prompt.assessment_date) > (promptedDates.get(text(prompt.work_id)) ?? ""))
+			promptedDates.set(text(prompt.work_id), text(prompt.assessment_date));
 	const normalizeLifecycle = (item: Row, section: string, today: string, date: string): Row => {
 		const decision = classifications.get(text(item.work_id));
 		const classification = text(decision?.classification) || "UNCLASSIFIED";
 		const assessmentDate =
 			classification === "ASSESSMENT" ? text(decision?.assessment_date) || date : date;
+		// Keep the unanswered question anchored to the date that was actually asked;
+		// provider rescheduling/renaming must not restart its cutoff or erase it.
+		const questionDate =
+			classification === "UNCLASSIFIED"
+				? promptedDates.get(text(item.work_id)) || assessmentDate
+				: assessmentDate;
 		const resolved = assessmentLifecycle(
 			{ ...item, assessment_classification: classification },
 			section,
@@ -198,15 +208,16 @@ export async function planningContext<T extends Row>(
 		if (
 			item.resolution_basis === "PRE_CUTOVER_HISTORY" &&
 			classification === "UNCLASSIFIED" &&
+			!promptedDates.has(text(item.work_id)) &&
 			!resolved.assessment_kind
 		)
 			return resolved;
 		return provisionalAssessment(
 			resolved,
-			assessmentDate,
+			questionDate,
 			today,
 			now,
-			prompts.has(JSON.stringify([item.work_id, assessmentDate])),
+			prompts.has(JSON.stringify([item.work_id, questionDate])),
 		);
 	};
 	const preCutover = (date: unknown, work?: Row) => {

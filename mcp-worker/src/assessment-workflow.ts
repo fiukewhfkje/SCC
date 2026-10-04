@@ -40,7 +40,7 @@ export function provisionalAssessment(
 		item.completion_state === "DONE" ||
 		item.manual_completion_state === "NOT_DONE" ||
 		item.requirement === "OPTIONAL" ||
-		!suggestsAssessment(item.title)
+		(!prompted && !suggestsAssessment(item.title))
 	)
 		return item;
 	const clock = assessmentClock(now);

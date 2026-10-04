@@ -1,6 +1,7 @@
 # SCC planning/MCP v4 release report
 
-Status: implemented, committed, validated and prepared for an **unmerged PR**.
+Status: implemented, committed and validated. [PR #1](https://github.com/fiukewhfkje/SCC-Lite/pull/1)
+is **open and unmerged**.
 The user requested leaving merge/deployment to a fresh thread tomorrow because
 published environment credentials are not visible in this session. No production
 migration, deployment, consumer reconfiguration or coursework mutation was made.
@@ -52,7 +53,8 @@ the prompt once before **15:00 America/New_York**; ask only if should_ask=true.
 YES writes ASSESSMENT/date; NO persists NOT_ASSESSMENT. At exactly 15:00 an
 unanswered question becomes informational UNRESOLVED, with no completion or
 normal-homework inference. Saved prompt metadata retains the unresolved record
-through cache disappearance. Nearby upcoming candidates remain in the requested
+through cache disappearance and preserves the asked date across provider
+rescheduling/renaming. Nearby upcoming candidates remain in the requested
 window; at most two low-priority unresolved questions are returned. Answer the
 actual planning question first. Resolved decisions suppress repeated prompts.
 
@@ -82,8 +84,7 @@ The reproducible fixture-only benchmark uses Node SQLite with the production
 repository, six synthetic courses, 600 old document lines plus current
 instructions, and 100 old completions; five warmups and 20 measured samples.
 It compares deployed v3 source `a262dcb` against v4 on the same fixture. Values
-are **local repository execution**, not production HTTP latency. Zero values
-below mean the operation was unavailable in v3, not a zero-latency operation.
+are **local repository execution**, not production HTTP latency. A dash below means the operation was unavailable in v3.
 
 | Operation | Before median ms | After median ms | Before bytes | After bytes |
 | --- | ---: | ---: | ---: | ---: |
@@ -92,8 +93,8 @@ below mean the operation was unavailable in v3, not a zero-latency operation.
 | detailed | 17.680 | 19.940 | 1477539 | 1450390 |
 | status | 0.814 | 0.779 | 638 | 638 |
 | source_note | 0.173 | 0.181 | 434 | 434 |
-| work_note | 0.000 | 0.195 | unavailable | 413 |
-| assessment | 0.000 | 0.146 | unavailable | 449 |
+| work_note | — | 0.195 | unavailable | 413 |
+| assessment | — | 0.146 | unavailable | 449 |
 
 Synthetic planning size drops **90.9%**. Ordinary planning build drops about
 **45%**; JSON serialization drops from about 0.26 ms to 0.04 ms. Detailed remains
@@ -152,6 +153,8 @@ Raw results: [planning-v4-benchmarks.json](payload/planning-v4-benchmarks.json).
 - Certification: **17/17** (15 Worker plus 2 source-rotation cases) passed.
 - Final targeted checks after excerpt/timing cleanup: 40 Node and 11 Worker checks
   passed; the final full Node rerun also passed 432/432.
+- After the provider rename/reschedule safeguard, another 59 Node and 7 Worker
+  checks passed, together with TypeScript, lint and whitespace checks.
 - TypeScript, oxlint, generated-contract consistency, git diff whitespace checks
   and Wrangler production bundle dry run passed. Lint has SDK `_meta` naming
   warnings; Worker runs emit local teardown/alarm/sourcemap warnings without test
