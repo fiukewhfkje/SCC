@@ -1,5 +1,9 @@
 # SCC Lite production migration handoff
 
+> Historical August 2026 migration record. Its Google storage architecture and deployment
+> instructions are retired. See [the current Worker guide](mcp-worker/README.md) and
+> [the SQLite-only deployment record](docs/quarter-transition-deployment-2026-10-15.md).
+
 ## Production files
 
 - `SCC_Lite_Main.gs` is the HOME Apps Script. It owns recursive Schoology source discovery, current `SourceTargets`, `HomeSourceCache`, and the authenticated Apps Script API used by the Worker.

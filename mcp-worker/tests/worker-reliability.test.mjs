@@ -1078,6 +1078,63 @@ test("scheduled SCHOOL collection must use the authenticated self-relay, never A
 		assert.equal(scheduledBody.match(new RegExp(`"${provider}"`, "g"))?.length, 1);
 });
 
+test("scheduled failures stay visible after both provider groups have been attempted", async () => {
+	for (const failure of ["relay", "configuration", "ingestion", "source"]) {
+		let directAttempts = 0;
+		let relayAttempts = 0;
+		const env = {
+			SCHOOL_BRIDGE_RELAY_URL: "https://worker.example/internal/school-collector-relay",
+			SCHOOL_BRIDGE_SECRET: "fixture-secret",
+			SCC_SQLITE: sqliteNamespace(async (url) => {
+				const path = new URL(String(url)).pathname;
+				if (path === "/collectors/config") {
+					directAttempts++;
+					if (failure === "configuration") return json({}, 503);
+					return json({
+						sources:
+							failure === "source"
+								? [
+										{
+											source_id: "fixture",
+											owner: "HOME",
+											source_type: "DOC",
+											metadata_json: JSON.stringify({
+												file_id: "fixture-file",
+												collector_scope_id: "fixture-section",
+											}),
+										},
+									]
+								: [],
+						courses: [],
+						state:
+							failure === "ingestion"
+								? []
+								: [
+										{
+											source_id: "collector:schoology",
+											last_observed_at: new Date().toISOString(),
+										},
+									],
+						health: [],
+						write_budget: { mode: "NORMAL" },
+					});
+				}
+				if (path === "/collectors/ingest") return json({ ok: false });
+				throw new Error(`Unexpected SQLite request: ${path}`);
+			}),
+		};
+		await assert.rejects(
+			scheduled({}, env, {}, async () => {
+				relayAttempts++;
+				return new Response(null, { status: failure === "relay" ? 503 : 200 });
+			}),
+			/Scheduled collection failed/,
+		);
+		assert.equal(relayAttempts, 1, failure);
+		assert.equal(directAttempts, 1, failure);
+	}
+});
+
 test("production assembly preserves canonical SCHOOL ManualState through planning", async () => {
 	const canonical = {
 		work_id: "stats-book",

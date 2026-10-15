@@ -222,6 +222,27 @@ See Cloudflare's documentation for
 [version metadata](https://developers.cloudflare.com/workers/runtime-apis/bindings/version-metadata/),
 and [preview-URL limitations](https://developers.cloudflare.com/workers/versions-and-deployments/preview-urls/).
 
+After promotion, apply triggers and verify actual scheduled collection before calling
+the release complete. Version uploads do not apply trigger configuration. Capture the
+promotion time in UTC and run:
+
+```sh
+npx wrangler triggers deploy
+npm run verify:contract
+npm run verify:scheduled -- \
+  --expected-version <promoted-version-uuid> \
+  --expected-commit <full-candidate-git-commit> \
+  --since <promotion-time-in-ISO-8601>
+```
+
+The scheduled gate performs read-only diagnostics. Every active source must record
+successful refreshes after the supplied time in two consecutive ten-minute slots,
+with healthy coverage and clean integrity. Cached health and repeated observations
+of one refresh cannot pass. Allow up to 25 minutes; a timeout blocks completion and
+requires investigation. Scheduled handler failures propagate after both provider
+groups have been attempted, and structured start/finish logs identify the deployed
+version without including source contents or credentials.
+
 Add the deployed `/mcp` URL as a custom MCP connector in ChatGPT. Leave authentication on the connector’s OAuth flow; do not configure an arbitrary header or bearer token manually.
 
 ## Local production benchmark authentication

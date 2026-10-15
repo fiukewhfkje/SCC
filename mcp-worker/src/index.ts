@@ -4157,31 +4157,50 @@ export class SccAuthState {
 }
 
 export async function scheduled(
-	_controller: ScheduledController,
+	controller: ScheduledController,
 	env: SccEnv,
 	_ctx: ExecutionContext,
 	fetchImpl: typeof fetch = fetch,
 ) {
+	const execution = {
+		cron: controller.cron,
+		scheduled_at: Number.isFinite(controller.scheduledTime)
+			? new Date(controller.scheduledTime).toISOString()
+			: null,
+		worker_version_id: env.CF_VERSION_METADATA?.id ?? null,
+		build_commit: workerBuildCommit(env),
+	};
+	console.log("SCC_SCHEDULED_COLLECTION_STARTED", execution);
+	const failures: string[] = [];
 	// Direct Cloudflare scheduled-event egress to Apps Script reproducibly receives Google's
 	// HTML 403 before doPost(), while normal Worker fetch-context egress succeeds. Keep this
 	// authenticated self-relay unless that distinction is revalidated in production.
 	try {
 		await invokeSchoolCollectorRelay(env, fetchImpl);
 	} catch (error) {
+		failures.push("SCHOOL_RELAY");
 		console.error("SCHOOL collector relay request failed", {
 			error: safeErrorMessage(error),
 		});
 	}
 	try {
-		await runConfiguredCollectors(
+		const result = await runConfiguredCollectors(
 			env,
 			new Set<CollectorProvider>(["HOME_GOOGLE", "SCHOOLOGY", "BLACKBOARD_ICS"]),
 		);
+		if (!result.ok) failures.push("DIRECT_COLLECTORS");
 	} catch (error) {
+		failures.push("DIRECT_COLLECTORS");
 		console.error("Direct collector run failed", {
 			error: safeErrorMessage(error),
 		});
 	}
+	console.log("SCC_SCHEDULED_COLLECTION_FINISHED", {
+		...execution,
+		ok: failures.length === 0,
+		failed_groups: failures,
+	});
+	if (failures.length) throw new Error(`Scheduled collection failed: ${failures.join(", ")}`);
 }
 
 export default {
