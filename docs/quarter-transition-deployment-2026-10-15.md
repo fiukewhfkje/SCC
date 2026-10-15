@@ -29,4 +29,35 @@ The removed cases cover retired storage implementations; canonical coverage rema
 The production authority snapshot is captured privately before promotion for an exact
 after-deployment comparison.
 
-Final deployment identity and live results will be recorded after promotion.
+## Production verification
+
+PR #10 merged as `68af14f7a1a42a172915af39abe750bd60a1f44c` after Linux
+repository verification and macOS Watch delivery checks passed. Its tree matches
+tested build `71418afe2d6e928182e66d79fd65a09cadd4a08c` exactly.
+
+Worker version `661838dc-24f1-490b-b9be-59ea56a66967` serves 100% of traffic,
+with contract revision 4.0.3, unchanged `gcp:us-east4` placement and neither retired
+storage credential. Source bytes match the validated upload. The SCHOOL pretraffic
+gate, MCP/OpenAPI contract verifier and agent HTTPS/MCP smoke passed before promotion.
+The raw contract verifier and live reliability audit passed again in production:
+22 tools with output schemas, all six response schema checks, clean integrity,
+COMPLETE coverage, matching planning projections and zero audit failures.
+
+HOME deployment version 32 is the HTTP tombstone. The school owner deployed version
+10 on the existing SCHOOL deployment ID; authenticated probes then verified the
+production reader and configured source access. The SCHOOL manifest and URL remain
+unchanged. No teacher source was edited.
+
+At 20:26 UTC production health was HEALTHY. Schema 20 is installed, the retired
+delivery table is absent and all retired delivery/snapshot checkpoints are gone.
+An exact pre/post comparison preserved six source notes, 140 legacy completion rows,
+90 manual states, 65 aliases, 234 completion provenance rows, one work note, 40 manual
+tasks, 257 entity-version rows and all 85 CSA dated rows including stable references,
+literal text and structures. Private snapshots and hashes remain outside Git.
+
+Wrangler's current version-secret API returned an error. The installed older CLI
+could remove credentials but omitted region placement when copying a version. The
+guard rejected that unpromoted candidate. An isolated temporary copy of that CLI
+preserved the existing region while performing the same version-copy operation;
+the final candidate passed the full configuration guard. No repository dependency
+or provider authentication was changed for this workaround.
