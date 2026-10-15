@@ -35,7 +35,7 @@ PR #10 merged as `68af14f7a1a42a172915af39abe750bd60a1f44c` after Linux
 repository verification and macOS Watch delivery checks passed. Its tree matches
 tested build `71418afe2d6e928182e66d79fd65a09cadd4a08c` exactly.
 
-Worker version `661838dc-24f1-490b-b9be-59ea56a66967` serves 100% of traffic,
+At 20:25 UTC, Worker version `661838dc-24f1-490b-b9be-59ea56a66967` served 100% of traffic,
 with contract revision 4.0.3, unchanged `gcp:us-east4` placement and neither retired
 storage credential. Source bytes match the validated upload. The SCHOOL pretraffic
 gate, MCP/OpenAPI contract verifier and agent HTTPS/MCP smoke passed before promotion.
@@ -61,3 +61,35 @@ guard rejected that unpromoted candidate. An isolated temporary copy of that CLI
 preserved the existing region while performing the same version-copy operation;
 the final candidate passed the full configuration guard. No repository dependency
 or provider authentication was changed for this workaround.
+
+## Collector scheduling recovery — 22:29 UTC
+
+After the earlier verification, the deployed release completed six scheduled cycles
+through 21:20 UTC. Collector state and Cloudflare invocation metrics then show no
+further scheduled attempts, although HTTP reads, canonical integrity, provider
+configuration and the write budget remained healthy. This was a scheduling interruption;
+there is no evidence of a broken teacher Sheet import or SQLite ingestion path.
+The platform's underlying reason for stopping invocations remains unconfirmed.
+
+Reapplying the existing trigger preserved its old control-plane record. The same
+`*/10 * * * *` trigger was recreated at 22:26 UTC. PR #11 merged as
+`57c4c6a4d7020ea2ffa494f0d5b7280f3a4e183f`; its tree matches build
+`eedd1e138a5b32f26d5bf1036f4a7c30e836690e`. A normal version upload produced
+`c4d0c0d5-1944-40a6-834c-9e5b42f68777`, promoted to 100% at 22:29 UTC.
+SCHOOL version 10 remains unchanged and its authenticated source probes pass.
+
+Scheduled failures now propagate after both provider groups have been attempted,
+with safe start/finish logs tied to the deployed version. The new read-only release
+gate requires every active source to refresh after promotion in two consecutive
+ten-minute slots. Existing healthy cached data cannot certify scheduled operation.
+The retired migration handoff is explicitly marked historical.
+
+Validation passed: 434 Node tests, 218 Worker tests, 29 Watch tests, 17 certifications,
+provider/syntax checks, TypeScript, lint, dry-run, and Linux/macOS CI. Production
+MCP/OpenAPI and agent HTTPS/MCP checks passed with the unchanged 4.0.3 public contract.
+The 22:40 scheduled execution completed successfully; all six sources refreshed.
+The 22:41 live reliability audit passed with HEALTHY status, clean integrity,
+COMPLETE planning coverage and zero failures. Exact user-authority snapshots and
+all 85 CSA dated rows matched the baseline after that real collection cycle.
+
+The final scheduled-cycle gate result is recorded in [PR #11](https://github.com/fiukewhfkje/SCC-Lite/pull/11).
