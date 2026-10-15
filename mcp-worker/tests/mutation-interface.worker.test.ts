@@ -31,15 +31,7 @@ it("real SQLite mutation payloads keep caller state and omit operational account
 		const result = formatToolResult(name, { data: raw });
 		expect(result.isError).not.toBe(true);
 		const value = result.structuredContent.data!;
-		for (const field of [
-			"writes",
-			"write_budget",
-			"timing_ms",
-			"google_mirror",
-			"downstream_mirror",
-			"phase6_status",
-			"generation",
-		])
+		for (const field of ["writes", "write_budget", "timing_ms", "generation"])
 			expect(value[field]).toBeUndefined();
 		expect(value.entity_version).toBe(raw.entity_version);
 		expect(value.changed).toBe(raw.changed);

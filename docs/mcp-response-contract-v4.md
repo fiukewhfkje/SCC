@@ -3,7 +3,7 @@
 This is the current contract for ChatGPT `/mcp`, Muse `/agent/mcp`, and
 `/agent/tools/{tool_name}`. All 22 tools execute one canonical registry in
 `mcp-worker/src/mcp-contract.ts`. OpenAPI `/agent/openapi.json` is generated from
-that registry and reports API version 4.0.2. The Worker version is 4.0.2;
+that registry and reports API version 4.0.3. The Worker version is 4.0.3;
 MCP envelopes and planning semantics are 4.0. The college wire encoding remains
 `factored-college-v1`; expand its defaults and evidence tables before interpreting.
 

@@ -358,22 +358,11 @@ test("mutation success omits operational telemetry while preserving canonical re
 			...fixtures.mark_done,
 			writes: { application_rows: 1 },
 			write_budget: { used_rows: 100 },
-			phase6_status: { generation: 2 },
-			delivery_scheduling: { alarm_rows: 1 },
-			google_mirror: { status: "QUEUED_DURABLE" },
 			timing_ms: { worker_total: 10 },
 		},
 	});
 	assert.notEqual(result.isError, true);
-	for (const key of [
-		"writes",
-		"write_budget",
-		"phase6_status",
-		"delivery_scheduling",
-		"google_mirror",
-		"timing_ms",
-		"generation",
-	])
+	for (const key of ["writes", "write_budget", "timing_ms", "generation"])
 		assert.equal(result.structuredContent.data[key], undefined);
 	assert.equal(result.structuredContent.data.entity_version, 1);
 	assert.equal(result.structuredContent.mutation.mutation_id, receipt.mutation_id);

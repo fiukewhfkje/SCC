@@ -111,6 +111,7 @@ it("schema 15 drains only pending legacy captures once, retaining the archive an
 		sql.exec("DROP TABLE IF EXISTS assessment_classifications");
 		sql.exec("DROP TABLE IF EXISTS assessment_prompts");
 		sql.exec("DROP TABLE IF EXISTS work_notes");
+		sql.exec("DELETE FROM _sql_schema_migrations WHERE version=20");
 		sql.exec("DELETE FROM _sql_schema_migrations WHERE version=19");
 		sql.exec("DELETE FROM _sql_schema_migrations WHERE version=16");
 		sql.exec("DELETE FROM _sql_schema_migrations WHERE version=15");

@@ -199,7 +199,6 @@ describe("collector to canonical SQLite ingestion", () => {
 				status: "APPLIED",
 				created_work_items: 1,
 				upserted_evidence: 1,
-				google_outbox_entries: 0,
 			});
 			const work = repository.getById<Record<string, any>>(
 				"work_items",
@@ -225,7 +224,6 @@ describe("collector to canonical SQLite ingestion", () => {
 				observability_rows_written: 2,
 				created_work_items: 0,
 				upserted_evidence: 0,
-				google_outbox_entries: 0,
 				write_budget: {
 					profile: "PAID_MIGRATION",
 					operation_category: "collector_canonical_ingestion",
@@ -260,9 +258,7 @@ describe("collector to canonical SQLite ingestion", () => {
 				observability_rows_written: 2,
 				updated_work_items: 1,
 				upserted_evidence: 1,
-				google_outbox_entries: 0,
 			});
-			expect(repository.count("google_mirror_outbox")).toBe(0);
 		});
 	});
 
@@ -315,7 +311,6 @@ describe("collector to canonical SQLite ingestion", () => {
 			expect(
 				repository.getById("legacy_manual_done", "item_key", "schoology:legacy:assignment"),
 			).toMatchObject({ done: 1 });
-			expect(repository.count("google_mirror_outbox")).toBe(0);
 		});
 	});
 
@@ -370,7 +365,6 @@ describe("collector to canonical SQLite ingestion", () => {
 			});
 			expect(object.collectorIngestor.ingest(collected)).toMatchObject({
 				status: "APPLIED",
-				google_outbox_entries: 0,
 			});
 			const cached = repository
 				.collectorConfigurations()

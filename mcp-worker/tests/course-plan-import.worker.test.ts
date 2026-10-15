@@ -147,7 +147,7 @@ async function phase6Commit(
 }
 
 describe("AI-driven course-plan import", () => {
-	it("uses Phase 6 receipts, versions, generations, and the durable Google outbox", async () => {
+	it("uses Phase 6 receipts, versions, generations, atomically", async () => {
 		await withImporter("phase6-envelope", async (instance, repository) => {
 			seedCourse(repository);
 			const committed = await phase6Commit(
@@ -165,23 +165,6 @@ describe("AI-driven course-plan import", () => {
 			});
 			expect(repository.count("mutation_receipts")).toBe(1);
 			expect(repository.count("manual_entity_versions")).toBe(1);
-			expect(repository.count("google_mirror_outbox")).toBe(1);
-			const pending = repository.pendingGoogleOutbox(4, NOW);
-			expect(pending.entries[0]).toMatchObject({
-				operation: "import_course_plan",
-				payload: {
-					generation: 1,
-					domain: "course_plan",
-					state: {
-						source: expect.objectContaining({
-							logical_source_key: "official-syllabus",
-							source_version: "2026-08-15",
-							source_revision: "1",
-						}),
-						work_items: [expect.objectContaining({ title: "Chapter 1 SmartBook" })],
-					},
-				},
-			});
 		});
 	});
 
@@ -210,21 +193,14 @@ describe("AI-driven course-plan import", () => {
 				),
 			).rejects.toThrow("unresolved conflicts");
 			expect(repository.count("mutation_receipts")).toBe(0);
-			expect(repository.count("google_mirror_outbox")).toBe(0);
 			expect(repository.count("work_evidence")).toBe(1);
 		});
 	});
 
-	it("keeps exact Phase 6 reimport a true no-op with no generation or outbox", async () => {
+	it("keeps exact Phase 6 reimport a true no-op with no generation", async () => {
 		await withImporter("phase6-noop", async (instance, repository) => {
 			seedCourse(repository);
-			const first = await phase6Commit(
-				repository,
-				instance,
-				proposal(),
-				"syllabus_phase6_change",
-			);
-			repository.ackGoogleOutbox(1, 1, `course_plan:${COURSE_ID}:${first.preview.source_id}`);
+			await phase6Commit(repository, instance, proposal(), "syllabus_phase6_change");
 			const second = await phase6Commit(
 				repository,
 				instance,
@@ -239,8 +215,6 @@ describe("AI-driven course-plan import", () => {
 				entity_version: 1,
 				writes: { application_rows: 0, metadata_rows: 1 },
 			});
-			expect(repository.count("google_mirror_outbox")).toBe(0);
-			expect(repository.phase6Status().authority_generation).toBe(1);
 			const replay = await repository.mutateCoursePlan(
 				{
 					mutation_id: "syllabus_phase6_noop",
@@ -252,7 +226,6 @@ describe("AI-driven course-plan import", () => {
 				() => "2026-08-30T18:00:00.000Z",
 			);
 			expect(replay).toMatchObject({ replay: true, writes: { application_rows: 0 } });
-			expect(repository.count("google_mirror_outbox")).toBe(0);
 		});
 	});
 
@@ -293,16 +266,10 @@ describe("AI-driven course-plan import", () => {
 			expect(second.preview.items.map((item) => item.work_id)).toEqual(
 				first.preview.items.map((item) => item.work_id),
 			);
-			const pending = repository.pendingGoogleOutbox(4, LATER);
-			expect(pending.entries).toHaveLength(2);
-			expect(pending.entries[0]).toMatchObject({
-				generation: 1,
-				payload: { generation: 2 },
-			});
 		});
 	});
 
-	it("rejects stale Phase 6 course-plan versions without canonical or outbox changes", async () => {
+	it("rejects stale Phase 6 course-plan versions without canonical changes", async () => {
 		await withImporter("phase6-stale", async (instance, repository) => {
 			seedCourse(repository);
 			await phase6Commit(repository, instance, proposal(), "syllabus_stale_first");
@@ -311,9 +278,7 @@ describe("AI-driven course-plan import", () => {
 			await expect(
 				phase6Commit(repository, instance, revised, "syllabus_stale_rejected", 0, LATER),
 			).rejects.toThrow("STALE_VERSION");
-			expect(repository.phase6Status().authority_generation).toBe(1);
 			expect(repository.count("mutation_receipts")).toBe(1);
-			expect(repository.count("google_mirror_outbox")).toBe(1);
 		});
 	});
 	it("previews without mutation, then atomically imports a new plan", async () => {
@@ -761,7 +726,7 @@ describe("AI-driven course-plan import", () => {
 		});
 	});
 
-	it("rolls back Phase 6 receipt, version, generation, and outbox with the import", async () => {
+	it("rolls back Phase 6 receipt, version, generation,  with the import", async () => {
 		await withImporter("phase6-rollback", async (instance, repository) => {
 			seedCourse(repository);
 			const preview = await instance.coursePlanImporter.preview(proposal(), NOW);
@@ -781,8 +746,6 @@ describe("AI-driven course-plan import", () => {
 			expect(repository.count("work_evidence")).toBe(0);
 			expect(repository.count("mutation_receipts")).toBe(0);
 			expect(repository.count("manual_entity_versions")).toBe(0);
-			expect(repository.count("google_mirror_outbox")).toBe(0);
-			expect(repository.phase6Status().authority_generation).toBe(0);
 		});
 	});
 });

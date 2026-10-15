@@ -1,60 +1,39 @@
 import assert from "node:assert/strict";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import vm from "node:vm";
+import { selectRotatingGoogleSource } from "../../src/collectors/schoology-google-discovery.ts";
 import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const workerRoot = path.resolve(here, "../..");
-const repositoryRoot = path.resolve(workerRoot, "..");
 const fixtures = JSON.parse(
 	fs.readFileSync(path.join(here, "fixtures/import-regression-fixtures.json"), "utf8"),
 );
 
-function formatDate(date, timeZone, pattern) {
-	const parts = Object.fromEntries(
-		new Intl.DateTimeFormat("en-US", {
-			timeZone,
-			year: "numeric",
-			month: "2-digit",
-			day: "2-digit",
-			hour: "2-digit",
-			minute: "2-digit",
-			second: "2-digit",
-			hourCycle: "h23",
-		})
-			.formatToParts(date)
-			.map((part) => [part.type, part.value]),
-	);
-	if (pattern === "yyyy") return parts.year;
-	if (pattern === "M") return String(Number(parts.month));
-	if (pattern === "yyyy-MM-dd") return `${parts.year}-${parts.month}-${parts.day}`;
-	if (pattern === "yyyy-MM-dd'T'HH:mm:ss'Z'")
-		return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}Z`;
-	throw new Error(`Unsupported certification test format: ${pattern}`);
-}
-
 function loadHooks() {
-	const context = {
-		console,
-		Utilities: {
-			formatDate,
-			getUuid: () => "fixture-uuid",
-			Charset: { UTF_8: "UTF_8" },
-			DigestAlgorithm: { SHA_256: "SHA_256" },
-			computeDigest: (_algorithm, value) =>
-				Array.from(crypto.createHash("sha256").update(String(value), "utf8").digest()),
+	return {
+		selectSource(candidates, previous, now) {
+			const configured = /\/d\/([A-Za-z0-9_-]+)/.exec(previous.source_url)?.[1] || "";
+			const selected = selectRotatingGoogleSource(
+				candidates.map((c) => ({
+					fileId: c.google_file_id,
+					sourceType: c.google_type,
+					title: c.title,
+					path: c.schoology_path,
+					url: c.google_url,
+					order: c.order,
+				})),
+				configured,
+				now,
+			);
+			return {
+				candidate: selected && {
+					google_file_id: selected.fileId,
+					google_type: selected.sourceType,
+				},
+			};
 		},
 	};
-	vm.createContext(context);
-	vm.runInContext(
-		fs.readFileSync(path.join(repositoryRoot, "SCC_Lite_Main.gs"), "utf8"),
-		context,
-		{ filename: "SCC_Lite_Main.gs" },
-	);
-	return context.SCC_LITE_TEST_HOOKS;
 }
 
 test("F3 generic weekly discovery selects the newly authoritative current/next source", () => {

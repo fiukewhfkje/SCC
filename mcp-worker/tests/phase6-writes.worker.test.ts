@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import { buildSystemDiagnostic } from "../src/diagnostics.ts";
@@ -98,7 +98,7 @@ function request(
 }
 
 describe("Phase 6 SQLite-first manual writes", () => {
-	it("commits canonical state, receipt, version, generation, and outbox atomically", async () => {
+	it("commits canonical state, receipt, version, generation, atomically", async () => {
 		await withRepository("phase6-atomic", (repository) => {
 			const result = repository.mutateManual(request("mutation_atomic_0001"), () => T0);
 			expect(result).toMatchObject({
@@ -107,17 +107,11 @@ describe("Phase 6 SQLite-first manual writes", () => {
 				generation: 1,
 				entity_version: 1,
 				replay: false,
-				writes: { application_rows: 2, metadata_rows: 5, estimated_rows: 7 },
+				writes: { application_rows: 2, metadata_rows: 4, estimated_rows: 6 },
 			});
 			expect(repository.getById("legacy_manual_done", "item_key", ITEM)?.done).toBe(1);
 			expect(repository.count("mutation_receipts")).toBe(1);
 			expect(repository.count("manual_entity_versions")).toBe(1);
-			expect(repository.count("google_mirror_outbox")).toBe(1);
-			expect(repository.phase6Status()).toMatchObject({
-				authority_generation: 1,
-				google_generation: 0,
-				pending_outbox: 1,
-			});
 		});
 	});
 
@@ -155,7 +149,7 @@ describe("Phase 6 SQLite-first manual writes", () => {
 				created_at: T0,
 				updated_at: T0,
 			});
-			for (const [generation, itemKey, mutationId, now] of [
+			for (const [, itemKey, mutationId, now] of [
 				[1, "valid-completion:one", "diagnostic_manual_done_one", T1],
 				[2, "valid-completion:two", "diagnostic_manual_done_two", T2],
 			] as const) {
@@ -168,12 +162,6 @@ describe("Phase 6 SQLite-first manual writes", () => {
 					},
 					() => now,
 				);
-				repository.ackGoogleOutbox(
-					generation,
-					generation,
-					`legacy_manual_done:${itemKey}`,
-					now,
-				);
 			}
 			repository.mutateManual(
 				{
@@ -184,7 +172,6 @@ describe("Phase 6 SQLite-first manual writes", () => {
 				},
 				() => T2,
 			);
-			repository.ackGoogleOutbox(3, 3, `manual_state:${WORK}`, T2);
 
 			const diagnostic = repository.diagnosticSnapshot(
 				{
@@ -253,8 +240,6 @@ describe("Phase 6 SQLite-first manual writes", () => {
 			expect(repository.getById("legacy_manual_done", "item_key", ITEM)).toBeNull();
 			expect(repository.count("mutation_receipts")).toBe(0);
 			expect(repository.count("manual_entity_versions")).toBe(0);
-			expect(repository.count("google_mirror_outbox")).toBe(0);
-			expect(repository.phase6Status().authority_generation).toBe(0);
 		});
 	});
 
@@ -270,7 +255,6 @@ describe("Phase 6 SQLite-first manual writes", () => {
 				writes: { application_rows: 0, metadata_rows: 0, estimated_rows: 0 },
 			});
 			expect(repository.count("mutation_receipts")).toBe(1);
-			expect(repository.count("google_mirror_outbox")).toBe(1);
 			expect(() =>
 				repository.mutateManual(request("mutation_replay_0001", "unmark_done"), () => T2),
 			).toThrow("IDEMPOTENCY_CONFLICT");
@@ -290,15 +274,13 @@ describe("Phase 6 SQLite-first manual writes", () => {
 		const replay = await stub
 			.fetch("https://scc-sqlite.test/phase6/mutate", init)
 			.then((response) => response.json<Record<string, any>>());
-		expect(first.delivery_scheduling).toEqual({ alarm_rows: 1 });
+		expect(first.result.changed).toBe(true);
 		expect(replay.result).toMatchObject({ replay: true, writes: { estimated_rows: 0 } });
-		expect(replay.delivery_scheduling).toEqual({ alarm_rows: 0 });
 	});
 
-	it("records a no-op receipt without state, version, generation, or downstream churn", async () => {
+	it("records a no-op receipt without state, version, generation, churn", async () => {
 		await withRepository("phase6-noop", (repository) => {
 			repository.mutateManual(request("mutation_noop_base"), () => T0);
-			repository.ackGoogleOutbox(1, 1, `legacy_manual_done:${ITEM}`, T1);
 			const noOp = repository.mutateManual(request("mutation_noop_next"), () => T2);
 			expect(noOp).toMatchObject({
 				changed: false,
@@ -308,7 +290,6 @@ describe("Phase 6 SQLite-first manual writes", () => {
 			});
 			expect(repository.count("mutation_receipts")).toBe(2);
 			expect(repository.count("manual_entity_versions")).toBe(1);
-			expect(repository.count("google_mirror_outbox")).toBe(0);
 		});
 	});
 
@@ -356,55 +337,6 @@ describe("Phase 6 SQLite-first manual writes", () => {
 		});
 	});
 
-	it("enforces optimistic versions and delivers current state for delayed older work", async () => {
-		await withRepository("phase6-ordering", (repository) => {
-			repository.mutateManual(request("mutation_order_mark", "mark_done", 0), () => T0);
-			expect(() =>
-				repository.mutateManual(
-					request("mutation_order_stale", "unmark_done", 0),
-					() => T1,
-				),
-			).toThrow("STALE_VERSION");
-			repository.mutateManual(request("mutation_order_clear", "unmark_done", 1), () => T2);
-			const pending = repository.pendingGoogleOutbox(4, T2).entries;
-			expect(pending).toHaveLength(2);
-			for (const entry of pending) {
-				expect(entry.payload).toMatchObject({
-					generation: 2,
-					operation: "unmark_done",
-					state: { item_key: ITEM, done: false },
-				});
-			}
-			repository.ackGoogleOutbox(1, 2, `legacy_manual_done:${ITEM}`, T2);
-			expect(repository.count("google_mirror_outbox")).toBe(0);
-			expect(repository.phase6Status()).toMatchObject({
-				authority_generation: 2,
-				google_generation: 2,
-				pending_outbox: 0,
-			});
-		});
-	});
-
-	it("retains a failed delivery with bounded exponential retry metadata", async () => {
-		await withRepository("phase6-retry", (repository) => {
-			repository.mutateManual(request("mutation_retry_0001"), () => T0);
-			const failed = repository.failGoogleOutbox(
-				1,
-				"provider failed https://secret.example/token",
-				T0,
-			);
-			expect(failed).toMatchObject({
-				attempts: 1,
-				next_attempt_at: "2026-08-29T05:00:30.000Z",
-			});
-			expect(repository.pendingGoogleOutbox(4, T0).entries).toHaveLength(0);
-			const retry = repository.pendingGoogleOutbox(4, "2026-08-29T05:00:30.000Z").entries;
-			expect(retry).toHaveLength(1);
-			expect(retry[0]).toMatchObject({ status: "FAILED", attempts: 1 });
-			expect(repository.phase6Status().google_last_error).toContain("[redacted-url]");
-		});
-	});
-
 	it.each(["SCCSRC1", "SCCSRC2"])(
 		"preserves %s ManualNote and ManualState domains with bounded, idempotent writes",
 		async (version) => {
@@ -438,7 +370,7 @@ describe("Phase 6 SQLite-first manual writes", () => {
 				expect(note).toMatchObject({
 					changed: true,
 					generation: 1,
-					writes: { application_rows: 1, estimated_rows: 6 },
+					writes: { application_rows: 1, estimated_rows: 5 },
 				});
 				const duplicateLine = repository.mutateManual(
 					{
@@ -494,7 +426,7 @@ describe("Phase 6 SQLite-first manual writes", () => {
 					generation: 2,
 					entity_version: 1,
 					// The completion projection and its durable provenance are both written.
-					writes: { application_rows: 2, metadata_rows: 4, estimated_rows: 6 },
+					writes: { application_rows: 2, metadata_rows: 3, estimated_rows: 5 },
 				});
 				expect(repository.getById("manual_state", "work_id", WORK)).toMatchObject({
 					status: "DONE",
@@ -557,7 +489,7 @@ describe("Phase 6 SQLite-first manual writes", () => {
 			);
 			expect(result).toMatchObject({
 				changed: true,
-				writes: { application_rows: 2, metadata_rows: 5, estimated_rows: 7 },
+				writes: { application_rows: 2, metadata_rows: 4, estimated_rows: 6 },
 			});
 			expect(repository.getById("work_items", "work_id", WORK)).toMatchObject({
 				due_mode: "DUE",
@@ -574,64 +506,6 @@ describe("Phase 6 SQLite-first manual writes", () => {
 			expect(repository.count("work_evidence")).toBe(2);
 			expect(repository.count("manual_state")).toBe(0);
 			expect(repository.count("legacy_manual_done")).toBe(0);
-		});
-	});
-
-	it("recovers a committed obligation through the Durable Object alarm path", async () => {
-		const stub = env.SCC_SQLITE.getByName("phase6-alarm-recovery");
-		const response = await stub.fetch("https://scc-sqlite.test/phase6/mutate", {
-			method: "POST",
-			headers: { "content-type": "application/json" },
-			body: JSON.stringify(request("mutation_alarm_0001")),
-		});
-		expect(response.ok).toBe(true);
-		await runInDurableObject(stub, async (_instance: SccDurableObject, state) => {
-			await state.storage.setAlarm(Date.now() + 10_000);
-		});
-		expect(await runDurableObjectAlarm(stub)).toBe(true);
-		await runInDurableObject(stub, (instance: SccDurableObject, state) => {
-			expect(instance.repository.count("google_mirror_outbox")).toBe(1);
-			expect(instance.repository.phase6Status().google_last_error).toMatch(
-				/configured|bridge/i,
-			);
-			return expect(state.storage.getAlarm()).resolves.not.toBeNull();
-		});
-	});
-});
-
-it("sink required generation survives delivery while unrelated authority generations advance", async () => {
-	await withRepository("phase6-sink-required", (repository) => {
-		repository.mutateManual(request("sink_required_mark"), () => T0);
-		expect(repository.phase6Status()).toMatchObject({
-			google_required_generation: 1,
-			google_generation: 0,
-			pending_outbox: 1,
-		});
-		repository.failGoogleOutbox(1, "fixture failure", T0);
-		expect(repository.phase6Status()).toMatchObject({
-			google_required_generation: 1,
-			pending_outbox: 1,
-		});
-		repository.ackGoogleOutbox(1, 1, `legacy_manual_done:${ITEM}`, T1);
-		expect(repository.phase6Status()).toMatchObject({
-			google_required_generation: 1,
-			google_generation: 1,
-			pending_outbox: 0,
-		});
-		repository.mutateManual(
-			{
-				mutation_id: "sink_unrelated_link",
-				operation: "link_equivalence",
-				input: { item_keys: [ITEM, "sink:alias"] },
-				updated_by: "test",
-			},
-			() => T2,
-		);
-		expect(repository.phase6Status()).toMatchObject({
-			authority_generation: 2,
-			google_required_generation: 1,
-			google_generation: 1,
-			pending_outbox: 0,
 		});
 	});
 });

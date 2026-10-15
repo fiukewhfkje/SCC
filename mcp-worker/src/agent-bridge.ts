@@ -5,7 +5,7 @@ import { z } from "zod";
 import { canonicalTools, canonicalContract, invokeCanonicalTool } from "./mcp-contract.ts";
 import { SCC_CONTRACT_REVISION } from "./contract-revision.ts";
 import { readBoundedText, ResponseTooLargeError } from "./collectors/response-body.ts";
-import { bytesToBase64Url, hmacBase64Url } from "./apps-script-client.ts";
+import { bytesToBase64Url, hmacBase64Url } from "./oauth-crypto.ts";
 type Row = Record<string, unknown>;
 export type AgentEnvironment = {
 	SCC_AGENT_READ_TOKEN?: string;

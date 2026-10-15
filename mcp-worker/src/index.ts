@@ -21,10 +21,9 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 import { SCC_CONTRACT_REVISION } from "./contract-revision.ts";
-import { bytesToBase64Url, hmacBase64Url, signedAppsScriptRequest } from "./apps-script-client.ts";
+import { bytesToBase64Url, hmacBase64Url } from "./oauth-crypto.ts";
 import { prepareManualDoneRequest } from "./manual-done.ts";
 import type { CoursePlanProposal } from "./course-plan-import.ts";
-import type { ShadowSnapshot } from "./phase4-shadow.ts";
 import {
 	collectBlackboardIcs,
 	collectHomeGoogle,
@@ -57,8 +56,6 @@ type SccEnv = Env &
 		AI: Ai;
 		SCHOOLOGY_CONSUMER_KEY: string;
 		SCHOOLOGY_CONSUMER_SECRET: string;
-		SCC_APPS_SCRIPT_URL: string;
-		SCC_APPS_SCRIPT_SHARED_SECRET: string;
 		SCHOOL_BRIDGE_URL: string;
 		SCHOOL_BRIDGE_SECRET: string;
 		SCHOOL_BRIDGE_RELAY_URL: string;
@@ -281,7 +278,7 @@ type AppsScriptContext = {
 
 export type SccReadAuthorityMode = "SQLITE_PRIMARY";
 
-export type SccWriteAuthorityMode = "SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX";
+export type SccWriteAuthorityMode = "SQLITE_PRIMARY";
 
 const READ_SCOPE = "scc:read";
 const WRITE_SCOPE = "scc:write";
@@ -329,7 +326,7 @@ export const CHECK_INTEGRITY_TOOL_DESCRIPTION =
 	"Run a bounded read-only integrity audit of the additive college LMS model, first-class manual tasks, and canonical teacher-source structure. It reports duplicate work/evidence IDs, duplicate candidates, orphaned manual state/evidence, invalid course references, unresolved reconciliation, unlinked ICS events, source conflicts, stale Blackboard ICS sources, malformed or orphaned manual-task state, and malformed dated or source-level document structure. Healthy manual tasks do not require Evidence or Reconciliation. It never repairs or deletes rows.";
 
 export const DIAGNOSE_SYSTEM_TOOL_DESCRIPTION =
-	"DEBUGGING ONLY: ordinary homework/planning questions use the primary planning read, normally once. Use this for an actual SCC health problem, not to verify homework evidence. Run one comprehensive, bounded, read-only SCC Lite health diagnostic across canonical SQLite authority and integrity, read-path retirement boundaries, collectors, the SCHOOL bridge, scheduler/TTL/retries, write-budget breaker and alerting, Google downstream outbox, reconciliation, safe auth metadata, deployment configuration, performance evidence, and write amplification. It never repairs, refreshes providers, mutates health or counters, emits alerts, drains outboxes, changes alarms, runs migrations, or deploys anything.";
+	"DEBUGGING ONLY: ordinary homework/planning questions use the primary planning read, normally once. Use this for an actual SCC health problem, not to verify homework evidence. Run one comprehensive, bounded, read-only SCC Lite health diagnostic across canonical SQLite authority and integrity, read-path retirement boundaries, collectors, the SCHOOL bridge, scheduler/TTL/retries, write-budget breaker and alerting, reconciliation, safe auth metadata, deployment configuration, performance evidence, and write amplification. It never repairs, refreshes providers, mutates health or counters, emits alerts, changes alarms, runs migrations, or deploys anything.";
 
 export const QUERY_DATABASE_READONLY_TOOL_DESCRIPTION =
 	"FORENSIC/DEBUGGING ACCESS: ordinary homework/planning questions use the primary planning read, normally once. Do not use SQL as a routine follow-up when required evidence is already present. Run one bounded, read-only SQL statement against the entire canonical SCC SQLite database for debugging. It can inspect every table or view, sqlite_schema, SELECT and WITH queries, EXPLAIN QUERY PLAN, and an explicit set of read-only PRAGMAs. Writes, transactions, writable PRAGMAs, and stacked statements are rejected before execution, and SQLite's compiled statement plan is checked for persistent-write opcodes.";
@@ -1042,7 +1039,6 @@ async function runCoursePlanImport(
 	mutationId?: string,
 	expectedVersion?: number,
 	updatedBy = "chatgpt",
-	scheduleMirror?: (promise: Promise<void>) => void,
 ): Promise<Record<string, unknown>> {
 	if (mode === "commit" && !previewToken) {
 		throw new Error("preview_token is required for commit");
@@ -1071,29 +1067,8 @@ async function runCoursePlanImport(
 		throw new Error("Course-plan commit response was malformed");
 	}
 	const committed = saved as Record<string, unknown>;
-	if (committed.changed === true && committed.replay !== true && scheduleMirror) {
-		scheduleMirror(
-			drainGoogleManualOutbox(env, 4)
-				.then(() => undefined)
-				.catch((error) => {
-					console.error("Phase 6 deferred course-plan outbox drain failed", {
-						error: safeErrorMessage(error),
-					});
-				}),
-		);
-	}
 	return {
 		...committed,
-		phase6_status: result.phase6_status ?? null,
-		delivery_scheduling: result.delivery_scheduling ?? null,
-		google_mirror: {
-			status:
-				committed.replay === true
-					? "REPLAY_NO_NEW_OBLIGATION"
-					: committed.changed === true
-						? "QUEUED_DURABLE"
-						: "NOT_REQUIRED",
-		},
 	};
 }
 
@@ -1136,7 +1111,7 @@ export async function handleImportFidelityRepairOperator(
 }
 
 export function writeAuthorityMode(_value: unknown): SccWriteAuthorityMode {
-	return "SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX";
+	return "SQLITE_PRIMARY";
 }
 
 async function postSqlitePhase6(
@@ -1155,58 +1130,12 @@ async function postSqlitePhase6(
 	return result;
 }
 
-export async function drainGoogleManualOutbox(env: SccEnv, limit = 4) {
-	const response = await sqliteStub(env).fetch(
-		`https://scc-sqlite.internal/phase6/outbox/next?limit=${Math.max(1, Math.min(20, limit))}`,
-	);
-	const pending = await response.json<{ ok?: boolean; entries?: unknown[] }>();
-	if (!response.ok || pending.ok !== true || !Array.isArray(pending.entries))
-		throw new Error("SQLite manual outbox query failed");
-	let delivered = 0;
-	for (const rawEntry of pending.entries) {
-		if (!rawEntry || typeof rawEntry !== "object" || Array.isArray(rawEntry)) continue;
-		const entry = rawEntry as Record<string, unknown>;
-		const generation = Number(entry.generation);
-		const payload = entry.payload as Record<string, unknown>;
-		try {
-			const google = await signedAppsScriptRequest(env, "sqlite_manual_apply", {
-				method: "POST",
-				body: payload,
-			});
-			await postSqlitePhase6(env, "/phase6/outbox/ack", {
-				generation,
-				delivered_generation: Number(payload.generation),
-				entity_key: String(payload.entity_key || ""),
-			});
-			delivered += 1;
-			console.log("Phase 6 Google manual outbox delivered", {
-				generation,
-				operation: entry.operation,
-				google_status: google.status || google.result?.status || "APPLIED",
-			});
-		} catch (error) {
-			await postSqlitePhase6(env, "/phase6/outbox/fail", {
-				generation,
-				error: safeErrorMessage(error),
-			});
-			console.error("Phase 6 Google manual outbox delivery failed", {
-				generation,
-				operation: entry.operation,
-				error: safeErrorMessage(error),
-			});
-			break;
-		}
-	}
-	return { pending: pending.entries.length, delivered };
-}
-
 export async function runAuthoritativeManualMutation(
 	env: SccEnv,
 	operation: SccManualMutationOperation,
 	input: Record<string, unknown>,
 	updatedBy: string,
 	workerStartedAtMs = Date.now(),
-	scheduleMirror?: (promise: Promise<void>) => void,
 ): Promise<Record<string, unknown>> {
 	const mutationId =
 		typeof input.mutation_id === "string" && input.mutation_id
@@ -1231,17 +1160,6 @@ export async function runAuthoritativeManualMutation(
 	if (!result || typeof result !== "object" || Array.isArray(result))
 		throw new Error("SQLite manual mutation response was malformed");
 	const saved = result as Record<string, unknown>;
-	if (saved.changed === true && saved.replay !== true && scheduleMirror) {
-		scheduleMirror(
-			drainGoogleManualOutbox(env, 4)
-				.then(() => undefined)
-				.catch((error) => {
-					console.error("Phase 6 deferred Google outbox drain failed", {
-						error: safeErrorMessage(error),
-					});
-				}),
-		);
-	}
 	const sqliteMs = Math.round((performance.now() - started) * 1000) / 1000;
 	console.log("Phase 6 SQLite-authoritative mutation committed", {
 		operation,
@@ -1254,21 +1172,7 @@ export async function runAuthoritativeManualMutation(
 	});
 	return {
 		...saved,
-		phase6_status: response.phase6_status ?? null,
-		delivery_scheduling: response.delivery_scheduling ?? null,
-		google_mirror: {
-			status:
-				saved.replay === true
-					? "REPLAY_NO_NEW_OBLIGATION"
-					: saved.changed === true
-						? "QUEUED_DURABLE"
-						: "NOT_REQUIRED",
-		},
-		timing_ms: {
-			worker_total: Date.now() - workerStartedAtMs,
-			sqlite_commit: sqliteMs,
-			google_mirror: null,
-		},
+		timing_ms: { worker_total: Date.now() - workerStartedAtMs, sqlite_commit: sqliteMs },
 	};
 }
 
@@ -1308,12 +1212,10 @@ export async function runManualTaskMutation(
 	});
 	return {
 		...saved,
-		downstream_mirror: { status: "NOT_CONFIGURED_NOT_REQUIRED" },
 		delivery_scheduling: { alarm_rows: 0 },
 		timing_ms: {
 			worker_total: Date.now() - workerStartedAtMs,
 			sqlite_commit: sqliteMs,
-			downstream_mirror: null,
 		},
 	};
 }
@@ -1568,7 +1470,6 @@ async function getSqlitePrimaryContext(
 	if (!response.ok) throw new SqliteReadIneligibleError("SQLITE_CONTEXT_REJECTED");
 	let result: {
 		context?: unknown;
-		snapshot?: ShadowSnapshot;
 		timing_ms?: unknown;
 		read_metrics?: unknown;
 	};
@@ -1577,14 +1478,9 @@ async function getSqlitePrimaryContext(
 	} catch {
 		throw new SqliteReadIneligibleError("SQLITE_MALFORMED_RESPONSE");
 	}
-	const snapshot = result.snapshot;
-	const generation =
-		snapshot && typeof snapshot === "object"
-			? String(snapshot.generation || snapshot.captured_at || "CANONICAL_SQLITE")
-			: "CANONICAL_SQLITE";
 	return {
 		context: normalizeSqlitePrimaryContext(result.context, { from, to, today }),
-		generation,
+		generation: "CANONICAL_SQLITE",
 		roundTripMs: Date.now() - started,
 		backendTiming: result.timing_ms ?? null,
 		readMetrics: result.read_metrics ?? null,
@@ -1626,7 +1522,7 @@ export async function getProductionContext(
 	env: SccEnv,
 	from?: string,
 	to?: string,
-	_scheduleShadow?: (promise: Promise<void>) => void,
+	_compatibility?: (promise: Promise<void>) => void,
 	includeHistory = false,
 	view: "planning" | "detailed" = "detailed",
 ) {
@@ -2203,9 +2099,6 @@ export async function getSystemDiagnostic(env: SccEnv, now = new Date()) {
 		school_bridge_authenticated_relay_configured: Boolean(
 			env.SCHOOL_BRIDGE_URL && env.SCHOOL_BRIDGE_SECRET,
 		),
-		apps_script_configured: Boolean(
-			env.SCC_APPS_SCRIPT_URL && env.SCC_APPS_SCRIPT_SHARED_SECRET,
-		),
 		blackboard_configured: Boolean(env.COLLEGE_BLACKBOARD_ICS_URL),
 		schoology_configured: Boolean(env.SCHOOLOGY_CONSUMER_KEY && env.SCHOOLOGY_CONSUMER_SECRET),
 		home_google_client_configured: Boolean(
@@ -2247,11 +2140,7 @@ const toolAuthWrite = {
 	_meta: { securitySchemes: [{ type: "oauth2", scopes: [WRITE_SCOPE] }] },
 };
 
-export function createServer(
-	env: SccEnv,
-	principal: SccPrincipal,
-	scheduleMirror?: (promise: Promise<void>) => void,
-) {
+export function createServer(env: SccEnv, principal: SccPrincipal) {
 	const server = new McpServer(
 		{ name: "SCC Lite MCP", version: SCC_CONTRACT_REVISION },
 		{ instructions: contextInstructions() },
@@ -2344,7 +2233,7 @@ export function createServer(
 					env,
 					from,
 					to,
-					scheduleMirror,
+					undefined,
 					include_history,
 					view,
 				);
@@ -2467,7 +2356,6 @@ export function createServer(
 					request,
 					principal.sub,
 					workerStartedAtMs,
-					scheduleMirror,
 				);
 				return domainResult(result);
 			} catch (error) {
@@ -2540,7 +2428,6 @@ export function createServer(
 					input,
 					principal.sub,
 					Date.now(),
-					scheduleMirror,
 				);
 				return domainResult(result);
 			} catch (error) {
@@ -2612,7 +2499,6 @@ export function createServer(
 					input,
 					principal.sub,
 					Date.now(),
-					scheduleMirror,
 				);
 				return domainResult(result);
 			} catch (error) {
@@ -2911,7 +2797,6 @@ export function createServer(
 						input.mutation_id,
 						input.expected_version,
 						principal.sub,
-						scheduleMirror,
 					),
 				);
 			} catch (error) {
@@ -3065,7 +2950,6 @@ export function createServer(
 						request,
 						principal.sub,
 						Date.now(),
-						scheduleMirror,
 					),
 				);
 			} catch (error) {
@@ -3119,7 +3003,6 @@ export function createServer(
 						input,
 						principal.sub,
 						Date.now(),
-						scheduleMirror,
 					),
 				);
 			} catch (error) {
@@ -4299,13 +4182,6 @@ export async function scheduled(
 			error: safeErrorMessage(error),
 		});
 	}
-	try {
-		await drainGoogleManualOutbox(env, 4);
-	} catch (error) {
-		console.error("Phase 6 scheduled Google manual outbox drain failed", {
-			error: safeErrorMessage(error),
-		});
-	}
 }
 
 export default {
@@ -4373,7 +4249,7 @@ export default {
 				ctx,
 				() => authenticateRequest(request, agentEnv),
 				contextInstructions(),
-				(principal) => createServer(env, principal, (p) => ctx.waitUntil(p)),
+				(principal) => createServer(env, principal),
 			);
 		}
 		if (path.startsWith("/dictation/")) {
@@ -4452,9 +4328,7 @@ export default {
 
 		const principal = await authenticateRequest(request, env);
 		if (!principal) return authChallenge(request);
-		const handler = createMcpHandler(() =>
-			createServer(env, principal, (promise) => ctx.waitUntil(promise)),
-		);
+		const handler = createMcpHandler(() => createServer(env, principal));
 		return handler(request, env, ctx);
 	},
 	scheduled,

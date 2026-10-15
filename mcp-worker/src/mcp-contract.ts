@@ -531,7 +531,7 @@ const domains: Record<string, z.ZodType> = {
 		})
 		.passthrough()
 		.describe(
-			"Read-only system diagnostic report, including deployment, collector, integrity, auth, outbox, warning and error evidence.",
+			"Read-only system diagnostic report, including deployment, collector, integrity, auth, warning and error evidence.",
 		),
 	check_integrity: z
 		.object({
@@ -777,10 +777,6 @@ export function formatToolResult(
 					Object.entries(original).filter(
 						([key]) =>
 							![
-								"phase6_status",
-								"delivery_scheduling",
-								"google_mirror",
-								"downstream_mirror",
 								"timing_ms",
 								"write_budget",
 								"write_accounting",

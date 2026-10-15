@@ -353,7 +353,7 @@ it("real SQLite context is identical, preserves notes and unknown dates, detects
 	}
 });
 it("ChatGPT OAuth PKCE flow grants requested parity scopes with a separate resource audience", async () => {
-	const { bytesToBase64Url } = await import("../src/apps-script-client.ts");
+	const { bytesToBase64Url } = await import("../src/oauth-crypto.ts");
 	const verifier = "test-verifier-".repeat(5);
 	const challenge = bytesToBase64Url(
 		new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))),

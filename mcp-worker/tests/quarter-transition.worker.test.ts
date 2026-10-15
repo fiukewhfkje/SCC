@@ -97,7 +97,6 @@ describe("quarter transitions preserve canonical authority and last-known-good e
 				created_work_items: 0,
 				updated_work_items: 0,
 				inactivated_context: 0,
-				google_outbox_entries: 0,
 			});
 			expect(
 				repo.queryDatabaseReadonly(
@@ -127,7 +126,6 @@ describe("quarter transitions preserve canonical authority and last-known-good e
 			expect(object.collectorIngestor.ingest(repeat)).toMatchObject({
 				status: "UNCHANGED",
 				application_rows_written: 0,
-				google_outbox_entries: 0,
 			});
 			expect(
 				[...authorityTables, ...evidenceTables].map(
@@ -205,7 +203,6 @@ describe("quarter transitions preserve canonical authority and last-known-good e
 				expect(object.collectorIngestor.ingest(failed)).toMatchObject({
 					status: "HEALTH_ONLY",
 					application_rows_written: 0,
-					google_outbox_entries: 0,
 				});
 				expect(snapshot()).toEqual(before);
 				expect(repo.queryDatabaseReadonly(stateSql).rows).toEqual(beforeState);

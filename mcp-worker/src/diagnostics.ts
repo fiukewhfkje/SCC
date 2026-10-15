@@ -25,19 +25,6 @@ export type SqliteDiagnosticSnapshot = {
 		source_disappearance: number;
 		oldest_unresolved_at: string | null;
 	};
-	outbox: {
-		authority_generation: number;
-		google_generation: number;
-		google_required_generation?: number;
-		pending: number;
-		oldest_pending_at: string | null;
-		failed: number;
-		max_attempts: number;
-		next_attempt_at: string | null;
-		last_success_at: string | null;
-		last_attempt_at: string | null;
-		last_error: string;
-	};
 	system_state: Record<string, string>;
 	alarm_at: string | null;
 	write_budget:
@@ -75,7 +62,6 @@ export type RuntimeDiagnosticConfig = {
 	recovery_endpoint_configured: boolean;
 	school_bridge_configured: boolean;
 	school_bridge_authenticated_relay_configured: boolean;
-	apps_script_configured: boolean;
 	blackboard_configured: boolean;
 	schoology_configured: boolean;
 	home_google_client_configured: boolean;
@@ -410,7 +396,7 @@ export function buildSystemDiagnostic(input: BuildDiagnosticInput): Json {
 			authority: {
 				reachable: false,
 				canonical_read_authority: "SQLITE",
-				canonical_write_authority: "SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX",
+				canonical_write_authority: "SQLITE_PRIMARY",
 				error: safeDiagnosticText(input.sqlite_error ?? "unavailable"),
 			},
 			integrity: { status: "UNKNOWN", reason: "canonical SQLite unavailable" },
@@ -459,7 +445,6 @@ export function buildSystemDiagnostic(input: BuildDiagnosticInput): Json {
 				external_push_transport: false,
 				diagnostic_alert_emitted: false,
 			},
-			outbox: { status: "UNKNOWN", mutation_performed: false },
 			reconciliation: { status: "UNKNOWN" },
 			auth: {
 				home_google: unavailableAuth,
@@ -548,17 +533,6 @@ export function buildSystemDiagnostic(input: BuildDiagnosticInput): Json {
 	else if (budget.mode === "DEGRADED") degrade("Write-budget breaker is degraded.");
 	else if (budget.mode === "WARNING") degrade("Write-budget breaker is in warning mode.");
 
-	const outboxAge = ageSeconds(sqlite.outbox.oldest_pending_at, now);
-	const stuckOutbox = sqlite.outbox.pending > 0 && (outboxAge ?? 0) > 86_400;
-	const converged =
-		sqlite.outbox.pending === 0 &&
-		sqlite.outbox.google_generation >=
-			(sqlite.outbox.google_required_generation ?? sqlite.outbox.google_generation);
-	if (stuckOutbox)
-		action("Google downstream outbox has a pending obligation older than 24 hours.");
-	else if (sqlite.outbox.pending > 0 || !converged)
-		degrade("Google downstream synchronization is pending but not yet stuck.");
-
 	const collectors = collectorSections(sqlite, now);
 	for (const [provider, raw] of Object.entries(collectors)) {
 		if (provider === "canvas") continue;
@@ -635,7 +609,7 @@ export function buildSystemDiagnostic(input: BuildDiagnosticInput): Json {
 		authority: {
 			reachable: true,
 			canonical_read_authority: "SQLITE",
-			canonical_write_authority: "SQLITE_PRIMARY_WITH_GOOGLE_OUTBOX",
+			canonical_write_authority: "SQLITE_PRIMARY",
 			sqlite_round_trip_ms: input.sqlite_round_trip_ms ?? null,
 			schema_version: sqlite.schema.version ?? null,
 			database_bytes: sqlite.database_bytes ?? null,
@@ -720,10 +694,8 @@ export function buildSystemDiagnostic(input: BuildDiagnosticInput): Json {
 			provider_ttl_gating: false,
 			retry_after_gating: true,
 			active_alarm_at: sqlite.alarm_at,
-			pending_retry_count:
-				sqlite.collector_state.filter((row) => Boolean(row.retry_after_at)).length +
-				sqlite.outbox.failed,
-			suspicious_retry_loop: sqlite.outbox.max_attempts >= 8,
+			pending_retry_count: sqlite.collector_state.filter((row) => Boolean(row.retry_after_at))
+				.length,
 		},
 		write_budget: {
 			...budget,
@@ -744,14 +716,6 @@ export function buildSystemDiagnostic(input: BuildDiagnosticInput): Json {
 			delivery_depends_on_scc_sqlite_writes: false,
 			most_recent_alert: null,
 			alert_emitted_by_diagnostic: false,
-		},
-		outbox: {
-			...sqlite.outbox,
-			last_error: safeDiagnosticText(sqlite.outbox.last_error),
-			oldest_pending_age_seconds: outboxAge,
-			converged,
-			stuck: stuckOutbox,
-			google_downstream_only: true,
 		},
 		course_coverage: (sqlite.courses ?? []).map((course) => {
 			const metadata = parseJson(course.metadata_json);
@@ -815,7 +779,6 @@ export function buildSystemDiagnostic(input: BuildDiagnosticInput): Json {
 			cron: input.runtime.cron,
 			canvas: "EXPECTED_DORMANT",
 			legacy_fallback: fallbackViolation ? "ENABLED_VIOLATION" : "RETIRED",
-			legacy_mirror: "OPERATOR_ONLY_TOMBSTONE",
 			phase8a_operational_retirement: !fallbackViolation && !legacySchedulerConfigured,
 		},
 		performance: {

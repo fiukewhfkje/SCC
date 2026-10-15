@@ -18,7 +18,6 @@ function runtime(overrides = {}) {
 		recovery_endpoint_configured: true,
 		school_bridge_configured: true,
 		school_bridge_authenticated_relay_configured: true,
-		apps_script_configured: true,
 		blackboard_configured: true,
 		schoology_configured: true,
 		home_google_client_configured: true,
@@ -68,18 +67,6 @@ function healthySnapshot() {
 			ambiguous_identity: 0,
 			source_disappearance: 0,
 			oldest_unresolved_at: null,
-		},
-		outbox: {
-			authority_generation: 12,
-			google_generation: 12,
-			pending: 0,
-			oldest_pending_at: null,
-			failed: 0,
-			max_attempts: 0,
-			next_attempt_at: null,
-			last_success_at: "2026-08-29T15:00:00.000Z",
-			last_attempt_at: "2026-08-29T15:00:00.000Z",
-			last_error: "",
 		},
 		system_state: {},
 		alarm_at: null,
@@ -314,16 +301,6 @@ test("corrupt breaker state is ACTION_REQUIRED", () => {
 	assert.equal(report.write_budget.state_valid, false);
 });
 
-test("recent pending outbox is degraded while an old obligation needs action", () => {
-	const recent = healthySnapshot();
-	recent.outbox.pending = 1;
-	recent.outbox.oldest_pending_at = "2026-08-29T15:55:00.000Z";
-	assert.equal(diagnose(recent).overall.status, "DEGRADED");
-	const stuck = structuredClone(recent);
-	stuck.outbox.oldest_pending_at = "2026-08-27T15:55:00.000Z";
-	assert.equal(diagnose(stuck).overall.status, "ACTION_REQUIRED");
-});
-
 test("critical unresolved reconciliation needs action", () => {
 	const snapshot = healthySnapshot();
 	snapshot.integrity.ok = false;
@@ -405,7 +382,6 @@ test("canonical unavailability still returns a comprehensive partial report", ()
 		"scheduler",
 		"write_budget",
 		"alerts",
-		"outbox",
 		"reconciliation",
 		"auth",
 		"deployment",
@@ -725,32 +701,4 @@ test("agent projection does not turn expected not-run and unconfigured collector
 	);
 	assert.equal(result.overall, "HEALTHY");
 	assert.equal(result.notification, "QUIET");
-});
-
-test("Google convergence follows sink obligations, including older pending failures, not unrelated mutations", () => {
-	const snapshot = healthySnapshot();
-	Object.assign(snapshot.outbox, {
-		authority_generation: 156,
-		google_generation: 155,
-		google_required_generation: 156,
-		pending: 1,
-		failed: 1,
-		oldest_pending_at: NOW.toISOString(),
-		last_error: "mirror failed",
-	});
-	assert.equal(diagnose(snapshot).overall.status, "DEGRADED");
-	Object.assign(snapshot.outbox, {
-		google_generation: 156,
-		pending: 0,
-		failed: 0,
-		oldest_pending_at: null,
-		last_error: "",
-	});
-	assert.equal(diagnose(snapshot).overall.status, "HEALTHY");
-	snapshot.outbox.authority_generation = 164;
-	assert.equal(diagnose(snapshot).overall.status, "HEALTHY");
-	assert.equal(diagnose(snapshot).outbox.converged, true);
-	// A newer delivery cannot conceal an older outstanding obligation.
-	Object.assign(snapshot.outbox, { pending: 1, failed: 1, oldest_pending_at: NOW.toISOString() });
-	assert.equal(diagnose(snapshot).overall.status, "DEGRADED");
 });

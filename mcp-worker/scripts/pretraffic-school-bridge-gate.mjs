@@ -20,7 +20,11 @@ const REQUIRED_BINDINGS = new Map([
 	["SCC_MCP_LOGIN_SECRET", "secret_text"],
 	["SCC_OAUTH_SIGNING_SECRET", "secret_text"],
 ]);
-const PHASE8B_RETIRED_BINDINGS = new Set(["SCC_COLD_RECOVERY_ENABLED"]);
+const RETIRED_BINDINGS = new Set([
+	"SCC_COLD_RECOVERY_ENABLED",
+	"SCC_APPS_SCRIPT_URL",
+	"SCC_APPS_SCRIPT_SHARED_SECRET",
+]);
 
 function stable(value) {
 	if (Array.isArray(value)) return value.map(stable);
@@ -51,7 +55,7 @@ export function candidateConfigurationProblems(current, candidate, expectedCommi
 	if (candidateBindings.get("SCHOOL_BRIDGE_RELAY_URL")?.text !== SCHOOL_BRIDGE_RELAY_URL)
 		problems.push("SCHOOL bridge relay URL");
 	for (const [name, binding] of currentBindings) {
-		if (PHASE8B_RETIRED_BINDINGS.has(name)) {
+		if (RETIRED_BINDINGS.has(name)) {
 			if (candidateBindings.has(name)) problems.push(`retired binding still present ${name}`);
 			continue;
 		}
@@ -97,7 +101,7 @@ export function candidateConfigurationProblems(current, candidate, expectedCommi
 			!(name === "AI" && candidateBindings.get(name)?.type === "ai")
 		)
 			problems.push(`unexpected binding ${name}`);
-		if (PHASE8B_RETIRED_BINDINGS.has(name) && !currentBindings.has(name))
+		if (RETIRED_BINDINGS.has(name) && !currentBindings.has(name))
 			problems.push(`retired binding still present ${name}`);
 	}
 	if (!candidateBindings.has("CF_VERSION_METADATA"))

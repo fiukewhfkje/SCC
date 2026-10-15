@@ -108,6 +108,7 @@ describe("ManualTask schema and canonical mutations", () => {
 			state.storage.sql.exec("DROP TABLE IF EXISTS assessment_classifications");
 			state.storage.sql.exec("DROP TABLE IF EXISTS assessment_prompts");
 			state.storage.sql.exec("DROP TABLE IF EXISTS work_notes");
+			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version=20");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version=19");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 16");
 			state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version = 15");
@@ -200,7 +201,6 @@ describe("ManualTask schema and canonical mutations", () => {
 				authority: "SQLITE",
 				changed: true,
 				replay: false,
-				downstream_mirror_required: false,
 				generation: 1,
 				entity_version: 1,
 				task: {
@@ -221,7 +221,6 @@ describe("ManualTask schema and canonical mutations", () => {
 				/^manual-task:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
 			);
 			expect(repository.count("manual_tasks")).toBe(1);
-			expect(repository.count("google_mirror_outbox")).toBe(0);
 			expect(repository.count("work_evidence")).toBe(0);
 			expect(repository.count("reconciliation")).toBe(0);
 			expect(repository.count("legacy_manual_done")).toBe(0);
@@ -277,7 +276,6 @@ describe("ManualTask schema and canonical mutations", () => {
 				note: "Ask about the October appointment",
 			});
 			expect(repository.count("manual_tasks")).toBe(2);
-			expect(repository.count("google_mirror_outbox")).toBe(0);
 
 			const first = createTodo(repository, "todo_create_replay", { title: "Renew passport" });
 			const replay = createTodo(
@@ -335,7 +333,6 @@ describe("ManualTask schema and canonical mutations", () => {
 			expect(repository.count("manual_tasks")).toBe(2);
 			expect(repository.count("work_items")).toBe(0);
 			expect(repository.count("work_evidence")).toBe(0);
-			expect(repository.count("google_mirror_outbox")).toBe(0);
 		});
 	});
 
@@ -461,7 +458,6 @@ describe("ManualTask schema and canonical mutations", () => {
 			expect(repository.count("manual_tasks")).toBe(1);
 			expect(repository.count("legacy_manual_done")).toBe(0);
 			expect(repository.count("manual_state")).toBe(0);
-			expect(repository.count("google_mirror_outbox")).toBe(0);
 		});
 	});
 
@@ -509,7 +505,7 @@ describe("ManualTask schema and canonical mutations", () => {
 		});
 	});
 
-	it("uses the dedicated Durable Object fast path without creating an outbox or alarm", async () => {
+	it("uses the dedicated Durable Object fast path without scheduling background work", async () => {
 		const stub = env.SCC_SQLITE.getByName("manual-task-fast-path-endpoint");
 		await stub.fetch("https://scc-sqlite.test/not-exposed");
 		await runInDurableObject(stub, (instance: SccDurableObject) => {
@@ -528,7 +524,6 @@ describe("ManualTask schema and canonical mutations", () => {
 		expect(response.ok).toBe(true);
 		await runInDurableObject(stub, async (instance: SccDurableObject, state) => {
 			expect(instance.repository.count("manual_tasks")).toBe(1);
-			expect(instance.repository.count("google_mirror_outbox")).toBe(0);
 			expect(await state.storage.getAlarm()).toBeNull();
 		});
 	});

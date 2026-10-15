@@ -19,7 +19,7 @@ describe("read-only SCC system diagnostic endpoint", () => {
 		expect(tables).toEqual([]);
 	});
 
-	it("does not mutate SQLite, budget accounting, alarms, outbox, or alert state", async () => {
+	it("does not mutate SQLite, budget accounting, alarms or alert state", async () => {
 		const stub = env.SCC_SQLITE.getByName("system-diagnostic-read-only");
 		await stub.fetch("https://scc-sqlite.test/not-found");
 		const before = await runInDurableObject(stub, (_object: SccDurableObject, state) => ({
@@ -27,7 +27,6 @@ describe("read-only SCC system diagnostic endpoint", () => {
 			counts: state.storage.sql
 				.exec<{ name: string; count: number }>(
 					`SELECT 'system_state' AS name, COUNT(*) AS count FROM system_state
-					 UNION ALL SELECT 'outbox', COUNT(*) FROM google_mirror_outbox
 					 UNION ALL SELECT 'health', COUNT(*) FROM source_health
 					 UNION ALL SELECT 'collector', COUNT(*) FROM collector_state`,
 				)
@@ -44,7 +43,6 @@ describe("read-only SCC system diagnostic endpoint", () => {
 			counts: state.storage.sql
 				.exec<{ name: string; count: number }>(
 					`SELECT 'system_state' AS name, COUNT(*) AS count FROM system_state
-					 UNION ALL SELECT 'outbox', COUNT(*) FROM google_mirror_outbox
 					 UNION ALL SELECT 'health', COUNT(*) FROM source_health
 					 UNION ALL SELECT 'collector', COUNT(*) FROM collector_state`,
 				)

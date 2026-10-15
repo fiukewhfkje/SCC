@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { expect, it } from "vitest";
 import { createCollectorResult } from "../src/collectors/result.ts";
-import { inactiveProviderWork } from "../src/phase4-shadow.ts";
+import { inactiveProviderWork } from "../src/sqlite-context.ts";
 import { planningContext } from "../src/planning-context.ts";
 import type { SccDurableObject } from "../src/scc-sqlite.ts";
 const NOW = "2026-09-16T12:00:00.000Z",

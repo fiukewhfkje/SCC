@@ -52,10 +52,6 @@ it("explicit completion aliases share mark/undo, enforce versions, replay and re
 		expect(
 			state.storage.sql.exec("SELECT COUNT(*) AS count FROM completion_aliases").one().count,
 		).toBe(2);
-		const outbox = state.storage.sql
-			.exec("SELECT payload_json FROM google_mirror_outbox ORDER BY generation DESC LIMIT 1")
-			.one();
-		expect(String(outbox.payload_json)).toContain("assignment:one");
 	});
 });
 

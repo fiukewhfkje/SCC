@@ -20,8 +20,6 @@ import {
 const workerEnv = {
 	SCHOOLOGY_CONSUMER_KEY: "consumer-key",
 	SCHOOLOGY_CONSUMER_SECRET: "consumer-secret",
-	SCC_APPS_SCRIPT_URL: "https://script.google.com/macros/s/test/exec",
-	SCC_APPS_SCRIPT_SHARED_SECRET: "shared-secret",
 };
 
 async function withFetch(mock, callback) {
@@ -87,7 +85,7 @@ function eligibleSqliteContext(overrides = {}) {
 			last_attempt_status: "COMPLETED",
 			...(overrides.snapshot || {}),
 		},
-		timing_ms: { total_sqlite_shadow: 1 },
+		timing_ms: { total_sqlite: 1 },
 	};
 }
 
@@ -995,30 +993,6 @@ test("a healthy canonical SQLite read makes no synchronous provider request", as
 	assert.deepEqual(requested, []);
 });
 
-test("legacy mirror health cannot trigger automatic Google authority fallback", async () => {
-	let providerCalls = 0;
-	await withFetch(
-		async () => {
-			providerCalls += 1;
-			throw new Error("provider request is forbidden");
-		},
-		async () => {
-			const result = await getProductionContext(
-				{
-					...workerEnv,
-					SCC_SQLITE: sqliteNamespace(async () =>
-						json(eligibleSqliteContext({ snapshot: { in_sync: false } })),
-					),
-				},
-				"2026-08-21",
-				"2026-09-04",
-			);
-			assert.equal(result.source_context[0].text, "SQLite teacher evidence");
-		},
-	);
-	assert.equal(providerCalls, 0);
-});
-
 test("canonical SQLite failure is explicit and never invokes Google or Schoology", async () => {
 	let providerCalls = 0;
 	await withFetch(
@@ -1046,7 +1020,6 @@ test("canonical SQLite failure is explicit and never invokes Google or Schoology
 
 test("scheduled SCHOOL collection must use the authenticated self-relay, never Apps Script directly", async () => {
 	let configurationReads = 0;
-	let outboxReads = 0;
 	const events = [];
 	const env = {
 		...workerEnv,
@@ -1076,10 +1049,6 @@ test("scheduled SCHOOL collection must use the authenticated self-relay, never A
 					},
 				});
 			}
-			if (path === "/phase6/outbox/next") {
-				outboxReads += 1;
-				return json({ ok: true, entries: [] });
-			}
 			throw new Error(`Unexpected SQLite request: ${path}`);
 		}),
 	};
@@ -1088,7 +1057,6 @@ test("scheduled SCHOOL collection must use the authenticated self-relay, never A
 		return new Response(null, { status: 200 });
 	});
 	assert.equal(configurationReads, 1, "only direct Worker-owned providers run on cron");
-	assert.equal(outboxReads, 1);
 	assert.deepEqual(events, [
 		{
 			input: env.SCHOOL_BRIDGE_RELAY_URL,

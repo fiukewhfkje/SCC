@@ -466,7 +466,7 @@ test("college instructions and distinct source facts survive compact planning", 
 });
 
 test("real synthetic-biology coursework is not mistaken for a certification fixture", async () => {
-	const { explicitlySyntheticEvidence } = await import("../src/phase4-shadow.ts");
+	const { explicitlySyntheticEvidence } = await import("../src/sqlite-context.ts");
 	assert.equal(
 		explicitlySyntheticEvidence({
 			source_item_id: "assignment:real",

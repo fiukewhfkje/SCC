@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { CollectorIngestor } from "../src/collectors/ingestion.ts";
 import { createCollectorResult } from "../src/collectors/result.ts";
-import { SccRepository, type SccDurableObject } from "../src/scc-sqlite.ts";
+import { type SccDurableObject } from "../src/scc-sqlite.ts";
 import {
 	parseWriteBudgetProfile,
 	WriteBudgetGuard,
@@ -163,14 +163,11 @@ describe("fail-closed SCC write budget", () => {
 		});
 	});
 
-	it("collectors, retries, alarms, and routine mirrors cannot bypass hard stop", async () => {
+	it("collectors and manual mutations cannot bypass hard stop", async () => {
 		await inObject("bypass", async (object) => {
 			object.writeBudget.unsafeSetUsageForTest(PAID_PERIOD, 20_000_000);
 			const result = await collectorResult();
 			expect(() => object.collectorIngestor.ingest(result)).toThrow("WRITE_BUDGET_EXHAUSTED");
-			expect(() => object.repository.failGoogleOutbox(1, "retry")).toThrow(
-				"WRITE_BUDGET_EXHAUSTED",
-			);
 			expect(() =>
 				object.repository.mutateManual({
 					mutation_id: "budget_hard_stop_0001",
@@ -179,9 +176,6 @@ describe("fail-closed SCC write budget", () => {
 					updated_by: "budget-test",
 				}),
 			).toThrow("WRITE_BUDGET_EXHAUSTED");
-			expect(() => object.repository.recordMirrorFailure("home_refresh", "routine")).toThrow(
-				"WRITE_BUDGET_EXHAUSTED",
-			);
 			await expect(object.alarm()).resolves.toBeUndefined();
 			expect(object.writeBudget.status().mode).toBe("HARD_STOP");
 		});
@@ -193,14 +187,11 @@ describe("fail-closed SCC write budget", () => {
 			const currentUtcDay = currentTimestamp.slice(0, 10);
 			const guard = new WriteBudgetGuard(state.storage, "FREE");
 			const ingestor = new CollectorIngestor(guard.storage, guard);
-			const repository = new SccRepository(guard.storage, guard);
 			const result = await collectorResult(currentTimestamp);
 			guard.unsafeSetUsageForTest(currentUtcDay, 65_000);
 			expect(() => ingestor.ingest(result)).toThrow("WRITE_BUDGET_DEGRADED");
-			expect(() => repository.failGoogleOutbox(1, "retry")).toThrow("WRITE_BUDGET_DEGRADED");
 			guard.unsafeSetUsageForTest(currentUtcDay, 80_000);
 			expect(() => ingestor.ingest(result)).toThrow("WRITE_BUDGET_EXHAUSTED");
-			expect(() => repository.ackGoogleOutbox(1)).toThrow("WRITE_BUDGET_EXHAUSTED");
 		});
 	});
 

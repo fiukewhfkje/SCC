@@ -21,7 +21,7 @@ This Worker exposes the existing school tools plus additive college LMS tools:
 - `mark_done` — authenticated `ManualDone=true` overlay.
 - `unmark_done` — authenticated `ManualDone=false` overlay.
 - `set_manual_note` — authenticated, idempotent set/complete replacement of one current teacher-row `manual_note`, identified by the exact `source_ref` from `get_context`; `note: null` clears it.
-- `import_course_plan` — preview or atomically commit ChatGPT-interpreted course-plan records through the Phase 6 SQLite-authoritative mutation envelope. Preview is non-mutating; commit requires the exact proposal token, replans current conflicts, supports mutation receipts and optimistic entity versions, performs bounded differential writes, and creates a durable Google outbox obligation only when canonical state changes.
+- `import_course_plan` — preview or atomically commit ChatGPT-interpreted course-plan records through the Phase 6 SQLite-authoritative mutation envelope. Preview is non-mutating; commit requires the exact proposal token, replans current conflicts, supports mutation receipts and optimistic entity versions, performs bounded differential writes..
 - `set_work_status` — set `DONE`/`NOT_DONE` and optional manual overrides on one stable SCHOOL or college `work_id` in `ManualState`.
 - `check_integrity` — read-only audit of duplicates, orphaned state, conflicts, unresolved reconciliation, and stale sources.
 - `refresh_blackboard_ics` — fetch the private ICS only from the Worker secret, parse structured events, and synchronize evidence.
@@ -103,7 +103,7 @@ Production before/after results and remaining Google latency are recorded in [`.
 
 Phase 1 registers a separate SQLite-backed `SccDurableObject` through the `SCC_SQLITE` binding. Its explicit, versioned schema and typed repository helpers live in `src/scc-sqlite.ts`; Workers-runtime migration tests live in `tests/scc-sqlite.worker.test.ts`. Application migrations are tracked in `_sql_schema_migrations` rather than `PRAGMA user_version`.
 
-SQLite is the current canonical read/write authority. Collectors ingest into `SCC_SQLITE`; `get_context` reads its stored state, and canonical manual mutations enqueue differential Google mirror delivery where required. The original Phase 1 foundation was inert before later phases enabled ingestion and cutover. The historical frozen baseline and Sheet-to-SQLite mapping are in [`../SQLITE_MIGRATION_BASELINE_2026-08-27.md`](../SQLITE_MIGRATION_BASELINE_2026-08-27.md).
+SQLite is the sole canonical read/write authority. Collectors ingest directly into `SCC_SQLITE`; `get_context` reads stored state, and manual mutations commit only canonical rows, entity versions and idempotency receipts. No downstream spreadsheet is required.
 
 ## Backend reliability fixes (2026-09-25)
 
@@ -148,19 +148,13 @@ The `/mcp` endpoint uses the standard OAuth 2.1 authorization-code + PKCE flow e
 
 ## Required configuration
 
-Deploy the HOME Apps Script as a web app, executing as the HOME account. Its Script Properties must contain:
-
-- `SCHOOLOGY_CONSUMER_KEY`
-- `SCHOOLOGY_CONSUMER_SECRET`
-- `SCC_MCP_SHARED_SECRET`
-
-The Apps Script web-app URL and `SCC_MCP_SHARED_SECRET` are used only for signed Worker-to-Script requests. The Worker stores them as secrets:
+The Worker uses direct HOME Google OAuth and provider credentials. The SCHOOL Apps
+Script is a read-only teacher-document permission boundary and writes no application storage.
+Configure the Worker secrets:
 
 ```sh
 npx wrangler secret put SCHOOLOGY_CONSUMER_KEY
 npx wrangler secret put SCHOOLOGY_CONSUMER_SECRET
-npx wrangler secret put SCC_APPS_SCRIPT_URL
-npx wrangler secret put SCC_APPS_SCRIPT_SHARED_SECRET
 npx wrangler secret put SCC_OAUTH_SIGNING_SECRET
 npx wrangler secret put SCC_MCP_LOGIN_SECRET
 npx wrangler secret put COLLEGE_BLACKBOARD_ICS_URL
@@ -279,7 +273,7 @@ Planning authority is: user-confirmed manual scheduling note > every provider/LM
 
 `set_manual_note` stores the complete current user-provided/user-confirmed clarification. Strings replace, never append; null clears. Later corrections replace the old note. Receipts include `source_ref`, `previous_note`, `manual_note` (null when absent), and `entity_version`. Reuse `mutation_id` for exact retries and pass the current `expected_version` when available. Existing optional version protection remains: callers omitting it do not receive compare-and-set protection.
 
-Compatibility: callers that previously sent additions must now send the entire desired note. Existing stored notes are not rewritten. Historical idempotency receipts replay unchanged and may omit `previous_note`. No database migration is needed. Clearing uses the existing empty-note storage representation so downstream mirroring can clear its cell; context may omit the empty note. Raw source, canonical/provider deadlines, completion, and equivalence remain unchanged. Approval and semantic reasoning are model instructions, not backend-verifiable conversational guarantees. See [the multi-day scenario](../docs/teacher-scheduling-notes.md).
+Compatibility: callers that previously sent additions must now send the entire desired note. Existing stored notes are not rewritten. Historical idempotency receipts replay unchanged and may omit `previous_note`. No database migration is needed. Clearing uses the existing empty-note storage representation; context may omit the empty note. Raw source, canonical/provider deadlines, completion, and equivalence remain unchanged. Approval and semantic reasoning are model instructions, not backend-verifiable conversational guarantees. See [the multi-day scenario](../docs/teacher-scheduling-notes.md).
 
 ## Canonical MCP and planning contract v4
 

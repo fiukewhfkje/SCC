@@ -5,7 +5,7 @@ import type { SccDurableObject, SccManualMutationOperation } from "../src/scc-sq
 import { formatToolResult } from "../src/mcp-contract.ts";
 import { applySccMigrations } from "../src/scc-sqlite.ts";
 import { sourceTaskItemKey } from "../src/manual-done.ts";
-import { buildSqliteGoogleContext } from "../src/phase4-shadow.ts";
+import { buildSqliteContext } from "../src/sqlite-context.ts";
 import { planningContext } from "../src/planning-context.ts";
 const start = "2026-09-14T12:00:00.000Z";
 for (const undoVia of ["teacher", "canonical"])
@@ -111,7 +111,7 @@ for (const undoVia of ["teacher", "canonical"])
 			const counts = () =>
 				state.storage.sql
 					.exec(
-						"SELECT (SELECT COUNT(*) FROM completion_aliases) a,(SELECT COUNT(*) FROM manual_entity_versions) v,(SELECT COUNT(*) FROM google_mirror_outbox) o",
+						"SELECT (SELECT COUNT(*) FROM completion_aliases) a,(SELECT COUNT(*) FROM manual_entity_versions) v",
 					)
 					.one();
 			const priorCounts = counts();
@@ -119,7 +119,7 @@ for (const undoVia of ["teacher", "canonical"])
 			expect(counts()).toEqual(priorCounts);
 			const read = async () =>
 				planningContext(
-					buildSqliteGoogleContext(
+					buildSqliteContext(
 						state.storage.sql,
 						"2026-09-13",
 						"2026-09-20",
@@ -499,6 +499,7 @@ it("schema 17 conservatively preserves historical completion and normalizes lega
 		sql.exec("DROP TABLE IF EXISTS assessment_classifications");
 		sql.exec("DROP TABLE IF EXISTS assessment_prompts");
 		sql.exec("DROP TABLE IF EXISTS work_notes");
+		sql.exec("DELETE FROM _sql_schema_migrations WHERE version=20");
 		sql.exec("DELETE FROM _sql_schema_migrations WHERE version=19");
 		for (const key of ["section:stats:assignment:a", "schoology:assignment:stats:a"])
 			sql.exec(

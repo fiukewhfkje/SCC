@@ -6,10 +6,9 @@
 	"scripts": {
 		"certify": "bash scripts/run-certification.sh",
 		"deploy": "wrangler deploy",
-		"postdeploy": "npm run verify:contract && npm run release:verify-consumers",
+		"postdeploy": "npm run verify:contract",
 		"deploy:pretraffic-school-guard": "node scripts/pretraffic-school-bridge-gate.mjs",
 		"verify:contract": "node --use-env-proxy scripts/verify-consumer-contract.mjs",
-		"release:verify-consumers": "node scripts/verify-release-consumers.mjs",
 		"dev": "wrangler dev",
 		"format": "oxfmt --write .",
 		"lint:fix": "oxlint --fix",

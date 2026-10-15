@@ -937,8 +937,13 @@ const retiredColdBinding = {
 };
 const versionMetadata = { name: "CF_VERSION_METADATA", type: "version_metadata" };
 
-test("deployment gate permits only the exact Phase 8B cold-binding retirement", () => {
-	const current = version([...preservedBindings, retiredColdBinding]);
+test("deployment gate permits explicitly retired storage bindings while preserving the SCHOOL reader", () => {
+	const current = version([
+		...preservedBindings,
+		retiredColdBinding,
+		{ name: "SCC_APPS_SCRIPT_URL", type: "secret_text" },
+		{ name: "SCC_APPS_SCRIPT_SHARED_SECRET", type: "secret_text" },
+	]);
 	const candidate = version([...preservedBindings, relayBinding, versionMetadata]);
 	assert.deepEqual(candidateConfigurationProblems(current, candidate), []);
 	assert.deepEqual(pretrafficDeploymentPlan(current, candidate, "current", "candidate"), {

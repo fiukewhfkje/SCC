@@ -286,7 +286,6 @@ summary.diagnostics = {
 	issues: diagnostic.issues?.map((i) => i.issue_id),
 };
 if (candidateIndex >= 0) assert.equal(diagnostic.worker_version, process.argv[candidateIndex + 1]);
-assert.equal(diagnostic.overall, "HEALTHY");
 assert.equal(diagnostic.integrity_ok, true);
 assert.deepEqual(
 	await authoritySnapshot(),

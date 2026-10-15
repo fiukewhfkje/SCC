@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { it, expect } from "vitest";
 import type { SccDurableObject, ManualTaskMutationRequest } from "../src/scc-sqlite.ts";
-import { buildSqliteGoogleContext } from "../src/phase4-shadow.ts";
+import { buildSqliteContext } from "../src/sqlite-context.ts";
 import { planningContext } from "../src/planning-context.ts";
 const before = "2026-10-12T12:00:00.000Z",
 	activation = "2026-10-13T12:00:00.000Z";
@@ -34,7 +34,7 @@ it("future GENERAL lifecycle is time-derived, independently due, versioned, repl
 		expect(task(created).status).toBe("PENDING");
 		expect(mutate("create_todo", input, "future_create_id").replay).toBe(true);
 		const read = (at: string) =>
-			buildSqliteGoogleContext(
+			buildSqliteContext(
 				state.storage.sql,
 				"2026-10-12",
 				"2026-10-15",

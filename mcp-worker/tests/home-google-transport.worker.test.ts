@@ -61,7 +61,6 @@ describe("HOME compact transport retains atomic canonical ingestion", () => {
 				expect(object.collectorIngestor.ingest(failed)).toMatchObject({
 					status: "HEALTH_ONLY",
 					application_rows_written: 0,
-					google_outbox_entries: 0,
 				});
 				expect(
 					applicationTables.map(
@@ -136,7 +135,6 @@ describe("HOME compact transport retains atomic canonical ingestion", () => {
 			expect(object.collectorIngestor.ingest(recovered)).toMatchObject({
 				status: "UNCHANGED",
 				application_rows_written: 0,
-				google_outbox_entries: 0,
 			});
 			expect(
 				repo.queryDatabaseReadonly(
@@ -164,7 +162,6 @@ describe("HOME compact transport retains atomic canonical ingestion", () => {
 			).toMatchObject({
 				status: "UNCHANGED",
 				application_rows_written: 0,
-				google_outbox_entries: 0,
 			});
 			expect(repo.count("source_context_history")).toBe(0);
 			expect(repo.count("source_document_context_history")).toBe(0);

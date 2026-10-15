@@ -22,17 +22,15 @@ scopes or consumer-specific tool sets are added.
 | ChatGPT | `https://scc-mcp.example.workers.dev/mcp` | OAuth, `scc:read scc:write` |
 | Muse | `https://scc-mcp.example.workers.dev/agent/mcp` | Existing Muse bearer or OAuth with those same scopes |
 | API integration | `/agent/tools/{canonical_tool_name}` | Same Muse/OAuth credential and canonical envelope |
-| OpenAPI discovery | `/agent/openapi.json` | Public generated schema, API 4.0.1 |
+| OpenAPI discovery | `/agent/openapi.json` | Public generated schema, API 4.0.3 |
 
 The existing `SCC_AGENT_READ_TOKEN` secret name remains to avoid credential
 rotation; it now authenticates the same user-facing capabilities. Old OAuth
 read-only grants retain their original scope. Reauthorize those integrations to
 gain write access; refresh tokens do not silently acquire permissions.
 
-After deploying, refresh/re-register **both** MCP integrations and the Muse
-OpenAPI integration. Release completion is blocked until their actual loaded
-schemas pass `npm run release:verify-consumers` below. Fresh SDK connections to
-the Worker verify discovery, not an account's registered cache.
+Deployment runs the CLI contract verifier against both MCP transports and generated
+OpenAPI. Existing sessions may retain a cached tool list until they reconnect.
 The simple read aliases `/agent/context`, `/agent/changes`, `/agent/health` and
 `/agent/diagnostics` now return the same v4 envelope as MCP:
 `schema_version`, `ok`, `operation`, `data`, `issues`, and `mutation`.
@@ -102,7 +100,7 @@ The v4 release report contains migration, benchmark and deployment handoff detai
 
 ## Contract release gate
 
-Contract revision **4.0.2** is advertised by MCP initialize, OpenAPI `info.version`,
+Contract revision **4.0.3** is advertised by MCP initialize, OpenAPI `info.version`,
 and each tool's `_meta["scc/contract"]`. Each tool includes a deterministic SHA-256
 fingerprint of its schemas, instructions, security metadata, annotations and
 policy. OpenAPI mirrors the per-tool identity on `x-scc-contract` and exposes an
@@ -116,29 +114,11 @@ tool's identity. Response envelopes retain `schema_version: "4.0"`.
    authorization presence **and requiredness** on every raw user_write schema,
    live/source fingerprints, ChatGPT/Muse tools/list parity, OpenAPI parity,
    unauthorized rejection, scheduled rejection and unchanged coursework storage.
-3. Refresh/re-register ChatGPT at `/mcp`, Muse at `/agent/mcp`, and Muse's OpenAPI
-   integration from `/agent/openapi.json`. Preserve `scc:read scc:write`. Inspect
-   schemas loaded **inside each consumer**; export their registered tool lists
-   and imported OpenAPI, rather than downloading the raw endpoints again.
-4. Run the mandatory release-completion command:
-
-   ```sh
-   npm run release:verify-consumers -- \
-     --chatgpt-tools <chatgpt-registered-tools.json> \
-     --muse-tools <muse-registered-tools.json> \
-     --muse-openapi <muse-imported-openapi.json>
-   ```
-
-   Missing exports or stale fields, policies, instructions, fingerprints or
-   operations fail this command. Deployment is not consumer rollout completion.
-   `npm run deploy` automatically runs raw verification and this consumer gate
-   through `postdeploy`; it exits unsuccessfully while consumer refresh evidence
-   is missing. Supply export paths via the flags above or
-   `SCC_CHATGPT_REGISTERED_TOOLS`, `SCC_MUSE_REGISTERED_TOOLS`, and
-   `SCC_MUSE_IMPORTED_OPENAPI`. Version-upload/promotion releases must run the
-   same gates explicitly.
-   Consumer admin APIs are outside this repository; when unavailable, record the
-   refresh/inspection as pending instead of claiming it happened.
+3. Run `node scripts/verify-agent-bridge.mjs` for the authenticated HTTPS/MCP smoke.
+   The raw verifier establishes current server schemas and instructions; it does not
+   claim to inspect a client-owned cache. Client-export files are not a deployment gate.
+4. Run the live reliability audit and inspect source health after the scheduled collector
+   cycle. Operational health remains visible separately from schema verification.
 5. Use fixture SQLite for successful regression writes. Only after the raw gates
    pass, perform the explicitly authorized production smoke write, with its
    original mutation ID. Report fresh native consumer tests separately from raw

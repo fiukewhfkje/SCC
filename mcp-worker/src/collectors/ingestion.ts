@@ -45,7 +45,6 @@ export type CollectorIngestionResult = {
 	upserted_document_context: number;
 	inactivated_document_context: number;
 	upserted_reconciliation: number;
-	google_outbox_entries: 0;
 	write_budget?: WriteBudgetReport;
 };
 
@@ -488,7 +487,6 @@ export class CollectorIngestor {
 			upserted_document_context: counters.documentContext,
 			inactivated_document_context: counters.inactiveDocumentContext,
 			upserted_reconciliation: counters.reconciliation,
-			google_outbox_entries: 0,
 		};
 	}
 

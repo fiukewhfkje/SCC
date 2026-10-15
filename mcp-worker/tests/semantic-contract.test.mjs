@@ -24,8 +24,6 @@ const fixture = JSON.parse(
 const workerEnv = {
 	SCHOOLOGY_CONSUMER_KEY: "consumer-key",
 	SCHOOLOGY_CONSUMER_SECRET: "consumer-secret",
-	SCC_APPS_SCRIPT_URL: "https://script.google.com/macros/s/test/exec",
-	SCC_APPS_SCRIPT_SHARED_SECRET: "shared-secret",
 };
 
 async function withFetch(mock, callback) {

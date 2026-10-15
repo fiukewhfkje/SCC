@@ -8,8 +8,7 @@ import {
 import { assessmentLifecycle, trustedCourseAssessment } from "./assessment-policy.ts";
 import { planningContext, planningCalendarDate, resolvedAssignment } from "./planning-context.ts";
 import { canonicalCompletionKey, schoologyCompletionIdentities } from "./manual-done.ts";
-import { buildSqliteGoogleContext, explicitlySyntheticEvidence } from "./phase4-shadow.ts";
-import { signedAppsScriptRequest, type AppsScriptClientEnv } from "./apps-script-client.ts";
+import { buildSqliteContext, explicitlySyntheticEvidence } from "./sqlite-context.ts";
 import { CoursePlanImporter, type CoursePlanProposal } from "./course-plan-import.ts";
 import { CollectorIngestor } from "./collectors/ingestion.ts";
 import type { CollectorResult } from "./collectors/result.ts";
@@ -27,19 +26,7 @@ import {
 	serializeSourceStructure,
 } from "./source-structure.ts";
 
-export const SCC_SQLITE_SCHEMA_VERSION = 19;
-export const SCC_SQLITE_BACKFILL_VERSION = 1;
-
-export type SccMirrorCategory =
-	| "home_refresh"
-	| "school_refresh"
-	| "blackboard_ics"
-	| "course_plan_import"
-	| "manual_state"
-	| "manual_note"
-	| "legacy_manual_done"
-	| "reconciliation"
-	| "repair";
+export const SCC_SQLITE_SCHEMA_VERSION = 20;
 
 export type SccManualMutationOperation =
 	| "link_equivalence"
@@ -114,40 +101,16 @@ type CanonicalMutationApplied = {
 	recordKey: string;
 	priorEntityVersion: number;
 	result: JsonRecord;
-	outboxInput: JsonRecord;
 };
 
 type CompletionProvenanceMode = "DIRECT" | "INHERITED" | "CLEAR";
-
-const BACKFILL_EPOCH = "1970-01-01T00:00:00.000Z";
 
 type SqlValue = string | number | ArrayBuffer | null;
 
 type JsonRecord = Record<string, unknown>;
 type SqlRow = Record<string, SqlValue>;
 
-export type SccGoogleSnapshot = {
-	version: number;
-	captured_at: string;
-	source_hash: string;
-	consistency: "DOUBLE_READ_MATCH";
-	data: {
-		courses: JsonRecord[];
-		source_targets: JsonRecord[];
-		source_context: JsonRecord[];
-		source_health: JsonRecord[];
-		manual_done: JsonRecord[];
-		lms_courses: JsonRecord[];
-		course_sources: JsonRecord[];
-		work_items: JsonRecord[];
-		work_evidence: JsonRecord[];
-		manual_state: JsonRecord[];
-		reconciliation: JsonRecord[];
-		system_state: JsonRecord;
-	};
-};
-
-export const SCC_BACKFILL_TABLES = [
+export const SCC_CANONICAL_TABLES = [
 	"manual_notes",
 	"manual_state",
 	"reconciliation",
@@ -159,12 +122,6 @@ export const SCC_BACKFILL_TABLES = [
 	"sources",
 	"courses",
 ] as const;
-
-type BackfillTable = (typeof SCC_BACKFILL_TABLES)[number];
-
-export type SccBackfillDataset = Record<BackfillTable, JsonRecord[]> & {
-	system_state: JsonRecord[];
-};
 
 export type SccSql = {
 	readonly databaseSize?: number;
@@ -361,21 +318,7 @@ const MIGRATIONS: readonly Migration[] = [
 				generation INTEGER NOT NULL,
 				updated_at TEXT NOT NULL
 			)`,
-			`CREATE TABLE google_mirror_outbox (
-				generation INTEGER PRIMARY KEY,
-				mutation_id TEXT NOT NULL UNIQUE REFERENCES mutation_receipts(mutation_id),
-				operation TEXT NOT NULL,
-				entity_key TEXT NOT NULL,
-				payload_json TEXT NOT NULL,
-				status TEXT NOT NULL CHECK (status IN ('PENDING', 'FAILED')),
-				attempts INTEGER NOT NULL DEFAULT 0,
-				next_attempt_at TEXT NOT NULL,
-				last_error TEXT NOT NULL DEFAULT '',
-				created_at TEXT NOT NULL,
-				updated_at TEXT NOT NULL
-			)`,
 			"CREATE INDEX mutation_receipts_committed ON mutation_receipts (committed_at)",
-			"CREATE INDEX google_mirror_outbox_due ON google_mirror_outbox (next_attempt_at, generation)",
 		],
 	},
 	{
@@ -696,6 +639,14 @@ const MIGRATIONS: readonly Migration[] = [
 			`CREATE TABLE work_notes(work_id TEXT PRIMARY KEY REFERENCES work_items(work_id), note TEXT NOT NULL, updated_at TEXT NOT NULL, updated_by TEXT NOT NULL)`,
 		],
 	},
+	{
+		version: 20,
+		name: "retire_obsolete_storage_adapter",
+		statements: [
+			"DROP TABLE IF EXISTS google_mirror_outbox",
+			"DELETE FROM system_state WHERE state_key LIKE 'phase6:google_%' OR state_key LIKE 'mirror:%' OR state_key LIKE 'backfill:%'",
+		],
+	},
 ];
 
 function requiredText(value: string, field: string): string {
@@ -948,23 +899,6 @@ function textValue(value: unknown): string {
 	return value == null ? "" : String(value);
 }
 
-function trueValue(value: unknown): boolean {
-	if (value === true || value === 1) return true;
-	return ["true", "1", "yes", "y", "enabled"].includes(textValue(value).trim().toLowerCase());
-}
-
-function timestampOrEpoch(value: unknown): string {
-	const text = textValue(value).trim();
-	return text && Number.isFinite(Date.parse(text))
-		? new Date(text).toISOString()
-		: BACKFILL_EPOCH;
-}
-
-function optionalTimestamp(value: unknown): string | null {
-	const text = textValue(value).trim();
-	return text && Number.isFinite(Date.parse(text)) ? new Date(text).toISOString() : null;
-}
-
 function deterministicId(prefix: string, ...parts: unknown[]): string {
 	return `${prefix}:${parts.map((part) => encodeURIComponent(textValue(part).trim())).join(":")}`;
 }
@@ -989,590 +923,6 @@ function jsonRecord(value: unknown): JsonRecord {
 	} catch {
 		return {};
 	}
-}
-
-function statistics(values: number[]) {
-	const sorted = [...values].sort((left, right) => left - right);
-	const percentile = (fraction: number) => sorted[Math.ceil(fraction * sorted.length) - 1] ?? 0;
-	const middle = Math.floor(sorted.length / 2);
-	const median =
-		sorted.length % 2
-			? sorted[middle]
-			: ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
-	const round = (value: number) => Math.round(value * 1000) / 1000;
-	return {
-		median: round(median),
-		p75: round(percentile(0.75)),
-		p95: round(percentile(0.95)),
-		min: round(sorted[0] ?? 0),
-		max: round(sorted[sorted.length - 1] ?? 0),
-	};
-}
-
-function withoutEmpty(input: JsonRecord): JsonRecord {
-	return Object.fromEntries(
-		Object.entries(input).filter(
-			([, value]) => value !== "" && value !== null && value !== undefined,
-		),
-	);
-}
-
-function assertSnapshot(snapshot: SccGoogleSnapshot): void {
-	if (snapshot.version !== SCC_SQLITE_BACKFILL_VERSION)
-		throw new Error(`Unsupported SCC backfill snapshot version: ${snapshot.version}`);
-	if (snapshot.consistency !== "DOUBLE_READ_MATCH")
-		throw new Error("Google snapshot did not pass consistency validation");
-	if (!/^[a-f0-9]{64}$/.test(snapshot.source_hash))
-		throw new Error("Invalid source snapshot hash");
-	isoTimestamp(snapshot.captured_at, "captured_at");
-	for (const key of [
-		"courses",
-		"source_targets",
-		"source_context",
-		"source_health",
-		"manual_done",
-		"lms_courses",
-		"course_sources",
-		"work_items",
-		"work_evidence",
-		"manual_state",
-		"reconciliation",
-	] as const) {
-		if (!Array.isArray(snapshot.data?.[key])) throw new Error(`Snapshot ${key} is malformed`);
-	}
-}
-
-/** Pure deterministic translation from the authoritative Google concepts. */
-export function translateGoogleSnapshot(snapshot: SccGoogleSnapshot): SccBackfillDataset {
-	assertSnapshot(snapshot);
-	const data = snapshot.data;
-	const dataset: SccBackfillDataset = {
-		courses: [],
-		sources: [],
-		source_context: [],
-		work_items: [],
-		work_evidence: [],
-		manual_state: [],
-		manual_notes: [],
-		reconciliation: [],
-		source_health: [],
-		system_state: [],
-		legacy_manual_done: [],
-	};
-	const courseIdBySection = new Map<string, string>();
-	for (const row of data.courses) {
-		const sectionId = requiredText(textValue(row.section_id).trim(), "Courses.section_id");
-		const courseId =
-			textValue(row.course_id).trim() || deterministicId("legacy-course", sectionId);
-		courseIdBySection.set(sectionId, courseId);
-		dataset.courses.push({
-			course_id: courseId,
-			institution: "",
-			course_code: "",
-			course_name: requiredText(textValue(row.course_name).trim(), "Courses.course_name"),
-			term: "",
-			lms: "SCHOOLOGY",
-			timezone: "America/New_York",
-			active: trueValue(row.enabled) ? 1 : 0,
-			metadata_json: stableJson(
-				withoutEmpty({
-					section_id: sectionId,
-					section_title: textValue(row.section_title),
-					notes: textValue(row.notes),
-				}),
-			),
-			created_at: BACKFILL_EPOCH,
-			updated_at: BACKFILL_EPOCH,
-		});
-	}
-	for (const row of data.lms_courses) {
-		const courseId = requiredText(textValue(row.course_id).trim(), "LmsCourses.course_id");
-		dataset.courses.push({
-			course_id: courseId,
-			institution: textValue(row.institution),
-			course_code: textValue(row.course_code),
-			course_name: requiredText(textValue(row.course_name).trim(), "LmsCourses.course_name"),
-			term: textValue(row.term),
-			lms: textValue(row.lms),
-			timezone: textValue(row.timezone) || "America/New_York",
-			active: trueValue(row.active) ? 1 : 0,
-			metadata_json: stableJson(
-				withoutEmpty({ lms_course_id: row.lms_course_id, notes: row.notes }),
-			),
-			created_at: timestampOrEpoch(row.created_at),
-			updated_at: timestampOrEpoch(row.updated_at || row.created_at),
-		});
-	}
-
-	const legacySourceIdBySection = new Map<string, string>();
-	for (const row of data.source_targets) {
-		const sectionId = requiredText(
-			textValue(row.section_id).trim(),
-			"SourceTargets.section_id",
-		);
-		const recordedOwner = textValue(row.owner).trim().toUpperCase();
-		const owner =
-			recordedOwner === "HOME" || recordedOwner === "SCHOOL" ? recordedOwner : "SYSTEM";
-		const sourceId = deterministicId("legacy-source", owner, sectionId);
-		legacySourceIdBySection.set(`${owner}|${sectionId}`, sourceId);
-		const contextTimes = data.source_context
-			.filter(
-				(context) =>
-					textValue(context.owner) === owner &&
-					textValue(context.section_id) === sectionId,
-			)
-			.map((context) => timestampOrEpoch(context.last_success_at))
-			.sort();
-		const updatedAt = contextTimes[contextTimes.length - 1] ?? BACKFILL_EPOCH;
-		dataset.sources.push({
-			source_id: sourceId,
-			course_id: courseIdBySection.get(sectionId) ?? null,
-			source_type: textValue(row.source_type) || "UNCONFIGURED",
-			source_title: textValue(row.source_title),
-			owner,
-			origin: "SourceTargets",
-			refresh_mode: "PT1H",
-			last_checked_at: null,
-			last_imported_at: updatedAt === BACKFILL_EPOCH ? null : updatedAt,
-			active: trueValue(row.enabled) && owner !== "SYSTEM" ? 1 : 0,
-			metadata_json: stableJson(
-				withoutEmpty({
-					source_url: row.source_url,
-					target_enabled: trueValue(row.enabled),
-				}),
-			),
-			created_at: BACKFILL_EPOCH,
-			updated_at: updatedAt,
-		});
-	}
-	for (const row of data.course_sources) {
-		const sourceType = textValue(row.source_type).toUpperCase();
-		const metadata: JsonRecord = {
-			logical_source_key: row.logical_source_key,
-			version: row.source_version,
-			revision: row.source_revision,
-			source_locator: row.source_locator,
-			notes: row.notes,
-		};
-		if (sourceType !== "BLACKBOARD_ICS") metadata.source_url = row.source_url;
-		dataset.sources.push({
-			source_id: requiredText(textValue(row.source_id).trim(), "CourseSources.source_id"),
-			course_id: textValue(row.course_id).trim() || null,
-			source_type: requiredText(
-				textValue(row.source_type).trim(),
-				"CourseSources.source_type",
-			),
-			source_title: textValue(row.source_name),
-			owner: "COLLEGE",
-			origin: "CourseSources",
-			refresh_mode: textValue(row.refresh_mode),
-			last_checked_at: optionalTimestamp(row.last_checked_at),
-			last_imported_at: optionalTimestamp(row.imported_at),
-			active: trueValue(row.active) ? 1 : 0,
-			metadata_json: stableJson(withoutEmpty(metadata)),
-			created_at: timestampOrEpoch(row.imported_at || row.last_checked_at),
-			updated_at: timestampOrEpoch(row.last_checked_at || row.imported_at),
-		});
-	}
-
-	const contextIdByRef = new Map<string, string>();
-	for (const row of data.source_context) {
-		const owner = textValue(row.owner).toUpperCase();
-		if (owner !== "HOME" && owner !== "SCHOOL") throw new Error("Invalid source context owner");
-		const sectionId = requiredText(
-			textValue(row.section_id).trim(),
-			"source_context.section_id",
-		);
-		const sourceRef = requiredText(textValue(row.source_ref), "source_context.source_ref");
-		const contextId = deterministicId("context", sourceRef);
-		contextIdByRef.set(sourceRef, contextId);
-		const storedAt = timestampOrEpoch(row.last_success_at);
-		dataset.source_context.push({
-			source_context_id: contextId,
-			source_ref: sourceRef,
-			source_id: legacySourceIdBySection.get(`${owner}|${sectionId}`) ?? null,
-			course_id: courseIdBySection.get(sectionId) ?? null,
-			section_id: sectionId,
-			course_name: textValue(row.course_name),
-			context_date: requiredText(textValue(row.date), "source_context.date"),
-			source_title: textValue(row.source_title),
-			source_locator: textValue(row.source_url),
-			context_text: textValue(row.text),
-			structure_json: "{}",
-			owner,
-			origin: owner === "HOME" ? "HomeSourceCache" : "SchoolSourceCache",
-			observed_at: optionalTimestamp(row.last_success_at),
-			last_success_at: optionalTimestamp(row.last_success_at),
-			active: 1,
-			created_at: storedAt,
-			updated_at: storedAt,
-		});
-		const note = textValue(row.manual_note);
-		if (note) {
-			dataset.manual_notes.push({
-				source_ref: sourceRef,
-				source_context_id: contextId,
-				note,
-				created_at: storedAt,
-				updated_at: storedAt,
-				updated_by: "legacy-source-cache",
-			});
-		}
-	}
-
-	for (const row of data.work_items) {
-		dataset.work_items.push({
-			work_id: textValue(row.work_id),
-			course_id: textValue(row.course_id),
-			title: textValue(row.title),
-			work_type: textValue(row.work_type),
-			requirement: textValue(row.requirement),
-			due_mode: textValue(row.due_mode),
-			due_at: optionalTimestamp(row.due_at),
-			late_until: optionalTimestamp(row.late_until),
-			assessment_date: textValue(row.assessment_date) || null,
-			available_from: optionalTimestamp(row.available_from),
-			available_until: optionalTimestamp(row.available_until),
-			canonical_status: textValue(row.canonical_status),
-			primary_source_id: textValue(row.primary_source_id) || null,
-			notes: textValue(row.notes),
-			created_at: timestampOrEpoch(row.created_at),
-			updated_at: timestampOrEpoch(row.updated_at),
-		});
-	}
-	for (const row of data.work_evidence) {
-		dataset.work_evidence.push({
-			evidence_id: textValue(row.evidence_id),
-			work_id: textValue(row.work_id) || null,
-			course_id: textValue(row.course_id),
-			source_id: textValue(row.source_id),
-			source_item_id: textValue(row.source_item_id),
-			observed_title: textValue(row.observed_title),
-			observed_due_at: optionalTimestamp(row.observed_due_at),
-			observed_assessment_date: textValue(row.observed_assessment_date) || null,
-			observed_available_from: optionalTimestamp(row.observed_available_from),
-			observed_available_until: optionalTimestamp(row.observed_available_until),
-			source_anchor: textValue(row.source_anchor),
-			source_text: textValue(row.source_text),
-			observed_at: timestampOrEpoch(row.observed_at),
-			active: trueValue(row.active) ? 1 : 0,
-		});
-	}
-	for (const row of data.manual_state) {
-		dataset.manual_state.push({
-			work_id: textValue(row.work_id),
-			status: textValue(row.status).toUpperCase(),
-			status_set_at: timestampOrEpoch(row.status_set_at),
-			due_override_at: optionalTimestamp(row.due_override_at),
-			requirement_override: textValue(row.requirement_override) || null,
-			title_override: textValue(row.title_override) || null,
-			manual_note: textValue(row.manual_note),
-			updated_at: timestampOrEpoch(row.updated_at),
-			updated_by: textValue(row.updated_by),
-		});
-	}
-	for (const row of data.reconciliation) {
-		const resolvedAt = optionalTimestamp(row.resolved_at);
-		dataset.reconciliation.push({
-			issue_id: textValue(row.issue_id),
-			course_id: textValue(row.course_id) || null,
-			work_id: textValue(row.work_id) || null,
-			source_id: textValue(row.source_id) || null,
-			source_item_id: textValue(row.source_item_id) || null,
-			issue_type: textValue(row.issue_type),
-			severity: textValue(row.severity),
-			details: textValue(row.details),
-			status: textValue(row.status).toUpperCase(),
-			created_at: timestampOrEpoch(row.created_at),
-			updated_at: resolvedAt ?? timestampOrEpoch(row.created_at),
-			resolved_at: resolvedAt,
-		});
-	}
-	for (const row of data.manual_done) {
-		dataset.legacy_manual_done.push({
-			item_key: textValue(row.item_key),
-			done: trueValue(row.done) ? 1 : 0,
-			marked_at: optionalTimestamp(row.marked_at),
-			note: textValue(row.note),
-			course_name: textValue(row.course_name),
-			title: textValue(row.title),
-			updated_at: timestampOrEpoch(row.marked_at),
-		});
-	}
-	for (const row of data.source_health) {
-		const sectionId = textValue(row.section_id);
-		const recordedOwner = textValue(
-			(row.current_target as JsonRecord | undefined)?.owner,
-		).toUpperCase();
-		const owner =
-			recordedOwner === "HOME" || recordedOwner === "SCHOOL" ? recordedOwner : "SYSTEM";
-		const sourceId = legacySourceIdBySection.get(`${owner}|${sectionId}`) ?? null;
-		const lastSuccess = optionalTimestamp(row.last_success_at);
-		dataset.source_health.push({
-			health_id: deterministicId("health", owner, sectionId),
-			source_id: sourceId,
-			owner,
-			section_id: sectionId,
-			status: textValue(row.status),
-			warning_code: textValue(row.warning_code),
-			last_attempt_at: optionalTimestamp(row.last_attempt_at),
-			last_success_at: lastSuccess,
-			last_error: textValue(row.warning_detail),
-			last_known_good_at: lastSuccess,
-			has_last_known_good: lastSuccess ? 1 : 0,
-			ttl_seconds: Number(data.system_state.refresh_interval_minutes || 60) * 60,
-			refresh_after_at: null,
-			metadata_json: stableJson(
-				withoutEmpty({
-					course_name: row.course_name,
-					current_target: row.current_target,
-					cached_source: row.cached_source,
-				}),
-			),
-			updated_at: timestampOrEpoch(row.last_attempt_at || row.last_success_at),
-		});
-	}
-	const icsSource = data.course_sources.find(
-		(row) => textValue(row.source_type).toUpperCase() === "BLACKBOARD_ICS",
-	);
-	if (icsSource) {
-		const lastSuccess = optionalTimestamp(data.system_state.blackboard_ics_last_success_at);
-		dataset.source_health.push({
-			health_id: deterministicId("health", "BLACKBOARD_ICS", icsSource.source_id),
-			source_id: textValue(icsSource.source_id),
-			owner: "COLLEGE",
-			section_id: "",
-			status: textValue(data.system_state.blackboard_ics_status || "NOT_RUN"),
-			warning_code: "",
-			last_attempt_at: optionalTimestamp(data.system_state.blackboard_ics_last_attempt_at),
-			last_success_at: lastSuccess,
-			last_error: textValue(data.system_state.blackboard_ics_last_error),
-			last_known_good_at: lastSuccess,
-			has_last_known_good: lastSuccess ? 1 : 0,
-			ttl_seconds: Number(data.system_state.blackboard_ics_ttl_seconds || 14400),
-			refresh_after_at: null,
-			metadata_json: "{}",
-			updated_at: timestampOrEpoch(
-				data.system_state.blackboard_ics_last_attempt_at ||
-					data.system_state.blackboard_ics_last_success_at,
-			),
-		});
-	}
-	for (const [key, value] of Object.entries(data.system_state).sort(([left], [right]) =>
-		left.localeCompare(right),
-	)) {
-		dataset.system_state.push({
-			state_key: `google:${key}`,
-			state_value: textValue(value),
-			updated_at: BACKFILL_EPOCH,
-		});
-	}
-
-	for (const table of [...SCC_BACKFILL_TABLES, "system_state"] as const) {
-		const idKey = TABLE_KEYS[table];
-		dataset[table].sort((left, right) =>
-			textValue(left[idKey]).localeCompare(textValue(right[idKey])),
-		);
-		const ids = dataset[table].map((row) => textValue(row[idKey]));
-		if (ids.some((id) => !id)) throw new Error(`${table} contains an empty logical ID`);
-		if (new Set(ids).size !== ids.length)
-			throw new Error(`${table} contains duplicate logical IDs`);
-	}
-	return dataset;
-}
-
-const TABLE_KEYS = {
-	courses: "course_id",
-	sources: "source_id",
-	source_context: "source_context_id",
-	work_items: "work_id",
-	work_evidence: "evidence_id",
-	manual_state: "work_id",
-	manual_notes: "source_ref",
-	reconciliation: "issue_id",
-	source_health: "health_id",
-	legacy_manual_done: "item_key",
-	system_state: "state_key",
-} as const;
-
-const TABLE_COLUMNS: Record<keyof SccBackfillDataset, readonly string[]> = {
-	courses: [
-		"course_id",
-		"institution",
-		"course_code",
-		"course_name",
-		"term",
-		"lms",
-		"timezone",
-		"active",
-		"metadata_json",
-		"created_at",
-		"updated_at",
-	],
-	sources: [
-		"source_id",
-		"course_id",
-		"source_type",
-		"source_title",
-		"owner",
-		"origin",
-		"refresh_mode",
-		"last_checked_at",
-		"last_imported_at",
-		"active",
-		"metadata_json",
-		"created_at",
-		"updated_at",
-	],
-	source_context: [
-		"source_context_id",
-		"source_ref",
-		"source_id",
-		"course_id",
-		"section_id",
-		"course_name",
-		"context_date",
-		"source_title",
-		"source_locator",
-		"context_text",
-		"structure_json",
-		"owner",
-		"origin",
-		"observed_at",
-		"last_success_at",
-		"active",
-		"created_at",
-		"updated_at",
-	],
-	work_items: [
-		"work_id",
-		"course_id",
-		"title",
-		"work_type",
-		"requirement",
-		"due_mode",
-		"due_at",
-		"late_until",
-		"assessment_date",
-		"available_from",
-		"available_until",
-		"canonical_status",
-		"primary_source_id",
-		"notes",
-		"created_at",
-		"updated_at",
-	],
-	work_evidence: [
-		"evidence_id",
-		"work_id",
-		"course_id",
-		"source_id",
-		"source_item_id",
-		"observed_title",
-		"observed_due_at",
-		"observed_assessment_date",
-		"observed_available_from",
-		"observed_available_until",
-		"source_anchor",
-		"source_text",
-		"observed_at",
-		"active",
-	],
-	manual_state: [
-		"work_id",
-		"status",
-		"status_set_at",
-		"due_override_at",
-		"requirement_override",
-		"title_override",
-		"manual_note",
-		"updated_at",
-		"updated_by",
-	],
-	manual_notes: [
-		"source_ref",
-		"source_context_id",
-		"note",
-		"created_at",
-		"updated_at",
-		"updated_by",
-	],
-	reconciliation: [
-		"issue_id",
-		"course_id",
-		"work_id",
-		"source_id",
-		"source_item_id",
-		"issue_type",
-		"severity",
-		"details",
-		"status",
-		"created_at",
-		"updated_at",
-		"resolved_at",
-	],
-	source_health: [
-		"health_id",
-		"source_id",
-		"owner",
-		"section_id",
-		"status",
-		"warning_code",
-		"last_attempt_at",
-		"last_success_at",
-		"last_error",
-		"last_known_good_at",
-		"has_last_known_good",
-		"ttl_seconds",
-		"refresh_after_at",
-		"metadata_json",
-		"updated_at",
-	],
-	system_state: ["state_key", "state_value", "updated_at"],
-	legacy_manual_done: [
-		"item_key",
-		"done",
-		"marked_at",
-		"note",
-		"course_name",
-		"title",
-		"updated_at",
-	],
-};
-
-const SCC_SYNC_UPSERT_ORDER = [
-	"courses",
-	"sources",
-	"source_context",
-	"work_items",
-	"work_evidence",
-	"manual_state",
-	"manual_notes",
-	"reconciliation",
-	"source_health",
-	"legacy_manual_done",
-	"system_state",
-] as const satisfies readonly (keyof SccBackfillDataset)[];
-
-export type SccMirrorChanges = {
-	inserted: number;
-	updated: number;
-	deleted: number;
-	unchanged: number;
-};
-
-const MIRROR_METADATA_WRITES = {
-	COMPLETED: 15,
-	DUPLICATE_NOOP: 14,
-	STALE_REJECTED: 6,
-	FAILED: 13,
-} as const;
-
-export function estimateMirrorRowsWritten(
-	changes: Pick<SccMirrorChanges, "inserted" | "updated" | "deleted">,
-	status: keyof typeof MIRROR_METADATA_WRITES,
-): number {
-	return changes.inserted + changes.updated + changes.deleted + MIRROR_METADATA_WRITES[status];
 }
 
 export class SccRepository {
@@ -1601,241 +951,6 @@ export class SccRepository {
 		if (guarded.value && typeof guarded.value === "object" && !Array.isArray(guarded.value))
 			return { ...guarded.value, write_budget: guarded.budget } as T;
 		return guarded.value;
-	}
-
-	backfill(
-		snapshot: SccGoogleSnapshot,
-		now = () => new Date().toISOString(),
-	): Record<string, unknown> {
-		if (this.writeBudget && !this.writeBudget.inMutationScope) {
-			const rows = Object.values(translateGoogleSnapshot(snapshot)).reduce(
-				(total, value) => total + value.length,
-				0,
-			);
-			return this.budgeted(
-				"operator_backfill_recovery",
-				"RECOVERY",
-				Math.min(250_000, rows * 4 + 100),
-				() => this.backfill(snapshot, now),
-				"google_snapshot",
-			);
-		}
-		if (this.systemStateValue("phase6:write_authority_enabled") === "true")
-			throw new Error(
-				"Full backfill is blocked while SQLite manual write authority is enabled",
-			);
-		const dataset = translateGoogleSnapshot(snapshot);
-		const attemptedAt = now();
-		this.putSystemState("backfill:last_attempt_at", attemptedAt, attemptedAt);
-		this.putSystemState("backfill:last_attempt_status", "RUNNING", attemptedAt);
-		try {
-			this.storage.transactionSync(() => {
-				for (const table of SCC_BACKFILL_TABLES) this.sql.exec(`DELETE FROM ${table}`);
-				this.sql.exec(
-					"DELETE FROM system_state WHERE state_key LIKE 'google:%' OR state_key LIKE 'backfill:%'",
-				);
-				for (const table of [
-					"courses",
-					"sources",
-					"source_context",
-					"work_items",
-					"work_evidence",
-					"manual_state",
-					"manual_notes",
-					"reconciliation",
-					"source_health",
-					"legacy_manual_done",
-					"system_state",
-				] as const) {
-					const columns = TABLE_COLUMNS[table];
-					const placeholders = columns.map(() => "?").join(", ");
-					for (const row of dataset[table]) {
-						this.sql.exec(
-							`INSERT INTO ${table} (${columns.join(", ")}) VALUES (${placeholders})`,
-							...columns.map(
-								(column) =>
-									(row[column] === undefined ? null : row[column]) as SqlValue,
-							),
-						);
-					}
-				}
-				this.seedCompletionProvenance(attemptedAt);
-				const counts = this.datasetCounts(dataset);
-				this.putSystemState(
-					"backfill:version",
-					String(SCC_SQLITE_BACKFILL_VERSION),
-					attemptedAt,
-				);
-				this.putSystemState(
-					"backfill:source_snapshot_hash",
-					snapshot.source_hash,
-					attemptedAt,
-				);
-				this.putSystemState(
-					"backfill:source_snapshot_at",
-					snapshot.captured_at,
-					attemptedAt,
-				);
-				this.putSystemState("backfill:completed_at", attemptedAt, attemptedAt);
-				this.putSystemState("backfill:counts_json", stableJson(counts), attemptedAt);
-				this.putSystemState("backfill:last_attempt_at", attemptedAt, attemptedAt);
-				this.putSystemState("backfill:last_attempt_status", "COMPLETED", attemptedAt);
-			});
-		} catch (error) {
-			this.putSystemState("backfill:last_attempt_status", "FAILED_ROLLED_BACK", attemptedAt);
-			throw error;
-		}
-		return this.validateBackfill(snapshot, dataset);
-	}
-
-	mirror(
-		snapshot: SccGoogleSnapshot,
-		category: SccMirrorCategory,
-		now = () => new Date().toISOString(),
-	): Record<string, unknown> {
-		if (this.writeBudget && !this.writeBudget.inMutationScope) {
-			const rows = Object.values(translateGoogleSnapshot(snapshot)).reduce(
-				(total, value) => total + value.length,
-				0,
-			);
-			return this.budgeted(
-				category === "repair" ? "operator_mirror_repair" : "legacy_snapshot_mirror",
-				category === "repair" ? "RECOVERY" : "BACKGROUND",
-				Math.min(250_000, rows * 4 + 100),
-				() => this.mirror(snapshot, category, now),
-				"google_snapshot",
-			);
-		}
-		const attemptedAt = now();
-		const safeCategory = requiredText(category, "mirror category");
-		const authorityEnabled = this.systemStateValue("phase6:write_authority_enabled") === "true";
-		assertSnapshot(snapshot);
-		const priorSnapshotAt = this.systemStateValue("mirror:last_success_snapshot_at");
-		const priorHash = this.systemStateValue("mirror:last_success_hash");
-		this.recordMirrorAttempt(
-			safeCategory,
-			snapshot.source_hash,
-			snapshot.captured_at,
-			attemptedAt,
-		);
-
-		if (priorSnapshotAt && snapshot.captured_at < priorSnapshotAt) {
-			this.putSystemState("mirror:last_attempt_status", "STALE_REJECTED", attemptedAt);
-			const changes = { inserted: 0, updated: 0, deleted: 0, unchanged: 0 };
-			return {
-				ok: true,
-				accepted: false,
-				status: "STALE_REJECTED",
-				category: safeCategory,
-				source_hash: snapshot.source_hash,
-				current_source_hash: priorHash,
-				current_snapshot_at: priorSnapshotAt,
-				changes,
-				estimated_rows_written: estimateMirrorRowsWritten(changes, "STALE_REJECTED"),
-			};
-		}
-		if (priorHash === snapshot.source_hash && safeCategory !== "repair") {
-			this.recordMirrorSuccess(safeCategory, snapshot, attemptedAt, "DUPLICATE_NOOP");
-			const changes = {
-				inserted: 0,
-				updated: 0,
-				deleted: 0,
-				unchanged: this.authoritativeRowCount(),
-			};
-			return {
-				ok: true,
-				accepted: true,
-				status: "DUPLICATE_NOOP",
-				category: safeCategory,
-				source_hash: snapshot.source_hash,
-				counts: this.liveCounts(),
-				changes,
-				estimated_rows_written: estimateMirrorRowsWritten(changes, "DUPLICATE_NOOP"),
-			};
-		}
-
-		try {
-			const dataset = translateGoogleSnapshot(snapshot);
-			if (authorityEnabled) this.overlaySqliteAuthority(dataset);
-			const validation = this.storage.transactionSync(() => {
-				const changes = this.syncDataset(dataset);
-				if (!authorityEnabled) this.seedCompletionProvenance(attemptedAt);
-				this.recordMirrorSuccess(safeCategory, snapshot, attemptedAt, "COMPLETED");
-				this.putSystemState(
-					"mirror:counts_json",
-					stableJson(this.datasetCounts(dataset)),
-					attemptedAt,
-				);
-				const validation = this.validateBackfill(snapshot, dataset);
-				if (!validation.ok)
-					throw new Error(
-						`Post-mirror parity validation failed: ${stableJson({
-							mismatches: validation.mismatches,
-							conflicts_ok: validation.conflicts.ok,
-						})}`,
-					);
-				return { ...validation, changes };
-			});
-			return {
-				...validation,
-				accepted: true,
-				status: "COMPLETED",
-				category: safeCategory,
-				estimated_rows_written: estimateMirrorRowsWritten(validation.changes, "COMPLETED"),
-			};
-		} catch (error) {
-			this.recordMirrorFailure(
-				safeCategory,
-				error instanceof Error ? error.message : "SQLite mirror failed",
-				attemptedAt,
-				snapshot.source_hash,
-				snapshot.captured_at,
-			);
-			throw error;
-		}
-	}
-
-	recordMirrorFailure(
-		category: string,
-		error: string,
-		attemptedAt = new Date().toISOString(),
-		sourceHash = "",
-		snapshotAt = "",
-	): Record<string, unknown> {
-		if (this.writeBudget && !this.writeBudget.inMutationScope)
-			return this.budgeted(
-				"mirror_failure_bookkeeping",
-				"BACKGROUND",
-				16,
-				() =>
-					this.recordMirrorFailure(category, error, attemptedAt, sourceHash, snapshotAt),
-				category,
-			);
-		const safeError = String(error || "SQLite mirror failed")
-			.replace(/https?:\/\/\S+/gi, "[redacted-url]")
-			.slice(0, 500);
-		this.storage.transactionSync(() => {
-			this.recordMirrorAttempt(category, sourceHash, snapshotAt, attemptedAt);
-			this.putSystemState("mirror:last_attempt_status", "FAILED", attemptedAt);
-			this.putSystemState("mirror:last_error", safeError, attemptedAt);
-			this.putSystemState("mirror:in_sync", "false", attemptedAt);
-		});
-		return { ok: true, status: "FAILED_RECORDED", category };
-	}
-
-	mirrorStatus() {
-		const rows = this.sql
-			.exec<{ state_key: string; state_value: string; updated_at: string }>(
-				"SELECT state_key, state_value, updated_at FROM system_state WHERE state_key LIKE 'mirror:%' ORDER BY state_key",
-			)
-			.toArray();
-		return {
-			ok: true,
-			mirror: Object.fromEntries(
-				rows.map((row) => [row.state_key.slice(7), row.state_value]),
-			),
-			counts: this.liveCounts(),
-		};
 	}
 
 	collectorConfigurations() {
@@ -1891,9 +1006,7 @@ export class SccRepository {
 		const stateRows = this.sql
 			.exec<{ state_key: string; state_value: string }>(
 				`SELECT state_key, state_value FROM system_state WHERE state_key IN
-				 ('phase6:authority_generation', 'phase6:google_generation',
-				  'phase6:google_last_success_at', 'phase6:google_last_attempt_at',
-				  'phase6:google_last_error', 'scheduler:last_execution_at',
+				 ('phase6:authority_generation', 'scheduler:last_execution_at',
 				  'legacy:routine_scheduler_enabled', 'diagnostics:last_semantic_result',
 				  'diagnostics:last_application_rows', 'diagnostics:last_sql_rows_written',
 				  'diagnostics:last_accounting_rows') ORDER BY state_key`,
@@ -1918,18 +1031,6 @@ export class SccRepository {
 				SUM(CASE WHEN status <> 'RESOLVED' AND UPPER(issue_type) LIKE '%DISAPPEAR%' THEN 1 ELSE 0 END) AS source_disappearance,
 				MIN(CASE WHEN status <> 'RESOLVED' THEN created_at END) AS oldest_unresolved_at
 			 FROM reconciliation`),
-		);
-		const outbox = one(
-			this.sql.exec<{
-				pending: number;
-				oldest_pending_at: string | null;
-				failed: number;
-				max_attempts: number;
-				next_attempt_at: string | null;
-			}>(`SELECT COUNT(*) AS pending, MIN(created_at) AS oldest_pending_at,
-				SUM(CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END) AS failed,
-				COALESCE(MAX(attempts), 0) AS max_attempts,
-				MIN(next_attempt_at) AS next_attempt_at FROM google_mirror_outbox`),
 		);
 		return {
 			schema: this.schemaInfo(),
@@ -1971,19 +1072,6 @@ export class SccRepository {
 				source_disappearance: Number(reconciliation?.source_disappearance ?? 0),
 				oldest_unresolved_at: reconciliation?.oldest_unresolved_at ?? null,
 			},
-			outbox: {
-				authority_generation: Number(systemState["phase6:authority_generation"] || 0),
-				google_generation: Number(systemState["phase6:google_generation"] || 0),
-				google_required_generation: this.googleRequiredGeneration(),
-				pending: Number(outbox?.pending ?? 0),
-				oldest_pending_at: outbox?.oldest_pending_at ?? null,
-				failed: Number(outbox?.failed ?? 0),
-				max_attempts: Number(outbox?.max_attempts ?? 0),
-				next_attempt_at: outbox?.next_attempt_at ?? null,
-				last_success_at: systemState["phase6:google_last_success_at"] || null,
-				last_attempt_at: systemState["phase6:google_last_attempt_at"] || null,
-				last_error: systemState["phase6:google_last_error"] || "",
-			},
 			system_state: systemState,
 			alarm_at: alarmAt,
 			write_budget: writeBudget,
@@ -2003,12 +1091,12 @@ export class SccRepository {
 	}
 
 	phase4Context(from: string, to: string, today: string, now = new Date()) {
-		return buildSqliteGoogleContext(this.sql, from, to, today, now);
+		return buildSqliteContext(this.sql, from, to, today, now);
 	}
 
 	async planningRead(from: string, to: string, today: string, now = new Date()) {
 		const started = performance.now();
-		const raw = buildSqliteGoogleContext(this.sql, from, to, today, now, true);
+		const raw = buildSqliteContext(this.sql, from, to, today, now, true);
 		const buildStart = performance.now();
 		const context = buildPlanningResponse(await planningContext(raw.context, false, now));
 		return {
@@ -2020,265 +1108,6 @@ export class SccRepository {
 			},
 			read_metrics: raw.read_metrics,
 		};
-	}
-
-	private insertDataset(dataset: SccBackfillDataset): void {
-		for (const table of [
-			"courses",
-			"sources",
-			"source_context",
-			"work_items",
-			"work_evidence",
-			"manual_state",
-			"manual_notes",
-			"reconciliation",
-			"source_health",
-			"legacy_manual_done",
-			"system_state",
-		] as const) {
-			const columns = TABLE_COLUMNS[table];
-			const placeholders = columns.map(() => "?").join(", ");
-			for (const row of dataset[table]) {
-				this.sql.exec(
-					`INSERT INTO ${table} (${columns.join(", ")}) VALUES (${placeholders})`,
-					...columns.map(
-						(column) => (row[column] === undefined ? null : row[column]) as SqlValue,
-					),
-				);
-			}
-		}
-	}
-
-	private syncDataset(dataset: SccBackfillDataset): SccMirrorChanges {
-		const changes = { inserted: 0, updated: 0, deleted: 0, unchanged: 0 };
-		const existingByTable = new Map<keyof SccBackfillDataset, Map<string, SqlRow>>();
-		for (const table of SCC_SYNC_UPSERT_ORDER) {
-			const columns = TABLE_COLUMNS[table];
-			const key = TABLE_KEYS[table];
-			const where = table === "system_state" ? " WHERE state_key LIKE 'google:%'" : "";
-			const existing = new Map(
-				this.sql
-					.exec<SqlRow>(`SELECT ${columns.join(", ")} FROM ${table}${where}`)
-					.toArray()
-					.map((row) => [textValue(row[key]), row]),
-			);
-			existingByTable.set(table, existing);
-			const placeholders = columns.map(() => "?").join(", ");
-			const updateColumns = columns.filter((column) => column !== key);
-			const updateClause = updateColumns
-				.map((column) => `${column} = excluded.${column}`)
-				.join(", ");
-			for (const row of dataset[table]) {
-				const logicalId = textValue(row[key]);
-				const prior = existing.get(logicalId);
-				if (prior && stableJson(prior) === stableJson(row)) {
-					changes.unchanged += 1;
-					continue;
-				}
-				this.sql.exec(
-					`INSERT INTO ${table} (${columns.join(", ")}) VALUES (${placeholders})
-					 ON CONFLICT(${key}) DO UPDATE SET ${updateClause}`,
-					...columns.map(
-						(column) => (row[column] === undefined ? null : row[column]) as SqlValue,
-					),
-				);
-				if (prior) changes.updated += 1;
-				else changes.inserted += 1;
-			}
-		}
-
-		for (const table of [...SCC_BACKFILL_TABLES, "system_state"] as const) {
-			const key = TABLE_KEYS[table];
-			const expected = new Set(dataset[table].map((row) => textValue(row[key])));
-			for (const logicalId of existingByTable.get(table)?.keys() ?? []) {
-				if (expected.has(logicalId)) continue;
-				this.sql.exec(`DELETE FROM ${table} WHERE ${key} = ?`, logicalId);
-				changes.deleted += 1;
-			}
-		}
-		return changes;
-	}
-
-	private overlaySqliteAuthority(dataset: SccBackfillDataset): void {
-		for (const table of ["manual_state", "manual_notes", "legacy_manual_done"] as const) {
-			const columns = TABLE_COLUMNS[table];
-			dataset[table] = this.sql
-				.exec<SqlRow>(
-					`SELECT ${columns.join(", ")} FROM ${table} ORDER BY ${TABLE_KEYS[table]}`,
-				)
-				.toArray();
-		}
-		const protectedConflicts = this.sql
-			.exec<{ entity_key: string; record_key: string }>(
-				"SELECT entity_key, record_key FROM manual_entity_versions WHERE domain = 'reconciliation'",
-			)
-			.toArray();
-		for (const protection of protectedConflicts) {
-			const workId = protection.record_key;
-			const issueId = protection.entity_key.replace(/^reconciliation:/, "");
-			const work = one(
-				this.sql.exec<SqlRow>(
-					`SELECT ${TABLE_COLUMNS.work_items.join(", ")} FROM work_items WHERE work_id = ?`,
-					workId,
-				),
-			);
-			if (work) {
-				dataset.work_items = dataset.work_items.filter((row) => row.work_id !== workId);
-				dataset.work_items.push(work);
-				dataset.work_items.sort((left, right) =>
-					textValue(left.work_id).localeCompare(textValue(right.work_id)),
-				);
-			}
-			const issue = one(
-				this.sql.exec<SqlRow>(
-					`SELECT ${TABLE_COLUMNS.reconciliation.join(", ")} FROM reconciliation WHERE issue_id = ?`,
-					issueId,
-				),
-			);
-			if (issue) {
-				dataset.reconciliation = dataset.reconciliation.filter(
-					(row) => row.issue_id !== issueId,
-				);
-				dataset.reconciliation.push(issue);
-				dataset.reconciliation.sort((left, right) =>
-					textValue(left.issue_id).localeCompare(textValue(right.issue_id)),
-				);
-			}
-		}
-		const protectedSourceIds = new Set(
-			this.sql
-				.exec<{ record_key: string }>(
-					"SELECT record_key FROM manual_entity_versions WHERE domain = 'course_plan'",
-				)
-				.toArray()
-				.map((row) => row.record_key),
-		);
-		for (const row of this.sql
-			.exec<{ source_id: string }>("SELECT source_id FROM collector_state")
-			.toArray())
-			protectedSourceIds.add(row.source_id);
-		for (const sourceId of protectedSourceIds) {
-			const source = one(
-				this.sql.exec<SqlRow>(
-					`SELECT ${TABLE_COLUMNS.sources.join(", ")} FROM sources WHERE source_id = ?`,
-					sourceId,
-				),
-			);
-			if (!source) continue;
-			const courseId = textValue(source.course_id);
-			const course = one(
-				this.sql.exec<SqlRow>(
-					`SELECT ${TABLE_COLUMNS.courses.join(", ")} FROM courses WHERE course_id = ?`,
-					courseId,
-				),
-			);
-			if (course) {
-				dataset.courses = dataset.courses.filter((row) => row.course_id !== courseId);
-				dataset.courses.push(course);
-			}
-			dataset.sources = dataset.sources.filter((row) => row.source_id !== sourceId);
-			dataset.sources.push(source);
-			const planEvidence = this.sql
-				.exec<SqlRow>(
-					`SELECT ${TABLE_COLUMNS.work_evidence.join(", ")} FROM work_evidence WHERE source_id = ?`,
-					sourceId,
-				)
-				.toArray();
-			const evidenceIds = new Set(planEvidence.map((row) => textValue(row.evidence_id)));
-			dataset.work_evidence = dataset.work_evidence
-				.filter(
-					(row) =>
-						textValue(row.source_id) !== sourceId &&
-						!evidenceIds.has(textValue(row.evidence_id)),
-				)
-				.concat(planEvidence);
-			const workIds = new Set(
-				planEvidence.map((row) => textValue(row.work_id)).filter(Boolean),
-			);
-			for (const workId of workIds) {
-				const work = one(
-					this.sql.exec<SqlRow>(
-						`SELECT ${TABLE_COLUMNS.work_items.join(", ")} FROM work_items WHERE work_id = ?`,
-						workId,
-					),
-				);
-				if (!work) continue;
-				dataset.work_items = dataset.work_items.filter((row) => row.work_id !== workId);
-				dataset.work_items.push(work);
-			}
-			const planIssues = this.sql
-				.exec<SqlRow>(
-					`SELECT ${TABLE_COLUMNS.reconciliation.join(", ")} FROM reconciliation WHERE source_id = ?`,
-					sourceId,
-				)
-				.toArray();
-			dataset.reconciliation = dataset.reconciliation
-				.filter((row) => textValue(row.source_id) !== sourceId)
-				.concat(planIssues);
-			const contexts = this.sql
-				.exec<SqlRow>(
-					`SELECT ${TABLE_COLUMNS.source_context.join(", ")} FROM source_context WHERE source_id = ?`,
-					sourceId,
-				)
-				.toArray();
-			dataset.source_context = dataset.source_context
-				.filter((row) => textValue(row.source_id) !== sourceId)
-				.concat(contexts);
-			const health = this.sql
-				.exec<SqlRow>(
-					`SELECT ${TABLE_COLUMNS.source_health.join(", ")} FROM source_health WHERE source_id = ?`,
-					sourceId,
-				)
-				.toArray();
-			dataset.source_health = dataset.source_health
-				.filter((row) => textValue(row.source_id) !== sourceId)
-				.concat(health);
-		}
-		for (const table of [
-			"courses",
-			"sources",
-			"source_context",
-			"source_health",
-			"work_items",
-			"work_evidence",
-			"reconciliation",
-		] as const) {
-			const key = TABLE_KEYS[table];
-			dataset[table].sort((left, right) =>
-				textValue(left[key]).localeCompare(textValue(right[key])),
-			);
-		}
-		const resolvedDueWorkIds = new Set(
-			dataset.reconciliation
-				.filter(
-					(row) =>
-						textValue(row.issue_type) === "CONFLICTING_DUE_DATE" &&
-						textValue(row.status) === "RESOLVED",
-				)
-				.map((row) => textValue(row.work_id))
-				.filter(Boolean),
-		);
-		const activeDueDatesByWork = new Map<string, Set<string>>();
-		for (const row of dataset.work_evidence) {
-			const workId = textValue(row.work_id);
-			const dueDate = optionalTimestamp(row.observed_due_at)?.slice(0, 10) ?? "";
-			if (!workId || !dueDate || Number(row.active) !== 1) continue;
-			const dates = activeDueDatesByWork.get(workId) ?? new Set<string>();
-			dates.add(dueDate);
-			activeDueDatesByWork.set(workId, dates);
-		}
-		dataset.reconciliation = dataset.reconciliation.filter((row) => {
-			const workId = textValue(row.work_id);
-			if (
-				!textValue(row.issue_id).startsWith("issue:collector:") ||
-				textValue(row.issue_type) !== "CONFLICTING_DUE_DATE" ||
-				textValue(row.status) === "RESOLVED"
-			)
-				return true;
-			return (
-				!resolvedDueWorkIds.has(workId) && (activeDueDatesByWork.get(workId)?.size ?? 0) > 1
-			);
-		});
 	}
 
 	unresolvedReconciliation() {
@@ -2839,24 +1668,6 @@ export class SccRepository {
 		};
 	}
 
-	private authoritativeRowCount(): number {
-		let count = 0;
-		for (const table of SCC_BACKFILL_TABLES) {
-			count += Number(
-				one(this.sql.exec<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`))
-					?.count ?? 0,
-			);
-		}
-		count += Number(
-			one(
-				this.sql.exec<{ count: number }>(
-					"SELECT COUNT(*) AS count FROM system_state WHERE state_key LIKE 'google:%'",
-				),
-			)?.count ?? 0,
-		);
-		return count;
-	}
-
 	private systemStateValue(key: string): string {
 		return String(
 			one(
@@ -2866,104 +1677,6 @@ export class SccRepository {
 				),
 			)?.state_value ?? "",
 		);
-	}
-
-	private recordMirrorAttempt(
-		category: string,
-		sourceHash: string,
-		snapshotAt: string,
-		attemptedAt: string,
-	): void {
-		this.putSystemState("mirror:last_attempt_at", attemptedAt, attemptedAt);
-		this.putSystemState("mirror:last_attempt_category", category, attemptedAt);
-		this.putSystemState("mirror:last_attempt_hash", sourceHash, attemptedAt);
-		this.putSystemState("mirror:last_attempt_snapshot_at", snapshotAt, attemptedAt);
-		this.putSystemState("mirror:last_attempt_status", "RUNNING", attemptedAt);
-	}
-
-	private recordMirrorSuccess(
-		category: string,
-		snapshot: SccGoogleSnapshot,
-		attemptedAt: string,
-		status: "COMPLETED" | "DUPLICATE_NOOP",
-	): void {
-		this.putSystemState("mirror:last_attempt_status", status, attemptedAt);
-		this.putSystemState("mirror:last_success_at", attemptedAt, attemptedAt);
-		this.putSystemState("mirror:last_success_category", category, attemptedAt);
-		this.putSystemState("mirror:last_success_hash", snapshot.source_hash, attemptedAt);
-		this.putSystemState("mirror:last_success_snapshot_at", snapshot.captured_at, attemptedAt);
-		this.putSystemState(
-			`mirror:category:${category}:last_success_at`,
-			attemptedAt,
-			attemptedAt,
-		);
-		this.putSystemState(
-			`mirror:category:${category}:last_success_hash`,
-			snapshot.source_hash,
-			attemptedAt,
-		);
-		this.putSystemState("mirror:last_error", "", attemptedAt);
-		this.putSystemState("mirror:in_sync", "true", attemptedAt);
-	}
-
-	validateBackfill(snapshot: SccGoogleSnapshot, translated = translateGoogleSnapshot(snapshot)) {
-		const mismatches: JsonRecord[] = [];
-		for (const table of [...SCC_BACKFILL_TABLES, "system_state"] as const) {
-			const columns = TABLE_COLUMNS[table];
-			const key = TABLE_KEYS[table];
-			const expected = [...translated[table]].sort((left, right) =>
-				textValue(left[key]).localeCompare(textValue(right[key])),
-			);
-			const where = table === "system_state" ? " WHERE state_key LIKE 'google:%'" : "";
-			const actual = this.sql
-				.exec<SqlRow>(`SELECT ${columns.join(", ")} FROM ${table}${where} ORDER BY ${key}`)
-				.toArray()
-				.sort((left, right) => textValue(left[key]).localeCompare(textValue(right[key])));
-			if (stableJson(actual) !== stableJson(expected)) {
-				const firstDifference = actual.findIndex(
-					(row, index) => stableJson(row) !== stableJson(expected[index] ?? null),
-				);
-				const actualRow = actual[firstDifference] ?? {};
-				const expectedRow = expected[firstDifference] ?? {};
-				const differingColumns = columns.filter(
-					(column) => stableJson(actualRow[column]) !== stableJson(expectedRow[column]),
-				);
-				mismatches.push({
-					table,
-					expected_count: expected.length,
-					actual_count: actual.length,
-					first_difference: firstDifference,
-					key_matches: textValue(actualRow[key]) === textValue(expectedRow[key]),
-					differing_columns: differingColumns,
-					value_shapes: Object.fromEntries(
-						differingColumns.map((column) => [
-							column,
-							{
-								expected:
-									expectedRow[column] === null
-										? "null"
-										: typeof expectedRow[column],
-								actual:
-									actualRow[column] === null ? "null" : typeof actualRow[column],
-							},
-						]),
-					),
-				});
-			}
-		}
-		const counts = this.liveCounts();
-		const conflicts = this.verifyHistoricalConflicts();
-		return {
-			ok: mismatches.length === 0 && conflicts.ok,
-			backfill_version: SCC_SQLITE_BACKFILL_VERSION,
-			source_hash: snapshot.source_hash,
-			captured_at: snapshot.captured_at,
-			counts,
-			mismatches,
-			stable_work_ids_match: !mismatches.some((row) => row.table === "work_items"),
-			evidence_relationships_match: !mismatches.some((row) => row.table === "work_evidence"),
-			conflicts,
-		};
 	}
 
 	private putSystemState(key: string, value: string, updatedAt: string): void {
@@ -2976,15 +1689,9 @@ export class SccRepository {
 		);
 	}
 
-	private datasetCounts(dataset: SccBackfillDataset): Record<string, number> {
-		return Object.fromEntries(
-			Object.entries(dataset).map(([table, rows]) => [table, rows.length]),
-		);
-	}
-
 	liveCounts() {
 		const output: Record<string, number> = {};
-		for (const table of [...SCC_BACKFILL_TABLES, "system_state"] as const) {
+		for (const table of [...SCC_CANONICAL_TABLES, "system_state"] as const) {
 			output[table] = Number(
 				one(this.sql.exec<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`))
 					?.count ?? 0,
@@ -3083,172 +1790,6 @@ export class SccRepository {
 			return { ...item, ok, work, evidence, reconciliation: issues };
 		});
 		return { ok: results.every((result) => result.ok), items: results };
-	}
-
-	benchmark(samples = 25) {
-		if (!Number.isInteger(samples) || samples < 1 || samples > 200)
-			throw new Error("Benchmark samples must be 1 through 200");
-		const queryTimes: number[] = [];
-		const constructionTimes: number[] = [];
-		const totals: number[] = [];
-		let payloadBytes = 0;
-		const queryCount = 10;
-		for (let index = 0; index < samples; index++) {
-			const started = performance.now();
-			const queryStarted = performance.now();
-			const rows = {
-				courses: this.sql
-					.exec<SqlRow>("SELECT * FROM courses WHERE active = 1 ORDER BY course_id")
-					.toArray(),
-				sources: this.sql
-					.exec<SqlRow>("SELECT * FROM sources WHERE active = 1 ORDER BY source_id")
-					.toArray(),
-				source_context: this.sql
-					.exec<SqlRow>(
-						"SELECT * FROM source_context WHERE active = 1 AND context_date BETWEEN ? AND ? ORDER BY context_date, course_name",
-						"2026-08-20",
-						"2026-09-03",
-					)
-					.toArray(),
-				source_health: this.sql
-					.exec<SqlRow>("SELECT * FROM source_health ORDER BY health_id")
-					.toArray(),
-				work_items: this.sql
-					.exec<SqlRow>(
-						"SELECT * FROM work_items WHERE canonical_status <> 'ARCHIVED' ORDER BY due_at, work_id",
-					)
-					.toArray(),
-				work_evidence: this.sql
-					.exec<SqlRow>(
-						"SELECT * FROM work_evidence WHERE active = 1 ORDER BY work_id, evidence_id",
-					)
-					.toArray(),
-				manual_state: this.sql
-					.exec<SqlRow>("SELECT * FROM manual_state ORDER BY work_id")
-					.toArray(),
-				manual_notes: this.sql
-					.exec<SqlRow>("SELECT * FROM manual_notes ORDER BY source_ref")
-					.toArray(),
-				manual_done: this.sql
-					.exec<SqlRow>("SELECT * FROM legacy_manual_done ORDER BY item_key")
-					.toArray(),
-				reconciliation: this.sql
-					.exec<SqlRow>("SELECT * FROM reconciliation ORDER BY issue_id")
-					.toArray(),
-			};
-			const queryEnded = performance.now();
-			const sourceTypeById = new Map(
-				rows.sources.map((source) => [
-					source.source_id,
-					textValue(source.source_type).toUpperCase(),
-				]),
-			);
-			const manualByWork = new Map(
-				rows.manual_state.map((manual) => [manual.work_id, manual]),
-			);
-			const selectedWork: SqlRow[] = [];
-			const workCourses = new Set(rows.work_items.map((work) => work.course_id));
-			for (const courseId of workCourses) {
-				const courseWork = rows.work_items.filter((work) => work.course_id === courseId);
-				const inWindow = courseWork.filter(
-					(work) =>
-						textValue(work.due_at) >= "2026-08-20T00:00:00.000Z" &&
-						textValue(work.due_at) < "2026-09-04T00:00:00.000Z",
-				);
-				selectedWork.push(
-					...(inWindow.length
-						? inWindow
-						: courseWork
-								.filter(
-									(work) =>
-										textValue(work.due_at) >= "2026-08-27T00:00:00.000Z" &&
-										manualByWork.get(work.work_id)?.status !== "DONE",
-								)
-								.slice(0, 3)),
-				);
-			}
-			const constructedWork = selectedWork.map((work) => {
-				const evidence = rows.work_evidence.filter(
-					(entry) => entry.work_id === work.work_id,
-				);
-				const dueClaims = new Set(
-					evidence.map((entry) => entry.observed_due_at).filter(Boolean),
-				);
-				const selectedEvidence =
-					dueClaims.size > 1
-						? evidence
-						: [...evidence]
-								.sort(
-									(left, right) =>
-										[
-											"BLACKBOARD_ICS",
-											"COURSE_PLAN_PDF",
-											"BLACKBOARD_REST",
-										].indexOf(sourceTypeById.get(left.source_id) ?? "") -
-										[
-											"BLACKBOARD_ICS",
-											"COURSE_PLAN_PDF",
-											"BLACKBOARD_REST",
-										].indexOf(sourceTypeById.get(right.source_id) ?? ""),
-								)
-								.slice(0, 1);
-				return {
-					...work,
-					work_id: work.work_id,
-					selection_mode: rows.work_items.some(
-						(candidate) =>
-							candidate.course_id === work.course_id &&
-							textValue(candidate.due_at) >= "2026-08-20T00:00:00.000Z" &&
-							textValue(candidate.due_at) < "2026-09-04T00:00:00.000Z",
-					)
-						? "REQUESTED_WINDOW"
-						: "NEAREST_UPCOMING",
-					evidence: selectedEvidence,
-					manual_state: manualByWork.get(work.work_id) ?? null,
-				};
-			});
-			const context = {
-				target: {
-					today: "2026-08-27",
-					requested_range: { from: "2026-08-20", to: "2026-09-03" },
-				},
-				source_context: rows.source_context.map((row) => ({
-					...row,
-					manual_note:
-						rows.manual_notes.find((note) => note.source_ref === row.source_ref)
-							?.note ?? "",
-				})),
-				source_health: rows.source_health,
-				manual_done: rows.manual_done,
-				configured_courses: rows.courses.filter((course) => course.lms === "SCHOOLOGY"),
-				college: {
-					courses: rows.courses.filter((course) => course.lms !== "SCHOOLOGY"),
-					sources: rows.sources.filter((source) => source.owner === "COLLEGE"),
-					work_items: constructedWork,
-					reconciliation: rows.reconciliation.filter((issue) =>
-						constructedWork.some((work) => work.work_id === issue.work_id),
-					),
-				},
-			};
-			const payload = JSON.stringify(context);
-			const ended = performance.now();
-			queryTimes.push(queryEnded - queryStarted);
-			constructionTimes.push(ended - queryEnded);
-			totals.push(ended - started);
-			payloadBytes = new TextEncoder().encode(payload).byteLength;
-		}
-		return {
-			n: samples,
-			query_count: queryCount,
-			payload_bytes: payloadBytes,
-			raw_sqlite_query_ms: statistics(queryTimes),
-			context_construction_ms: statistics(constructionTimes),
-			durable_object_operation_ms: statistics(totals),
-			measurement:
-				"remote Durable Object storage/context path; excludes MCP, Schoology, network, and Apps Script",
-			clock_note:
-				"Synchronous stage clocks may remain frozen at 0 ms in the production Workers runtime; use the outer Worker-to-Durable-Object round-trip distribution for remotely measurable operation time.",
-		};
 	}
 
 	schemaInfo() {
@@ -3929,12 +2470,10 @@ export class SccRepository {
 						recordKey: taskId,
 						priorEntityVersion: 0,
 						result: { task: this.manualTaskResult(task) },
-						outboxInput: {},
 					};
 				},
 				{},
 				{
-					enqueueGoogleOutbox: false,
 					generationStateKey: "manual_tasks:authority_generation",
 				},
 			);
@@ -4005,33 +2544,9 @@ export class SccRepository {
 					aliasesBefore,
 					input.equivalence_titles as JsonRecord | undefined,
 				);
-				return {
-					...applied,
-					outboxInput:
-						operation === "mark_done" || operation === "unmark_done"
-							? { ...input, item_key: applied.result.item_key }
-							: input,
-				};
+				return applied;
 			},
 			testHooks,
-			{
-				enqueueGoogleOutbox:
-					![
-						"link_equivalence",
-						"set_assessment_classification",
-						"claim_assessment_prompt",
-					].includes(operation) &&
-					!(
-						operation === "set_manual_note" &&
-						input.work_id &&
-						!one(
-							this.sql.exec(
-								"SELECT work_id FROM manual_state WHERE work_id=?",
-								String(input.work_id),
-							),
-						)
-					),
-			},
 		);
 	}
 
@@ -4151,11 +2666,10 @@ export class SccRepository {
 					applied.applicationRows += completion.applicationRows;
 					applied.result.completion = completion.result;
 				}
-				return { ...applied, outboxInput: {} };
+				return applied;
 			},
 			testHooks,
 			{
-				enqueueGoogleOutbox: false,
 				generationStateKey: "manual_tasks:authority_generation",
 			},
 		);
@@ -4169,33 +2683,21 @@ export class SccRepository {
 		apply: () => CanonicalMutationApplied,
 		testHooks: { failAfterCanonicalWrite?: boolean } = {},
 		options: {
-			enqueueGoogleOutbox?: boolean;
 			generationStateKey?: string;
 		} = {},
 	): Record<string, unknown> {
 		return this.storage.transactionSync(() => {
-			const enqueueGoogleOutbox = options.enqueueGoogleOutbox !== false;
 			const generationStateKey = options.generationStateKey || "phase6:authority_generation";
 			const authorityWasEnabled =
-				enqueueGoogleOutbox &&
+				generationStateKey === "phase6:authority_generation" &&
 				this.systemStateValue("phase6:write_authority_enabled") === "true";
 			const replay = this.mutationReplay(mutationId, requestHash);
 			if (replay) return replay;
 
 			const applied = apply();
-			if (applied.changed && enqueueGoogleOutbox) {
-				const pendingOutbox = Number(
-					one(
-						this.sql.exec<{ count: number }>(
-							"SELECT COUNT(*) AS count FROM google_mirror_outbox",
-						),
-					)?.count ?? 0,
-				);
-				if (pendingOutbox >= 1000) throw new Error("GOOGLE_MIRROR_BACKPRESSURE");
-			}
 			if (testHooks.failAfterCanonicalWrite)
 				throw new Error("INJECTED_FAILURE_AFTER_CANONICAL_WRITE");
-			if (enqueueGoogleOutbox && !authorityWasEnabled)
+			if (generationStateKey === "phase6:authority_generation" && !authorityWasEnabled)
 				this.putSystemState("phase6:write_authority_enabled", "true", committedAt);
 			const retentionCutoff = new Date(
 				Date.parse(committedAt) - 30 * 86_400_000,
@@ -4203,7 +2705,6 @@ export class SccRepository {
 			const expiredReceiptIds = this.sql
 				.exec<{ mutation_id: string }>(
 					`SELECT mutation_id FROM mutation_receipts WHERE committed_at < ?
-					 AND mutation_id NOT IN (SELECT mutation_id FROM google_mirror_outbox)
 					 ORDER BY committed_at LIMIT 25`,
 					retentionCutoff,
 				)
@@ -4230,13 +2731,19 @@ export class SccRepository {
 				writes: {
 					application_rows: applied.applicationRows,
 					metadata_rows:
-						(applied.changed ? (enqueueGoogleOutbox ? 4 : 3) : 1) +
-						Number(enqueueGoogleOutbox && !authorityWasEnabled) +
+						(applied.changed ? 3 : 1) +
+						Number(
+							generationStateKey === "phase6:authority_generation" &&
+								!authorityWasEnabled,
+						) +
 						expiredReceiptIds.length,
 					estimated_rows:
 						applied.applicationRows +
-						(applied.changed ? (enqueueGoogleOutbox ? 4 : 3) : 1) +
-						Number(enqueueGoogleOutbox && !authorityWasEnabled) +
+						(applied.changed ? 3 : 1) +
+						Number(
+							generationStateKey === "phase6:authority_generation" &&
+								!authorityWasEnabled,
+						) +
 						expiredReceiptIds.length,
 					receipt_cleanup_rows: expiredReceiptIds.length,
 				},
@@ -4271,28 +2778,6 @@ export class SccRepository {
 				committedAt,
 				generation,
 			);
-			if (applied.changed && enqueueGoogleOutbox) {
-				this.sql.exec(
-					`INSERT INTO google_mirror_outbox
-					 (generation, mutation_id, operation, entity_key, payload_json, status, attempts,
-					  next_attempt_at, last_error, created_at, updated_at)
-					 VALUES (?, ?, ?, ?, ?, 'PENDING', 0, ?, '', ?, ?)`,
-					generation,
-					mutationId,
-					operation,
-					applied.entityKey,
-					stableJson({
-						mutation_id: mutationId,
-						generation,
-						entity_key: applied.entityKey,
-						operation,
-						input: applied.outboxInput,
-					}),
-					committedAt,
-					committedAt,
-					committedAt,
-				);
-			}
 
 			return result;
 		});
@@ -4352,10 +2837,6 @@ export class SccRepository {
 							recordKey: plan.preview.source_id,
 							priorEntityVersion,
 							result: committed,
-							outboxInput: {
-								course_id: plan.preview.course_id,
-								source_id: plan.preview.source_id,
-							},
 						};
 					},
 					{ failAfterCanonicalWrite: testHooks.failAfterCanonicalWrite },
@@ -5343,7 +3824,7 @@ export class SccRepository {
 			if (operation === "claim_assessment_prompt") {
 				const date = boundedText(input.assessment_date, "assessment_date", 10, true);
 				const clock = classificationClock(new Date(now));
-				const raw = buildSqliteGoogleContext(
+				const raw = buildSqliteContext(
 					this.sql,
 					clock.day,
 					clock.day,
@@ -5545,7 +4026,7 @@ export class SccRepository {
 
 		if (operation === "set_manual_note") {
 			const sourceRef = boundedText(input.source_ref, "source_ref", 200, true);
-			// Keep the empty row so the existing outbox can mirror a cleared cell.
+			// Keep the explicit cleared note attached to the existing canonical override.
 			const note = input.note === null ? "" : normalizeLine(input.note, "note", 1000);
 			const source = one(
 				this.sql.exec<{ source_context_id: string }>(
@@ -5957,7 +4438,6 @@ export class SccRepository {
 				priorEntityVersion,
 				result: {
 					task: this.manualTaskResult(task, now),
-					downstream_mirror_required: false,
 					generation_scope: "MANUAL_TASKS",
 				},
 			};
@@ -6068,7 +4548,6 @@ export class SccRepository {
 			priorEntityVersion,
 			result: {
 				task: this.manualTaskResult(task, now),
-				downstream_mirror_required: false,
 				generation_scope: "MANUAL_TASKS",
 			},
 		};
@@ -6085,326 +4564,6 @@ export class SccRepository {
 		);
 		if (expected !== null && expected !== current) throw new Error("STALE_VERSION");
 		return current;
-	}
-
-	pendingGoogleOutbox(limit = 4, now = new Date().toISOString()) {
-		const safeLimit = Math.max(1, Math.min(20, Math.floor(limit)));
-		return {
-			ok: true,
-			entries: this.sql
-				.exec<SqlRow>(
-					`SELECT generation, mutation_id, operation, entity_key, payload_json, status, attempts,
-					 next_attempt_at, created_at FROM google_mirror_outbox
-					 WHERE next_attempt_at <= ? ORDER BY generation LIMIT ?`,
-					now,
-					safeLimit,
-				)
-				.toArray()
-				.map((row) => ({ ...row, payload: this.currentGoogleDelivery(row) })),
-		};
-	}
-
-	private currentGoogleDelivery(entry: SqlRow): JsonRecord {
-		const entityKey = textValue(entry.entity_key);
-		const version = one(
-			this.sql.exec<{
-				domain: string;
-				record_key: string;
-				generation: number;
-			}>(
-				"SELECT domain, record_key, generation FROM manual_entity_versions WHERE entity_key = ?",
-				entityKey,
-			),
-		);
-		if (!version) throw new Error("Manual outbox entity version is missing");
-		let operation = textValue(entry.operation);
-		let state: JsonRecord;
-		if (version.domain === "legacy_manual_done") {
-			const row = one(
-				this.sql.exec<SqlRow>(
-					"SELECT * FROM legacy_manual_done WHERE item_key = ?",
-					version.record_key,
-				),
-			);
-			if (!row) throw new Error("ManualDone outbox state is missing");
-			operation = Number(row.done) === 1 ? "mark_done" : "unmark_done";
-			state = { ...row, done: Number(row.done) === 1 };
-		} else if (version.domain === "manual_notes") {
-			const row = one(
-				this.sql.exec<SqlRow>(
-					"SELECT * FROM manual_notes WHERE source_ref = ?",
-					version.record_key,
-				),
-			);
-			if (!row) throw new Error("ManualNote outbox state is missing");
-			state = row;
-		} else if (version.domain === "manual_state") {
-			const row = one(
-				this.sql.exec<SqlRow>(
-					"SELECT * FROM manual_state WHERE work_id = ?",
-					version.record_key,
-				),
-			);
-			if (!row) throw new Error("ManualState outbox state is missing");
-			state = row;
-		} else if (version.domain === "course_plan") {
-			state = this.coursePlanGoogleState(version.record_key);
-		} else {
-			const issueId = entityKey.replace(/^reconciliation:/, "");
-			const issue = one(
-				this.sql.exec<SqlRow>("SELECT * FROM reconciliation WHERE issue_id = ?", issueId),
-			);
-			const work = one(
-				this.sql.exec<SqlRow>(
-					"SELECT * FROM work_items WHERE work_id = ?",
-					version.record_key,
-				),
-			);
-			if (!issue || !work) throw new Error("Reconciliation outbox state is missing");
-			state = { issue, work };
-		}
-		return {
-			mutation_id: textValue(entry.mutation_id),
-			generation: Number(version.generation),
-			entity_key: entityKey,
-			domain: version.domain,
-			operation,
-			state,
-		};
-	}
-
-	private coursePlanGoogleState(sourceId: string): JsonRecord {
-		const source = one(
-			this.sql.exec<SqlRow>("SELECT * FROM sources WHERE source_id = ?", sourceId),
-		);
-		if (!source || textValue(source.source_type).toUpperCase() !== "COURSE_PLAN_PDF") {
-			throw new Error("Course-plan outbox source is missing");
-		}
-		const course = one(
-			this.sql.exec<SqlRow>("SELECT * FROM courses WHERE course_id = ?", source.course_id),
-		);
-		if (!course) throw new Error("Course-plan outbox course is missing");
-		const metadata = jsonRecord(source.metadata_json);
-		const evidences = this.sql
-			.exec<SqlRow>(
-				"SELECT * FROM work_evidence WHERE source_id = ? ORDER BY evidence_id",
-				sourceId,
-			)
-			.toArray();
-		const workIds = [
-			...new Set(evidences.map((row) => textValue(row.work_id)).filter(Boolean)),
-		];
-		const works = workIds
-			.map((workId) =>
-				one(this.sql.exec<SqlRow>("SELECT * FROM work_items WHERE work_id = ?", workId)),
-			)
-			.filter((row): row is SqlRow => Boolean(row));
-		const issues = this.sql
-			.exec<SqlRow>(
-				"SELECT * FROM reconciliation WHERE source_id = ? ORDER BY issue_id",
-				sourceId,
-			)
-			.toArray();
-		return {
-			course: {
-				course_id: course.course_id,
-				institution: course.institution,
-				course_code: course.course_code,
-				course_name: course.course_name,
-				term: course.term,
-				lms: course.lms,
-				lms_course_id: jsonRecord(course.metadata_json).lms_course_id ?? "",
-				timezone: course.timezone,
-				active: Number(course.active) === 1,
-				notes: jsonRecord(course.metadata_json).notes ?? "",
-				created_at: course.created_at,
-				updated_at: course.updated_at,
-			},
-			source: {
-				source_id: source.source_id,
-				course_id: source.course_id,
-				source_type: source.source_type,
-				source_name: source.source_title,
-				source_url: "",
-				source_locator: metadata.source_locator ?? "",
-				refresh_mode: source.refresh_mode,
-				imported_at: source.last_imported_at,
-				last_checked_at: source.last_checked_at,
-				active: Number(source.active) === 1,
-				notes: metadata.notes ?? "",
-				logical_source_key: metadata.logical_source_key ?? "",
-				source_version: metadata.version ?? "",
-				source_revision: metadata.revision ?? "",
-			},
-			work_items: works,
-			work_evidence: evidences.map(({ source_type: _sourceType, ...row }) => row),
-			reconciliation: issues,
-		};
-	}
-
-	ackGoogleOutbox(
-		generation: number,
-		deliveredGeneration = generation,
-		entityKey = "",
-		now = new Date().toISOString(),
-	): Record<string, unknown> {
-		if (this.writeBudget && !this.writeBudget.inMutationScope)
-			return this.budgeted(
-				"google_outbox_ack",
-				"BACKGROUND",
-				16,
-				() => this.ackGoogleOutbox(generation, deliveredGeneration, entityKey, now),
-				entityKey,
-			);
-		if (!Number.isInteger(generation) || generation < 1)
-			throw new Error("outbox generation is invalid");
-		if (!Number.isInteger(deliveredGeneration) || deliveredGeneration < generation)
-			throw new Error("delivered outbox generation is invalid");
-		let deletedEntries = 0;
-		this.storage.transactionSync(() => {
-			const queued = one(
-				this.sql.exec<{ entity_key: string }>(
-					"SELECT entity_key FROM google_mirror_outbox WHERE generation = ?",
-					generation,
-				),
-			);
-			if (!queued) return;
-			if (entityKey && queued.entity_key !== entityKey)
-				throw new Error("outbox acknowledgement entity mismatch");
-			const currentGeneration = Number(
-				one(
-					this.sql.exec<{ generation: number }>(
-						"SELECT generation FROM manual_entity_versions WHERE entity_key = ?",
-						queued.entity_key,
-					),
-				)?.generation ?? 0,
-			);
-			if (deliveredGeneration > currentGeneration)
-				throw new Error("outbox acknowledgement generation exceeds canonical state");
-			deletedEntries = Number(
-				one(
-					this.sql.exec<{ count: number }>(
-						entityKey
-							? "SELECT COUNT(*) AS count FROM google_mirror_outbox WHERE entity_key = ? AND generation <= ?"
-							: "SELECT COUNT(*) AS count FROM google_mirror_outbox WHERE generation = ?",
-						...(entityKey ? [entityKey, deliveredGeneration] : [generation]),
-					),
-				)?.count ?? 0,
-			);
-			if (entityKey)
-				this.sql.exec(
-					"DELETE FROM google_mirror_outbox WHERE entity_key = ? AND generation <= ?",
-					entityKey,
-					deliveredGeneration,
-				);
-			else this.sql.exec("DELETE FROM google_mirror_outbox WHERE generation = ?", generation);
-			const priorGoogleGeneration = Number(
-				this.systemStateValue("phase6:google_generation") || 0,
-			);
-			this.putSystemState(
-				"phase6:google_generation",
-				String(Math.max(priorGoogleGeneration, deliveredGeneration)),
-				now,
-			);
-			this.putSystemState("phase6:google_last_success_at", now, now);
-			this.putSystemState("phase6:google_last_error", "", now);
-		});
-		return {
-			ok: true,
-			generation,
-			delivered_generation: deliveredGeneration,
-			deleted_entries: deletedEntries,
-		};
-	}
-
-	failGoogleOutbox(
-		generation: number,
-		error: string,
-		now = new Date().toISOString(),
-	): Record<string, unknown> {
-		if (this.writeBudget && !this.writeBudget.inMutationScope)
-			return this.budgeted(
-				"google_outbox_retry_failure",
-				"BACKGROUND",
-				12,
-				() => this.failGoogleOutbox(generation, error, now),
-				String(generation),
-			);
-		if (!Number.isInteger(generation) || generation < 1)
-			throw new Error("outbox generation is invalid");
-		const row = one(
-			this.sql.exec<{ attempts: number }>(
-				"SELECT attempts FROM google_mirror_outbox WHERE generation = ?",
-				generation,
-			),
-		);
-		if (!row) return { ok: true, generation, missing: true };
-		const attempts = Number(row.attempts) + 1;
-		const delayMs = Math.min(3_600_000, 30_000 * 2 ** Math.min(attempts - 1, 7));
-		const nextAttemptAt = new Date(Date.parse(now) + delayMs).toISOString();
-		const safeError = String(error || "Google manual mirror failed")
-			.replace(/https?:\/\/\S+/gi, "[redacted-url]")
-			.slice(0, 500);
-		this.storage.transactionSync(() => {
-			this.sql.exec(
-				`UPDATE google_mirror_outbox SET status = 'FAILED', attempts = ?, next_attempt_at = ?,
-				 last_error = ?, updated_at = ? WHERE generation = ?`,
-				attempts,
-				nextAttemptAt,
-				safeError,
-				now,
-				generation,
-			);
-			this.putSystemState("phase6:google_last_error", safeError, now);
-			this.putSystemState("phase6:google_last_attempt_at", now, now);
-		});
-		return { ok: true, generation, attempts, next_attempt_at: nextAttemptAt };
-	}
-
-	private googleRequiredGeneration(): number {
-		return Math.max(
-			Number(this.systemStateValue("phase6:google_generation") || 0),
-			Number(
-				one(
-					this.sql.exec<{ generation: number }>(
-						"SELECT COALESCE(MAX(generation), 0) AS generation FROM google_mirror_outbox",
-					),
-				)?.generation ?? 0,
-			),
-		);
-	}
-
-	phase6Status() {
-		const pending = Number(
-			one(
-				this.sql.exec<{ count: number }>(
-					"SELECT COUNT(*) AS count FROM google_mirror_outbox",
-				),
-			)?.count ?? 0,
-		);
-		const oldest = one(
-			this.sql.exec<{ created_at: string }>(
-				"SELECT created_at FROM google_mirror_outbox ORDER BY generation LIMIT 1",
-			),
-		)?.created_at;
-		return {
-			ok: true,
-			authority_generation: Number(this.systemStateValue("phase6:authority_generation") || 0),
-			google_generation: Number(this.systemStateValue("phase6:google_generation") || 0),
-			google_required_generation: this.googleRequiredGeneration(),
-			pending_outbox: pending,
-			oldest_pending_at: oldest || null,
-			google_last_error: this.systemStateValue("phase6:google_last_error"),
-		};
-	}
-
-	nextOutboxAlarmAt(): number | null {
-		const value = one(
-			this.sql.exec<{ next_attempt_at: string }>(
-				"SELECT next_attempt_at FROM google_mirror_outbox ORDER BY next_attempt_at LIMIT 1",
-			),
-		)?.next_attempt_at;
-		return value ? Date.parse(value) : null;
 	}
 
 	markMissingEvidenceInactive(
@@ -6493,8 +4652,7 @@ export class SccRepository {
 			| "manual_tasks"
 			| "inbox_entries"
 			| "mutation_receipts"
-			| "manual_entity_versions"
-			| "google_mirror_outbox",
+			| "manual_entity_versions",
 	): number {
 		return Number(
 			one(this.sql.exec<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`))
@@ -6509,21 +4667,18 @@ export class SccDurableObject {
 	readonly collectorIngestor: CollectorIngestor;
 	readonly writeBudget: WriteBudgetGuard;
 	private readonly state: DurableObjectState;
-	private readonly env: AppsScriptClientEnv;
 	private readonly recoverySecret: string;
 	private readonly configuredWriteBudgetProfile: string;
 	private initialized = false;
 
 	constructor(
 		ctx: DurableObjectState,
-		env: Env &
-			AppsScriptClientEnv & {
-				WRITE_BUDGET_PROFILE?: string;
-				SCC_WRITE_BUDGET_RECOVERY_SECRET?: string;
-			},
+		env: Env & {
+			WRITE_BUDGET_PROFILE?: string;
+			SCC_WRITE_BUDGET_RECOVERY_SECRET?: string;
+		},
 	) {
 		this.state = ctx;
-		this.env = env;
 		this.recoverySecret = String(env.SCC_WRITE_BUDGET_RECOVERY_SECRET || "");
 		this.configuredWriteBudgetProfile = String(env.WRITE_BUDGET_PROFILE || "UNKNOWN");
 		this.writeBudget = new WriteBudgetGuard(ctx.storage, env.WRITE_BUDGET_PROFILE);
@@ -6645,25 +4800,9 @@ export class SccDurableObject {
 			if (path === "/course-plan/commit" && request.method === "POST") {
 				const body = await request.json<SccCoursePlanMutationRequest>();
 				const result = await this.repository.mutateCoursePlan(body);
-				const scheduledAlarm =
-					result.changed === true &&
-					result.replay !== true &&
-					this.repository.pendingGoogleOutbox(1).entries.length > 0;
-				if (scheduledAlarm)
-					await this.writeBudget.runKnownWrite(
-						{
-							category: "course_plan_outbox_alarm",
-							importance: "BACKGROUND",
-							source: "google_outbox",
-						},
-						1,
-						() => this.state.storage.setAlarm(Date.now()),
-					);
 				return Response.json({
 					ok: true,
 					result,
-					phase6_status: this.repository.phase6Status(),
-					delivery_scheduling: { alarm_rows: scheduledAlarm ? 1 : 0 },
 				});
 			}
 			if (
@@ -6693,25 +4832,9 @@ export class SccDurableObject {
 					transaction_ms: performance.now() - transactionStart,
 					...payloadProfile(result),
 				});
-				const scheduledAlarm =
-					result.changed === true &&
-					result.replay !== true &&
-					this.repository.pendingGoogleOutbox(1).entries.length > 0;
-				if (scheduledAlarm)
-					await this.writeBudget.runKnownWrite(
-						{
-							category: "manual_outbox_alarm",
-							importance: "BACKGROUND",
-							source: "google_outbox",
-						},
-						1,
-						() => this.state.storage.setAlarm(Date.now()),
-					);
 				return Response.json({
 					ok: true,
 					result,
-					phase6_status: this.repository.phase6Status(),
-					delivery_scheduling: { alarm_rows: scheduledAlarm ? 1 : 0 },
 				});
 			}
 			if (
@@ -6738,35 +4861,6 @@ export class SccDurableObject {
 					},
 				});
 			}
-			if (path === "/phase6/outbox/next" && request.method === "GET") {
-				const limit = Number(new URL(request.url).searchParams.get("limit") || 4);
-				return Response.json(this.repository.pendingGoogleOutbox(limit));
-			}
-			if (path === "/phase6/outbox/ack" && request.method === "POST") {
-				const body = await request.json<{
-					generation?: number;
-					delivered_generation?: number;
-					entity_key?: string;
-				}>();
-				return Response.json(
-					this.repository.ackGoogleOutbox(
-						Number(body.generation),
-						Number(body.delivered_generation ?? body.generation),
-						String(body.entity_key || ""),
-					),
-				);
-			}
-			if (path === "/phase6/outbox/fail" && request.method === "POST") {
-				const body = await request.json<{ generation?: number; error?: string }>();
-				return Response.json(
-					this.repository.failGoogleOutbox(
-						Number(body.generation),
-						String(body.error || "Google manual mirror failed"),
-					),
-				);
-			}
-			if (path === "/phase6/status" && request.method === "GET")
-				return Response.json(this.repository.phase6Status());
 			if (path === "/context/planning-v4" && request.method === "POST") {
 				const body = await request.json<{ from: string; to: string; today: string }>();
 				if (![body.from, body.to, body.today].every((v) => /^\d{4}-\d{2}-\d{2}$/.test(v)))
@@ -6829,56 +4923,6 @@ export class SccDurableObject {
 	}
 
 	async alarm(): Promise<void> {
-		this.ensureInitialized();
-		const status = this.writeBudget.status();
-		if (status.mode === "DEGRADED" || status.mode === "HARD_STOP") {
-			console.warn(
-				status.mode === "HARD_STOP" ? "WRITE_BUDGET_EXHAUSTED" : "WRITE_BUDGET_DEGRADED",
-				{
-					...status,
-					operation_category: "google_outbox_alarm",
-				},
-			);
-			return;
-		}
-		const pending = this.repository.pendingGoogleOutbox(4);
-		for (const rawEntry of pending.entries) {
-			const entry = rawEntry as Record<string, unknown>;
-			const generation = Number(entry.generation);
-			const payload = entry.payload as Record<string, unknown>;
-			try {
-				await signedAppsScriptRequest(this.env, "sqlite_manual_apply", {
-					method: "POST",
-					body: payload,
-				});
-				this.repository.ackGoogleOutbox(
-					generation,
-					Number(payload.generation),
-					String(payload.entity_key || ""),
-				);
-				console.log("Phase 6 Durable Object alarm delivered Google manual state", {
-					generation,
-					delivered_generation: payload.generation,
-					operation: payload.operation,
-				});
-			} catch (error) {
-				this.repository.failGoogleOutbox(
-					generation,
-					error instanceof Error ? error.message : "Google manual mirror failed",
-				);
-				break;
-			}
-		}
-		const nextAlarm = this.repository.nextOutboxAlarmAt();
-		if (nextAlarm !== null)
-			await this.writeBudget.runKnownWrite(
-				{
-					category: "google_outbox_retry_alarm",
-					importance: "BACKGROUND",
-					source: "google_outbox",
-				},
-				1,
-				() => this.state.storage.setAlarm(Math.max(Date.now(), nextAlarm)),
-			);
+		// Consume any previously scheduled alarm without performing or scheduling work.
 	}
 }

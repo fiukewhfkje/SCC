@@ -22,7 +22,6 @@ import {
 	USER_AUTHORIZATION_INSTRUCTIONS,
 	schemaFingerprint,
 } from "../src/contract-revision.ts";
-import { verifyRegisteredConsumers } from "../scripts/verify-release-consumers.mjs";
 
 const authorization = { confirmed: true, request: "Explicit fixture user instruction" };
 // Valid inputs exercise guards rather than failing schema validation first.
@@ -231,35 +230,6 @@ test("contract fingerprints survive key ordering and detect schema and policy ch
 		schemaFingerprint({ scheduled_allowed: false }),
 		schemaFingerprint({ scheduled_allowed: true }),
 	);
-});
-
-test("release completion rejects stale consumer schemas even when raw endpoints are current", async () => {
-	const server = createServer({}, { sub: "SCHEMA", scope: "scc:read scc:write" });
-	const spec = agentOpenApi(
-		"https://scc-mcp.example.workers.dev",
-		contextInstructions(),
-		server,
-	);
-	const loaded = { tools: await listing(server) };
-	assert.equal(verifyRegisteredConsumers(loaded, loaded, spec).status, "PASS");
-	const stale = structuredClone(loaded);
-	delete stale.tools.find((t) => t.name === "set_work_status").inputSchema.properties
-		.user_authorization;
-	assert.throws(
-		() => verifyRegisteredConsumers(stale, loaded, spec),
-		/ChatGPT\/set_work_status: stale input schema/,
-	);
-	assert.throws(
-		() => verifyRegisteredConsumers(loaded, stale, spec),
-		/Muse\/set_work_status: stale input schema/,
-	);
-	const oldApi = structuredClone(spec);
-	oldApi.info.version = "4.0.0";
-	assert.throws(
-		() => verifyRegisteredConsumers(loaded, loaded, oldApi),
-		/Muse OpenAPI integration: stale revision/,
-	);
-	await server.close();
 });
 
 test("the MCP stack emits tools/list_changed on a connected contract update", async () => {

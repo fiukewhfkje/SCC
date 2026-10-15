@@ -91,7 +91,6 @@ it("scheduled canonical prompt claim writes only notification metadata and stays
 				state.storage.sql.exec("SELECT * FROM assessment_prompts").toArray(),
 			).toHaveLength(1);
 			expect(snapshot()).toEqual(before);
-			expect(r.pendingGoogleOutbox().entries).toHaveLength(0);
 		} finally {
 			await server.close();
 		}
@@ -130,7 +129,6 @@ it("user YES/NO overrides survive repeated reads, correction and removal; no com
 		expect(state.storage.sql.exec("SELECT * FROM legacy_manual_done").toArray()).toHaveLength(
 			0,
 		);
-		expect(r.pendingGoogleOutbox().entries).toHaveLength(0);
 	}));
 it("morning prompt is atomically once, cutoff preserves unresolved informational question", () =>
 	fixture("prompt", async (r, state) => {
@@ -228,6 +226,7 @@ it("migration is additive/idempotent and preserves cutover, manual state and equ
 		// Exercise an actual 18 -> 19 upgrade with populated authority domains.
 		for (const table of ["work_notes", "assessment_prompts", "assessment_classifications"])
 			state.storage.sql.exec(`DROP TABLE ${table}`);
+		state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version=20");
 		state.storage.sql.exec("DELETE FROM _sql_schema_migrations WHERE version=19");
 		state.storage.sql.exec(
 			"DELETE FROM system_state WHERE state_key='planning:v4_cutover_date'",
@@ -235,10 +234,10 @@ it("migration is additive/idempotent and preserves cutover, manual state and equ
 		state.storage.sql.exec(
 			"UPDATE system_state SET state_value='18' WHERE state_key='schema_version'",
 		);
-		expect(applySccMigrations(state.storage)).toBe(19);
+		expect(applySccMigrations(state.storage)).toBe(20);
 		expect(state.storage.sql.exec("SELECT * FROM manual_state").toArray()).toEqual(before);
 		expect(state.storage.sql.exec("SELECT * FROM completion_aliases").toArray()).toEqual(links);
-		expect(applySccMigrations(state.storage)).toBe(19);
+		expect(applySccMigrations(state.storage)).toBe(20);
 		expect(
 			state.storage.sql
 				.exec(

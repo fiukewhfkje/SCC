@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { getProductionContext, readAuthorityMode } from "../src/index.ts";
-import { summarizeSourceHealth } from "../src/phase4-shadow.ts";
+import { summarizeSourceHealth } from "../src/sqlite-context.ts";
 
 function todayInNewYork() {
 	const parts = Object.fromEntries(

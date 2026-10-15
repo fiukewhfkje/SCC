@@ -119,10 +119,10 @@ test("the ManualTask fast path makes one local Durable Object call and no downst
 			{ section_id: "section:stats", title: "Task", mutation_id: "manual_fast_path" },
 			"test-user",
 		);
+		assert.equal(result.changed, true);
 		assert.equal(calls.length, 1);
 		assert.match(calls[0].url, /\/manual-tasks\/mutate-v2$/);
 		assert.equal(calls[0].body.input.title, "Task");
-		assert.equal(result.downstream_mirror.status, "NOT_CONFIGURED_NOT_REQUIRED");
 	} finally {
 		globalThis.fetch = originalFetch;
 	}

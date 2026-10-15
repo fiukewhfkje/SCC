@@ -3,9 +3,8 @@
 Quarter 2 already works for the configured courses. No source reconfiguration,
 new discovery system, schema migration, data repair or polling change is needed.
 The patch fixes loss of Docs tab context and partial-read acceptance found during
-the audit. Production promotion is withheld because the live health and native
-consumer release gates are not green; the existing production version stays at
-100% traffic.
+the audit. Deployment status and final retirement of obsolete storage compatibility code are recorded
+in [the deployment report](quarter-transition-deployment-2026-10-15.md).
 
 ## Course verification
 
@@ -112,45 +111,14 @@ blocked production rollout. Planning excerpt limits are unchanged.
 The older `benchmark` text-only byte counter reports the 66-byte MCP status string,
 so the live byte comparison explicitly measures structuredContent instead.
 
-## Deployment gates and remaining limitations
+## Deployment
 
-Implementation commit: `d1340121916496d8de6bfee14649b42573349cc3`.
-Candidate: `0e900a24-e0a1-444d-915f-17040721ef1a` (contract 4.0.2).
-The earlier unpromoted upload `9d03b3bd-3d7d-4cde-bf73-e64c7d4b3691` was superseded
-to supply the gate's required full build-commit binding; it never served traffic.
-
-The SCHOOL pretraffic gate passed: candidate identity, preserved bindings,
-runtime/placement, secret authentication and active SCHOOL source access were
-validated while current production retained 100% traffic and the candidate 0%.
-No secrets were read, changed or rotated. No Apps Script, schema, provider-source
-or completion deployment was performed.
-
-The raw contract verifier reached its final operational-health assertion after
-checking all 22 tool schemas, source/runtime fingerprints, ChatGPT/Muse parity,
-OpenAPI, and unauthorized/scheduled rejection. It failed because overall health
-is ACTION_REQUIRED. Live reliability failed only `source_health` on both the
-unchanged production version and the candidate: integrity is clean, all six
-schema checks pass, selected projections match, all 135 current teacher rows and
-four documents are returned, and planning coverage is COMPLETE.
-
-The pre-existing health finding is the Google downstream mirror outbox: failed
-obligations dating from October 7 onward repeatedly encounter a missing or
-inaccessible Google destination, with a timeout also observed. Canonical SQLite
-remains authoritative. These are not teacher-source ingestion failures. No
-outbox records were deleted, retried manually, redirected or marked delivered.
-Restoring that destination/access requires a separate operational repair.
-
-The mandatory registered-consumer gate also fails closed because exports from
-actual loaded ChatGPT/Muse tool lists and Muse's imported OpenAPI are unavailable.
-Raw endpoint discovery cannot substitute for an account's refreshed cache.
-Consumer refresh remains pending, per the existing release runbook. No permission
-or schema-cache refresh is claimed.
-
-Production promotion is withheld. The existing version remains the rollback and
-serves 100% of ordinary traffic; the candidate remains attached at 0%. After the
-mirror access repair, rerun the health, contract and reliability gates, promote
-the exact validated build, observe a normal scheduled refresh, verify CSA's one
-document revision and unchanged dated rows, and complete actual consumer refresh.
+PR #8 merged the quarter fixes. The initial candidate passed SCHOOL authentication
+and source-access checks, schema/authorization checks and the agent transport smoke.
+A stale storage compatibility health requirement incorrectly blocked promotion. The
+owner explicitly requested removing that obsolete implementation and its tests.
+The [deployment report](quarter-transition-deployment-2026-10-15.md) records the final
+cleanup, live gates and production version.
 
 Teacher-side anomalies remain literal: CSA repeats November 11 and places
 October 24–27 semester-exam rows after December 14. They are not corrected to

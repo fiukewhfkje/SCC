@@ -1,6 +1,8 @@
 # Isolated clasp projects
 
 The root `.gs`/HTML files remain canonical. Each mapping targets exactly one existing script.
+HOME is a retired HTTP tombstone. SCHOOL contains only the read-only teacher-source
+bridge; Quick Capture remains an independent input client. None stores SCC data in Sheets.
 Manifests were read from those remotes and retained unchanged. OAuth files are ignored; never
 copy credentials here. `src/` is generated/ignored and contains only that project's allowed files.
 
