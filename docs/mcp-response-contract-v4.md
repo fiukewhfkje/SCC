@@ -3,7 +3,7 @@
 This is the current contract for ChatGPT `/mcp`, Muse `/agent/mcp`, and
 `/agent/tools/{tool_name}`. All 22 tools execute one canonical registry in
 `mcp-worker/src/mcp-contract.ts`. OpenAPI `/agent/openapi.json` is generated from
-that registry and reports API version 4.0.0. The Worker version is 4.0.0;
+that registry and reports API version 4.0.2. The Worker version is 4.0.2;
 MCP envelopes and planning semantics are 4.0. The college wire encoding remains
 `factored-college-v1`; expand its defaults and evidence tables before interpreting.
 
@@ -31,6 +31,14 @@ GENERAL todos, bounded literal document excerpts in
 questions and retrieval/review flags. Full documents, structures, history and
 provider metadata remain in `view: "detailed"` / `include_history: true` and
 `query_database_readonly`. Missing or truncated source coverage never means no work.
+
+Multi-tab Google Docs retain observed tab names in literal source evidence and tab
+provenance in collector metadata. Calendar month/year context stays within each
+tab. Tab names do not establish deadlines or override contradictory literal dates;
+surface relevant uncertainty instead of silently correcting teacher data. New tabs
+use the existing scheduled collection. Malformed tab entries fail the complete
+collection and retain last-known-good evidence. No wire schema or identity changes
+are required by this patch revision.
 
 Required actionable work defaults to NOT_DONE / ACTIONABLE / ACTION_REQUIRED
 until explicit user DONE or trusted positive submission evidence. Explicit reopen

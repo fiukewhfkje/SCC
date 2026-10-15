@@ -210,23 +210,56 @@ function collectText(value: unknown, chunks: string[]): void {
 	}
 }
 
-function documentContent(data: JsonRecord): unknown[] {
-	if (Array.isArray(data.tabs)) {
-		const content: unknown[] = [];
+function documentContent(data: JsonRecord): Array<{
+	element: unknown;
+	tabMetadata?: Record<string, unknown>;
+}> {
+	if (data.tabs !== undefined) {
+		if (!Array.isArray(data.tabs) || !data.tabs.length)
+			throw new GoogleCollectorError(200, "malformed_document_tabs");
+		const content: Array<{ element: unknown; tabMetadata: Record<string, unknown> }> = [];
+		let tabCount = 0;
+		const tabIds = new Set<string>();
 		const visitTabs = (tabs: unknown[]): void => {
 			for (const tab of tabs) {
-				if (!isRecord(tab)) continue;
-				const documentTab = isRecord(tab.documentTab) ? tab.documentTab : {};
-				const body = isRecord(documentTab.body) ? documentTab.body : {};
-				if (Array.isArray(body.content)) content.push(...body.content);
+				if (
+					!isRecord(tab) ||
+					!isRecord(tab.documentTab) ||
+					!isRecord(tab.documentTab.body) ||
+					!Array.isArray(tab.documentTab.body.content) ||
+					(tab.childTabs !== undefined && !Array.isArray(tab.childTabs))
+				)
+					throw new GoogleCollectorError(200, "malformed_document_tabs");
+				const properties = isRecord(tab.tabProperties) ? tab.tabProperties : {};
+				const tabId = safeString(properties.tabId, 200);
+				if (tabId && tabIds.has(tabId))
+					throw new GoogleCollectorError(200, "malformed_document_tabs");
+				if (tabId) tabIds.add(tabId);
+				const tabMetadata = {
+					tab_index: tabCount++,
+					...(tabId ? { tab_id: tabId } : {}),
+					...(safeString(properties.title)
+						? { tab_title: safeString(properties.title) }
+						: {}),
+				};
+				if (
+					tabCount > MAX_DOCUMENT_BLOCKS ||
+					content.length + tab.documentTab.body.content.length > MAX_DOCUMENT_BLOCKS
+				)
+					throw new GoogleCollectorError(200, "malformed_document_response");
+				for (const element of tab.documentTab.body.content)
+					content.push({ element, tabMetadata });
 				if (Array.isArray(tab.childTabs)) visitTabs(tab.childTabs);
 			}
 		};
 		visitTabs(data.tabs);
-		return content;
+		// Keep existing single-tab evidence and fingerprints byte-identical.
+		return tabCount === 1 ? content.map(({ element }) => ({ element })) : content;
 	}
 	const body = isRecord(data.body) ? data.body : {};
-	return Array.isArray(body.content) ? body.content : [];
+	if (!Array.isArray(body.content))
+		throw new GoogleCollectorError(200, "malformed_document_response");
+	return body.content.map((element) => ({ element }));
 }
 
 function normalizeDocument(
@@ -247,7 +280,7 @@ function normalizeDocument(
 	let totalChars = 0;
 	const rows: StructuralRow[] = [];
 	const blocks: StructuralBlock[] = [];
-	content.forEach((element, index) => {
+	content.forEach(({ element, tabMetadata }, index) => {
 		const startIndex =
 			isRecord(element) && typeof element.startIndex === "number"
 				? element.startIndex
@@ -272,7 +305,7 @@ function normalizeDocument(
 					rowIndex,
 					sourceOrder: [index, rowIndex],
 					tableId: String(index),
-					providerMetadata: { start_index: startIndex },
+					providerMetadata: { start_index: startIndex, ...tabMetadata },
 				});
 			});
 			return;
@@ -287,6 +320,7 @@ function normalizeDocument(
 			anchor: text.split(/\r?\n/, 1)[0] ?? "",
 			blockIndex: index,
 			sourceOrder: [index],
+			...(tabMetadata ? { providerMetadata: tabMetadata } : {}),
 		});
 	});
 	if (totalChars > MAX_DOCUMENT_CHARS)
@@ -510,6 +544,16 @@ export async function collectHomeGoogle(input: HomeGoogleCollectorInput): Promis
 				tokens.accessToken,
 				fetchImpl,
 			);
+			if (
+				!Array.isArray(workbook.data.sheets) ||
+				workbook.data.sheets.some(
+					(candidate) =>
+						!isRecord(candidate) ||
+						!isRecord(candidate.properties) ||
+						!safeString(candidate.properties.title, 200),
+				)
+			)
+				throw new GoogleCollectorError(200, "malformed_spreadsheet_metadata");
 			const tabs = Array.isArray(workbook.data.sheets)
 				? workbook.data.sheets
 						.map((candidate) =>

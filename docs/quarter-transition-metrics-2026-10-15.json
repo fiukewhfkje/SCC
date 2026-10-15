@@ -1,0 +1,124 @@
+{
+  "collector": {
+    "samples_per_version": 31,
+    "provider_network": "MOCKED",
+    "courses": {
+      "Physics": {
+        "baseline": {
+          "median_ms": 3.616,
+          "p95_ms": 4.116
+        },
+        "candidate": {
+          "median_ms": 3.707,
+          "p95_ms": 4.324
+        },
+        "request_counts": {
+          "candidate": 7,
+          "baseline": 7
+        },
+        "normalized_bytes": {
+          "candidate": 90840,
+          "baseline": 90840
+        },
+        "dated_rows": 61,
+        "dated_ids_text_structure_order_unchanged": true,
+        "fingerprint_unchanged": true
+      },
+      "CSA": {
+        "baseline": {
+          "median_ms": 10.579,
+          "p95_ms": 12.111
+        },
+        "candidate": {
+          "median_ms": 10.705,
+          "p95_ms": 11.853
+        },
+        "request_counts": {
+          "candidate": 3,
+          "baseline": 3
+        },
+        "normalized_bytes": {
+          "candidate": 240680,
+          "baseline": 234887
+        },
+        "dated_rows": 88,
+        "dated_ids_text_structure_order_unchanged": true,
+        "fingerprint_unchanged": false
+      },
+      "Biology": {
+        "baseline": {
+          "median_ms": 7.985,
+          "p95_ms": 8.281
+        },
+        "candidate": {
+          "median_ms": 8.017,
+          "p95_ms": 8.48
+        },
+        "request_counts": {
+          "candidate": 3,
+          "baseline": 3
+        },
+        "normalized_bytes": {
+          "candidate": 80469,
+          "baseline": 80469
+        },
+        "dated_rows": 69,
+        "dated_ids_text_structure_order_unchanged": true,
+        "fingerprint_unchanged": true
+      }
+    }
+  },
+  "sqlite": {
+    "CSA": {
+      "baseline_unchanged": {
+        "application": 0,
+        "sql": 2
+      },
+      "upgrade": {
+        "application": 2,
+        "sql": 4,
+        "duration_ms": 9.531,
+        "dated_rows_unchanged": 85,
+        "document_history_rows": 1
+      },
+      "candidate_unchanged": {
+        "application": 0,
+        "sql": 2
+      }
+    },
+    "Biology": {
+      "baseline_unchanged": {
+        "application": 0,
+        "sql": 2
+      },
+      "upgrade": {
+        "application": 0,
+        "sql": 2,
+        "duration_ms": 0.335,
+        "dated_rows_unchanged": 69,
+        "document_history_rows": 0
+      },
+      "candidate_unchanged": {
+        "application": 0,
+        "sql": 2
+      }
+    },
+    "Physics": {
+      "baseline_unchanged": {
+        "application": 0,
+        "sql": 2
+      },
+      "upgrade": {
+        "application": 0,
+        "sql": 2,
+        "duration_ms": 0.173,
+        "dated_rows_unchanged": 9,
+        "document_history_rows": 0
+      },
+      "candidate_unchanged": {
+        "application": 0,
+        "sql": 2
+      }
+    }
+  }
+}

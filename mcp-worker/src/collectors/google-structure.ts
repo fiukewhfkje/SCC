@@ -15,6 +15,7 @@ export type StructuralBlock = {
 	anchor: string;
 	blockIndex: number;
 	sourceOrder?: number[];
+	providerMetadata?: Record<string, unknown>;
 };
 
 export type StructuralLayout =
@@ -130,6 +131,7 @@ function precedingMonthHeading(
 	if (!Number.isFinite(tableIndex)) return null;
 	let closest: { blockIndex: number; heading: MonthContext } | null = null;
 	for (const block of blocks) {
+		if (block.providerMetadata?.tab_index !== table[0]?.providerMetadata?.tab_index) continue;
 		if (block.blockIndex >= tableIndex || block.blockIndex <= (closest?.blockIndex ?? -1))
 			continue;
 		const heading = parseMonthHeading(block.text);
@@ -427,7 +429,14 @@ function parseCalendarTables(
 	const tableIds = new Set<string>();
 	let context: MonthContext | null = null;
 	const seenMonths = new Set<string>();
+	let previousTab = rows[0]?.providerMetadata?.tab_index;
 	for (const table of groupRows(rows)) {
+		const tab = table[0].providerMetadata?.tab_index;
+		if (tab !== previousTab) {
+			context = null;
+			seenMonths.clear();
+			previousTab = tab;
+		}
 		const headerIndex = table.findIndex(isCalendarHeader);
 		const preceding = precedingMonthHeading(blocks, table);
 		context = preceding?.heading ?? monthHeading(table[0]) ?? context;
@@ -561,7 +570,11 @@ function classifyDatedGoogleStructure(
 						kind: "GOOGLE_STRUCTURED_DATE_UNIT",
 						content: { date, text },
 						...(block.sourceOrder ? { source_order: block.sourceOrder } : {}),
-						provider_metadata: { anchor: block.anchor, block_index: block.blockIndex },
+						provider_metadata: {
+							anchor: block.anchor,
+							block_index: block.blockIndex,
+							...block.providerMetadata,
+						},
 					},
 				]
 			: [];
@@ -594,6 +607,10 @@ export function classifyGoogleStructure(
 	blocks: StructuralBlock[] = [],
 ): StructuralParse {
 	const parsed = classifyDatedGoogleStructure(rows, fileId, observedAt, blocks);
+	const tabLabel = (metadata?: Record<string, unknown>): string =>
+		metadata?.tab_index === undefined
+			? ""
+			: `Observed tab ${JSON.stringify(metadata.tab_title ?? metadata.tab_id ?? metadata.tab_index)}${metadata.tab_id ? ` (${JSON.stringify(metadata.tab_id)})` : ""}:\n`;
 	const evidence = groupRows(rows)
 		.filter((table) => table.some((row) => row.cells.some((cell) => clean(cell))))
 		.map((table) => {
@@ -602,6 +619,7 @@ export function classifyGoogleStructure(
 			);
 			return {
 				text:
+					tabLabel(table[0].providerMetadata) +
 					`Observed table ${table[0].tableId} (cells are in source order; blank dates are not inferred):\n` +
 					table
 						.map(
@@ -625,7 +643,7 @@ export function classifyGoogleStructure(
 		...blocks
 			.filter((block) => clean(block.text))
 			.map((block) => ({
-				text: block.text,
+				text: tabLabel(block.providerMetadata) + block.text,
 				sourceOrder: block.sourceOrder ?? [block.blockIndex],
 			})),
 	);

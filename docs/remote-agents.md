@@ -102,7 +102,7 @@ The v4 release report contains migration, benchmark and deployment handoff detai
 
 ## Contract release gate
 
-Contract revision **4.0.1** is advertised by MCP initialize, OpenAPI `info.version`,
+Contract revision **4.0.2** is advertised by MCP initialize, OpenAPI `info.version`,
 and each tool's `_meta["scc/contract"]`. Each tool includes a deterministic SHA-256
 fingerprint of its schemas, instructions, security metadata, annotations and
 policy. OpenAPI mirrors the per-tool identity on `x-scc-contract` and exposes an
