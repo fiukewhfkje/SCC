@@ -1,5 +1,9 @@
 # SCC Lite endgame architecture audit — 2026-09-08
 
+Historical audit: the native Watch app and backend dictation service were retired
+in October 2026. Current Watch capture uses [Muse](remote-agents.md#muse-interactive-capture-from-whatsapp).
+The shared Chromebook capture route and historical capture data remain supported.
+
 ## Implemented architecture
 
 Canonical SCHOOL WorkItems now project their ManualState into planning, including event-backed Stats Book HW, Outlines, and Progress Check. The production Worker assembly forwards this state from SQLite. Status-only writes preserve existing optional overrides. Exact provider assignment_id links and retained canonical evidence unify assignment/event completion; existing legacy completion transitions also project across the provider keys of an already-canonical WorkItem. No importer reconstruction, English classifier, or fuzzy completion matching was added. The most recent explicit user transition governs compatibility between the legacy ledger and canonical overrides.

@@ -5,8 +5,6 @@ node_modules/
 dist/
 coverage/
 .wrangler/
-watch-app/build/
-watch-app/DerivedData/
 *.log
 
 # Local editor state
@@ -34,6 +32,5 @@ imports/
 *.bak
 *.before-*
 
-# Native Watch delivery tests
-watch-app/.build/
-watch-app/.swiftpm/
+# Preserve local build/signing artifacts from the retired native Watch app.
+watch-app/

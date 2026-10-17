@@ -1,5 +1,10 @@
 # Assignment equivalence and Watch capture handoff
 
+Historical record: the native Watch app was retired in October 2026. Its source
+and build targets are removed; existing captures and equivalence data are retained.
+Use [Muse capture](remote-agents.md#muse-interactive-capture-from-whatsapp) for
+the current Watch input path.
+
 ## Outcome
 
 The two original Watch captures were recovered, each exactly once under its original

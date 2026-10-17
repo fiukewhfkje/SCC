@@ -1105,17 +1105,25 @@ test("a valid retired-binding candidate still requires exact-version authenticat
 	);
 });
 
-test("dictation rollout permits the AI binding only with its expected type", () => {
-	const current = version([...preservedBindings, relayBinding, versionMetadata]);
-	const candidate = version([
+test("Watch retirement removes AI while preserving shared bindings and blocks its reintroduction", () => {
+	const current = version([
 		...preservedBindings,
 		relayBinding,
 		versionMetadata,
 		{ name: "AI", type: "ai" },
 	]);
+	const candidate = version([...preservedBindings, relayBinding, versionMetadata]);
 	assert.deepEqual(candidateConfigurationProblems(current, candidate), []);
-	candidate.resources.bindings.at(-1).type = "plain_text";
-	assert.ok(candidateConfigurationProblems(current, candidate).includes("unexpected binding AI"));
+	assert.ok(
+		candidateConfigurationProblems(current, current).includes(
+			"retired binding still present AI",
+		),
+	);
+	assert.ok(
+		candidateConfigurationProblems(candidate, current).includes(
+			"retired binding still present AI",
+		),
+	);
 });
 
 test("agent deployment additions are narrowly typed and preserve all existing bindings", () => {

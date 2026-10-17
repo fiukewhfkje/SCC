@@ -27,7 +27,13 @@ This Worker exposes the existing school tools plus additive college LMS tools:
 - `refresh_blackboard_ics` — fetch the private ICS only from the Worker secret, parse structured events, and synchronize evidence.
 - `create_manual_task`, `create_todo`, `update_manual_task`, `set_manual_task_status`, and `delete_manual_task` manage independent SCHOOL tasks and GENERAL todos.
 
-Trusted Watch and Chromebook captures use authenticated `POST /capture` with exact `raw_text`, a required stable `mutation_id`, source, and optional explicit `captured_at`, timezone, and due time. Each capture immediately creates one ACTIVE GENERAL todo. Its full original text and provenance remain in `capture`, even when the display title is shortened to 500 characters. Retry IDs remain unique after ordinary mutation receipts expire. DONE and DELETED captures are never recreated by retries.
+Trusted Chromebook Quick Capture uses authenticated `POST /capture` with exact `raw_text`, a required stable `mutation_id`, source, and optional explicit `captured_at`, timezone, and due time. Each capture immediately creates one ACTIVE GENERAL todo. Its full original text and provenance remain in `capture`, even when the display title is shortened to 500 characters. Retry IDs remain unique after ordinary mutation receipts expire. DONE and DELETED captures are never recreated by retries.
+
+The sideloaded SCC Capture Watch app, complication, and backend AI dictation service
+are retired. Watch capture now goes through the Muse WhatsApp side chat and the
+canonical user-authorized tools described in [consumer setup](../docs/remote-agents.md).
+Historical Watch captures and their retry/provenance compatibility remain readable;
+the shared Quick Capture route and credential still serve Chromebook users.
 
 The former `/inbox/capture` URL is a compatibility adapter to the same creation path for installed clients. Staging tools and mutations are retired. Schema 15 migrates pending captures exactly once; processed capture records remain as a read-only provenance and deduplication archive. No later import is necessary.
 
@@ -144,7 +150,7 @@ The `/mcp` endpoint uses the standard OAuth 2.1 authorization-code + PKCE flow e
 3. The user signs in on `/oauth/authorize` with the deployment’s `SCC_MCP_LOGIN_SECRET`.
 4. ChatGPT receives and refreshes a standard bearer token. No custom client header is required.
 
-`SccAuthState` stores single-use authorization codes, Google authorization flows and encrypted grants; a separately named instance serves Watch dictation. Code and Google-flow consumption rechecks state atomically after external budget accounting, so concurrent requests cannot both consume the same credential. The bearer token is audience-bound to the MCP resource URL and has a short lifetime.
+`SccAuthState` stores single-use authorization codes, Google authorization flows and encrypted grants. Code and Google-flow consumption rechecks state atomically after external budget accounting, so concurrent requests cannot both consume the same credential. The bearer token is audience-bound to the MCP resource URL and has a short lifetime.
 
 ## Required configuration
 

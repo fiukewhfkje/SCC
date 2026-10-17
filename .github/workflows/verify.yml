@@ -26,12 +26,3 @@ jobs:
           cache-dependency-path: mcp-worker/package-lock.json
       - run: npm ci --prefix mcp-worker
       - run: ./verify.sh
-
-  watch:
-    name: Watch delivery tests (macOS)
-    runs-on: macos-15
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - run: python3 watch-app/check_widget_contract.py
-      - run: swift test --package-path watch-app

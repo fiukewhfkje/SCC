@@ -6,7 +6,6 @@ import {
 export { COMPLETION_NOTE_CLEANUP_INSTRUCTIONS } from "./context-instructions.ts";
 import { readBoundedText } from "./collectors/response-body.ts";
 import { handleAgentRequest, changesSince, type AgentEnvironment } from "./agent-bridge.ts";
-import { DictationService, type DictationAI } from "./dictation.ts";
 import { configuredGoogleFileId, discoverRotatingSource } from "./collectors/rotating-source.ts";
 import { fastDiagnostic } from "./fast-context.ts";
 import { discoverInitialSchoolSources } from "./collectors/initial-source-discovery.ts";
@@ -53,7 +52,6 @@ export { SccDurableObject } from "./scc-sqlite.ts";
 
 type SccEnv = Env &
 	AgentEnvironment & {
-		AI: Ai;
 		SCHOOLOGY_CONSUMER_KEY: string;
 		SCHOOLOGY_CONSUMER_SECRET: string;
 		SCHOOL_BRIDGE_URL: string;
@@ -4002,7 +4000,6 @@ async function accountAuthStateWrites(
 }
 
 export class SccAuthState {
-	private dictation?: DictationService;
 	private readonly state: DurableObjectState;
 	private readonly env: SccEnv;
 
@@ -4013,13 +4010,6 @@ export class SccAuthState {
 
 	async fetch(request: Request): Promise<Response> {
 		const path = new URL(request.url).pathname;
-		if (path.startsWith("/dictation/")) {
-			this.dictation ??= new DictationService(
-				this.state.storage,
-				this.env.AI as unknown as DictationAI,
-			);
-			return this.dictation.fetch(request);
-		}
 		if (path === "/diagnostics" && request.method === "GET") {
 			const grant =
 				(await this.state.storage.get<EncryptedGoogleGrant>("collector:home-grant")) ??
@@ -4270,20 +4260,6 @@ export default {
 				contextInstructions(),
 				(principal) => createServer(env, principal),
 			);
-		}
-		if (path.startsWith("/dictation/")) {
-			const authorization = request.headers.get("authorization") || "";
-			if (
-				!env.SCC_INBOX_CAPTURE_SECRET ||
-				!authorization.startsWith("Bearer ") ||
-				!(await constantTimeStringEqual(
-					authorization.slice(7).trim(),
-					env.SCC_INBOX_CAPTURE_SECRET,
-				))
-			)
-				return Response.json({ error: "Unauthorized" }, { status: 401 });
-			// Dedicated instance: no capture DB/auth records or auth alarms are touched.
-			return env.SCC_AUTH_STATE.getByName("watch-dictation-v1").fetch(request);
 		}
 		if (path === "/internal/school-collector-relay")
 			return handleSchoolCollectorRelay(request, env);

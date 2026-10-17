@@ -9,13 +9,6 @@ node --test tests/*_tests.js
 node --check < SCC_Lite_Main.gs
 node --check < SCC_Lite_Bridge.gs
 node --check < SCC_Quick_Capture.gs
-python3 watch-app/check_widget_contract.py
-
-if [[ $(uname -s) == Darwin ]]; then
-  swift test --package-path watch-app
-else
-  echo "Watch native delivery tests require macOS; run swift test --package-path watch-app on a Mac."
-fi
 
 cd mcp-worker
 npm test

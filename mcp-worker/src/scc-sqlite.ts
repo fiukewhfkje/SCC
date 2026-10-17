@@ -2374,6 +2374,7 @@ export class SccRepository {
 			timezone,
 			due_at: due,
 		};
+		// Retain source aliases for stored captures after retiring the native Watch client.
 		const sameSource = (prior: unknown) =>
 			prior === source ||
 			(prior === "chromebook-apps-script" && source === "CHROMEBOOK") ||

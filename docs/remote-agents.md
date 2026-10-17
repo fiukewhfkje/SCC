@@ -52,6 +52,10 @@ and `/agent/assessment` are retired. Do not retry them as completion writes.
 
 ## Muse interactive capture from WhatsApp
 
+This replaces the retired sideloaded SCC Capture Watch app. Its Swift/Xcode project,
+complication, backend dictation service, and Workers AI binding have been removed.
+No custom Watch installation or weekly signing is needed for this capture path.
+
 The user links the WhatsApp side chat in Muse. A dictated message reaches Muse,
 which selects the canonical tool from the user's actual instruction and calls
 `/agent/mcp` or `POST /agent/tools/{tool}` with its existing bearer. A general

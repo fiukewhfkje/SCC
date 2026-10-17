@@ -5,7 +5,7 @@ export function workerTestConfig(include: string[]) {
 	return defineConfig({
 		plugins: [
 			cloudflareTest({
-				remoteBindings: false, // Tests must never invoke production AI.
+				remoteBindings: false, // Tests must stay isolated from production resources.
 				wrangler: { configPath: "./wrangler.jsonc" },
 			}),
 		],

@@ -1,6 +1,29 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
-import { handleQuickCapture } from "../src/index.ts";
+import worker, { handleQuickCapture, SccAuthState } from "../src/index.ts";
+
+it("retired Watch dictation routes return 404 without accessing bindings or storage", async () => {
+	const unavailable = new Proxy(
+		{},
+		{
+			get() {
+				throw new Error("Retired dictation must not access resources");
+			},
+		},
+	);
+	const authState = new SccAuthState(unavailable as any, unavailable as any);
+	for (const action of ["quota", "start", "audio", "finish", "cancel"]) {
+		for (const authorized of [false, true]) {
+			const request = () =>
+				new Request(`https://worker.test/dictation/${action}`, {
+					method: action === "quota" ? "GET" : "POST",
+					headers: authorized ? { authorization: "Bearer capture-secret" } : {},
+				});
+			expect((await worker.fetch(request(), unavailable as any, {} as any)).status).toBe(404);
+			expect((await authState.fetch(request())).status).toBe(404);
+		}
+	}
+});
 describe("direct capture HTTP", () => {
 	it("authenticates the public capture route and inserts exactly once", async () => {
 		const namespace = env.SCC_SQLITE;
@@ -103,24 +126,24 @@ describe("direct capture HTTP", () => {
 	});
 });
 
-describe("Watch capture modern-route validation", () => {
+describe("direct capture modern-route validation", () => {
 	it("rejects invalid timezone and oversized text without committing, and replays a lost acknowledgement", async () => {
 		const captureEnv = {
 			SCC_SQLITE: env.SCC_SQLITE,
-			SCC_INBOX_CAPTURE_SECRET: "isolated-watch-fixture",
+			SCC_INBOX_CAPTURE_SECRET: "isolated-capture-fixture",
 		} as any;
 		const input = {
 			raw_text: "  原文\ncalc 1-10  ",
-			source: "WATCHOS",
+			source: "CHROMEBOOK",
 			captured_at: "2026-09-15T12:00:00.000Z",
 			timezone: "America/New_York",
-			mutation_id: `watch_contract_${crypto.randomUUID()}`,
+			mutation_id: `capture_contract_${crypto.randomUUID()}`,
 		};
 		const request = (patch = {}) =>
 			new Request("https://worker.test/capture", {
 				method: "POST",
 				headers: {
-					Authorization: "Bearer isolated-watch-fixture",
+					Authorization: "Bearer isolated-capture-fixture",
 					"Content-Type": "application/json",
 				},
 				body: JSON.stringify({ ...input, ...patch }),

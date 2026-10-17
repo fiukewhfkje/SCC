@@ -21,6 +21,7 @@ const REQUIRED_BINDINGS = new Map([
 	["SCC_OAUTH_SIGNING_SECRET", "secret_text"],
 ]);
 const RETIRED_BINDINGS = new Set([
+	"AI",
 	"SCC_COLD_RECOVERY_ENABLED",
 	"SCC_APPS_SCRIPT_URL",
 	"SCC_APPS_SCRIPT_SHARED_SECRET",
@@ -97,8 +98,7 @@ export function candidateConfigurationProblems(current, candidate, expectedCommi
 				candidateBindings.get(name)?.type === "ratelimit" &&
 				candidateBindings.get(name)?.namespace_id === "1001" &&
 				same(candidateBindings.get(name)?.simple, { limit: 60, period: 60 })
-			) &&
-			!(name === "AI" && candidateBindings.get(name)?.type === "ai")
+			)
 		)
 			problems.push(`unexpected binding ${name}`);
 		if (RETIRED_BINDINGS.has(name) && !currentBindings.has(name))
