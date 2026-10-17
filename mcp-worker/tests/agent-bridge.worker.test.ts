@@ -22,6 +22,89 @@ const request = (path: string, body?: unknown, token = secret) =>
 		headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
 		...(body === undefined ? {} : { body: JSON.stringify(body) }),
 	});
+it("Muse static bearer creates a visible todo, rejects unauthorized and scheduled writes before storage, and deletes it", async () => {
+	const stub = env.SCC_SQLITE.getByName("muse-bearer-write-fixture");
+	await stub.fetch("https://test/init");
+	let accesses = 0;
+	const testEnv = {
+		...configuration,
+		SCC_SQLITE: {
+			getByName: () => {
+				accesses++;
+				return stub;
+			},
+		},
+	};
+	const input = {
+		title: "Muse bearer fixture todo",
+		mutation_id: "muse_bearer_write_fixture_create",
+		user_authorization: { confirmed: true, request: "add a todo: Muse bearer fixture todo" },
+	};
+	const { user_authorization: _, ...unauthorized } = input;
+	const denied = await worker.fetch(
+		request("/agent/tools/create_todo", unauthorized),
+		testEnv,
+		ctx(),
+	);
+	expect(denied.status).toBe(400);
+	expect(await denied.json()).toMatchObject({
+		ok: false,
+		issues: [{ message: expect.stringContaining("user_authorization is required") }],
+	});
+	const scheduled = request("/agent/tools/create_todo", input);
+	scheduled.headers.set("x-scc-execution-mode", "scheduled");
+	const blocked = await worker.fetch(scheduled, testEnv, ctx());
+	expect(blocked.status).toBe(400);
+	expect(await blocked.json()).toMatchObject({
+		ok: false,
+		issues: [{ message: expect.stringContaining("Scheduled execution cannot") }],
+	});
+	expect(accesses).toBe(0);
+	const created = await worker.fetch(request("/agent/tools/create_todo", input), testEnv, ctx());
+	expect(created.status).toBe(200);
+	const result = await created.json<any>();
+	expect(result.ok).toBe(true);
+	expect(result.mutation.applied).toBe(true);
+	const taskId = result.data.task.task_id;
+	try {
+		const context = await worker.fetch(request("/agent/tools/get_context", {}), testEnv, ctx());
+		expect(context.status).toBe(200);
+		expect(await context.json()).toMatchObject({
+			ok: true,
+			data: {
+				planning_evidence: {
+					general_todos: expect.arrayContaining([
+						expect.objectContaining({ task_id: taskId, title: input.title }),
+					]),
+				},
+			},
+		});
+	} finally {
+		const removed = await worker.fetch(
+			request("/agent/tools/delete_manual_task", {
+				task_id: taskId,
+				mutation_id: "muse_bearer_write_fixture_delete",
+				user_authorization: {
+					confirmed: true,
+					request: "delete the Muse bearer fixture todo",
+				},
+			}),
+			testEnv,
+			ctx(),
+		);
+		expect(removed.status).toBe(200);
+		expect((await removed.json<any>()).ok).toBe(true);
+	}
+	await runInDurableObject(stub, (object: SccDurableObject) => {
+		expect(object.repository.getById("manual_tasks", "task_id", taskId)).toMatchObject({
+			status: "DELETED",
+		});
+	});
+	const cleaned = await worker.fetch(request("/agent/tools/get_context", {}), testEnv, ctx());
+	expect((await cleaned.json<any>()).data.planning_evidence.general_todos).not.toEqual(
+		expect.arrayContaining([expect.objectContaining({ task_id: taskId })]),
+	);
+});
 it("fails closed, limits traffic, rejects origins, and never exposes other SCC routes", async () => {
 	expect(
 		(

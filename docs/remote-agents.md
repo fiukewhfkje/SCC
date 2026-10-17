@@ -25,9 +25,22 @@ scopes or consumer-specific tool sets are added.
 | OpenAPI discovery | `/agent/openapi.json` | Public generated schema, API 4.0.3 |
 
 The existing `SCC_AGENT_READ_TOKEN` secret name remains to avoid credential
-rotation; it now authenticates the same user-facing capabilities. Old OAuth
-read-only grants retain their original scope. Reauthorize those integrations to
-gain write access; refresh tokens do not silently acquire permissions.
+rotation. A bearer matching that binding is assigned `sub: "MUSE"` and
+`scope: "scc:read scc:write"` by `handleAgentRequest` in `src/agent-bridge.ts`;
+it is a static secret, not an OAuth grant with stored legacy scopes. Its name
+does not restrict it to reads, and no rotation is needed to add write scope.
+OAuth credentials instead retain their granted scopes. Reauthorize an old
+read-only OAuth integration requesting `scc:read scc:write` for the
+`/agent/mcp` resource; refresh tokens do not silently acquire permissions.
+Do not substitute a ChatGPT `/mcp` access token: OAuth resource audiences differ.
+
+There is no IP, token-label, or consumer-specific write allowlist in the Worker.
+HTTPS, same-origin validation when an Origin header is supplied, the shared
+per-IP rate limit (429 with Retry-After), credential validation, broad scope
+checks, and canonical tool guards still apply. Source inspection does not prove
+which credential an external Muse installation currently sends or establish
+Cloudflare account-level rules; verify that installation's existing credential
+against the deployed Worker.
 
 Deployment runs the CLI contract verifier against both MCP transports and generated
 OpenAPI. Existing sessions may retain a cached tool list until they reconnect.
@@ -36,6 +49,50 @@ The simple read aliases `/agent/context`, `/agent/changes`, `/agent/health` and
 `schema_version`, `ok`, `operation`, `data`, `issues`, and `mutation`.
 Callers must read `data`. The former automatic assessment acknowledgement tool
 and `/agent/assessment` are retired. Do not retry them as completion writes.
+
+## Muse interactive capture from WhatsApp
+
+The user links the WhatsApp side chat in Muse. A dictated message reaches Muse,
+which selects the canonical tool from the user's actual instruction and calls
+`/agent/mcp` or `POST /agent/tools/{tool}` with its existing bearer. A general
+capture uses `create_todo`; a school task uses `create_manual_task` with an exact
+`section_id`. Do not infer a course from the capture time or class schedule.
+Capture a standalone note as the todo's `note`; use `set_manual_note` to attach
+a note to an existing exact `work_id` or `source_ref`.
+
+For example, the user message `add a todo: buy milk` authorizes:
+
+```http
+POST /agent/tools/create_todo
+Authorization: Bearer <existing Muse credential>
+Content-Type: application/json
+
+{
+  "title": "buy milk",
+  "mutation_id": "muse_capture_example_001",
+  "user_authorization": {
+    "confirmed": true,
+    "request": "add a todo: buy milk"
+  }
+}
+```
+
+Generate a new mutation ID per instruction and reuse it only for identical
+retries. Copy the user's exact instruction into `user_authorization.request`;
+the example is not an authorization template for other messages. Read the v4
+envelope's `ok`, `data.task` and `mutation` fields before reporting success.
+`get_context` returns general captures in `data.planning_evidence.general_todos`.
+Editing, completing/reopening and deleting captures use `update_manual_task`,
+`set_manual_task_status` and `delete_manual_task` with the exact returned `task_id`
+and a fresh authorization envelope for the user's instruction. Existing-work
+completion, assessment, note, equivalence and course-plan tools use the same
+authorization guard; see [the complete tool policy](consumer-interpretation.md#canonical-tool-policy).
+
+This capture is an interactive user write. Scheduled Muse jobs must send
+`x-scc-execution-mode: scheduled`; even a valid authorization envelope cannot
+enable a semantic write in that mode. Do not turn a scheduled reminder or
+provider update into a user instruction. `claim_assessment_prompt` is the only
+scheduled-safe metadata write.
 
 ## User authorization and scheduled execution
 
@@ -88,8 +145,8 @@ Production CLI verification (credentials stay in environment settings):
 
 ```sh
 cd mcp-worker
-node --experimental-strip-types scripts/verify-consumer-contract.mjs
-node --experimental-strip-types scripts/verify-agent-bridge.mjs
+npm run verify:contract
+node --use-env-proxy scripts/verify-agent-bridge.mjs
 ```
 
 Both accept `--candidate <worker-version-id>` for Cloudflare version override.
@@ -97,6 +154,41 @@ They use `SCC_AGENT_READ_TOKEN` and the existing benchmark OAuth login flow
 (`SCC_MCP_LOGIN_SECRET`), with private local credential-store fallback. These
 checks are read-only except for a deliberately rejected unauthorized write.
 The v4 release report contains migration, benchmark and deployment handoff details.
+
+After the contract gate passes, an explicitly authorized live create/read/delete
+check is available separately:
+
+```sh
+cd mcp-worker
+# Set this to the actual user instruction authorizing the test todo and cleanup.
+export SCC_MUSE_WRITE_CHECK_REQUEST='<copy the user instruction verbatim>'
+npm run verify:muse-write
+```
+
+This uses `SCC_AGENT_READ_TOKEN` or the same existing private credential store;
+it does not create or rotate a credential. Confirm that this is the credential
+configured in Muse. It tests missing authorization and scheduled rejection, then
+creates one uniquely named GENERAL todo, checks it in `get_context`, and deletes
+it in a `finally` block. It verifies absence afterward. It prints only check
+results and retry IDs. For an uncertain outcome, rerun with the same request and
+the printed ID in `SCC_MUSE_WRITE_CHECK_ID`; identical mutation IDs are preserved.
+The optional `--candidate <version-id>` flag works as on the contract gate.
+Successful cleanup hides the deleted todo from planning; its DELETED tombstone
+and ordinary mutation receipts remain as audit history. A fixture test in
+`tests/agent-bridge.worker.test.ts` additionally counts
+storage accesses to prove both denied calls return before touching SQLite.
+
+Verified against production on October 17, 2026 using the existing opaque bearer
+from the private Mac credential store, without rotating it. `npm run verify:contract`
+passed for all 22 tools on ChatGPT and Muse at contract revision 4.0.3; diagnostics
+reported HEALTHY with no integrity issues on Worker version
+`c4d0c0d5-1944-40a6-834c-9e5b42f68777`. The authorized `verify:muse-write` run
+`b67ff4ca-32a1-4232-9ebc-0df90b8c4a9e` passed create, visibility, both rejection
+checks, and cleanup. The static bearer therefore has working read/write access;
+no reauthorization or backend deployment was needed. Source inspection found no
+Worker write allowlist, and the live write path accepted this credential.
+These are direct API checks with the stored credential; they do not inspect
+Muse's installed credential/schema cache or exercise the WhatsApp side chat.
 
 ## Contract release gate
 

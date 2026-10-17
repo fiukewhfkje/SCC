@@ -9,6 +9,7 @@
 		"postdeploy": "npm run verify:contract",
 		"deploy:pretraffic-school-guard": "node scripts/pretraffic-school-bridge-gate.mjs",
 		"verify:contract": "node --use-env-proxy scripts/verify-consumer-contract.mjs",
+		"verify:muse-write": "node --use-env-proxy scripts/verify-muse-write.mjs",
 		"verify:scheduled": "node scripts/verify-scheduled-collectors.mjs",
 		"dev": "wrangler dev",
 		"format": "oxfmt --write .",

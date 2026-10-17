@@ -1,4 +1,9 @@
-# Completion authority, assessments, and Muse acknowledgement
+# Completion authority, assessments, and Muse classification
+
+The September 27 acknowledgement mechanism has been retired. Current consumer
+instructions are in [remote-agents.md](remote-agents.md) and the generated
+[consumer interpretation contract](consumer-interpretation.md). The audit and
+repair results below describe that earlier release, not current API behavior.
 
 ## Findings and implementation
 
@@ -26,19 +31,33 @@ The reviewed category policies live in `assessment-policy.ts`, scoped by exact s
 
 Future assessments remain upcoming study evidence; today's remain relevant today; past reviewed assessments are INFORMATIONAL/HISTORICAL without a fabricated DONE row. NOT_DONE, explicit action/makeup/postponed flags, or a manual note prevent historical suppression. Opaque teacher text still belongs to the caller: the model must honor evidence of absence/makeup/postponement even when it conflicts with a default provider lifecycle. Reliable metadata does not prove personal attendance.
 
-## Muse contract and safeguards
+## Current Muse contract and safeguards
 
-The user explicitly chose Muse as the semantic classifier, with deterministic structural guards only. There is no independent model, AI invocation, or paid inference call. The existing AI binding remains unrelated Watch transcription infrastructure.
+Muse and ChatGPT use the same canonical SCC v4 tools. The static bearer matching
+`SCC_AGENT_READ_TOKEN` has `scc:read scc:write`; legacy read-only OAuth grants
+need reauthorization. SQL access remains read-only.
 
-Normal Agent context adds `today_assessment_acknowledgement_scope`: exact identities, titles, source refs and signed capability tokens. Candidates are NOT automatic assessment classifications. They are unresolved provider items dated today or exact mechanical fragments of today's current teacher row. Broad titles, composite work, actual assessment meaning, postponed prose and the user's attendance remain Muse's responsibility. Therefore an incorrectly classified same-day homework item is structurally possible; this is the explicitly accepted trust boundary, not a claim of perfect server-side semantic enforcement.
+Read `assessment_questions` from `get_context`. Morning-of, call
+`claim_assessment_prompt` (HTTP: `POST /agent/tools/claim_assessment_prompt`) with
+the exact question's `work_id` and `assessment_date`, and ask only when
+`data.should_ask` is true. This records prompt metadata, never completion or a
+classification. It is the sole scheduled-safe write.
 
-`POST /agent/assessment` and bearer-authenticated MCP `acknowledge_today_assessment` accept only `{action: ACKNOWLEDGE|UNDO, token}`. No caller-supplied arbitrary IDs, titles, dates, links, deadlines or source edits are accepted. Tokens use the server-only OAuth signing secret with a separate signature domain; Muse's read bearer cannot mint them. Existing read-only OAuth sessions do not gain this write. Ordinary SCC write/SQL surfaces remain unavailable to Muse.
+In an interactive reply, the user's YES authorizes
+`set_assessment_classification` (HTTP:
+`POST /agent/tools/set_assessment_classification`) with `classification:
+"ASSESSMENT"`, the exact `work_id`, `assessment_date`, and
+`user_authorization: {confirmed: true, request: "the user's exact reply"}`.
+NO uses `"NOT_ASSESSMENT"`. `"UNCLASSIFIED"` removes the user's decision and
+prompt history. Copy the actual reply; do not invent authorization.
 
-For a new acknowledgement the server requires an exact fresh candidate from canonical storage, today's Eastern date, a weekday after 3 PM, complete course coverage, and no explicit DONE/NOT_DONE, makeup/postponed flags or manual-note block. It rechecks canonical state after asynchronous hashing and before the atomic transaction. Changing context rejects the token. The 3 PM boundary conservatively follows the documented school schedule (all classes end by 2:35 PM); it is not a school holiday calendar. Muse must still confirm occurrence semantically.
-
-Schema 18 adds a narrow acknowledgement audit table with source evidence, date, completion guard, result and state. The existing canonical completion/equivalence mutation runs atomically with that record; provenance is `MUSE_ASSESSMENT_ACKNOWLEDGEMENT` and the writer is `muse-assessment`. Existing provider links propagate completion; no new semantic equivalences are granted. Normal Google mirroring is scheduled. Deterministic per-item/day IDs make retries idempotent.
-
-The returned signed `undo_token` reverses exactly that acknowledgement through normal reopen semantics. Undo is allowed on later days and retains equivalence. It rejects an intervening completion/link/manual-state change rather than erasing newer user authority. Direct unrelated completion is preserved. An undone acknowledgement cannot be reapplied from its old token. If a later independent user operation changed the item, use the normal SCC client for correction. Muse must retain the undo token; its acknowledgement record remains forensic evidence.
+At 15:00 America/New_York, no response leaves an informational UNRESOLVED
+question. It never implies completion, attendance, or overdue homework.
+Scheduled requests must send `x-scc-execution-mode: scheduled`; classification
+and every other semantic write are blocked even with authorization supplied.
+The former `/agent/assessment`, `acknowledge_today_assessment`, capability-token
+and automatic DONE/undo flow must not be used. Correct completion separately
+through the canonical user-authorized completion/reopen tools.
 
 ## Historical repair
 
