@@ -89,6 +89,25 @@ test("actual MCP listings publish shared schemas, explicit cleanup, and identica
 		);
 		const chatSchema = chat.find((t) => t.name === "get_context").outputSchema;
 		const museSchema = muse.find((t) => t.name === "get_context").outputSchema;
+		for (const description of [
+			chat.find((t) => t.name === "get_context").description,
+			publicSpec.paths["/agent/tools/get_context"].post.description,
+		]) {
+			assert.match(
+				description,
+				/inspect the full row\.text of every relevant teacher agenda row/,
+			);
+			assert.match(description, /regardless of its structured cells/);
+			assert.match(description, /Homework may be embedded in general class descriptions/);
+			assert.match(
+				description,
+				/Never interpret empty structured cells or an empty Homework column as evidence that no homework exists/,
+			);
+			assert.match(
+				description,
+				/If row\.text is compacted away, reconstruct and inspect the complete row from columns or all cells/,
+			);
+		}
 		assert.ok(museSchema);
 		// Resolve property references before comparing vocabulary, including nested reused schemas.
 		const vocabulary = (schema) => {
@@ -132,6 +151,46 @@ test("actual MCP listings publish shared schemas, explicit cleanup, and identica
 	} finally {
 		await interactive.close();
 		await agent.close();
+	}
+});
+test("October 22 Calc homework survives empty cells and general class descriptions", async () => {
+	// Synthetic reproduction of the reported evidence shape, not a teacher-document capture.
+	const text = "Discuss Chapter 3.5; homework on page 253.";
+	for (const cells of [
+		[],
+		[
+			{ header: "Classwork", text: "" },
+			{ header: "Homework", text: "" },
+		],
+		[
+			{ header: "Classwork", text },
+			{ header: "Homework", text: "" },
+		],
+	]) {
+		const detail = await planningContext({
+			target: {
+				today: "2026-10-22",
+				requested_range: { from: "2026-10-22", to: "2026-10-22" },
+			},
+			source_context: [
+				{
+					source_ref: "synthetic-calc-oct-22",
+					source_id: "calc-agenda",
+					section_id: "calc",
+					course_name: "Calc",
+					anchor_date: "2026-10-22",
+					text,
+					structure: { kind: "TABLE_ROW", cells },
+				},
+			],
+		});
+		const result = expandPlanningPayload(buildPlanningResponse(detail));
+		const course = result.planning_evidence.courses.find((c) => c.section_id === "calc");
+		const row = course.teacher_sources[0].rows[0];
+		const fullText = row.text ?? Object.values(row.columns).filter(Boolean).join(" | ");
+		assert.equal(fullText, text);
+		assert.match(fullText, /Chapter 3\.5; homework on page 253/);
+		assert.equal(row.source_ref, "synthetic-calc-oct-22");
 	}
 });
 test("factored RM Readiness state is inherited before omission conventions and respects explicit overrides", () => {
