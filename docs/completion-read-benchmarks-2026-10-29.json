@@ -1,0 +1,174 @@
+{
+  "baseline_commit": "0a01743",
+  "runtime": "Cloudflare Vitest/workerd, remoteBindings:false",
+  "scope": "Synthetic local fixtures; complete synchronous repository mutations including WriteBudgetGuard; excludes setup/migrations and transport. Single-run elapsed_ms is not a production latency estimate.",
+  "dimensions": "completions=unrelated DONE provenance+legacy records; evidence=one retained Schoology event per canonical work; events=Schoology JSON items; members=requested link identities (canonical work adds one)",
+  "cloudflare": {
+    "source": "Read-only GraphQL Analytics API via Wrangler OAuth; namespace metadata via Cloudflare REST; no production SQLite calls",
+    "quota_day": "2026-10-30 UTC (starts October 29 8 PM EDT)",
+    "rows_before_spike": 54033,
+    "spike": {
+      "dimensions": {
+        "datetimeMinute": "2026-10-30T01:49:00Z"
+      },
+      "sum": {
+        "cpuTime": 36704081,
+        "rowsRead": 21337738,
+        "rowsWritten": 82
+      }
+    },
+    "invocations": {
+      "dimensions": {
+        "datetimeMinute": "2026-10-30T01:49:00Z"
+      },
+      "sum": {
+        "errors": 0,
+        "requests": 4
+      }
+    }
+  },
+  "before": [
+    {"completions":20,"evidence":100,"events":100,"members":2,"results":[
+      {"name":"link_equivalence","elapsed_ms":117,"queries":995,"rows":139545,"writes":36,"identity_scans":462,"provenance_scans":10},
+      {"name":"receipt_replay","elapsed_ms":0,"queries":1,"rows":1,"writes":0,"identity_scans":0,"provenance_scans":0},
+      {"name":"repeated_link","elapsed_ms":71,"queries":601,"rows":84075,"writes":5,"identity_scans":278,"provenance_scans":6},
+      {"name":"second_link","elapsed_ms":133,"queries":1114,"rows":157647,"writes":33,"identity_scans":522,"provenance_scans":10},
+      {"name":"mark_done","elapsed_ms":40,"queries":384,"rows":48306,"writes":24,"identity_scans":159,"provenance_scans":5},
+      {"name":"set_work_status","elapsed_ms":37,"queries":371,"rows":48299,"writes":11,"identity_scans":159,"provenance_scans":5},
+      {"name":"unmark_done","elapsed_ms":36,"queries":384,"rows":48310,"writes":22,"identity_scans":159,"provenance_scans":5},
+      {"name":"clear_equivalence","elapsed_ms":35,"queries":365,"rows":48292,"writes":9,"identity_scans":159,"provenance_scans":5}
+    ]},
+    {"completions":100,"evidence":100,"events":100,"members":2,"results":[
+      {"name":"link_equivalence","elapsed_ms":469,"queries":4195,"rows":622025,"writes":36,"identity_scans":2062,"provenance_scans":10},
+      {"name":"receipt_replay","elapsed_ms":1,"queries":1,"rows":1,"writes":0,"identity_scans":0,"provenance_scans":0},
+      {"name":"repeated_link","elapsed_ms":286,"queries":2521,"rows":373595,"writes":5,"identity_scans":1238,"provenance_scans":6},
+      {"name":"second_link","elapsed_ms":529,"queries":4314,"rows":640127,"writes":33,"identity_scans":2122,"provenance_scans":10},
+      {"name":"mark_done","elapsed_ms":144,"queries":1344,"rows":193346,"writes":24,"identity_scans":639,"provenance_scans":5},
+      {"name":"set_work_status","elapsed_ms":149,"queries":1331,"rows":193339,"writes":11,"identity_scans":639,"provenance_scans":5},
+      {"name":"unmark_done","elapsed_ms":156,"queries":1344,"rows":193350,"writes":22,"identity_scans":639,"provenance_scans":5},
+      {"name":"clear_equivalence","elapsed_ms":143,"queries":1325,"rows":193332,"writes":9,"identity_scans":639,"provenance_scans":5}
+    ]},
+    {"completions":300,"evidence":100,"events":100,"members":2,"results":[
+      {"name":"link_equivalence","elapsed_ms":1329,"queries":12195,"rows":1828225,"writes":36,"identity_scans":6062,"provenance_scans":10},
+      {"name":"receipt_replay","elapsed_ms":0,"queries":1,"rows":1,"writes":0,"identity_scans":0,"provenance_scans":0},
+      {"name":"repeated_link","elapsed_ms":785,"queries":7321,"rows":1097395,"writes":5,"identity_scans":3638,"provenance_scans":6},
+      {"name":"second_link","elapsed_ms":1321,"queries":12314,"rows":1846327,"writes":33,"identity_scans":6122,"provenance_scans":10},
+      {"name":"mark_done","elapsed_ms":399,"queries":3744,"rows":555946,"writes":24,"identity_scans":1839,"provenance_scans":5},
+      {"name":"set_work_status","elapsed_ms":398,"queries":3731,"rows":555939,"writes":11,"identity_scans":1839,"provenance_scans":5},
+      {"name":"unmark_done","elapsed_ms":399,"queries":3744,"rows":555950,"writes":22,"identity_scans":1839,"provenance_scans":5},
+      {"name":"clear_equivalence","elapsed_ms":402,"queries":3725,"rows":555932,"writes":9,"identity_scans":1839,"provenance_scans":5}
+    ]},
+    {"completions":100,"evidence":300,"events":100,"members":2,"results":[
+      {"name":"link_equivalence","elapsed_ms":816,"queries":4195,"rows":1447225,"writes":36,"identity_scans":2062,"provenance_scans":10},
+      {"name":"receipt_replay","elapsed_ms":0,"queries":1,"rows":1,"writes":0,"identity_scans":0,"provenance_scans":0},
+      {"name":"repeated_link","elapsed_ms":492,"queries":2521,"rows":869195,"writes":5,"identity_scans":1238,"provenance_scans":6},
+      {"name":"second_link","elapsed_ms":841,"queries":4314,"rows":1489327,"writes":33,"identity_scans":2122,"provenance_scans":10},
+      {"name":"mark_done","elapsed_ms":253,"queries":1344,"rows":449346,"writes":24,"identity_scans":639,"provenance_scans":5},
+      {"name":"set_work_status","elapsed_ms":253,"queries":1331,"rows":449339,"writes":11,"identity_scans":639,"provenance_scans":5},
+      {"name":"unmark_done","elapsed_ms":269,"queries":1344,"rows":449350,"writes":22,"identity_scans":639,"provenance_scans":5},
+      {"name":"clear_equivalence","elapsed_ms":253,"queries":1325,"rows":449332,"writes":9,"identity_scans":639,"provenance_scans":5}
+    ]},
+    {"completions":100,"evidence":100,"events":300,"members":2,"results":[
+      {"name":"link_equivalence","elapsed_ms":978,"queries":4195,"rows":1034425,"writes":36,"identity_scans":2062,"provenance_scans":10},
+      {"name":"receipt_replay","elapsed_ms":0,"queries":1,"rows":1,"writes":0,"identity_scans":0,"provenance_scans":0},
+      {"name":"repeated_link","elapsed_ms":584,"queries":2521,"rows":621195,"writes":5,"identity_scans":1238,"provenance_scans":6},
+      {"name":"second_link","elapsed_ms":1002,"queries":4314,"rows":1064527,"writes":33,"identity_scans":2122,"provenance_scans":10},
+      {"name":"mark_done","elapsed_ms":301,"queries":1344,"rows":321146,"writes":24,"identity_scans":639,"provenance_scans":5},
+      {"name":"set_work_status","elapsed_ms":303,"queries":1331,"rows":321139,"writes":11,"identity_scans":639,"provenance_scans":5},
+      {"name":"unmark_done","elapsed_ms":302,"queries":1344,"rows":321150,"writes":22,"identity_scans":639,"provenance_scans":5},
+      {"name":"clear_equivalence","elapsed_ms":302,"queries":1325,"rows":321132,"writes":9,"identity_scans":639,"provenance_scans":5}
+    ]},
+    {"completions":100,"evidence":100,"events":100,"members":4,"results":[
+      {"name":"link_equivalence","elapsed_ms":823,"queries":7665,"rows":1140621,"writes":52,"identity_scans":3782,"provenance_scans":18},
+      {"name":"receipt_replay","elapsed_ms":0,"queries":1,"rows":1,"writes":0,"identity_scans":0,"provenance_scans":0},
+      {"name":"repeated_link","elapsed_ms":457,"queries":4263,"rows":634109,"writes":5,"identity_scans":2102,"provenance_scans":10},
+      {"name":"second_link","elapsed_ms":469,"queries":4394,"rows":652195,"writes":33,"identity_scans":2162,"provenance_scans":10},
+      {"name":"mark_done","elapsed_ms":234,"queries":2252,"rows":327248,"writes":34,"identity_scans":1083,"provenance_scans":7},
+      {"name":"set_work_status","elapsed_ms":235,"queries":2227,"rows":327233,"writes":11,"identity_scans":1083,"provenance_scans":7},
+      {"name":"unmark_done","elapsed_ms":235,"queries":2252,"rows":327256,"writes":30,"identity_scans":1083,"provenance_scans":7},
+      {"name":"clear_equivalence","elapsed_ms":234,"queries":2221,"rows":327228,"writes":11,"identity_scans":1083,"provenance_scans":7}
+    ]},
+    {"completions":300,"evidence":1000,"events":300,"members":2,"results":[
+      {"name":"link_equivalence","elapsed_ms":7812,"queries":12195,"rows":13954025,"writes":36,"identity_scans":6062,"provenance_scans":10},
+      {"name":"receipt_replay","elapsed_ms":0,"queries":1,"rows":1,"writes":0,"identity_scans":0,"provenance_scans":0},
+      {"name":"repeated_link","elapsed_ms":4640,"queries":7321,"rows":8375195,"writes":5,"identity_scans":3638,"provenance_scans":6},
+      {"name":"second_link","elapsed_ms":7923,"queries":12314,"rows":14092127,"writes":33,"identity_scans":6122,"provenance_scans":10},
+      {"name":"mark_done","elapsed_ms":2545,"queries":3744,"rows":4235746,"writes":24,"identity_scans":1839,"provenance_scans":5},
+      {"name":"set_work_status","elapsed_ms":2661,"queries":3731,"rows":4235739,"writes":11,"identity_scans":1839,"provenance_scans":5},
+      {"name":"unmark_done","elapsed_ms":2539,"queries":3744,"rows":4235750,"writes":22,"identity_scans":1839,"provenance_scans":5},
+      {"name":"clear_equivalence","elapsed_ms":2676,"queries":3725,"rows":4235732,"writes":9,"identity_scans":1839,"provenance_scans":5}
+    ]}
+  ],
+  "after": [
+    {"completions":20,"evidence":100,"events":100,"members":2,"results":[
+      {"name":"link_equivalence","elapsed_ms":5,"queries":62,"rows":597,"writes":36,"identity_scans":1,"provenance_scans":2},
+      {"name":"receipt_replay","elapsed_ms":0,"queries":1,"rows":1,"writes":0,"identity_scans":0,"provenance_scans":0},
+      {"name":"repeated_link","elapsed_ms":1,"queries":40,"rows":603,"writes":5,"identity_scans":1,"provenance_scans":2},
+      {"name":"second_link","elapsed_ms":1,"queries":61,"rows":615,"writes":33,"identity_scans":1,"provenance_scans":2},
+      {"name":"mark_done","elapsed_ms":2,"queries":66,"rows":696,"writes":24,"identity_scans":1,"provenance_scans":3},
+      {"name":"set_work_status","elapsed_ms":1,"queries":53,"rows":689,"writes":11,"identity_scans":1,"provenance_scans":3},
+      {"name":"unmark_done","elapsed_ms":1,"queries":66,"rows":700,"writes":22,"identity_scans":1,"provenance_scans":3},
+      {"name":"clear_equivalence","elapsed_ms":1,"queries":47,"rows":682,"writes":9,"identity_scans":1,"provenance_scans":3}
+    ]},
+    {"completions":100,"evidence":100,"events":100,"members":2,"results":[
+      {"name":"link_equivalence","elapsed_ms":1,"queries":62,"rows":837,"writes":36,"identity_scans":1,"provenance_scans":2},
+      {"name":"receipt_replay","elapsed_ms":1,"queries":1,"rows":1,"writes":0,"identity_scans":0,"provenance_scans":0},
+      {"name":"repeated_link","elapsed_ms":1,"queries":40,"rows":843,"writes":5,"identity_scans":1,"provenance_scans":2},
+      {"name":"second_link","elapsed_ms":1,"queries":61,"rows":855,"writes":33,"identity_scans":1,"provenance_scans":2},
+      {"name":"mark_done","elapsed_ms":1,"queries":66,"rows":1096,"writes":24,"identity_scans":1,"provenance_scans":3},
+      {"name":"set_work_status","elapsed_ms":1,"queries":53,"rows":1089,"writes":11,"identity_scans":1,"provenance_scans":3},
+      {"name":"unmark_done","elapsed_ms":1,"queries":66,"rows":1100,"writes":22,"identity_scans":1,"provenance_scans":3},
+      {"name":"clear_equivalence","elapsed_ms":1,"queries":47,"rows":1082,"writes":9,"identity_scans":1,"provenance_scans":3}
+    ]},
+    {"completions":300,"evidence":100,"events":100,"members":2,"results":[
+      {"name":"link_equivalence","elapsed_ms":2,"queries":62,"rows":1437,"writes":36,"identity_scans":1,"provenance_scans":2},
+      {"name":"receipt_replay","elapsed_ms":0,"queries":1,"rows":1,"writes":0,"identity_scans":0,"provenance_scans":0},
+      {"name":"repeated_link","elapsed_ms":1,"queries":40,"rows":1443,"writes":5,"identity_scans":1,"provenance_scans":2},
+      {"name":"second_link","elapsed_ms":1,"queries":61,"rows":1455,"writes":33,"identity_scans":1,"provenance_scans":2},
+      {"name":"mark_done","elapsed_ms":2,"queries":66,"rows":2096,"writes":24,"identity_scans":1,"provenance_scans":3},
+      {"name":"set_work_status","elapsed_ms":1,"queries":53,"rows":2089,"writes":11,"identity_scans":1,"provenance_scans":3},
+      {"name":"unmark_done","elapsed_ms":2,"queries":66,"rows":2100,"writes":22,"identity_scans":1,"provenance_scans":3},
+      {"name":"clear_equivalence","elapsed_ms":1,"queries":47,"rows":2082,"writes":9,"identity_scans":1,"provenance_scans":3}
+    ]},
+    {"completions":100,"evidence":300,"events":100,"members":2,"results":[
+      {"name":"link_equivalence","elapsed_ms":6,"queries":62,"rows":1637,"writes":36,"identity_scans":1,"provenance_scans":2},
+      {"name":"receipt_replay","elapsed_ms":0,"queries":1,"rows":1,"writes":0,"identity_scans":0,"provenance_scans":0},
+      {"name":"repeated_link","elapsed_ms":3,"queries":40,"rows":1643,"writes":5,"identity_scans":1,"provenance_scans":2},
+      {"name":"second_link","elapsed_ms":5,"queries":61,"rows":1655,"writes":33,"identity_scans":1,"provenance_scans":2},
+      {"name":"mark_done","elapsed_ms":1,"queries":66,"rows":1896,"writes":24,"identity_scans":1,"provenance_scans":3},
+      {"name":"set_work_status","elapsed_ms":2,"queries":53,"rows":1889,"writes":11,"identity_scans":1,"provenance_scans":3},
+      {"name":"unmark_done","elapsed_ms":1,"queries":66,"rows":1900,"writes":22,"identity_scans":1,"provenance_scans":3},
+      {"name":"clear_equivalence","elapsed_ms":2,"queries":47,"rows":1882,"writes":9,"identity_scans":1,"provenance_scans":3}
+    ]},
+    {"completions":100,"evidence":100,"events":300,"members":2,"results":[
+      {"name":"link_equivalence","elapsed_ms":2,"queries":62,"rows":1037,"writes":36,"identity_scans":1,"provenance_scans":2},
+      {"name":"receipt_replay","elapsed_ms":0,"queries":1,"rows":1,"writes":0,"identity_scans":0,"provenance_scans":0},
+      {"name":"repeated_link","elapsed_ms":2,"queries":40,"rows":1043,"writes":5,"identity_scans":1,"provenance_scans":2},
+      {"name":"second_link","elapsed_ms":1,"queries":61,"rows":1055,"writes":33,"identity_scans":1,"provenance_scans":2},
+      {"name":"mark_done","elapsed_ms":1,"queries":66,"rows":1296,"writes":24,"identity_scans":1,"provenance_scans":3},
+      {"name":"set_work_status","elapsed_ms":2,"queries":53,"rows":1289,"writes":11,"identity_scans":1,"provenance_scans":3},
+      {"name":"unmark_done","elapsed_ms":1,"queries":66,"rows":1300,"writes":22,"identity_scans":1,"provenance_scans":3},
+      {"name":"clear_equivalence","elapsed_ms":1,"queries":47,"rows":1282,"writes":9,"identity_scans":1,"provenance_scans":3}
+    ]},
+    {"completions":100,"evidence":100,"events":100,"members":4,"results":[
+      {"name":"link_equivalence","elapsed_ms":2,"queries":82,"rows":855,"writes":52,"identity_scans":1,"provenance_scans":2},
+      {"name":"receipt_replay","elapsed_ms":0,"queries":1,"rows":1,"writes":0,"identity_scans":0,"provenance_scans":0},
+      {"name":"repeated_link","elapsed_ms":1,"queries":48,"rows":863,"writes":5,"identity_scans":1,"provenance_scans":2},
+      {"name":"second_link","elapsed_ms":1,"queries":61,"rows":867,"writes":33,"identity_scans":1,"provenance_scans":2},
+      {"name":"mark_done","elapsed_ms":1,"queries":84,"rows":1134,"writes":34,"identity_scans":1,"provenance_scans":3},
+      {"name":"set_work_status","elapsed_ms":1,"queries":59,"rows":1119,"writes":11,"identity_scans":1,"provenance_scans":3},
+      {"name":"unmark_done","elapsed_ms":1,"queries":84,"rows":1142,"writes":30,"identity_scans":1,"provenance_scans":3},
+      {"name":"clear_equivalence","elapsed_ms":1,"queries":53,"rows":1114,"writes":11,"identity_scans":1,"provenance_scans":3}
+    ]},
+    {"completions":300,"evidence":1000,"events":300,"members":2,"results":[
+      {"name":"link_equivalence","elapsed_ms":59,"queries":62,"rows":5237,"writes":36,"identity_scans":1,"provenance_scans":2},
+      {"name":"receipt_replay","elapsed_ms":0,"queries":1,"rows":1,"writes":0,"identity_scans":0,"provenance_scans":0},
+      {"name":"repeated_link","elapsed_ms":31,"queries":40,"rows":5243,"writes":5,"identity_scans":1,"provenance_scans":2},
+      {"name":"second_link","elapsed_ms":54,"queries":61,"rows":5255,"writes":33,"identity_scans":1,"provenance_scans":2},
+      {"name":"mark_done","elapsed_ms":3,"queries":66,"rows":5896,"writes":24,"identity_scans":1,"provenance_scans":3},
+      {"name":"set_work_status","elapsed_ms":4,"queries":53,"rows":5889,"writes":11,"identity_scans":1,"provenance_scans":3},
+      {"name":"unmark_done","elapsed_ms":3,"queries":66,"rows":5900,"writes":22,"identity_scans":1,"provenance_scans":3},
+      {"name":"clear_equivalence","elapsed_ms":3,"queries":47,"rows":5882,"writes":9,"identity_scans":1,"provenance_scans":3}
+    ]}
+  ]
+}

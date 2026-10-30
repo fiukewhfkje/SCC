@@ -104,6 +104,7 @@ type CanonicalMutationApplied = {
 };
 
 type CompletionProvenanceMode = "DIRECT" | "INHERITED" | "CLEAR";
+type CompletionIdentities = ReturnType<typeof schoologyCompletionIdentities>;
 
 type SqlValue = string | number | ArrayBuffer | null;
 
@@ -2533,16 +2534,31 @@ export class SccRepository {
 			committedAt,
 			() => {
 				const aliasesBefore = this.equivalenceAliases();
+				const identity = [
+					"link_equivalence",
+					"mark_done",
+					"unmark_done",
+					"set_work_status",
+				].includes(operation)
+					? this.completionIdentities()
+					: undefined;
 				const applied = this.applyCompletionMutation(
 					operation,
 					input,
 					updatedBy,
 					committedAt,
+					identity,
 				);
-				this.projectManualCompletion(applied, committedAt);
+				let completion: ReturnType<SccRepository["completionSnapshot"]> | undefined;
+				const readCompletion = () =>
+					(completion ??= this.completionSnapshot(
+						identity ?? this.completionIdentities(),
+					));
+				this.projectManualCompletion(applied, committedAt, readCompletion);
 				this.addEquivalenceReceipt(
 					applied.result,
 					aliasesBefore,
+					readCompletion,
 					input.equivalence_titles as JsonRecord | undefined,
 				);
 				return applied;
@@ -2656,13 +2672,16 @@ export class SccRepository {
 					);
 				const applied = this.applyManualTaskMutation(operation, request.input, committedAt);
 				if (operation === "set_manual_task_status" && (linked || hasClaim)) {
+					const identity = this.completionIdentities();
 					const completion = this.applyCompletionMutation(
 						request.input.status === "DONE" ? "mark_done" : "unmark_done",
 						{ item_key: key },
 						updatedBy,
 						committedAt,
+						identity,
 					);
-					this.projectManualCompletion(completion, committedAt);
+					const snapshot = this.completionSnapshot(identity);
+					this.projectManualCompletion(completion, committedAt, () => snapshot);
 					applied.changed ||= completion.changed;
 					applied.applicationRows += completion.applicationRows;
 					applied.result.completion = completion.result;
@@ -2913,14 +2932,28 @@ export class SccRepository {
 			.toArray();
 	}
 
-	private equivalenceMember(key: string) {
-		const claims = this.completionProvenanceRows().filter(
-			(row) =>
-				this.completionIdentities().canonical(row.identity_key) ===
-				this.completionIdentities().canonical(key),
-		);
-		const direct = claims.some((row) => Number(row.direct_done) === 1);
-		const inherited = claims.some((row) => Number(row.inherited_done) === 1);
+	// A snapshot belongs to one synchronous mutation phase. Refresh after provenance
+	// writes; never retain it on the repository across requests or collector rotation.
+	private completionSnapshot(identity: CompletionIdentities) {
+		const claims = new Map<string, { direct_done: boolean; inherited_done: boolean }>();
+		for (const row of this.completionProvenanceRows()) {
+			const key = identity.canonical(row.identity_key);
+			const prior = claims.get(key);
+			claims.set(key, {
+				direct_done: Boolean(prior?.direct_done) || Number(row.direct_done) === 1,
+				inherited_done: Boolean(prior?.inherited_done) || Number(row.inherited_done) === 1,
+			});
+		}
+		return { identity, claims };
+	}
+
+	private equivalenceMember(
+		key: string,
+		snapshot: ReturnType<SccRepository["completionSnapshot"]>,
+	) {
+		const claims = snapshot.claims.get(snapshot.identity.canonical(key));
+		const direct = claims?.direct_done ?? false;
+		const inherited = claims?.inherited_done ?? false;
 		const row = key.startsWith("work:")
 			? one(
 					this.sql.exec<SqlRow>(
@@ -2970,10 +3003,11 @@ export class SccRepository {
 	private addEquivalenceReceipt(
 		result: JsonRecord,
 		before: ReturnType<SccRepository["equivalenceAliases"]>,
+		readCompletion: () => ReturnType<SccRepository["completionSnapshot"]>,
 		titles?: JsonRecord,
 	) {
 		const member = (key: string) => ({
-			...this.equivalenceMember(key),
+			...this.equivalenceMember(key, readCompletion()),
 			...(typeof titles?.[key] === "string" ? { title: titles[key] } : {}),
 		});
 		const after = this.equivalenceAliases();
@@ -3005,6 +3039,7 @@ export class SccRepository {
 	private projectManualCompletion(
 		applied: ReturnType<SccRepository["applyManualMutation"]>,
 		now: string,
+		readCompletion: () => ReturnType<SccRepository["completionSnapshot"]>,
 	) {
 		const keys = applied.result.cleared_equivalence_item_keys ??
 			applied.result.equivalence_item_keys ?? [
@@ -3012,7 +3047,7 @@ export class SccRepository {
 			];
 		for (const key of Array.isArray(keys) ? keys : []) {
 			if (typeof key !== "string" || !key.startsWith("manual:")) continue;
-			const member = this.equivalenceMember(key);
+			const member = this.equivalenceMember(key, readCompletion());
 			const status = member.direct_done || member.inherited_done ? "DONE" : "ACTIVE";
 			const taskId = key.slice(7);
 			const changed = this.sql.exec(
@@ -3039,6 +3074,7 @@ export class SccRepository {
 		input: JsonRecord,
 		updatedBy: string,
 		now: string,
+		identity: CompletionIdentities,
 	): ReturnType<SccRepository["applyManualMutation"]> {
 		if (
 			!Array.isArray(input.item_keys) ||
@@ -3046,7 +3082,6 @@ export class SccRepository {
 			input.item_keys.length > 20
 		)
 			throw new Error("item_keys requires 2 to 20 exact identities");
-		const identity = this.completionIdentities();
 		const requested = [
 			...new Set(
 				input.item_keys.map((key) =>
@@ -3097,6 +3132,7 @@ export class SccRepository {
 		}
 		// Exact provider evidence may identify a canonical work, but shared teacher
 		// rows are never expanded into assignments.
+		let provenance: ReturnType<SccRepository["completionProvenanceRows"]> | undefined;
 		for (const key of [...keys]) {
 			if (key.startsWith("work:")) {
 				if (
@@ -3119,7 +3155,9 @@ export class SccRepository {
 					throw new Error("Unknown or deleted manual task");
 				if (
 					task.status === "DONE" &&
-					!this.completionProvenanceRows().some((row) => row.identity_key === key)
+					!(provenance ??= this.completionProvenanceRows()).some(
+						(row) => row.identity_key === key,
+					)
 				)
 					this.setCompletionProvenance(key, "DIRECT", true, now);
 			}
@@ -3161,14 +3199,12 @@ export class SccRepository {
 			);
 			applicationRows++;
 		}
-		const anyDone = [...keys].some((key) => this.equivalenceMember(key).direct_done);
+		const completion = this.completionSnapshot(identity);
+		const directDone = (key: string) =>
+			completion.claims.get(identity.canonical(key))?.direct_done ?? false;
+		const anyDone = [...keys].some(directDone);
 		for (const key of keys) {
-			this.setCompletionProvenance(
-				key,
-				"INHERITED",
-				anyDone && !this.equivalenceMember(key).direct_done,
-				now,
-			);
+			this.setCompletionProvenance(key, "INHERITED", anyDone && !directDone(key), now);
 			applicationRows += this.sql.exec(
 				"UPDATE legacy_manual_done SET done=?,updated_at=? WHERE item_key=? AND done<>?",
 				Number(anyDone),
@@ -3183,6 +3219,7 @@ export class SccRepository {
 					updatedBy,
 					now,
 					"INHERITED",
+					identity,
 				);
 				applicationRows += change.applicationRows;
 				if (change.changed) {
@@ -3222,12 +3259,18 @@ export class SccRepository {
 		input: JsonRecord,
 		updatedBy: string,
 		now: string,
+		completionIdentity?: CompletionIdentities,
 	) {
 		if (operation === "link_equivalence")
-			return this.applyEquivalenceLink(input, updatedBy, now);
+			return this.applyEquivalenceLink(
+				input,
+				updatedBy,
+				now,
+				completionIdentity ?? this.completionIdentities(),
+			);
 		if (!["mark_done", "unmark_done", "set_work_status"].includes(operation))
 			return this.applyManualMutation(operation, input, updatedBy, now);
-		const identity = this.completionIdentities();
+		const identity = completionIdentity ?? this.completionIdentities();
 		const evidence = this.sql
 			.exec<SqlRow>("SELECT work_id,source_item_id FROM work_evidence")
 			.toArray();
@@ -3363,6 +3406,7 @@ export class SccRepository {
 			updatedBy,
 			now,
 			initialProvenance,
+			identity,
 		);
 		let applicationRows = applied.applicationRows;
 		let changed = applied.changed;
@@ -3433,6 +3477,7 @@ export class SccRepository {
 				updatedBy,
 				now,
 				preserveDirect ? "CLEAR" : "INHERITED",
+				identity,
 			);
 			recordSecondary({ ...transition, changed: transition.changed || mergedRows > 0 });
 			groupRoot = String(transition.result.item_key);
@@ -3477,6 +3522,7 @@ export class SccRepository {
 					updatedBy,
 					now,
 					preserveDirect ? "CLEAR" : "INHERITED",
+					identity,
 				),
 			);
 		}
@@ -3609,6 +3655,7 @@ export class SccRepository {
 		updatedBy: string,
 		now: string,
 		completionProvenance: CompletionProvenanceMode = "DIRECT",
+		completionIdentity?: CompletionIdentities,
 	): {
 		changed: boolean;
 		applicationRows: number;
@@ -3620,7 +3667,7 @@ export class SccRepository {
 	} {
 		if (operation === "mark_done" || operation === "unmark_done") {
 			const requestedKey = boundedText(input.item_key, "item_key", 240, true);
-			const identity = this.completionIdentities();
+			const identity = completionIdentity ?? this.completionIdentities();
 			const variants = identity.variants(requestedKey);
 			const placeholders = variants.map(() => "?").join(",");
 			const linked = one(
@@ -4094,7 +4141,7 @@ export class SccRepository {
 			const priorStatus = textValue(prior?.status) || "NOT_DONE";
 			// A newer compatibility transition or exact provider counterpart may have
 			// changed the effective state since this WorkItem's own override was stored.
-			const identity = this.completionIdentities();
+			const identity = completionIdentity ?? this.completionIdentities();
 			const keys = new Set(
 				this.sql
 					.exec<SqlRow>(

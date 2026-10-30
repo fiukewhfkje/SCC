@@ -7,6 +7,61 @@ import { planningContext } from "../src/planning-context.ts";
 import { fastPlanningContext } from "../src/fast-context.ts";
 import { formatToolResult } from "../src/mcp-contract.ts";
 const now = "2026-09-15T12:00:00.000Z";
+
+it("links a reworded syllabus task to retained completion after the old source row disappears", async () => {
+	const oldTask = { section_id: "c", title: "Complete Runestone Unit 2 exercises" };
+	const replacement = { section_id: "c", title: "Runestone Unit 2: complete the exercises" };
+	const oldKey = await sourceTaskItemKey(oldTask);
+	const newKey = await sourceTaskItemKey(replacement);
+	expect(newKey).not.toBe(oldKey);
+	const stub = env.SCC_SQLITE.getByName("reworded-syllabus-equivalence");
+	await stub.fetch("https://test.invalid/init");
+	await runInDurableObject(stub, (object: SccDurableObject) => {
+		const repo = object.repository;
+		let n = 0;
+		const mutate = (operation: SccManualMutationOperation, input: Record<string, unknown>) =>
+			repo.mutateManual(
+				{ mutation_id: `syllabus_rewrite_${++n}`, operation, input, updated_by: "test" },
+				() => now,
+			) as any;
+		// Completion identities survive independently of current indexed teacher rows.
+		mutate("mark_done", { item_key: oldKey, title: oldTask.title });
+		const linked = mutate("link_equivalence", {
+			item_keys: [oldKey, newKey],
+			titles: { [oldKey]: oldTask.title, [newKey]: replacement.title },
+		});
+		expect(
+			linked.equivalence_members.find((m: any) => m.identity_key === newKey)
+				.completion_effect,
+		).toBe("INHERITED_DONE");
+		expect(linked.disclosure_required).toBe(true);
+		expect(mutate("link_equivalence", { item_keys: [oldKey, newKey] }).changed).toBe(false);
+		const undone = mutate("unmark_done", { item_key: newKey });
+		expect(
+			undone.equivalence_members.every((m: any) => m.completion_effect === "LINKED_ONLY"),
+		).toBe(true);
+		expect(undone.equivalence_item_keys).toContain(oldKey);
+		const completed = mutate("mark_done", { item_key: newKey });
+		expect(
+			completed.equivalence_members.find((m: any) => m.identity_key === newKey)
+				.completion_effect,
+		).toBe("DIRECT_DONE");
+		const corrected = mutate("unmark_done", { item_key: oldKey, clear_equivalence: true });
+		expect(
+			corrected.equivalence_members.find((m: any) => m.identity_key === newKey)
+				.completion_effect,
+		).toBe("DIRECT_DONE");
+		expect(
+			corrected.equivalence_members.find((m: any) => m.identity_key === oldKey)
+				.completion_effect,
+		).toBe("LINKED_ONLY");
+		expect(repo.getById("legacy_manual_done", "item_key", oldKey)?.title).toBe(oldTask.title);
+		expect(repo.getById("legacy_manual_done", "item_key", newKey)?.title).toBe(
+			replacement.title,
+		);
+	});
+});
+
 for (const pair of [
 	"teacher-provider",
 	"teacher-work",
