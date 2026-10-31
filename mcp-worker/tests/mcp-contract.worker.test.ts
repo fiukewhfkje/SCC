@@ -46,6 +46,18 @@ it("real SQLite MCP contracts preserve IDs, receipts, history and manual authori
 			created_at: now,
 			updated_at: now,
 		});
+		r.insertSourceContext({
+			source_context_id: "row:csa:replacement",
+			source_ref: "SCCSRC2|SCHOOL|csa|2026-09-04",
+			section_id: "csa",
+			course_name: "CSA",
+			context_date: "2026-09-04",
+			context_text: "Complete AP Classroom 1.0-1.8",
+			owner: "SCHOOL",
+			active: true,
+			created_at: now,
+			updated_at: now,
+		});
 	});
 	const server = createServer(
 		{ ...env, SCC_SQLITE: { getByName: () => stub } as unknown as DurableObjectNamespace },
@@ -334,6 +346,44 @@ it("real SQLite MCP contracts preserve IDs, receipts, history and manual authori
 			sql: "SELECT updated_by FROM manual_state WHERE work_id = '" + workId + "'",
 		});
 		expect(author.data.rows[0].updated_by).toBe("mcp-test");
+
+		// The SDK validates the advertised JSON output schema, which is stricter
+		// than safeParse() stripping undeclared fields from a linked teacher task.
+		const readLinked = () =>
+			call("get_context", {
+				view: "detailed",
+				from: "2026-09-03",
+				to: "2026-09-04",
+			});
+		const replacement = (await readLinked()).data.source_context.find(
+			(row: any) => row.source_ref === "SCCSRC2|SCHOOL|csa|2026-09-04",
+		).planning_tasks[0];
+		const linked = await call("link_equivalence", {
+			members: [{ item_key: task.item_key }, { item_key: replacement.item_key }],
+			mutation_id: "worker_reworded_link",
+		});
+		const assertLinked = async () => {
+			const context = await readLinked();
+			const tasks = context.data.source_context
+				.flatMap((row: any) => row.planning_tasks)
+				.filter(
+					(item: any) => item.equivalence_group_id === linked.data.equivalence_group_id,
+				);
+			expect(tasks).toHaveLength(2);
+			expect(tasks.filter((item: any) => item.equivalent_to)).toHaveLength(1);
+			expect(context.data.timing_ms.sqlite_reads.rows_written).toBe(0);
+		};
+		await assertLinked();
+		await call("mark_done", {
+			item_key: replacement.item_key,
+			mutation_id: "worker_reworded_done",
+		});
+		await readLinked();
+		await call("unmark_done", {
+			item_key: replacement.item_key,
+			mutation_id: "worker_reworded_undo",
+		});
+		await assertLinked();
 	} finally {
 		await client.close();
 		await server.close();

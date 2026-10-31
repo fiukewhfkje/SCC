@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-export const SCC_CONTRACT_REVISION = "4.0.4";
+export const SCC_CONTRACT_REVISION = "4.0.5";
 export const USER_AUTHORIZATION_INSTRUCTIONS =
 	'Interactive user authorization: supply user_authorization={confirmed:true, request:"the user\'s actual instruction"} on this call. A clear completion statement such as "Barron\'s is done", "mark Barron\'s done", or "that one\'s done" with an exact item in context authorizes that corresponding DONE write immediately. Referential confirmation such as "ok do it" authorizes the exact proposed action in context. No special wording or repeated confirmation is required. Resolve ambiguous targets with the user; never invent an instruction, infer completion from provider data, or supply authorization for a scheduled job.';
 

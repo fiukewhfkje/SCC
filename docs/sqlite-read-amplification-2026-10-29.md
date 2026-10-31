@@ -225,3 +225,46 @@ recovery; check actual user intent/state before retrying a previously failed act
 
 Exact release status and version IDs belong in the release record; uploading a
 candidate is not proof that production traffic was promoted or quota recovered.
+
+## October 30 follow-up: alert window and live recovery
+
+The follow-up email screenshot names reset time `2026-10-31 00:00:00 UTC`, which
+is **October 30 at 8 PM EDT**. That is the same exhausted quota window described
+above, not evidence of another quota day being exhausted after the fix.
+
+Control-plane analytics checked through `2026-10-31 00:22 UTC` show:
+
+- October 30 UTC: 21,394,046 SCC SQLite reads in total; the only large spike is
+  the original 21,337,738 reads at 01:49 UTC, before the 02:18 deployment.
+- No further SCC SQLite reads were reported between the deployment and reset;
+  the exhausted allowance continued to block database access for that window.
+- October 31 UTC, before verification: 5,502 SCC SQLite reads, with no new spike.
+- The deployed fix remains version `58b63c51-dbad-41a7-bfd7-2153b7a30223`, commit
+  `3a91c76`; both its PR and main-branch GitHub CI runs finished successfully.
+
+At `2026-10-31 00:22:52 UTC`, live read-only checks confirmed reachable SQLite,
+clean integrity, overall HEALTHY, COMPLETE planning coverage, and all six enabled
+source collectors healthy with fresh observations around 00:21 UTC. A planning
+request used **21 queries / 6,139 rows read / zero rows written**. There is no
+evidence of a new read-amplification incident. The screenshot alone does not
+establish the email's sending/delivery time or notification scheduling policy.
+
+The previously deferred full consumer-contract verification did expose a
+**separate real compatibility bug**: linked teacher planning tasks include
+`equivalence_group_id` and `equivalent_to`, but their detailed-response schema did
+not declare those fields. Strict MCP clients rejected otherwise valid detailed
+context after equivalence linking. This is not the cause of the quota alert.
+
+The narrow correction declares those two existing optional identity fields in
+the shared planning-task schema and advances the contract patch version to 4.0.5.
+It changes no SQL, mutations, source evidence, completion state or read/write cost.
+The SDK-backed SQLite regression now links reworded teacher rows, reads detailed
+context, completes and undoes the group, and reads it again. It reproduced the
+live schema rejection before the fix. The captured live response also fails the
+old strict JSON output schema and passes the corrected schema, without copying
+production academic content into repository fixtures.
+
+The full local verifier passed after this correction: 2 Apps Script suites,
+435 Node tests, 222 Durable Object tests, all 17 certification cases, TypeScript,
+lint (existing naming warnings), and the deployment bundle dry run. Live release
+verification and the deployed version are recorded on the follow-up PR.

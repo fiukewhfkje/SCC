@@ -73,6 +73,8 @@ const planningTask = z
 		completion_state: completionState,
 		actionability,
 		resolution_basis: resolutionBasis,
+		equivalence_group_id: id.optional(),
+		equivalent_to: id.optional(),
 	})
 	.describe(
 		"Mechanically identified teacher fragment. Use returned item_key for mark/undo; source_task only when no key exists. COMPLETED is not actionable; AMBIGUOUS requires evidence review. Null identity requires model-defined task identity before mutation.",
