@@ -3,7 +3,7 @@
 This is the current contract for ChatGPT `/mcp`, Muse `/agent/mcp`, and
 `/agent/tools/{tool_name}`. All 22 tools execute one canonical registry in
 `mcp-worker/src/mcp-contract.ts`. OpenAPI `/agent/openapi.json` is generated from
-that registry and reports API version 4.0.3. The Worker version is 4.0.3;
+that registry and reports API version 4.0.6. The Worker version is 4.0.6;
 MCP envelopes and planning semantics are 4.0. The college wire encoding remains
 `factored-college-v1`; expand its defaults and evidence tables before interpreting.
 
@@ -31,6 +31,11 @@ GENERAL todos, bounded literal document excerpts in
 questions and retrieval/review flags. Full documents, structures, history and
 provider metadata remain in `view: "detailed"` / `include_history: true` and
 `query_database_readonly`. Missing or truncated source coverage never means no work.
+
+Schoology assignment `type` is the provider's original string, including
+`discussion` and future values. Planning may omit type when absent; detailed
+reads can return `null`. Completion, actionability, due dates, and assessment
+classification come from the existing normalized fields and evidence.
 
 Multi-tab Google Docs retain observed tab names in literal source evidence and tab
 provenance in collector metadata. Calendar month/year context stays within each

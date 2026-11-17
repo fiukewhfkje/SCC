@@ -68,9 +68,9 @@ export const resolutionBasis = z
 		"Authority used to resolve normalized state: exact user completion, canonical work state, manual task state, trusted submission evidence, current/historical source evidence, or reviewed past assessment policy. Raw provider completed/completion_status is never completion authority.",
 	);
 export const providerType = z
-	.enum(["assignment", "grade_column", "external_tool"])
+	.string()
 	.describe(
-		"Schoology record type: assignment is a native assignment; grade_column is a gradebook item; external_tool is an external-tool activity. Type does not establish actionability, submission, or assessment status.",
+		"Raw Schoology grade-item type. Examples include assignment (native assignment), grade_column (gradebook item), external_tool (external-tool activity), and discussion. Schoology may supply other values. Use normalized fields for actionability, submission, and assessment status.",
 	);
 export const normalizedFields = {
 	completion_state: completionState.optional(),

@@ -82,7 +82,7 @@ const planningTask = z
 const assignment = z
 	.object({
 		...normalizedFields,
-		type: providerType.optional(),
+		type: providerType.nullish(),
 		item_key: id,
 		title: z.string(),
 		due_at: time,

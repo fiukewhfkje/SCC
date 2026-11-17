@@ -292,7 +292,6 @@ export function fastPlanningContext(input: Row) {
 		for (const key of ["manual_completion_state", "submission_state"])
 			if (item[key] === "UNKNOWN") delete item[key];
 		if (item.interpretation === "MODEL_OWNED") delete item.interpretation;
-		if (item.type === "event") delete item.type;
 		if (item.item_key) {
 			delete item.assignment_id;
 			delete item.event_id;
@@ -376,14 +375,18 @@ export function fastPlanningContext(input: Row) {
 	// Include explicit overlay state on events, which was absent in the old flat projection.
 	add(
 		"events",
-		rows(record(input.planning_evidence).schoology_events).map((row) => ({
-			...cleanItem(row),
-			...(row.type === "assignment" && row.event_id
-				? { provider_event_id: row.event_id }
-				: {}),
-			section_id: row.section_id,
-			course_name: row.course_name,
-		})),
+		rows(record(input.planning_evidence).schoology_events).map((row) => {
+			const event = cleanItem(row);
+			if (event.type === "event") delete event.type;
+			return {
+				...event,
+				...(row.type === "assignment" && row.event_id
+					? { provider_event_id: row.event_id }
+					: {}),
+				section_id: row.section_id,
+				course_name: row.course_name,
+			};
+		}),
 	);
 	for (const group of groups.values()) {
 		const assignments = new Map(rows(group.assignments).map((item) => [item.item_key, item]));

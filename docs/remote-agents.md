@@ -22,7 +22,7 @@ scopes or consumer-specific tool sets are added.
 | ChatGPT | `https://scc-mcp.example.workers.dev/mcp` | OAuth, `scc:read scc:write` |
 | Muse | `https://scc-mcp.example.workers.dev/agent/mcp` | Existing Muse bearer or OAuth with those same scopes |
 | API integration | `/agent/tools/{canonical_tool_name}` | Same Muse/OAuth credential and canonical envelope |
-| OpenAPI discovery | `/agent/openapi.json` | Public generated schema, API 4.0.4 |
+| OpenAPI discovery | `/agent/openapi.json` | Public generated schema, API 4.0.6 |
 
 The existing `SCC_AGENT_READ_TOKEN` secret name remains to avoid credential
 rotation. A bearer matching that binding is assigned `sub: "MUSE"` and
@@ -196,7 +196,7 @@ Muse's installed credential/schema cache or exercise the WhatsApp side chat.
 
 ## Contract release gate
 
-Contract revision **4.0.4** is advertised by MCP initialize, OpenAPI `info.version`,
+Contract revision **4.0.6** is advertised by MCP initialize, OpenAPI `info.version`,
 and each tool's `_meta["scc/contract"]`. Each tool includes a deterministic SHA-256
 fingerprint of its schemas, instructions, security metadata, annotations and
 policy. OpenAPI mirrors the per-tool identity on `x-scc-contract` and exposes an
