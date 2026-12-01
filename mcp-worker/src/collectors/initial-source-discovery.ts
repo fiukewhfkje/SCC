@@ -103,7 +103,14 @@ export async function discoverInitialSchoolSources(
 				section_id: sectionId,
 				discovery_state: "ADOPTED",
 			});
-		} catch {
+		} catch (error) {
+			if (
+				error instanceof Error &&
+				/\bWRITE_BUDGET_(?:EXHAUSTED|DEGRADED|STATE_INVALID|OPERATION_TOO_LARGE)\b/.test(
+					error.message,
+				)
+			)
+				throw error;
 			results.push({
 				ok: true,
 				section_id: sectionId,

@@ -52,10 +52,18 @@ function prefix(values: string[]): string {
 
 /** Losslessly factor repeated college provenance. Primary agenda work IDs stay literal. */
 export function compactPlanningPayload(input: Row): Row {
-	const out = structuredClone(input);
+	const out = { ...input };
 	if (hasOwn(out, "planning_payload_format")) return out;
 	out.planning_payload_format = "factored-college-v1";
-	for (const course of records(object(out.planning_evidence).courses)) {
+	const evidence = object(input.planning_evidence);
+	if (!Array.isArray(evidence.courses)) return out;
+	const courses = [...evidence.courses];
+	out.planning_evidence = { ...evidence, courses };
+	for (const [index, value] of courses.entries()) {
+		const original = object(value);
+		if (!Array.isArray(original.college_work) || !original.college_work.length) continue;
+		const course: Row = { ...original, college_work: structuredClone(original.college_work) };
+		courses[index] = course;
 		const work = records(course.college_work);
 		const sources = new Map<string, Row[]>();
 		const parents = new Map<Row, Row>();

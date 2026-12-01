@@ -51,11 +51,13 @@ export async function encryptCredential(plaintext: string, encodedKey: string): 
 }
 
 export async function decryptCredential(payload: string, encodedKey: string): Promise<string> {
-	const [version, encodedIv, encodedCiphertext] = payload.split(".");
-	if (version !== "v1" || !encodedIv || !encodedCiphertext)
+	const [version, encodedIv, encodedCiphertext, extra] = payload.split(".");
+	if (version !== "v1" || !encodedIv || !encodedCiphertext || extra !== undefined)
 		throw new Error("invalid_encrypted_payload");
+	const iv = base64UrlToBytes(encodedIv);
+	if (iv.byteLength !== 12) throw new Error("invalid_encrypted_payload");
 	const plaintext = await crypto.subtle.decrypt(
-		{ name: "AES-GCM", iv: asArrayBuffer(base64UrlToBytes(encodedIv)) },
+		{ name: "AES-GCM", iv: asArrayBuffer(iv) },
 		await importEncryptionKey(encodedKey),
 		asArrayBuffer(base64UrlToBytes(encodedCiphertext)),
 	);

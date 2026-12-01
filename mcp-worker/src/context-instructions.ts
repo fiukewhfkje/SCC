@@ -19,7 +19,7 @@ const sections = [
 	],
 	[
 		"Completion and equivalence",
-		"For what's left/what else/am I done/next: subtract explicit DONE/COMPLETED work and clear semantic repeats in completed_reference or other completed planning items. Silently exclude clear completed matches; never mention them merely to say they are done. User-confirmed completion outranks stale reminders. Never confidently resurrect completed work; genuinely uncertain equivalence is AMBIGUOUS. One completed action never hides a separate unfinished action. Persist newly recognized high-confidence equivalents with the separate equivalence-link mutation, even when unfinished, and immediately disclose every new link. Treat equivalent_to as another representation of the same assignment. Backend owns exact keys and explicitly confirmed links; natural-language interpretation is model-owned.",
+		"For what's left/what else/am I done/next: subtract explicit DONE/COMPLETED work and clear semantic repeats in completed_reference or other completed planning items. Silently exclude clear completed matches; never mention them merely to say they are done. User-confirmed completion outranks stale reminders. Never confidently resurrect completed work; genuinely uncertain equivalence is AMBIGUOUS. One completed action never hides a separate unfinished action. Use link_equivalence for newly recognized high-confidence equivalents, even when unfinished, only with explicit user authorization. Immediately disclose every new link. Treat equivalent_to as another representation of the same assignment. Backend owns exact keys and explicitly confirmed links; natural-language interpretation is model-owned.",
 	],
 	[
 		"Teacher evidence and coverage",

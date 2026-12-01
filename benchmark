@@ -35,15 +35,12 @@ function localCredentials(credentialsPath = DEFAULT_CREDENTIALS_PATH) {
 	return parsed;
 }
 
-function benchmarkCredentials(environment, local) {
-	const benchmarkToken = environment.SCC_BENCHMARK_TOKEN?.trim() || "";
-	const loginSecret = environment.SCC_MCP_LOGIN_SECRET || "";
-	if (benchmarkToken || loginSecret) return { benchmarkToken, loginSecret };
-	const stored = local ?? localCredentials();
-	return {
-		benchmarkToken: "",
-		loginSecret: typeof stored.mcp_login_secret === "string" ? stored.mcp_login_secret : "",
-	};
+function benchmarkCredentials(endpoint, environment, local) {
+	const token = environment.SCC_BENCHMARK_TOKEN?.trim();
+	if (token) return { token: token.replace(/^Bearer\s+/i, "") };
+	const origin = trustedLoginOrigin(endpoint);
+	const loginSecret = environment.SCC_MCP_LOGIN_SECRET || (local ?? localCredentials()).mcp_login_secret;
+	return { origin, loginSecret: typeof loginSecret === "string" ? loginSecret : "" };
 }
 
 function percentile(values, percentileValue) {
@@ -74,7 +71,8 @@ function formatDuration(milliseconds) {
 }
 
 function formatMetric(key, value) {
-	if (key === "payload_bytes") return value == null ? "n/a" : `${Math.round(value)} B`;
+	if (key === "payload_bytes") return `${Math.round(value)} B`;
+	if (key === "sqlite_queries") return String(value);
 	return formatDuration(value);
 }
 
@@ -113,19 +111,23 @@ function parseMcpResponse(text, contentType, expectedId) {
 	throw new Error("MCP response did not contain the expected message");
 }
 
-async function accessToken(endpoint) {
-	const credentials = benchmarkCredentials(process.env);
-	const suppliedToken = credentials.benchmarkToken;
-	if (suppliedToken) return suppliedToken.replace(/^Bearer\s+/i, "");
+function trustedLoginOrigin(endpoint) {
+	const url = new URL(endpoint);
+	if (url.protocol !== "https:" || url.origin !== new URL(DEFAULT_ENDPOINT).origin || url.username || url.password) {
+		throw new Error("SCC login secrets may only be sent to the production Worker origin. Use SCC_BENCHMARK_TOKEN for an alternate endpoint.");
+	}
+	return url.origin;
+}
 
-	const loginSecret = credentials.loginSecret;
+async function accessToken(endpoint) {
+	const { token, loginSecret, origin } = benchmarkCredentials(endpoint, process.env);
+	if (token) return token;
 	if (!loginSecret) {
 		throw new Error(
 			"Set SCC_MCP_LOGIN_SECRET or add mcp_login_secret to the existing ~/.scc-lite/credentials.json store.",
 		);
 	}
 
-	const origin = new URL(endpoint).origin;
 	const clientId = "https://chatgpt.com";
 	const redirectUri = "https://chatgpt.com/connector_platform_oauth_redirect";
 	const verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)));
@@ -256,92 +258,60 @@ function mutationFromToolResult(result, toolName) {
 const METRICS = [
 	["end_to_end", "Client end-to-end"],
 	["worker_total", "Worker total"],
-	["schoology_total", "Schoology total"],
-	["assignment_lists", "Schoology assignment lists"],
-	["event_lists", "Schoology event lists"],
-	["submission_checks", "Schoology submission checks"],
-	["apps_round_trip", "Apps Script round trip"],
-	["sqlite_mirror", "SQLite mirror"],
-	["course_round_trip", "Course config round trip"],
-	["apps_backend", "Apps Script backend total"],
-	["spreadsheet_open", "Spreadsheet open"],
-	["legacy_context_total", "High-school context construction"],
-	["college_context_total", "College context construction"],
-	["college_schema_check", "College schema check"],
-	["lms_courses_read", "LmsCourses read"],
-	["lms_sources_read", "CourseSources read"],
-	["lms_work_items_read", "WorkItems read"],
-	["lms_work_evidence_read", "WorkEvidence read"],
-	["lms_manual_state_read", "ManualState read"],
-	["lms_reconciliation_read", "Reconciliation read"],
-	["lms_system_read", "College system metadata read"],
-	["lms_context_processing", "College merge/filter processing"],
-	["lms_integrity_build", "College integrity build"],
-	["worker_merge_filter", "Worker merge/filter"],
-	["worker_serialization", "Worker response serialization"],
-	["header_check", "Schema/header check"],
-	["lookup_read", "Row lookup/read"],
-	["sheet_write", "Sheets write"],
-	["confirmation", "Confirmation read"],
-	["explicit_flush", "Explicit SpreadsheetApp.flush"],
-	["courses_read", "Apps Script Courses read"],
-	["course_backend", "Apps Script course backend"],
-	["manual_read", "ManualDone Sheet read"],
-	["manual_processing", "ManualDone processing"],
-	["home_source_read", "Home source-cache read"],
-	["school_source_read", "School source-cache read"],
-	["source_processing", "Source/context processing"],
-	["source_selection", "Source snapshot selection"],
-	["source_targets_read", "SourceTargets Sheet read"],
-	["source_system_read", "Source health system read"],
-	["source_health_build", "Source health build"],
-	["source_context_build", "Source window/map/sort"],
-	["payload_bytes", "Response payload bytes"],
+	["sqlite_round_trip", "SQLite round trip"],
+	["sqlite_retrieval", "SQLite retrieval"],
+	["normalization_assembly", "SQLite normalization and assembly"],
+	["evidence_selection", "SQLite evidence selection"],
+	["planning_build", "Planning payload construction"],
+	["sqlite_queries", "SQLite query count"],
+	["sqlite_commit", "SQLite mutation commit"],
+	["payload_bytes", "Tool payload UTF-8 bytes"],
 	["client_residual", "Client network/other residual"],
 ];
 
-function measuredTimings(context, endToEnd, payloadBytes) {
-	const worker = getNumber(context, ["timing_ms", "total_worker"]);
+function measuredTimings(payload, endToEnd, payloadBytes) {
+	const worker = getNumber(payload, ["timing_ms", "total_worker"]) ??
+		getNumber(payload, ["timing_ms", "worker_total"]);
 	return {
 		end_to_end: endToEnd,
 		worker_total: worker,
-		schoology_total: getNumber(context, ["schoology", "timing_ms", "branch_total"]),
-		assignment_lists: getNumber(context, ["schoology", "timing_ms", "assignment_lists"]),
-		event_lists: getNumber(context, ["schoology", "timing_ms", "event_lists"]),
-		submission_checks: getNumber(context, ["schoology", "timing_ms", "submission_checks"]),
-		apps_round_trip: getNumber(context, ["timing_ms", "apps_script_round_trip"]),
-		course_round_trip: getNumber(context, ["timing_ms", "course_config_round_trip"]),
-		apps_backend: getNumber(context, ["timing_ms", "apps_script_backend", "backend_total"]),
-		spreadsheet_open: getNumber(context, ["timing_ms", "apps_script_backend", "spreadsheet_open"]),
-		legacy_context_total: getNumber(context, ["timing_ms", "apps_script_backend", "legacy_context_total"]),
-		college_context_total: getNumber(context, ["timing_ms", "apps_script_backend", "college_context_total"]),
-		college_schema_check: getNumber(context, ["college", "timing_ms", "schema_check"]),
-		lms_courses_read: getNumber(context, ["college", "timing_ms", "courses_read"]),
-		lms_sources_read: getNumber(context, ["college", "timing_ms", "sources_read"]),
-		lms_work_items_read: getNumber(context, ["college", "timing_ms", "work_items_read"]),
-		lms_work_evidence_read: getNumber(context, ["college", "timing_ms", "work_evidence_read"]),
-		lms_manual_state_read: getNumber(context, ["college", "timing_ms", "manual_state_read"]),
-		lms_reconciliation_read: getNumber(context, ["college", "timing_ms", "reconciliation_read"]),
-		lms_system_read: getNumber(context, ["college", "timing_ms", "system_read"]),
-		lms_context_processing: getNumber(context, ["college", "timing_ms", "context_processing"]),
-		lms_integrity_build: getNumber(context, ["college", "timing_ms", "integrity_build"]),
-		worker_merge_filter: getNumber(context, ["timing_ms", "worker_merge_filter"]),
-		worker_serialization: getNumber(context, ["timing_ms", "worker_serialization"]),
-		courses_read: getNumber(context, ["timing_ms", "course_config_backend", "courses_read"]),
-		course_backend: getNumber(context, ["timing_ms", "course_config_backend", "backend_total"]),
-		manual_read: getNumber(context, ["timing_ms", "apps_script_backend", "manual_done_read"]),
-		manual_processing: getNumber(context, ["timing_ms", "apps_script_backend", "manual_done_processing"]),
-		home_source_read: getNumber(context, ["timing_ms", "apps_script_backend", "home_source_read"]),
-		school_source_read: getNumber(context, ["timing_ms", "apps_script_backend", "school_source_read"]),
-		source_processing: getNumber(context, ["timing_ms", "apps_script_backend", "source_processing"]),
-		source_selection: getNumber(context, ["timing_ms", "apps_script_backend", "source_selection"]),
-		source_targets_read: getNumber(context, ["timing_ms", "apps_script_backend", "source_targets_read"]),
-		source_system_read: getNumber(context, ["timing_ms", "apps_script_backend", "source_system_read"]),
-		source_health_build: getNumber(context, ["timing_ms", "apps_script_backend", "source_health_build"]),
-		source_context_build: getNumber(context, ["timing_ms", "apps_script_backend", "source_context_build"]),
+		sqlite_round_trip: getNumber(payload, ["timing_ms", "sqlite_round_trip"]),
+		sqlite_retrieval: getNumber(payload, ["timing_ms", "sqlite_backend", "sqlite_retrieval"]),
+		normalization_assembly: getNumber(payload, ["timing_ms", "sqlite_backend", "normalization_assembly"]),
+		evidence_selection: getNumber(payload, ["timing_ms", "sqlite_backend", "evidence_selection"]),
+		planning_build: getNumber(payload, ["timing_ms", "sqlite_backend", "planning_build"]),
+		sqlite_queries: getNumber(payload, ["timing_ms", "sqlite_reads", "queries"]),
+		sqlite_commit: getNumber(payload, ["timing_ms", "sqlite_commit"]),
 		payload_bytes: payloadBytes,
 		client_residual: worker == null ? null : Math.max(0, endToEnd - worker),
 	};
+}
+
+function toolPayloadBytes(result) {
+	const text = result?.structuredContent
+		? JSON.stringify(result.structuredContent)
+		: result?.content?.find((item) => item?.type === "text")?.text;
+	return typeof text === "string" ? Buffer.byteLength(text, "utf8") : null;
+}
+
+function contextCoverage(data) {
+	const state = ["COMPLETE", "INCOMPLETE", "UNKNOWN"].includes(data.coverage_state)
+		? data.coverage_state
+		: Object.keys(data.upstream_errors ?? {}).length ? "INCOMPLETE" : "UNKNOWN";
+	return { state, warnings: data.coverage_warnings?.length ?? 0 };
+}
+
+function parseSampleCount(args) {
+	const samplesIndex = args.indexOf("--samples");
+	const valueOptions = new Set(["--operation", "--samples", "--input", "--from", "--to"]);
+	const argument = samplesIndex === -1
+		? args.find((value, index) => !value.startsWith("--") && !valueOptions.has(args[index - 1]))
+		: args[samplesIndex + 1] ?? "";
+	const count = argument === undefined ? DEFAULT_SAMPLES : Number(argument);
+	if (!Number.isInteger(count) || count < 1 || count > 100) {
+		throw new Error("Sample count must be an integer from 1 to 100");
+	}
+	return count;
 }
 
 function printSummary(samples) {
@@ -371,22 +341,47 @@ function selfTest() {
 	}
 	const parsed = parseMcpResponse("event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"ok\":true}}\n\n", "text/event-stream", 2);
 	if (parsed?.result?.ok !== true) throw new Error("MCP parsing self-test failed");
- const payload={source_context:[{source_ref:"opaque"}]};
- for(const result of [{structuredContent:{schema_version:"2.0",data:payload}}, {structuredContent:{schema_version:"4.0",data:payload}}, {structuredContent:payload}, {content:[{type:"text",text:JSON.stringify(payload)}]}]) {
-  if(JSON.stringify(contextFromToolResult(result))!==JSON.stringify(payload)||JSON.stringify(mutationFromToolResult(result,"test"))!==JSON.stringify(payload))throw new Error("MCP result contract compatibility failed");
- }
+	const assert = require("node:assert/strict");
+	const payload = { coverage_state: "INCOMPLETE", coverage_warnings: [{ message: "Réviser 📚" }] };
+	const v4 = { schema_version: "4.0", data: payload };
+	for (const result of [
+		{ structuredContent: { schema_version: "2.0", data: payload } },
+		{ structuredContent: v4 },
+		{ structuredContent: payload },
+		{ content: [{ type: "text", text: JSON.stringify(payload) }] },
+	]) {
+		assert.deepEqual(contextFromToolResult(result), payload);
+		assert.deepEqual(mutationFromToolResult(result, "test"), payload);
+	}
+	assert.deepEqual(contextCoverage(payload), { state: "INCOMPLETE", warnings: 1 });
+	assert.deepEqual(contextCoverage({ upstream_errors: { legacy: "unavailable" } }), { state: "INCOMPLETE", warnings: 0 });
+	assert.equal(toolPayloadBytes({ structuredContent: v4, content: [{ type: "text", text: "fallback" }] }),
+		JSON.stringify(v4).length + 3);
+	assert.equal(toolPayloadBytes({ content: [{ type: "text", text: "📚" }] }), 4);
+	assert.equal(parseSampleCount(["3"]), 3);
+	assert.equal(parseSampleCount(["--operation", "context", "3", "--from", "2026-09-01"]), 3);
+	assert.equal(parseSampleCount(["3", "--samples", "5"]), 5);
+	assert.equal(parseSampleCount(["--operation", "context"]), DEFAULT_SAMPLES);
+	assert.throws(() => parseSampleCount(["--samples"]), /Sample count/);
+	assert.equal(trustedLoginOrigin(DEFAULT_ENDPOINT), new URL(DEFAULT_ENDPOINT).origin);
+	assert.throws(() => trustedLoginOrigin("https://scc-mcp.example.workers.dev.example/mcp"), /production Worker origin/);
+	assert.throws(() => trustedLoginOrigin("https://scc-mcp.example.workers.dev:8443/mcp"), /production Worker origin/);
 
-	const localOnly = benchmarkCredentials({}, { mcp_login_secret: "local-login" });
-	if (localOnly.loginSecret !== "local-login" || localOnly.benchmarkToken !== "") {
-		throw new Error("local credential resolution self-test failed");
-	}
-	const environmentFirst = benchmarkCredentials(
-		{ SCC_MCP_LOGIN_SECRET: "environment-login", SCC_BENCHMARK_TOKEN: " token " },
-		{ mcp_login_secret: "local-login" },
+	const local = { mcp_login_secret: "local-login" };
+	const origin = new URL(DEFAULT_ENDPOINT).origin;
+	assert.deepEqual(benchmarkCredentials(DEFAULT_ENDPOINT, {}, local), { loginSecret: "local-login", origin });
+	assert.deepEqual(
+		benchmarkCredentials(DEFAULT_ENDPOINT, { SCC_MCP_LOGIN_SECRET: "environment-login" }, local),
+		{ loginSecret: "environment-login", origin },
 	);
-	if (environmentFirst.loginSecret !== "environment-login" || environmentFirst.benchmarkToken !== "token") {
-		throw new Error("environment credential precedence self-test failed");
-	}
+	assert.deepEqual(
+		benchmarkCredentials("https://alternate.invalid/mcp", { SCC_BENCHMARK_TOKEN: " Bearer token " }, local),
+		{ token: "token" },
+	);
+	assert.throws(
+		() => benchmarkCredentials("https://alternate.invalid/mcp", {}, local),
+		/production Worker origin/,
+	);
 	console.log("SCC Lite benchmark self-test: PASS");
 }
 
@@ -398,18 +393,10 @@ async function main() {
 	if (!["context", "mark_done", "unmark_done", "set_manual_note", "import_course_plan", "resolve_blackboard_due_conflict", "check_integrity", "diagnose_system", "refresh_blackboard_ics", "tools", "verify"].includes(operation)) {
 		throw new Error("Operation must be context, mark_done, unmark_done, set_manual_note, import_course_plan, resolve_blackboard_due_conflict, check_integrity, diagnose_system, refresh_blackboard_ics, tools, or verify");
 	}
-	const samplesIndex = args.indexOf("--samples");
 	const inputIndex = args.indexOf("--input");
 	const fromIndex = args.indexOf("--from");
 	const toIndex = args.indexOf("--to");
-	const positionalSample = args.find((value, index) =>
-		!value.startsWith("--") && index !== operationIndex + 1 && index !== samplesIndex + 1 && index !== inputIndex + 1 && index !== fromIndex + 1 && index !== toIndex + 1,
-	);
-	const sampleArgument = samplesIndex === -1 ? positionalSample : args[samplesIndex + 1];
-	const sampleCount = sampleArgument === undefined ? DEFAULT_SAMPLES : Number(sampleArgument);
-	if (!Number.isInteger(sampleCount) || sampleCount < 1 || sampleCount > 100) {
-		throw new Error("Sample count must be an integer from 1 to 100");
-	}
+	const sampleCount = parseSampleCount(args);
 	const endpoint = process.env.SCC_BENCHMARK_URL?.trim() || DEFAULT_ENDPOINT;
 	const parsedEndpoint = new URL(endpoint);
 	if (parsedEndpoint.protocol !== "https:" || parsedEndpoint.pathname !== "/mcp") {
@@ -467,7 +454,7 @@ async function main() {
 		for (const expected of ["get_context", "mark_done", "unmark_done", "set_manual_note"]) {
 			if (!toolNames.has(expected)) throw new Error(`Missing production tool: ${expected}`);
 		}
-		const firstContext = contextFromToolResult(await client.callTool("get_context", { from, to }));
+		const firstContext = contextFromToolResult(await client.callTool("get_context", { view: "detailed", from, to }));
 		if (Object.keys(firstContext.upstream_errors ?? {}).length) throw new Error("Production context is partial");
 		if (!(firstContext.schoology?.courses?.length > 0)) throw new Error("Schoology context is empty");
 		if (!(firstContext.source_context?.length > 0) ||
@@ -477,12 +464,12 @@ async function main() {
 		const benchmarkItem = {
 			item_key: "benchmark:scc-lite-targeted-write",
 			course_name: "SCC Lite Benchmark",
-			title: "Disposable targeted-write benchmark",
+			title: "Disposable SQLite benchmark",
 			note: "Safe disposable benchmark record.",
 		};
 		const marked = mutationFromToolResult(await client.callTool("mark_done", benchmarkItem), "mark_done");
 		const unmarked = mutationFromToolResult(await client.callTool("unmark_done", benchmarkItem), "unmark_done");
-		if (marked.done !== true || unmarked.done !== false) throw new Error("ManualDone verification failed");
+		if (marked.done !== true || unmarked.done !== false) throw new Error("SQLite completion verification failed");
 		const noteRow = firstContext.source_context.find(
 			(row) => typeof row?.manual_note === "string" && row.manual_note.trim(),
 		);
@@ -495,7 +482,7 @@ async function main() {
 		if (noteResult.changed !== false || !noteResult.manual_note.includes(noteLine)) {
 			throw new Error("ManualNote idempotent confirmation failed");
 		}
-		const secondContext = contextFromToolResult(await client.callTool("get_context", { from, to }));
+		const secondContext = contextFromToolResult(await client.callTool("get_context", { view: "detailed", from, to }));
 		const readback = secondContext.source_context.find((row) => row.source_ref === noteRow.source_ref);
 		if (!readback?.manual_note?.includes(noteLine)) throw new Error("ManualNote context readback failed");
 		console.log("SCC Lite production verification: PASS");
@@ -511,7 +498,7 @@ async function main() {
 			manualNoteArguments = { source_ref: suppliedSourceRef, note: suppliedNote };
 		} else {
 			const setupContext = contextFromToolResult(
-				await client.callTool("get_context", { from, to }),
+				await client.callTool("get_context", { view: "detailed", from, to }),
 			);
 			const existingNoteRow = (setupContext.source_context ?? []).find(
 				(row) => typeof row?.source_ref === "string" && typeof row?.manual_note === "string" && row.manual_note.trim(),
@@ -542,48 +529,32 @@ async function main() {
 		try {
 			let result;
 			if (operation === "context") {
-				result = await client.callTool("get_context", { from, to });
+				result = await client.callTool("get_context", { view: "planning", from, to });
 			} else if (operation === "set_manual_note") {
 				result = await client.callTool(operation, manualNoteArguments);
 			} else {
 				result = await client.callTool(operation, {
 					item_key: "benchmark:scc-lite-targeted-write",
 					course_name: "SCC Lite Benchmark",
-					title: "Disposable targeted-write benchmark",
+					title: "Disposable SQLite benchmark",
 					note: "Safe disposable benchmark record.",
 				});
 			}
 			const endToEnd = performance.now() - started;
-			const resultText = result?.content?.find((item) => item?.type === "text")?.text;
-			const payloadBytes = typeof resultText === "string" ? Buffer.byteLength(resultText, "utf8") : null;
 			const payload = operation === "context"
 				? contextFromToolResult(result)
 				: mutationFromToolResult(result, operation);
 			if (operation === "context" && args.includes("--dump")) {
 				console.log(JSON.stringify(payload, null, 2));
 			}
-			const timings = operation === "context"
-				? measuredTimings(payload, endToEnd, payloadBytes)
-				: {
-					end_to_end: endToEnd,
-					worker_total: getNumber(payload, ["timing_ms", "worker_total"]),
-					apps_round_trip: getNumber(payload, ["timing_ms", "apps_script_round_trip"]),
-					sqlite_mirror: getNumber(payload, ["timing_ms", "sqlite_mirror"]),
-					apps_backend: getNumber(payload, ["timing_ms", "apps_script_backend", "backend_total"]),
-					spreadsheet_open: getNumber(payload, ["timing_ms", "apps_script_backend", "spreadsheet_open"]),
-					header_check: getNumber(payload, ["timing_ms", "apps_script_backend", "header_check"]),
-					lookup_read: getNumber(payload, ["timing_ms", "apps_script_backend", "lookup_read"]),
-					sheet_write: getNumber(payload, ["timing_ms", "apps_script_backend", "write"]),
-					confirmation: getNumber(payload, ["timing_ms", "apps_script_backend", "confirmation"]),
-					explicit_flush: getNumber(payload, ["timing_ms", "apps_script_backend", "flush"]),
-				};
-			const partial = operation === "context" ? Object.keys(payload.upstream_errors || {}) : [];
-			samples.push({ timings, partial });
-			const stages = operation === "context"
-				? ` | Schoology ${formatDuration(timings.schoology_total)} | Apps ${formatDuration(timings.apps_round_trip)}`
-				: ` | Apps ${formatDuration(timings.apps_round_trip)} | SQLite ${formatDuration(timings.sqlite_mirror)}`;
+			const timings = measuredTimings(payload, endToEnd, toolPayloadBytes(result));
+			const coverage = operation === "context" ? contextCoverage(payload) : null;
+			samples.push({ timings, coverage });
+			const sqlite = timings.sqlite_round_trip ?? timings.sqlite_commit;
+			const coverageSummary = coverage ? ` | coverage ${coverage.state} (${coverage.warnings} warnings)` : "";
 			console.log(`Sample ${index}: ${formatDuration(endToEnd)} | worker ${formatDuration(timings.worker_total)}` +
-				stages + (partial.length ? ` | PARTIAL: ${partial.join(", ")}` : ""));
+				` | SQLite ${formatDuration(sqlite)}` + coverageSummary);
+
 		} catch (error) {
 			const elapsed = performance.now() - started;
 			samples.push({ failure: true, elapsed });
@@ -592,7 +563,7 @@ async function main() {
 	}
 
 	const failures = samples.filter((sample) => sample.failure).length;
-	const partials = samples.filter((sample) => sample.partial?.length).length;
+	const partials = samples.filter((sample) => sample.coverage?.state === "INCOMPLETE").length;
 	console.log(`\nAttempts: ${sampleCount}; successful: ${sampleCount - failures}; failed: ${failures}; partial: ${partials}`);
 	printSummary(samples);
 	if (failures) process.exitCode = 1;

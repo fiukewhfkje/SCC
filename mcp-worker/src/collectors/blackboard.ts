@@ -129,8 +129,8 @@ export async function collectBlackboardIcs(
 								: "PROVIDER_UNAVAILABLE",
 				observed_at: observedAt,
 				fresh_until: null,
-				last_modified: response.headers.get("Last-Modified"),
-				etag: response.headers.get("ETag"),
+				last_modified: null,
+				etag: null,
 				retry_after_seconds: retryAfterSeconds(response.headers.get("Retry-After")),
 				errors: [
 					collectorError(
@@ -159,8 +159,8 @@ export async function collectBlackboardIcs(
 				status: oversized ? "MALFORMED_RESPONSE" : "PROVIDER_UNAVAILABLE",
 				observed_at: observedAt,
 				fresh_until: null,
-				last_modified: response.headers.get("Last-Modified"),
-				etag: response.headers.get("ETag"),
+				last_modified: null,
+				etag: null,
 				retry_after_seconds: null,
 				errors: [
 					collectorError(
@@ -226,8 +226,8 @@ export async function collectBlackboardIcs(
 				status: "PARSE_FAILURE",
 				observed_at: observedAt,
 				fresh_until: null,
-				last_modified: response.headers.get("Last-Modified"),
-				etag: response.headers.get("ETag"),
+				last_modified: null,
+				etag: null,
 				retry_after_seconds: null,
 				errors: [collectorError("blackboard_ics_parse_failed", response.status, false)],
 			},

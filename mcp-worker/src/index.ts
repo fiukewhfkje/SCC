@@ -4,7 +4,7 @@ import {
 	COMPLETION_NOTE_CLEANUP_INSTRUCTIONS,
 } from "./context-instructions.ts";
 export { COMPLETION_NOTE_CLEANUP_INSTRUCTIONS } from "./context-instructions.ts";
-import { readBoundedText } from "./collectors/response-body.ts";
+import { readBoundedText, ResponseTooLargeError } from "./collectors/response-body.ts";
 import { handleAgentRequest, changesSince, type AgentEnvironment } from "./agent-bridge.ts";
 import { configuredGoogleFileId, discoverRotatingSource } from "./collectors/rotating-source.ts";
 import { fastDiagnostic } from "./fast-context.ts";
@@ -276,19 +276,15 @@ type AppsScriptContext = {
 
 export type SccReadAuthorityMode = "SQLITE_PRIMARY";
 
-export type SccWriteAuthorityMode = "SQLITE_PRIMARY";
-
 const READ_SCOPE = "scc:read";
 const WRITE_SCOPE = "scc:write";
 const ACCESS_TOKEN_SECONDS = 60 * 60;
 const REFRESH_TOKEN_SECONDS = 30 * 24 * 60 * 60;
 const CODE_SECONDS = 10 * 60;
-const SCHOOLOGY_API_BASE = "https://api.schoology.com/v1/";
-const SCHOOLOGY_PAGE_SIZE = 100;
-const SCHOOLOGY_MAX_PAGES = 100;
+const GOOGLE_FLOW_TTL_MS = 600_000;
+const MAX_OAUTH_FORM_CHARS = 16_000;
 const MAX_CONTEXT_WINDOW_DAYS = 62;
 const MAX_COLLEGE_CONTEXT_WINDOW_DAYS = 370;
-const SCHOOLOGY_TIMEOUT_MS = 15_000;
 const SCC_WORKER_VERSION = SCC_CONTRACT_REVISION;
 const SCC_ROUTINE_CRON = "*/10 * * * *";
 const SCC_WORKER_PLACEMENT = "gcp:us-east4";
@@ -316,7 +312,7 @@ export const IMPORT_COURSE_PLAN_TOOL_DESCRIPTION =
 	"Preview or atomically commit a ChatGPT-interpreted course-plan proposal. ChatGPT, not TypeScript, reads the PDF and must resolve semantic ambiguity before preview. Always call mode=preview first. SCC deterministically validates course/source identity, stable WorkItem matching, assessment dates/windows, provenance, duplicates, and database/source conflicts without writing. If preview reports conflicts, ask the user and include explicit conflict_resolutions in a new preview. Commit requires the exact preview_token and revalidates the proposal against current SQLite state before differential transactional writes. Never send PDF bytes, secrets, bearer URLs, or unresolved guesses.";
 
 export const SET_WORK_STATUS_TOOL_DESCRIPTION =
-	"Set the explicit user state for any canonical SCHOOL or college work_id to DONE or NOT_DONE. ManualState is user authority and is preserved separately from live source evidence. Optional due, requirement, title, and note fields are attached to that work_id; exact retries are idempotent. This never edits Blackboard or Schoology. Semantic equivalence belongs to ChatGPT: on explicit user completion, inspect already available same-course planning evidence and include exact linked_item_keys, linked_source_tasks or linked_work_ids for obvious equivalent assignments in this SAME atomic DONE mutation. Do not request permission for each obvious duplicate or repeat planning/debugging reads when current evidence is sufficient. If ambiguous, do not link; never complete a whole multi-action teacher row for one fragment. If any new semantic equivalence is persisted, MUST immediately disclose each newly linked representation to the user using new_equivalence_links. NOT_DONE propagates while preserving links. To correct a mistaken link send NOT_DONE with clear_equivalence=true: inherited completion is removed, direct completion is preserved, and the set is dissolved. Source evidence and per-work metadata remain intact." +
+	"Set the explicit user state for any canonical SCHOOL or college work_id to DONE or NOT_DONE. ManualState is user authority and is preserved separately from live source evidence. Optional due, requirement, and title overrides are attached to that work_id; exact retries are idempotent. This never edits Blackboard or Schoology. Semantic equivalence belongs to ChatGPT: on explicit user completion, inspect already available same-course planning evidence and include exact linked_item_keys, linked_source_tasks or linked_work_ids for obvious equivalent assignments in this SAME atomic DONE mutation. Do not request permission for each obvious duplicate or repeat planning/debugging reads when current evidence is sufficient. If ambiguous, do not link; never complete a whole multi-action teacher row for one fragment. If any new semantic equivalence is persisted, MUST immediately disclose each newly linked representation to the user using new_equivalence_links. NOT_DONE propagates while preserving links. To correct a mistaken link send NOT_DONE with clear_equivalence=true: inherited completion is removed, direct completion is preserved, and the set is dissolved. Source evidence and per-work metadata remain intact." +
 	" " +
 	COMPLETION_NOTE_CLEANUP_INSTRUCTIONS;
 
@@ -430,166 +426,6 @@ export const CONTEXT_SEMANTICS = Object.freeze({
 	college_lms_pdf_is_model_parsed_structured_input: true,
 });
 
-type PaginationError = Error & { partialItems?: any[] };
-
-function oauthEncode(value: string): string {
-	return encodeURIComponent(value).replace(
-		/[!'()*]/g,
-		(character) => "%" + character.charCodeAt(0).toString(16).toUpperCase(),
-	);
-}
-
-function makeSchoologyAuthHeader(consumerKey: string, consumerSecret: string): string {
-	const params: Record<string, string> = {
-		oauth_consumer_key: consumerKey,
-		oauth_token: "",
-		oauth_nonce: crypto.randomUUID().replace(/-/g, ""),
-		oauth_timestamp: String(Math.floor(Date.now() / 1000)),
-		oauth_signature_method: "PLAINTEXT",
-		oauth_signature: consumerSecret + "&",
-		oauth_version: "1.0",
-	};
-
-	return (
-		"OAuth " +
-		Object.entries(params)
-			.map(([key, value]) => `${oauthEncode(key)}="${oauthEncode(value)}"`)
-			.join(", ")
-	);
-}
-
-export async function schoologyGet(
-	url: string,
-	consumerKey: string,
-	consumerSecret: string,
-	signal = AbortSignal.timeout(SCHOOLOGY_TIMEOUT_MS),
-): Promise<Response> {
-	let currentUrl = resolveSchoologyUrl(url, SCHOOLOGY_API_BASE);
-
-	for (let redirectCount = 0; redirectCount < 6; redirectCount += 1) {
-		const response = await fetch(currentUrl, {
-			method: "GET",
-			headers: {
-				// A new header is generated on every loop, including redirects.
-				Authorization: makeSchoologyAuthHeader(consumerKey, consumerSecret),
-				Accept: "application/json",
-			},
-			redirect: "manual",
-			signal,
-		});
-
-		if ([301, 302, 303, 307, 308].includes(response.status)) {
-			const location = response.headers.get("location");
-			if (!location) throw new Error(`HTTP ${response.status} redirect had no location`);
-			currentUrl = resolveSchoologyUrl(location, currentUrl);
-			continue;
-		}
-
-		return response;
-	}
-
-	throw new Error("Too many Schoology redirects");
-}
-
-function resolveSchoologyUrl(url: string, baseUrl: string): string {
-	let resolved: URL;
-	try {
-		resolved = new URL(url, baseUrl);
-	} catch (error) {
-		const unsafe = new Error("Unsafe Schoology URL") as Error & { cause?: unknown };
-		unsafe.cause = error;
-		throw unsafe;
-	}
-	if (
-		resolved.protocol !== "https:" ||
-		resolved.hostname.toLowerCase() !== "api.schoology.com" ||
-		Boolean(resolved.port && resolved.port !== "443") ||
-		!/^\/v1(?:\/|$)/i.test(resolved.pathname)
-	) {
-		throw new Error("Unsafe Schoology URL");
-	}
-	return resolved.toString();
-}
-
-function withQuery(url: string, key: string, value: string | number): string {
-	const parsed = new URL(resolveSchoologyUrl(url, SCHOOLOGY_API_BASE));
-	parsed.searchParams.set(key, String(value));
-	return parsed.toString();
-}
-
-export async function schoologyJson(url: string, env: SccEnv, signal?: AbortSignal): Promise<any> {
-	const response = await schoologyGet(
-		url,
-		env.SCHOOLOGY_CONSUMER_KEY,
-		env.SCHOOLOGY_CONSUMER_SECRET,
-		signal,
-	);
-	if (!response.ok) throw new Error(`Schoology HTTP ${response.status}`);
-	const payload = await response.json();
-	if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-		throw new Error("Unexpected Schoology response schema");
-	}
-	return payload;
-}
-
-export async function schoologyAll(
-	url: string,
-	collectionKey: string,
-	env: SccEnv,
-): Promise<any[]> {
-	const all: any[] = [];
-	const visited = new Set<string>();
-	const signal = AbortSignal.timeout(SCHOOLOGY_TIMEOUT_MS);
-	let nextUrl = withQuery(withQuery(url, "limit", SCHOOLOGY_PAGE_SIZE), "start", 0);
-
-	for (let pageCount = 0; nextUrl; pageCount += 1) {
-		if (pageCount >= SCHOOLOGY_MAX_PAGES) {
-			throwPaginationFailure(new Error("Schoology pagination safety limit exceeded"), all);
-		}
-		nextUrl = resolveSchoologyUrl(nextUrl, SCHOOLOGY_API_BASE);
-		if (visited.has(nextUrl)) {
-			throwPaginationFailure(new Error("Schoology pagination loop detected"), all);
-		}
-		visited.add(nextUrl);
-
-		let payload: any;
-		try {
-			payload = await schoologyJson(nextUrl, env, signal);
-		} catch (error) {
-			throwPaginationFailure(error, all);
-		}
-		const page = normalizeArray(payload[collectionKey]);
-		all.push(...page);
-		const total = Number(payload.total);
-		const linkedNext = payload?.links?.next ?? payload?.links?.next_page ?? "";
-		if (linkedNext) {
-			try {
-				nextUrl = resolveSchoologyUrl(String(linkedNext), nextUrl);
-			} catch (error) {
-				throwPaginationFailure(error, all);
-			}
-		} else if (Number.isFinite(total) && total >= 0 && all.length < total) {
-			if (!page.length) {
-				throwPaginationFailure(new Error("Schoology pagination ended early"), all);
-			}
-			nextUrl = withQuery(nextUrl, "start", all.length);
-		} else if (!Number.isFinite(total) && page.length >= SCHOOLOGY_PAGE_SIZE) {
-			throwPaginationFailure(new Error("Schoology pagination metadata was missing"), all);
-		} else {
-			nextUrl = "";
-		}
-	}
-	return all;
-}
-
-function throwPaginationFailure(error: unknown, partialItems: any[]): never {
-	const failure = (
-		error instanceof Error ? error : new Error("Schoology pagination failed")
-	) as PaginationError;
-	if (partialItems.length) failure.partialItems = partialItems.slice();
-	throw failure;
-}
-
 export function dateInNewYork(at = new Date()): string {
 	const parts = new Intl.DateTimeFormat("en-US", {
 		timeZone: "America/New_York",
@@ -638,382 +474,6 @@ function primitiveId(value: unknown): string {
 	if (typeof value === "string") return value.trim();
 	if (typeof value === "number" && Number.isFinite(value)) return String(value);
 	return "";
-}
-
-export async function getSubmissionState(
-	sectionId: string,
-	gradeItemId: string | number | undefined,
-	userId: string,
-	allowDropbox: any,
-	env: SccEnv,
-) {
-	const gradeId = primitiveId(gradeItemId);
-	if (!["1", "true"].includes(String(allowDropbox).toLowerCase()) || !gradeId) {
-		return { submission_state: "NOT_TRACKABLE", submitted_at: null, late: null };
-	}
-
-	try {
-		const data = await schoologyJson(
-			`https://api.schoology.com/v1/sections/${encodeURIComponent(sectionId)}/submissions/${encodeURIComponent(gradeId)}/${encodeURIComponent(userId)}`,
-			env,
-		);
-		const revisions = normalizeArray(data?.revision);
-		if (revisions.length === 0) {
-			return { submission_state: "NONE", submitted_at: null, late: null };
-		}
-
-		const validRevisions = revisions.filter(
-			(revision: any) =>
-				revision &&
-				typeof revision === "object" &&
-				!Array.isArray(revision) &&
-				["0", "1"].includes(String(revision.draft)),
-		);
-		const malformedRevisions = validRevisions.length !== revisions.length;
-		if (!validRevisions.length)
-			throw new Error("Unexpected Schoology submission revision schema");
-
-		const submitted = validRevisions.filter((revision: any) => String(revision.draft) === "0");
-		if (!submitted.length) {
-			if (malformedRevisions)
-				throw new Error("Unexpected Schoology submission revision schema");
-			return { submission_state: "DRAFT", submitted_at: null, late: null };
-		}
-
-		const timestamped = submitted.filter((revision: any) => {
-			const created = Number(revision.created);
-			return Number.isFinite(created) && created > 0;
-		});
-		const newest = timestamped.length
-			? timestamped.reduce((left: any, right: any) =>
-					Number(right.created) > Number(left.created) ? right : left,
-				)
-			: submitted[0];
-		const created = Number(newest.created);
-		return {
-			submission_state: "SUBMITTED",
-			submitted_at:
-				Number.isFinite(created) && created > 0
-					? new Date(created * 1000).toISOString()
-					: null,
-			late:
-				newest.late == null || !["0", "1"].includes(String(newest.late))
-					? null
-					: String(newest.late) === "1",
-		};
-	} catch (error) {
-		return {
-			submission_state: "ERROR",
-			submitted_at: null,
-			late: null,
-			submission_error: safeErrorMessage(error),
-		};
-	}
-}
-
-function normalizeAssignmentRecords(records: any[], fromDate: string, toDate: string) {
-	const byId = new Map<string, { assignment: Record<string, unknown>; completeness: number }>();
-	let duplicateRecords = 0;
-	let malformedRecords = 0;
-	records.forEach((assignment: any) => {
-		if (!assignment || typeof assignment !== "object" || Array.isArray(assignment)) {
-			malformedRecords += 1;
-			return;
-		}
-		const id = primitiveId(assignment.id);
-		const title = typeof assignment.title === "string" ? assignment.title.trim() : "";
-		if (!id || !title) {
-			malformedRecords += 1;
-			return;
-		}
-		if (typeof assignment.due !== "string" || !assignment.due) return;
-		const dueDate = assignment.due.slice(0, 10);
-		if (!isIsoDateKey(dueDate)) {
-			malformedRecords += 1;
-			return;
-		}
-		if (dueDate < fromDate || dueDate > toDate) return;
-		const normalized = {
-			id,
-			gradeItemId: primitiveId(assignment.grade_item_id) || id,
-			title,
-			due: assignment.due,
-			published: assignment.published ?? null,
-			available: assignment.available ?? null,
-			allowDropbox: assignment.allow_dropbox ?? null,
-		};
-		const completeness =
-			Number(Boolean(primitiveId(assignment.grade_item_id))) +
-			Number(assignment.published != null) +
-			Number(assignment.available != null) +
-			Number(assignment.allow_dropbox != null);
-		const current = byId.get(id);
-		if (current) duplicateRecords += 1;
-		if (!current || completeness > current.completeness) {
-			byId.set(id, { assignment: normalized, completeness });
-		}
-	});
-	const assignments = Array.from(byId.values(), (candidate) => candidate.assignment);
-	const warnings: string[] = [];
-	if (malformedRecords)
-		warnings.push(`Ignored ${malformedRecords} malformed assignment record(s)`);
-	if (duplicateRecords)
-		warnings.push(`Ignored ${duplicateRecords} duplicate assignment record(s)`);
-	return { assignments, warnings };
-}
-
-function schoologyEventDateKey(value: string): string | null {
-	const trimmed = value.trim();
-	const local = /^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?)?$/.exec(
-		trimmed,
-	);
-	if (local) {
-		const [, dateKey, hours, minutes, seconds] = local;
-		if (
-			isIsoDateKey(dateKey) &&
-			(hours == null ||
-				(Number(hours) <= 23 &&
-					Number(minutes) <= 59 &&
-					(seconds == null || Number(seconds) <= 59)))
-		)
-			return dateKey;
-		return null;
-	}
-
-	const instant = new Date(trimmed);
-	return Number.isNaN(instant.getTime()) ? null : dateInNewYork(instant);
-}
-
-function normalizeEventRecords(records: any[], fromDate: string, toDate: string) {
-	const byId = new Map<string, { event: Record<string, unknown>; completeness: number }>();
-	let duplicateRecords = 0;
-	let malformedRecords = 0;
-	let optionalMetadataRecords = 0;
-	records.forEach((event: any) => {
-		if (!event || typeof event !== "object" || Array.isArray(event)) {
-			malformedRecords += 1;
-			return;
-		}
-		const type = typeof event.type === "string" ? event.type.trim() : "";
-		if (type && type !== "event") return;
-		const id = primitiveId(event.id);
-		const title = typeof event.title === "string" ? event.title.trim() : "";
-		const start = typeof event.start === "string" ? event.start.trim() : "";
-		const startDate = start ? schoologyEventDateKey(start) : null;
-		if (type !== "event" || !id || !title || !startDate) {
-			malformedRecords += 1;
-			return;
-		}
-		if (startDate < fromDate || startDate > toDate) return;
-
-		let optionalMetadataMalformed = false;
-		const description = typeof event.description === "string" ? event.description.trim() : "";
-		if (event.description != null && typeof event.description !== "string") {
-			optionalMetadataMalformed = true;
-		}
-		const end = typeof event.end === "string" ? event.end.trim() : "";
-		const validEnd = end && schoologyEventDateKey(end) ? end : "";
-		if ((event.end != null && typeof event.end !== "string") || (end && !validEnd)) {
-			optionalMetadataMalformed = true;
-		}
-		let allDay: boolean | null = null;
-		if (event.all_day != null && event.all_day !== "") {
-			if ([true, 1, "1", "true"].includes(event.all_day)) allDay = true;
-			else if ([false, 0, "0", "false"].includes(event.all_day)) allDay = false;
-			else optionalMetadataMalformed = true;
-		}
-		if (optionalMetadataMalformed) optionalMetadataRecords += 1;
-
-		const normalized = {
-			event_id: id,
-			title,
-			start,
-			...(validEnd ? { end: validEnd } : {}),
-			...(description ? { description } : {}),
-			...(allDay == null ? {} : { all_day: allDay }),
-			type: "event",
-		};
-		const completeness =
-			Number(Boolean(validEnd)) + Number(Boolean(description)) + Number(allDay != null);
-		const current = byId.get(id);
-		if (current) duplicateRecords += 1;
-		if (!current || completeness > current.completeness) {
-			byId.set(id, { event: normalized, completeness });
-		}
-	});
-	const events = Array.from(byId.values(), (candidate) => candidate.event);
-	events.sort(
-		(left, right) =>
-			String(left.start).localeCompare(String(right.start)) ||
-			String(left.title).localeCompare(String(right.title)) ||
-			String(left.event_id).localeCompare(String(right.event_id)),
-	);
-	const warnings: string[] = [];
-	if (malformedRecords) warnings.push(`Ignored ${malformedRecords} malformed event record(s)`);
-	if (optionalMetadataRecords)
-		warnings.push(
-			`Ignored malformed optional metadata on ${optionalMetadataRecords} event record(s)`,
-		);
-	if (duplicateRecords) warnings.push(`Ignored ${duplicateRecords} duplicate event record(s)`);
-	return { events, warnings };
-}
-
-async function getCourseEvents(
-	course: SccCourse,
-	env: SccEnv,
-	requestedFrom: string,
-	requestedTo: string,
-) {
-	let records: any[] = [];
-	let eventError: string | null = null;
-	try {
-		const url = new URL(
-			`https://api.schoology.com/v1/sections/${encodeURIComponent(course.sectionId)}/events`,
-		);
-		url.searchParams.set("start_date", requestedFrom);
-		url.searchParams.set("end_date", requestedTo);
-		records = await schoologyAll(url.toString(), "event", env);
-	} catch (error) {
-		const paginationError = error as PaginationError;
-		if (!paginationError.partialItems?.length) {
-			return {
-				events: [],
-				event_error: safeErrorMessage(error),
-				event_warnings: ["Agenda events are unavailable for this course"],
-			};
-		}
-		records = paginationError.partialItems;
-		eventError = safeErrorMessage(error);
-	}
-	const normalized = normalizeEventRecords(records, requestedFrom, requestedTo);
-	if (eventError)
-		normalized.warnings.push("Event list is incomplete because later pagination failed");
-	return {
-		events: normalized.events,
-		event_error: eventError,
-		event_warnings: normalized.warnings,
-	};
-}
-
-export async function getSchoologyContext(
-	env: SccEnv,
-	courses: SccCourse[],
-	requestedFrom: string,
-	requestedTo: string,
-) {
-	const started = Date.now();
-	if (!env.SCHOOLOGY_CONSUMER_KEY || !env.SCHOOLOGY_CONSUMER_SECRET) {
-		throw new Error("Schoology Worker secrets are missing");
-	}
-
-	const today = dateInNewYork();
-	const fromDate = [addDays(today, -14), requestedFrom].sort()[0];
-	const toDate = [addDays(today, 30), requestedTo].sort().slice(-1)[0];
-	const mePromise = schoologyJson("https://api.schoology.com/v1/users/me", env);
-
-	const assignmentListsStarted = Date.now();
-	const assignmentListsPromise = Promise.all(
-		courses.map(async (course) => {
-			let records: any[] = [];
-			let listError: string | null = null;
-			try {
-				records = await schoologyAll(
-					`https://api.schoology.com/v1/sections/${encodeURIComponent(course.sectionId)}/assignments`,
-					"assignment",
-					env,
-				);
-			} catch (error) {
-				const paginationError = error as PaginationError;
-				if (!paginationError.partialItems?.length) {
-					return {
-						...course,
-						assignments: [],
-						error: safeErrorMessage(error),
-						warnings: [],
-					};
-				}
-				records = paginationError.partialItems;
-				listError = safeErrorMessage(error);
-			}
-			const normalized = normalizeAssignmentRecords(records, fromDate, toDate);
-			if (listError)
-				normalized.warnings.push(
-					"Assignment list is incomplete because later pagination failed",
-				);
-			return { ...course, ...normalized, error: listError };
-		}),
-	).then((results) => ({ results, elapsed: Date.now() - assignmentListsStarted }));
-
-	const eventListsStarted = Date.now();
-	const eventListsPromise = Promise.all(
-		courses.map((course) => getCourseEvents(course, env, requestedFrom, requestedTo)),
-	).then((results) => ({ results, elapsed: Date.now() - eventListsStarted }));
-
-	const submissionsPromise = Promise.all([mePromise, assignmentListsPromise]).then(
-		async ([me, assignmentLists]) => {
-			const userId = primitiveId(me?.uid ?? me?.id);
-			if (!userId) throw new Error("Could not determine Schoology user ID");
-			const submissionsStarted = Date.now();
-			const results = await Promise.all(
-				assignmentLists.results.map(async (course) => {
-					const assignments = await Promise.all(
-						course.assignments.map(async (assignment: any) => ({
-							item_key: `section:${course.sectionId}:assignment:${assignment.id}`,
-							assignment_id: assignment.id,
-							grade_item_id: String(assignment.gradeItemId ?? ""),
-							title: assignment.title,
-							due: assignment.due,
-							published: assignment.published,
-							available: assignment.available,
-							...(await getSubmissionState(
-								course.sectionId,
-								assignment.gradeItemId,
-								userId,
-								assignment.allowDropbox,
-								env,
-							)),
-						})),
-					);
-					assignments.sort((left, right) =>
-						String(left.due ?? "").localeCompare(String(right.due ?? "")),
-					);
-					return {
-						course_name: course.name,
-						section_id: course.sectionId,
-						error: course.error,
-						warnings: course.warnings,
-						assignments,
-					};
-				}),
-			);
-			return {
-				results,
-				assignmentListsMs: assignmentLists.elapsed,
-				submissionChecksMs: Date.now() - submissionsStarted,
-			};
-		},
-	);
-
-	const [coursesWithSubmissions, eventLists] = await Promise.all([
-		submissionsPromise,
-		eventListsPromise,
-	]);
-	const courseOutput = coursesWithSubmissions.results.map((course, index) => ({
-		...course,
-		...eventLists.results[index],
-	}));
-
-	return {
-		window: { today, from: fromDate, to: toDate },
-		event_window: { from: requestedFrom, to: requestedTo },
-		courses: courseOutput,
-		timing_ms: {
-			assignment_lists: coursesWithSubmissions.assignmentListsMs,
-			event_lists: eventLists.elapsed,
-			submission_checks: coursesWithSubmissions.submissionChecksMs,
-			branch_total: Date.now() - started,
-		},
-	};
 }
 
 function base64UrlToBytes(value: string): Uint8Array {
@@ -1106,10 +566,6 @@ export async function handleImportFidelityRepairOperator(
 			body,
 		},
 	);
-}
-
-export function writeAuthorityMode(_value: unknown): SccWriteAuthorityMode {
-	return "SQLITE_PRIMARY";
 }
 
 async function postSqlitePhase6(
@@ -1883,21 +1339,51 @@ async function constantTimeStringEqual(left: string, right: string): Promise<boo
 }
 
 async function consumeAuthorizationCode(env: SccEnv, code: string): Promise<boolean> {
-	const id = env.SCC_AUTH_STATE.idFromName("scc-oauth");
-	const stub = env.SCC_AUTH_STATE.get(id);
-	const response = await stub.fetch("https://scc-auth/consume", {
+	const response = await authStateStub(env).fetch("https://scc-auth/consume", {
 		method: "POST",
 		body: JSON.stringify({ code }),
 		headers: { "content-type": "application/json" },
 	});
-	return response.ok;
+	if (response.status === 409) return false;
+	if (!response.ok) throw new Error("oauth_code_store_unavailable");
+	return true;
 }
 
-async function handleAuthorize(request: Request, env: SccEnv, agent = false): Promise<Response> {
+async function handleOAuthRequest(request: Request, env: SccEnv, agent = false): Promise<Response> {
 	const url = new URL(request.url);
-	const parameters =
-		request.method === "POST" ? new URLSearchParams(await request.text()) : url.searchParams;
+	if (agent && url.protocol !== "https:") return jsonResponse({ error: "https_required" }, 400);
+	const limiter = env.SCC_AGENT_RATE_LIMIT;
+	const key = `${agent ? "agent-oauth" : "oauth"}:${request.headers.get("cf-connecting-ip") || "unknown"}`;
+	if (limiter ? !(await limiter.limit({ key })).success : agent)
+		return jsonResponse({ error: "rate_limited" }, 429, { "retry-after": "60" });
+	let parameters = url.searchParams;
+	if (request.method === "POST") {
+		try {
+			parameters = new URLSearchParams(
+				await readBoundedText(new Response(request.body), MAX_OAUTH_FORM_CHARS),
+			);
+		} catch (error) {
+			if (agent) return jsonResponse({ error: "invalid_body" }, 400);
+			return jsonResponse(
+				{ error: "invalid_request", error_description: "Invalid OAuth form body." },
+				error instanceof ResponseTooLargeError ? 413 : 400,
+			);
+		}
+	}
+	const prefix = agent ? "/agent/oauth" : "/oauth";
+	if (url.pathname === `${prefix}/authorize` && ["GET", "POST"].includes(request.method))
+		return handleAuthorize(request, env, parameters, agent);
+	if (url.pathname === `${prefix}/token` && request.method === "POST")
+		return handleToken(request, env, parameters);
+	return new Response("Not found", { status: 404 });
+}
 
+async function handleAuthorize(
+	request: Request,
+	env: SccEnv,
+	parameters: URLSearchParams,
+	agent: boolean,
+): Promise<Response> {
 	const error = validateAuthorizeParameters(parameters, resourceUrl(request, env));
 	if (error) return badOAuthRequest(error);
 	if (request.method === "GET") return renderAuthorizationForm(parameters, agent);
@@ -1937,9 +1423,11 @@ async function handleAuthorize(request: Request, env: SccEnv, agent = false): Pr
 	});
 }
 
-async function handleToken(request: Request, env: SccEnv): Promise<Response> {
-	if (request.method !== "POST") return badOAuthRequest("POST required.");
-	const parameters = new URLSearchParams(await request.text());
+async function handleToken(
+	request: Request,
+	env: SccEnv,
+	parameters: URLSearchParams,
+): Promise<Response> {
 	const grantType = parameters.get("grant_type") || "";
 	const resource = resourceUrl(request, env);
 	if (parameters.get("resource") && parameters.get("resource") !== resource) {
@@ -1976,8 +1464,12 @@ async function handleToken(request: Request, env: SccEnv): Promise<Response> {
 	const challenge = await sha256Base64Url(verifier);
 	if (!(await constantTimeStringEqual(challenge, String(payload.code_challenge || ""))))
 		return jsonResponse({ error: "invalid_grant" }, 400);
-	if (!(await consumeAuthorizationCode(env, code)))
-		return jsonResponse({ error: "invalid_grant" }, 400);
+	try {
+		if (!(await consumeAuthorizationCode(env, code)))
+			return jsonResponse({ error: "invalid_grant" }, 400);
+	} catch {
+		return jsonResponse({ error: "temporarily_unavailable" }, 503);
+	}
 	return issueTokens(env, resource, String(payload.scope || `${READ_SCOPE} ${WRITE_SCOPE}`));
 }
 
@@ -2044,15 +1536,15 @@ async function safeHomeAuthDiagnostic(env: SccEnv): Promise<SafeAuthDiagnostic> 
 	try {
 		const response = await authStateStub(env).fetch("https://scc-auth.internal/diagnostics");
 		if (!response.ok) throw new Error("auth_diagnostic_unavailable");
-		return response.json<SafeAuthDiagnostic>();
-	} catch (error) {
+		return await response.json<SafeAuthDiagnostic>();
+	} catch {
 		return {
 			available: false,
 			grant_present: null,
 			encrypted_credential_healthy: null,
 			expected_scopes_valid: null,
 			grant_updated_at: null,
-			error: safeErrorMessage(error),
+			error: "auth_diagnostic_unavailable",
 		};
 	}
 }
@@ -2065,26 +1557,32 @@ export function workerBuildCommit(env: SccEnv): string | null {
 }
 
 export async function getSystemDiagnostic(env: SccEnv, now = new Date()) {
-	const started = Date.now();
-	let sqlite: SqliteDiagnosticSnapshot | null = null;
-	let sqliteError: string | null = null;
-	try {
-		const response = await sqliteStub(env).fetch("https://scc-sqlite.internal/diagnostics");
-		if (!response.ok) {
-			const failure = await response.json<Record<string, unknown>>().catch(() => ({}));
-			throw new Error(
-				String(
-					(failure as Record<string, unknown>).error ||
-						"canonical_diagnostic_unavailable",
-				),
-			);
+	const sqliteRead = (async () => {
+		const started = Date.now();
+		let sqlite: SqliteDiagnosticSnapshot | null = null;
+		let sqliteError: string | null = null;
+		try {
+			const response = await sqliteStub(env).fetch("https://scc-sqlite.internal/diagnostics");
+			if (!response.ok) {
+				const failure = await response.json<Record<string, unknown>>().catch(() => ({}));
+				throw new Error(
+					String(
+						(failure as Record<string, unknown>).error ||
+							"canonical_diagnostic_unavailable",
+					),
+				);
+			}
+			sqlite = await response.json<SqliteDiagnosticSnapshot>();
+		} catch (error) {
+			sqliteError = safeErrorMessage(error);
 		}
-		sqlite = await response.json<SqliteDiagnosticSnapshot>();
-	} catch (error) {
-		sqliteError = safeErrorMessage(error);
-	}
-	const sqliteRoundTripMs = Date.now() - started;
-	const auth = await safeHomeAuthDiagnostic(env);
+		const sqliteRoundTripMs = Date.now() - started;
+		return { sqlite, sqliteError, sqliteRoundTripMs };
+	})();
+	const [{ sqlite, sqliteError, sqliteRoundTripMs }, auth] = await Promise.all([
+		sqliteRead,
+		safeHomeAuthDiagnostic(env),
+	]);
 	const runtime: RuntimeDiagnosticConfig = {
 		worker_version: SCC_WORKER_VERSION,
 		build_commit: workerBuildCommit(env),
@@ -2159,7 +1657,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 	registerSccTool(
 		server,
 		SCC_TOOL_NAMES.DIAGNOSE_SYSTEM,
-		{
+		() => ({
 			policy: { kind: "read", scheduled_allowed: true },
 			description: DIAGNOSE_SYSTEM_TOOL_DESCRIPTION,
 			inputSchema: z.object({ view: z.enum(["summary", "detailed"]).default("summary") }),
@@ -2171,7 +1669,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 				openWorldHint: false,
 			},
 			...toolAuthRead,
-		},
+		}),
 		async ({ view }) => {
 			if (!hasScope(principal, READ_SCOPE))
 				return domainFailure("SCC Lite read permission is missing.");
@@ -2187,7 +1685,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 	registerSccTool(
 		server,
 		SCC_TOOL_NAMES.GET_CONTEXT,
-		{
+		() => ({
 			policy: { kind: "read", scheduled_allowed: true },
 			description: GET_CONTEXT_TOOL_DESCRIPTION,
 			inputSchema: z.object({
@@ -2222,7 +1720,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 				openWorldHint: true,
 			},
 			...toolAuthRead,
-		},
+		}),
 		async ({ from, to, include_history, view }) => {
 			if (!hasScope(principal, READ_SCOPE))
 				return domainFailure("SCC Lite read permission is missing.");
@@ -2249,7 +1747,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 	registerSccTool(
 		server,
 		SCC_TOOL_NAMES.QUERY_DATABASE_READONLY,
-		{
+		() => ({
 			policy: { kind: "read", scheduled_allowed: true },
 			description: QUERY_DATABASE_READONLY_TOOL_DESCRIPTION,
 			inputSchema: z.object({
@@ -2264,7 +1762,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 				openWorldHint: false,
 			},
 			...toolAuthRead,
-		},
+		}),
 		async ({ sql, max_rows }) => {
 			if (!hasScope(principal, READ_SCOPE))
 				return domainFailure("SCC Lite read permission is missing.");
@@ -2282,7 +1780,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 	registerSccTool(
 		server,
 		SCC_TOOL_NAMES.MARK_DONE,
-		{
+		() => ({
 			policy: { kind: "user_write", scheduled_allowed: false },
 			description:
 				"Compatibility completion for item_key or a teacher fragment without a canonical work_id. When work_id is present use the canonical work status mutation for SCHOOL and college alike. After user confirmation, mark the item DONE inside SCC. Prefer the exact item_key from planning; include title/course_name for future completed_reference. linked_item_keys/linked_source_tasks record exact equivalents explicitly selected by the assistant from current same-course evidence; no extra confirmation or read is needed for obvious duplicates. If any new semantic equivalence is persisted, MUST immediately disclose each newly linked representation to the user using new_equivalence_links. Use source_task only for a model-defined task with no returned key; keep its title/date identity unchanged on retries. Never mark an entire multi-action row for one action. No external provider writes; genuine provider submission remains separate." +
@@ -2341,7 +1839,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 				openWorldHint: false,
 			},
 			...toolAuthWrite,
-		},
+		}),
 		async (input) => {
 			if (!hasScope(principal, WRITE_SCOPE))
 				return domainFailure("SCC Lite write permission is missing.");
@@ -2365,7 +1863,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 	registerSccTool(
 		server,
 		SCC_TOOL_NAMES.UNMARK_DONE,
-		{
+		() => ({
 			policy: { kind: "user_write", scheduled_allowed: false },
 			description:
 				"Undo SCC Lite manual completion by setting ManualDone false. With clear_equivalence, remove the mistaken equivalence and inherited completion while preserving direct completion; done may remain true. Use only for explicit user undo or equivalence correction. This does not undo a Schoology submission.",
@@ -2415,7 +1913,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 				openWorldHint: false,
 			},
 			...toolAuthWrite,
-		},
+		}),
 		async (input) => {
 			if (!hasScope(principal, WRITE_SCOPE))
 				return domainFailure("SCC Lite write permission is missing.");
@@ -2437,7 +1935,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 	registerSccTool(
 		server,
 		SCC_TOOL_NAMES.SET_MANUAL_NOTE,
-		{
+		() => ({
 			policy: { kind: "user_write", scheduled_allowed: false },
 			description: SET_MANUAL_NOTE_TOOL_DESCRIPTION,
 			inputSchema: z
@@ -2486,7 +1984,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 				openWorldHint: false,
 			},
 			...toolAuthWrite,
-		},
+		}),
 		async (input) => {
 			if (!hasScope(principal, WRITE_SCOPE))
 				return domainFailure("SCC Lite write permission is missing.");
@@ -2508,7 +2006,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 	registerSccTool(
 		server,
 		SCC_TOOL_NAMES.CREATE_MANUAL_TASK,
-		{
+		() => ({
 			policy: { kind: "user_write", scheduled_allowed: false },
 			description: CREATE_MANUAL_TASK_TOOL_DESCRIPTION,
 			inputSchema: z.object({
@@ -2530,14 +2028,14 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 				openWorldHint: false,
 			},
 			...toolAuthWrite,
-		},
+		}),
 		manualTaskToolHandler("create_manual_task"),
 	);
 
 	registerSccTool(
 		server,
 		SCC_TOOL_NAMES.CREATE_TODO,
-		{
+		() => ({
 			policy: { kind: "user_write", scheduled_allowed: false },
 			description: CREATE_TODO_TOOL_DESCRIPTION,
 			inputSchema: z.object({
@@ -2560,14 +2058,14 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 				openWorldHint: false,
 			},
 			...toolAuthWrite,
-		},
+		}),
 		manualTaskToolHandler("create_todo"),
 	);
 
 	registerSccTool(
 		server,
 		SCC_TOOL_NAMES.UPDATE_MANUAL_TASK,
-		{
+		() => ({
 			policy: { kind: "user_write", scheduled_allowed: false },
 			description: UPDATE_MANUAL_TASK_TOOL_DESCRIPTION,
 			inputSchema: z
@@ -2612,14 +2110,14 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 				openWorldHint: false,
 			},
 			...toolAuthWrite,
-		},
+		}),
 		manualTaskToolHandler("update_manual_task"),
 	);
 
 	registerSccTool(
 		server,
 		SCC_TOOL_NAMES.SET_MANUAL_TASK_STATUS,
-		{
+		() => ({
 			policy: { kind: "user_write", scheduled_allowed: false },
 			description: SET_MANUAL_TASK_STATUS_TOOL_DESCRIPTION,
 			inputSchema: z.object({
@@ -2646,14 +2144,14 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 				openWorldHint: false,
 			},
 			...toolAuthWrite,
-		},
+		}),
 		manualTaskToolHandler("set_manual_task_status"),
 	);
 
 	registerSccTool(
 		server,
 		SCC_TOOL_NAMES.DELETE_MANUAL_TASK,
-		{
+		() => ({
 			policy: { kind: "user_write", scheduled_allowed: false },
 			description: DELETE_MANUAL_TASK_TOOL_DESCRIPTION,
 			inputSchema: z.object({
@@ -2678,14 +2176,14 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 				openWorldHint: false,
 			},
 			...toolAuthWrite,
-		},
+		}),
 		manualTaskToolHandler("delete_manual_task"),
 	);
 
 	registerSccTool(
 		server,
 		SCC_TOOL_NAMES.IMPORT_COURSE_PLAN,
-		{
+		() => ({
 			policy: { kind: "user_write", scheduled_allowed: false },
 			description: IMPORT_COURSE_PLAN_TOOL_DESCRIPTION,
 			inputSchema: z.object({
@@ -2781,7 +2279,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 				openWorldHint: false,
 			},
 			...toolAuthWrite,
-		},
+		}),
 		async (input) => {
 			if (!hasScope(principal, WRITE_SCOPE))
 				return domainFailure("SCC Lite write permission is missing.");
@@ -2808,7 +2306,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 	registerSccTool(
 		server,
 		SCC_TOOL_NAMES.LINK_EQUIVALENCE,
-		{
+		() => ({
 			policy: { kind: "user_write", scheduled_allowed: false },
 			description:
 				"Persist exact assignment equivalence independently of completion. After reading planning evidence, the assistant selects high-confidence equivalent representations; the backend never infers meaning. Supports canonical work_id, provider item_key, teacher source_task, and first-class manual task_id (including raw GENERAL captures). Does not rewrite captures. If any new semantic equivalence is persisted, the assistant MUST immediately disclose each newly linked representation to the user using new_equivalence_links. Existing direct DONE propagates inherited completion. To correct a link, pass an equivalence_members entry's identity_key verbatim as item_key to the Unmark SCC Item Done tool, with clear_equivalence=true; retain any work: or manual: prefix. Alternatively, for source_type=CANONICAL_WORK, use the canonical work-status tool with work_id equal to identity_key after removing exactly one leading work:, status=NOT_DONE and clear_equivalence=true. There is no identity_key input parameter. Direct completion survives correction; ordinary undo without clear_equivalence retains links. Never call this for merely similar or ambiguous assignments. The planning read remains read-only.",
@@ -2842,7 +2340,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 				openWorldHint: false,
 			},
 			...toolAuthWrite,
-		},
+		}),
 		async (input) => {
 			if (!hasScope(principal, WRITE_SCOPE))
 				return domainFailure("SCC Lite write permission is missing.");
@@ -2884,7 +2382,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 	registerSccTool(
 		server,
 		SCC_TOOL_NAMES.SET_WORK_STATUS,
-		{
+		() => ({
 			policy: { kind: "user_write", scheduled_allowed: false },
 			description: SET_WORK_STATUS_TOOL_DESCRIPTION,
 			inputSchema: z.object({
@@ -2932,7 +2430,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 				openWorldHint: false,
 			},
 			...toolAuthWrite,
-		},
+		}),
 		async (input) => {
 			if (!hasScope(principal, WRITE_SCOPE))
 				return domainFailure("SCC Lite write permission is missing.");
@@ -2959,7 +2457,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 	registerSccTool(
 		server,
 		SCC_TOOL_NAMES.RESOLVE_BLACKBOARD_DUE_CONFLICT,
-		{
+		() => ({
 			policy: { kind: "user_write", scheduled_allowed: false },
 			description: RESOLVE_BLACKBOARD_DUE_CONFLICT_TOOL_DESCRIPTION,
 			inputSchema: z.object({
@@ -2989,7 +2487,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 				openWorldHint: false,
 			},
 			...toolAuthWrite,
-		},
+		}),
 		async (input) => {
 			if (!hasScope(principal, WRITE_SCOPE))
 				return domainFailure("SCC Lite write permission is missing.");
@@ -3014,7 +2512,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 	registerSccTool(
 		server,
 		SCC_TOOL_NAMES.CHECK_INTEGRITY,
-		{
+		() => ({
 			policy: { kind: "read", scheduled_allowed: true },
 			description: CHECK_INTEGRITY_TOOL_DESCRIPTION,
 			inputSchema: z.object({
@@ -3032,7 +2530,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 				openWorldHint: false,
 			},
 			...toolAuthRead,
-		},
+		}),
 		async ({ course_id }) => {
 			if (!hasScope(principal, READ_SCOPE))
 				return domainFailure("SCC Lite read permission is missing.");
@@ -3048,7 +2546,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 	registerSccTool(
 		server,
 		SCC_TOOL_NAMES.REFRESH_BLACKBOARD_ICS,
-		{
+		() => ({
 			policy: { kind: "user_write", scheduled_allowed: false },
 			description:
 				"Run the configured Blackboard ICS background collector through canonical SQLite ingestion. The secret feed is parsed into structured evidence and never returned as a raw URL or raw feed. Provider TTL is respected unless force is true; failed refreshes preserve last-known-good evidence and record health.",
@@ -3061,7 +2559,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 				openWorldHint: true,
 			},
 			...toolAuthWrite,
-		},
+		}),
 		async ({ force }) => {
 			if (!hasScope(principal, WRITE_SCOPE))
 				return domainFailure("SCC Lite write permission is missing.");
@@ -3079,7 +2577,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 		registerSccTool(
 			server,
 			name,
-			{
+			() => ({
 				policy:
 					name === "claim_assessment_prompt"
 						? { kind: "system_write", scheduled_allowed: true }
@@ -3116,7 +2614,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 					openWorldHint: false,
 				},
 				...toolAuthWrite,
-			},
+			}),
 			async (input) => {
 				if (!hasScope(principal, WRITE_SCOPE))
 					return domainFailure("SCC Lite write permission is missing.");
@@ -3135,7 +2633,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 	registerSccTool(
 		server,
 		"get_changes_since",
-		{
+		() => ({
 			policy: { kind: "read", scheduled_allowed: true },
 			description:
 				"Compare canonical planning snapshots. Baseline/reset is not a notification; disappearance and evidence changes never imply completion. Save cursor after handling and deduplicate event_id.",
@@ -3146,7 +2644,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 			}),
 			annotations: { readOnlyHint: true },
 			...toolAuthRead,
-		},
+		}),
 		async (input) =>
 			hasScope(principal, READ_SCOPE)
 				? domainResult(await changesSince(reader, env.SCC_OAUTH_SIGNING_SECRET, input))
@@ -3155,13 +2653,13 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 	registerSccTool(
 		server,
 		"health",
-		{
+		() => ({
 			policy: { kind: "read", scheduled_allowed: true },
 			description: "Optional health-only check. Normal briefs call get_context directly.",
 			inputSchema: z.object({}),
 			annotations: { readOnlyHint: true },
 			...toolAuthRead,
-		},
+		}),
 		async () =>
 			hasScope(principal, READ_SCOPE)
 				? domainResult(await agentHealth(reader))
@@ -3170,13 +2668,13 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 	registerSccTool(
 		server,
 		"diagnostics",
-		{
+		() => ({
 			policy: { kind: "read", scheduled_allowed: true },
 			description: DIAGNOSTICS_DESCRIPTION,
 			inputSchema: z.object({}),
 			annotations: { readOnlyHint: true },
 			...toolAuthRead,
-		},
+		}),
 		async () =>
 			hasScope(principal, READ_SCOPE)
 				? domainResult(await agentDiagnostics(reader, () => getSystemDiagnostic(env)))
@@ -3861,16 +3359,20 @@ async function handleHomeGoogleAuthorizationStart(
 	const state = randomBase64Url(32);
 	const verifier = randomBase64Url(64);
 	const redirectUri = `${new URL(request.url).origin}/collector/google/callback`;
-	await authStateStub(env).fetch("https://scc-auth.internal/collector/google-flow", {
-		method: "PUT",
-		headers: { "content-type": "application/json" },
-		body: JSON.stringify({
-			state_hash: await sha256Base64Url(state),
-			verifier,
-			redirect_uri: redirectUri,
-			created_at: Date.now(),
-		}),
-	});
+	const stored = await authStateStub(env)
+		.fetch("https://scc-auth.internal/collector/google-flow", {
+			method: "PUT",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				state_hash: await sha256Base64Url(state),
+				verifier,
+				redirect_uri: redirectUri,
+				created_at: Date.now(),
+			}),
+		})
+		.catch(() => null);
+	if (!stored?.ok)
+		return jsonResponse({ ok: false, error: "google_oauth_flow_unavailable" }, 503);
 	const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
 	url.searchParams.set("client_id", env.GOOGLE_OAUTH_CLIENT_ID);
 	url.searchParams.set("redirect_uri", redirectUri);
@@ -3918,7 +3420,7 @@ async function handleHomeGoogleAuthorizationCallback(
 		redirect_uri: string;
 		created_at: number;
 	}>();
-	if (Date.now() - Number(flow.created_at) > 600_000)
+	if (Date.now() - Number(flow.created_at) > GOOGLE_FLOW_TTL_MS)
 		return new Response("Authorization state expired", { status: 400 });
 	const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
 		method: "POST",
@@ -3999,6 +3501,11 @@ async function accountAuthStateWrites(
 	}
 }
 
+async function scheduleAuthCleanup(storage: DurableObjectTransaction, deadline: number) {
+	const existing = await storage.getAlarm?.();
+	if (existing == null || deadline < existing) await storage.setAlarm(deadline);
+}
+
 export class SccAuthState {
 	private readonly state: DurableObjectState;
 	private readonly env: SccEnv;
@@ -4057,11 +3564,21 @@ export class SccAuthState {
 				redirect_uri?: string;
 				created_at?: number;
 			}>();
-			if (!body.state_hash || !body.verifier || !body.redirect_uri || !body.created_at)
+			const createdAt = body.created_at;
+			if (
+				!body.state_hash ||
+				!body.verifier ||
+				!body.redirect_uri ||
+				typeof createdAt !== "number" ||
+				!Number.isFinite(createdAt) ||
+				createdAt <= 0
+			)
 				return new Response("Bad request", { status: 400 });
 			await accountAuthStateWrites(this.env, "auth_state_google_flow", 4, "ESSENTIAL");
-			await this.state.storage.put(`collector:google-flow:${body.state_hash}`, body);
-			await this.state.storage.setAlarm(Date.now() + 600_000);
+			await this.state.storage.transaction(async (txn) => {
+				await txn.put(`collector:google-flow:${body.state_hash}`, body);
+				await scheduleAuthCleanup(txn, createdAt + GOOGLE_FLOW_TTL_MS);
+			});
 			return new Response(null, { status: 204 });
 		}
 		if (path === "/collector/google-flow/consume" && request.method === "POST") {
@@ -4095,16 +3612,19 @@ export class SccAuthState {
 		// External budget accounting yields to other requests. Recheck and consume atomically.
 		const consumed = await this.state.storage.transaction(async (txn) => {
 			if (await txn.get(key)) return false;
-			await txn.put(key, Date.now());
+			const usedAt = Date.now();
+			await txn.put(key, usedAt);
+			await scheduleAuthCleanup(txn, usedAt + CODE_SECONDS * 1000);
 			return true;
 		});
 		if (!consumed) return new Response("Already used", { status: 409 });
-		await this.state.storage.setAlarm(Date.now() + CODE_SECONDS * 1000);
 		return new Response(null, { status: 204 });
 	}
 
 	async alarm(): Promise<void> {
-		const cutoff = Date.now() - CODE_SECONDS * 1000;
+		const now = Date.now();
+		const cutoff = now - CODE_SECONDS * 1000;
+		const flowCutoff = now - GOOGLE_FLOW_TTL_MS;
 		const entries = await this.state.storage.list<number>({ prefix: "used:" });
 		let nextAlarm: number | null = null;
 		const expiredUsed = [...entries].filter(([, usedAt]) => usedAt <= cutoff);
@@ -4120,15 +3640,15 @@ export class SccAuthState {
 			prefix: "collector:google-flow:",
 		});
 		const expiredFlows = [...flows].filter(
-			([, flow]) => Number(flow.created_at || 0) <= Date.now() - 600_000,
+			([, flow]) => Number(flow.created_at || 0) <= flowCutoff,
 		);
 		for (const [, flow] of flows) {
-			if (Number(flow.created_at || 0) <= Date.now() - 600_000) continue;
+			if (Number(flow.created_at || 0) <= flowCutoff) continue;
 			else
 				nextAlarm =
 					nextAlarm === null
-						? Number(flow.created_at) + 600_000
-						: Math.min(nextAlarm, Number(flow.created_at) + 600_000);
+						? Number(flow.created_at) + GOOGLE_FLOW_TTL_MS
+						: Math.min(nextAlarm, Number(flow.created_at) + GOOGLE_FLOW_TTL_MS);
 		}
 		const knownRows =
 			(expiredUsed.length + expiredFlows.length) * 2 + Number(nextAlarm !== null);
@@ -4141,7 +3661,10 @@ export class SccAuthState {
 			);
 			for (const [key] of expiredUsed) await this.state.storage.delete(key);
 			for (const [key] of expiredFlows) await this.state.storage.delete(key);
-			if (nextAlarm !== null) await this.state.storage.setAlarm(nextAlarm);
+			if (nextAlarm !== null) {
+				const deadline = nextAlarm;
+				await this.state.storage.transaction((txn) => scheduleAuthCleanup(txn, deadline));
+			}
 		}
 	}
 }
@@ -4223,35 +3746,8 @@ export default {
 					client_id_metadata_document_supported: true,
 					scopes_supported: [READ_SCOPE, WRITE_SCOPE],
 				});
-			if (path.startsWith("/agent/oauth/")) {
-				if (new URL(request.url).protocol !== "https:")
-					return jsonResponse({ error: "https_required" }, 400);
-				if (
-					!env.SCC_AGENT_RATE_LIMIT ||
-					!(
-						await env.SCC_AGENT_RATE_LIMIT.limit({
-							key: `agent-oauth:${request.headers.get("cf-connecting-ip") || "unknown"}`,
-						})
-					).success
-				)
-					return jsonResponse({ error: "rate_limited" }, 429, { "retry-after": "60" });
-				if (request.method === "POST") {
-					try {
-						request = new Request(request.url, {
-							method: "POST",
-							headers: request.headers,
-							body: await readBoundedText(new Response(request.body), 16000),
-						});
-					} catch {
-						return jsonResponse({ error: "invalid_body" }, 400);
-					}
-				}
-				if (path === "/agent/oauth/authorize" && ["GET", "POST"].includes(request.method))
-					return handleAuthorize(request, agentEnv, true);
-				if (path === "/agent/oauth/token" && request.method === "POST")
-					return handleToken(request, agentEnv);
-				return new Response("Not found", { status: 404 });
-			}
+			if (path.startsWith("/agent/oauth/"))
+				return handleOAuthRequest(request, agentEnv, true);
 			return handleAgentRequest(
 				request,
 				env,
@@ -4285,9 +3781,16 @@ export default {
 				))
 			)
 				return new Response("Unauthorized", { status: 401 });
-			const body: { providers?: CollectorProvider[]; force?: boolean } = await request
+			const body = await request
 				.json<{ providers?: CollectorProvider[]; force?: boolean }>()
-				.catch(() => ({}));
+				.catch(() => null);
+			if (
+				!body ||
+				typeof body !== "object" ||
+				Array.isArray(body) ||
+				("providers" in body && !Array.isArray(body.providers))
+			)
+				return jsonResponse({ error: "invalid_request" }, 400);
 			const allowed = new Set<CollectorProvider>([
 				"HOME_GOOGLE",
 				"SCHOOLOGY",
@@ -4316,9 +3819,11 @@ export default {
 			path === "/mcp/.well-known/oauth-authorization-server"
 		)
 			return authorizationServerMetadata(request);
-		if (path === "/oauth/authorize" && (request.method === "GET" || request.method === "POST"))
-			return handleAuthorize(request, env);
-		if (path === "/oauth/token" && request.method === "POST") return handleToken(request, env);
+		if (
+			(path === "/oauth/authorize" && ["GET", "POST"].includes(request.method)) ||
+			(path === "/oauth/token" && request.method === "POST")
+		)
+			return handleOAuthRequest(request, env);
 		if (path !== "/mcp") return new Response("Not found", { status: 404 });
 
 		const principal = await authenticateRequest(request, env);

@@ -8,7 +8,12 @@ import {
 import { assessmentLifecycle, trustedCourseAssessment } from "./assessment-policy.ts";
 import { planningContext, planningCalendarDate, resolvedAssignment } from "./planning-context.ts";
 import { canonicalCompletionKey, schoologyCompletionIdentities } from "./manual-done.ts";
-import { buildSqliteContext, explicitlySyntheticEvidence } from "./sqlite-context.ts";
+import {
+	buildSqliteContext,
+	explicitlySyntheticEvidence,
+	readAssessmentPromptWork,
+	readSqliteIntegrity,
+} from "./sqlite-context.ts";
 import { CoursePlanImporter, type CoursePlanProposal } from "./course-plan-import.ts";
 import { CollectorIngestor } from "./collectors/ingestion.ts";
 import type { CollectorResult } from "./collectors/result.ts";
@@ -17,6 +22,7 @@ import type { SqliteDiagnosticSnapshot } from "./diagnostics.ts";
 import { mechanicalWorkTitleKey } from "./work-identity.ts";
 import {
 	assertReadonlySqlPlan,
+	isSqlExplain,
 	readonlyQueryRowLimit,
 	validateReadonlySql,
 } from "./readonly-sql.ts";
@@ -51,8 +57,6 @@ export type ManualTaskMutationOperation =
 	| "update_manual_task"
 	| "set_manual_task_status"
 	| "delete_manual_task";
-
-export type ManualTaskScope = "SCHOOL" | "GENERAL";
 
 export type ManualTaskMutationRequest = {
 	mutation_id: string;
@@ -978,32 +982,55 @@ export class SccRepository {
 		alarmAt: string | null,
 		now = new Date(),
 	): SqliteDiagnosticSnapshot {
+		const resultFields = ["complete", "changed", "observed_at"];
+		const healthFields = ["status", "fresh_until", "retry_after_seconds"];
+		const extract = (column: string, fields: string[]) =>
+			fields
+				.map(
+					(field) => `CASE WHEN json_valid(${column}) THEN
+				CASE json_type(${column}, '$.${field}')
+					WHEN 'true' THEN 'true' WHEN 'false' THEN 'false'
+					ELSE json_quote(json_extract(${column}, '$.${field}'))
+				END END AS ${field}`,
+				)
+				.join(", ");
 		const states = this.sql
-			.exec<SqlRow>("SELECT * FROM collector_state ORDER BY source_id")
+			.exec<SqlRow>(`SELECT source_id, provider, last_observed_at, last_complete_at,
+				item_count, retry_after_at, updated_at,
+				${extract("result_json", resultFields)}, ${extract("health_json", healthFields)}
+				FROM (
+					SELECT collector_state.*,
+						CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.health') END AS health_json
+					FROM collector_state
+				) ORDER BY source_id`)
 			.toArray()
-			.map((row) => {
-				const result = jsonRecord(row.result_json);
-				const health = jsonRecord(result.health);
-				return {
-					source_id: row.source_id,
-					provider: row.provider,
-					last_observed_at: row.last_observed_at,
-					last_complete_at: row.last_complete_at,
-					item_count: row.item_count,
-					retry_after_at: row.retry_after_at,
-					updated_at: row.updated_at,
-					result_json: stableJson({
-						complete: result.complete,
-						changed: result.changed,
-						observed_at: result.observed_at,
-						health: {
-							status: health.status,
-							fresh_until: health.fresh_until,
-							retry_after_seconds: health.retry_after_seconds,
-						},
-					}),
-				};
-			});
+			.map(
+				({
+					complete,
+					changed,
+					observed_at,
+					status,
+					fresh_until,
+					retry_after_seconds,
+					...row
+				}) => {
+					const decode = (value: SqlRow[string]) =>
+						JSON.parse(textValue(value) || "null");
+					return {
+						...row,
+						result_json: stableJson({
+							complete: decode(complete),
+							changed: decode(changed),
+							observed_at: decode(observed_at),
+							health: {
+								status: decode(status),
+								fresh_until: decode(fresh_until),
+								retry_after_seconds: decode(retry_after_seconds),
+							},
+						}),
+					};
+				},
+			);
 		const stateRows = this.sql
 			.exec<{ state_key: string; state_value: string }>(
 				`SELECT state_key, state_value FROM system_state WHERE state_key IN
@@ -1111,15 +1138,6 @@ export class SccRepository {
 		};
 	}
 
-	unresolvedReconciliation() {
-		return this.sql
-			.exec<SqlRow>(
-				`SELECT issue_id, course_id, work_id, source_id, source_item_id, issue_type, severity, status
-				 FROM reconciliation WHERE status <> 'RESOLVED' ORDER BY created_at, issue_id LIMIT 100`,
-			)
-			.toArray();
-	}
-
 	importFidelityRepairPlan(): ImportFidelityRepairPlan {
 		const works = this.sql
 			.exec<SqlRow>(
@@ -1218,6 +1236,63 @@ export class SccRepository {
 					work_ids: [workId],
 				});
 		}
+		const archiveIds = [
+			...new Set([
+				...duplicateGroups.flatMap((group) => group.redundant_work_ids),
+				...syntheticWorkIds,
+			]),
+		];
+		if (archiveIds.length) {
+			for (const [table, code] of [
+				["work_notes", "WORK_HAS_NOTE"],
+				["assessment_classifications", "WORK_HAS_ASSESSMENT_CLASSIFICATION"],
+			]) {
+				const workIds = this.sql
+					.exec<{ work_id: string }>(
+						`SELECT work_id FROM ${table} WHERE work_id IN (SELECT value FROM json_each(?)) ORDER BY work_id`,
+						JSON.stringify(archiveIds),
+					)
+					.toArray()
+					.map((row) => row.work_id);
+				if (workIds.length) blockers.push({ code, work_ids: workIds });
+			}
+			const provenance = this.sql
+				.exec<{
+					work_id: string;
+					direct_done: number;
+					inherited_done: number;
+				}>(
+					`SELECT substr(identity_key, 6) AS work_id, direct_done, inherited_done
+				 FROM completion_provenance WHERE identity_key IN (SELECT 'work:' || value FROM json_each(?))`,
+					JSON.stringify([
+						...archiveIds,
+						...duplicateGroups.map((group) => group.target_work_id),
+					]),
+				)
+				.toArray();
+			const byWork = new Map(provenance.map((row) => [row.work_id, row]));
+			// A zeroed claim can follow the explicit NOT_DONE state already moved by
+			// repair, provided the target has no independent provenance.
+			const movable = new Set(
+				duplicateGroups.flatMap((group) => {
+					const [id] = group.redundant_work_ids;
+					const row = byWork.get(id);
+					return group.redundant_work_ids.length === 1 &&
+						group.manual_state_work_ids.length === 1 &&
+						group.manual_state_work_ids[0] === id &&
+						!syntheticWorkIds.includes(id) &&
+						!byWork.has(group.target_work_id) &&
+						row?.direct_done === 0 &&
+						row.inherited_done === 0
+						? [id]
+						: [];
+				}),
+			);
+			const blocked = archiveIds.filter((id) => byWork.has(id) && !movable.has(id)).sort();
+			if (blocked.length)
+				blockers.push({ code: "WORK_HAS_COMPLETION_PROVENANCE", work_ids: blocked });
+		}
+
 		return {
 			version: 1,
 			duplicate_groups: duplicateGroups,
@@ -1338,13 +1413,19 @@ export class SccRepository {
 							redundantWorkId,
 						),
 					);
-					if (redundantManual)
+					if (redundantManual) {
 						this.sql.exec(
 							"UPDATE manual_state SET work_id = ?, updated_at = ? WHERE work_id = ?",
 							targetWorkId,
 							now,
 							redundantWorkId,
 						);
+						this.sql.exec(
+							"UPDATE completion_provenance SET identity_key = ? WHERE identity_key = ?",
+							`work:${targetWorkId}`,
+							`work:${redundantWorkId}`,
+						);
+					}
 					this.sql.exec(
 						"UPDATE work_evidence SET work_id = ? WHERE work_id = ?",
 						targetWorkId,
@@ -1421,13 +1502,7 @@ export class SccRepository {
 	}
 
 	currentIntegrity(now = new Date()) {
-		const context = this.phase4Context(
-			now.toISOString().slice(0, 10),
-			now.toISOString().slice(0, 10),
-			now.toISOString().slice(0, 10),
-			now,
-		).context;
-		const importedIntegrity = (context.college as JsonRecord).integrity as JsonRecord;
+		const importedIntegrity = readSqliteIntegrity(this.sql, now);
 		const manualTasks = this.manualTaskIntegrity();
 		const sourceHistory = this.sourceHistoryIntegrity();
 		const sourceStructure = this.sourceStructureIntegrity();
@@ -1465,19 +1540,21 @@ export class SccRepository {
 				 ORDER BY id LIMIT 100`,
 			)
 			.toArray();
-		const invalidTimestamps = this.sql
-			.exec<SqlRow>(
-				"SELECT id, status, created_at, captured_at, processed_at FROM inbox_entries ORDER BY id LIMIT 1000",
-			)
-			.toArray()
-			.filter(
-				(row) =>
-					!Number.isFinite(Date.parse(textValue(row.created_at))) ||
+		const invalidTimestamps: SqlRow[] = [];
+		const entries = this.sql.exec<SqlRow>(
+			"SELECT id, status, created_at, captured_at, processed_at FROM inbox_entries ORDER BY id",
+		);
+		for (const row of entries) {
+			if (
+				(!Number.isFinite(Date.parse(textValue(row.created_at))) ||
 					(row.captured_at !== null &&
 						!Number.isFinite(Date.parse(textValue(row.captured_at)))) ||
 					(row.processed_at !== null &&
-						!Number.isFinite(Date.parse(textValue(row.processed_at)))),
-			);
+						!Number.isFinite(Date.parse(textValue(row.processed_at))))) &&
+				invalidTimestamps.length < 100
+			)
+				invalidTimestamps.push(row);
+		}
 		return {
 			ok: invalidState.length === 0 && invalidTimestamps.length === 0,
 			available: true,
@@ -1645,30 +1722,6 @@ export class SccRepository {
 		};
 	}
 
-	integrityDiagnostics() {
-		const courses = this.sql
-			.exec<SqlRow>("SELECT course_id, lms, metadata_json FROM courses ORDER BY course_id")
-			.toArray();
-		const courseIds = new Set(courses.map((row) => textValue(row.course_id)));
-		return {
-			courses,
-			invalid_work_courses: this.sql
-				.exec<SqlRow>(
-					"SELECT work_id, course_id, primary_source_id FROM work_items ORDER BY work_id",
-				)
-				.toArray()
-				.filter((row) => !courseIds.has(textValue(row.course_id))),
-			conflicting_due_claims: this.sql
-				.exec<SqlRow>(
-					`SELECT e.work_id, w.title, e.source_id, e.source_item_id, e.observed_due_at
-					 FROM work_evidence e JOIN work_items w ON w.work_id = e.work_id
-					 WHERE e.active = 1 AND e.observed_due_at IS NOT NULL
-					 ORDER BY e.work_id, e.observed_due_at`,
-				)
-				.toArray(),
-		};
-	}
-
 	private systemStateValue(key: string): string {
 		return String(
 			one(
@@ -1806,7 +1859,7 @@ export class SccRepository {
 		const statement = validateReadonlySql(sqlInput);
 		const maxRows = readonlyQueryRowLimit(maxRowsInput);
 		const started = performance.now();
-		if (!/^\s*EXPLAIN\b/i.test(statement)) {
+		if (!isSqlExplain(statement)) {
 			const plan = this.sql.exec<SqlRow>(`EXPLAIN ${statement}`).toArray();
 			assertReadonlySqlPlan(plan);
 		}
@@ -2089,40 +2142,6 @@ export class SccRepository {
 				return;
 			throw error;
 		}
-	}
-
-	private seedCompletionProvenance(updatedAt: string): void {
-		try {
-			this.sql.exec("DELETE FROM completion_provenance");
-		} catch (error) {
-			if (
-				error instanceof Error &&
-				/completion_provenance/.test(error.message) &&
-				/no such table/i.test(error.message)
-			)
-				return;
-			throw error;
-		}
-		for (const row of this.sql
-			.exec<SqlRow>("SELECT item_key,done,updated_at FROM legacy_manual_done")
-			.toArray())
-			if (Number(row.done) === 1)
-				this.setCompletionProvenance(
-					textValue(row.item_key),
-					"DIRECT",
-					true,
-					textValue(row.updated_at) || updatedAt,
-				);
-		for (const row of this.sql
-			.exec<SqlRow>("SELECT work_id,status,updated_at FROM manual_state")
-			.toArray())
-			if (textValue(row.status) === "DONE")
-				this.setCompletionProvenance(
-					`work:${textValue(row.work_id)}`,
-					"DIRECT",
-					true,
-					textValue(row.updated_at) || updatedAt,
-				);
 	}
 
 	setManualState(
@@ -2533,7 +2552,6 @@ export class SccRepository {
 			requestHash,
 			committedAt,
 			() => {
-				const aliasesBefore = this.equivalenceAliases();
 				const identity = [
 					"link_equivalence",
 					"mark_done",
@@ -2542,12 +2560,15 @@ export class SccRepository {
 				].includes(operation)
 					? this.completionIdentities()
 					: undefined;
+				const aliasesBefore = identity ? this.equivalenceAliases() : [];
+				const lookup = identity ? this.completionLookup(identity) : undefined;
 				const applied = this.applyCompletionMutation(
 					operation,
 					input,
 					updatedBy,
 					committedAt,
 					identity,
+					lookup,
 				);
 				let completion: ReturnType<SccRepository["completionSnapshot"]> | undefined;
 				const readCompletion = () =>
@@ -2560,6 +2581,7 @@ export class SccRepository {
 					aliasesBefore,
 					readCompletion,
 					input.equivalence_titles as JsonRecord | undefined,
+					lookup,
 				);
 				return applied;
 			},
@@ -2612,14 +2634,6 @@ export class SccRepository {
 		now = () => new Date().toISOString(),
 		testHooks: { failAfterCanonicalWrite?: boolean } = {},
 	): Record<string, unknown> {
-		if (this.writeBudget && !this.writeBudget.inMutationScope)
-			return this.budgeted(
-				"manual_task_canonical_mutation",
-				"ESSENTIAL",
-				32,
-				() => this.mutateManualTask(request, now, testHooks),
-				request.operation,
-			);
 		const mutationId = boundedText(request.mutation_id, "mutation_id", 160, true);
 		if (!/^[A-Za-z0-9_-]{8,160}$/.test(mutationId)) throw new Error("mutation_id is invalid");
 		const operation = request.operation;
@@ -2637,6 +2651,16 @@ export class SccRepository {
 			throw new Error("manual task mutation input is invalid");
 		const updatedBy = boundedText(request.updated_by || "chatgpt", "updated_by", 120, true);
 		const requestHash = stableJson({ operation, input: request.input, updated_by: updatedBy });
+		const replay = this.mutationReplay(mutationId, requestHash);
+		if (replay) return replay;
+		if (this.writeBudget && !this.writeBudget.inMutationScope)
+			return this.budgeted(
+				"manual_task_canonical_mutation",
+				"ESSENTIAL",
+				32,
+				() => this.mutateManualTask(request, now, testHooks),
+				request.operation,
+			);
 		const committedAt = now();
 		return this.commitCanonicalMutation(
 			mutationId,
@@ -2947,9 +2971,100 @@ export class SccRepository {
 		return { identity, claims };
 	}
 
+	// Both indexes belong to this transaction. Update them alongside ledger and
+	// manual-state writes so later members see preceding transitions.
+	private completionLookup(identity: CompletionIdentities) {
+		const evidence = this.sql
+			.exec<SqlRow>("SELECT work_id,source_item_id,observed_title FROM work_evidence")
+			.toArray();
+		const byWork = new Map<string, Set<string>>();
+		const byProvider = new Map<string, Array<{ workId: string; order: number }>>();
+		const evidenceTitles = new Map<string, SqlRow>();
+		for (const [order, row] of evidence.entries()) {
+			const rawKey = textValue(row.source_item_id);
+			const key = identity.canonical(rawKey);
+			if (!evidenceTitles.has(rawKey))
+				evidenceTitles.set(rawKey, { title: row.observed_title });
+			if (row.work_id === null) continue;
+			const workId = textValue(row.work_id);
+			const keys = byWork.get(workId) ?? new Set<string>();
+			keys.add(key);
+			byWork.set(workId, keys);
+			const claims = byProvider.get(key) ?? [];
+			claims.push({ workId, order });
+			byProvider.set(key, claims);
+		}
+		const legacy = new Map<string, SqlRow>();
+		const legacyByProvider = new Map<string, Array<{ itemKey: string; order: number }>>();
+		const putLegacy = (row: SqlRow) => {
+			const itemKey = textValue(row.item_key);
+			if (!legacy.has(itemKey)) {
+				const key = identity.canonical(itemKey);
+				const rows = legacyByProvider.get(key) ?? [];
+				rows.push({ itemKey, order: legacy.size });
+				legacyByProvider.set(key, rows);
+			}
+			legacy.set(itemKey, row);
+		};
+		for (const row of this.sql.exec<SqlRow>("SELECT * FROM legacy_manual_done")) putLegacy(row);
+		const states = new Map<string, { status: SqlRow[string]; at: string }>();
+		let loadedStates = false;
+		const effectiveStatus = (workId: string) => {
+			const keys = byWork.get(workId);
+			if (!keys?.size) return undefined;
+			if (!loadedStates) {
+				for (const row of this.sql.exec<SqlRow>(
+					"SELECT work_id,status,status_set_at FROM manual_state",
+				))
+					states.set(textValue(row.work_id), {
+						status: row.status,
+						at: textValue(row.status_set_at),
+					});
+				loadedStates = true;
+			}
+			const transitions: Array<{
+				status: SqlRow[string];
+				at: string;
+				ledger: number;
+				order: number;
+			}> = [];
+			for (const key of keys) {
+				for (const claim of byProvider.get(key) ?? []) {
+					const state = states.get(claim.workId);
+					if (state) transitions.push({ ...state, ledger: 0, order: claim.order });
+				}
+				for (const claim of legacyByProvider.get(key) ?? []) {
+					const row = legacy.get(claim.itemKey);
+					if (row)
+						transitions.push({
+							status: Number(row.done) === 1 ? "DONE" : "NOT_DONE",
+							at: textValue(row.marked_at),
+							ledger: 1,
+							order: claim.order,
+						});
+				}
+			}
+			transitions.sort(
+				(a, b) => b.at.localeCompare(a.at) || a.ledger - b.ledger || a.order - b.order,
+			);
+			return transitions[0]?.status;
+		};
+		return {
+			evidence,
+			byWork,
+			byProvider,
+			evidenceTitles,
+			legacy,
+			putLegacy,
+			states,
+			effectiveStatus,
+		};
+	}
+
 	private equivalenceMember(
 		key: string,
 		snapshot: ReturnType<SccRepository["completionSnapshot"]>,
+		lookup?: ReturnType<SccRepository["completionLookup"]>,
 	) {
 		const claims = snapshot.claims.get(snapshot.identity.canonical(key));
 		const direct = claims?.direct_done ?? false;
@@ -2968,18 +3083,20 @@ export class SccRepository {
 							key.slice(7),
 						),
 					)
-				: (one(
-						this.sql.exec<SqlRow>(
-							"SELECT title FROM legacy_manual_done WHERE item_key=?",
-							key,
-						),
-					) ??
-					one(
-						this.sql.exec<SqlRow>(
-							"SELECT observed_title AS title FROM work_evidence WHERE source_item_id=? LIMIT 1",
-							key,
-						),
-					));
+				: lookup
+					? (lookup.legacy.get(key) ?? lookup.evidenceTitles.get(key))
+					: (one(
+							this.sql.exec<SqlRow>(
+								"SELECT title FROM legacy_manual_done WHERE item_key=?",
+								key,
+							),
+						) ??
+						one(
+							this.sql.exec<SqlRow>(
+								"SELECT observed_title AS title FROM work_evidence WHERE source_item_id=? LIMIT 1",
+								key,
+							),
+						));
 		return {
 			identity_key: key,
 			title: textValue(row?.title) || key,
@@ -3005,17 +3122,23 @@ export class SccRepository {
 		before: ReturnType<SccRepository["equivalenceAliases"]>,
 		readCompletion: () => ReturnType<SccRepository["completionSnapshot"]>,
 		titles?: JsonRecord,
+		lookup?: ReturnType<SccRepository["completionLookup"]>,
 	) {
-		const member = (key: string) => ({
-			...this.equivalenceMember(key, readCompletion()),
-			...(typeof titles?.[key] === "string" ? { title: titles[key] } : {}),
-		});
-		const after = this.equivalenceAliases();
-		const root = (key: string, aliases: typeof before) =>
-			aliases.find((row) => row.alias_key === key)?.item_key ?? key;
-		const added = after.filter(
-			(row) => root(row.alias_key, before) !== root(row.item_key, before),
-		);
+		const members = new Map<string, ReturnType<SccRepository["equivalenceMember"]>>();
+		const member = (key: string) => {
+			const prior = members.get(key);
+			if (prior) return prior;
+			const value = {
+				...this.equivalenceMember(key, readCompletion(), lookup),
+				...(typeof titles?.[key] === "string" ? { title: titles[key] } : {}),
+			};
+			members.set(key, value);
+			return value;
+		};
+		const after = lookup ? this.equivalenceAliases() : [];
+		const rootsBefore = new Map(before.map((row) => [row.alias_key, row.item_key]));
+		const root = (key: string) => rootsBefore.get(key) ?? key;
+		const added = after.filter((row) => root(row.alias_key) !== root(row.item_key));
 		result.new_equivalence_links = added.map((row) => ({
 			from: member(row.item_key),
 			to: member(row.alias_key),
@@ -3070,11 +3193,28 @@ export class SccRepository {
 		}
 	}
 
+	private completionAliasIndex(
+		identity: CompletionIdentities,
+		aliases: ReturnType<SccRepository["equivalenceAliases"]>,
+	) {
+		const byRoot = new Map<string, string[]>();
+		const rootByAlias = new Map<string, string>();
+		for (const { alias_key, item_key } of aliases) {
+			const key = identity.canonical(alias_key);
+			if (!rootByAlias.has(key)) rootByAlias.set(key, item_key);
+			const members = byRoot.get(item_key) ?? [];
+			members.push(alias_key);
+			byRoot.set(item_key, members);
+		}
+		return { byRoot, rootByAlias };
+	}
+
 	private applyEquivalenceLink(
 		input: JsonRecord,
 		updatedBy: string,
 		now: string,
 		identity: CompletionIdentities,
+		lookup: ReturnType<SccRepository["completionLookup"]>,
 	): ReturnType<SccRepository["applyManualMutation"]> {
 		if (
 			!Array.isArray(input.item_keys) ||
@@ -3091,33 +3231,31 @@ export class SccRepository {
 		];
 		if (requested.length < 2) throw new Error("At least two distinct identities are required");
 		const aliases = this.equivalenceAliases();
-		const rootOf = (key: string) =>
-			aliases.find((row) => identity.canonical(row.alias_key) === key)?.item_key ?? key;
+		const { byRoot, rootByAlias } = this.completionAliasIndex(identity, aliases);
+		const physicalAliases = new Map(aliases.map((row) => [row.alias_key, row.item_key]));
+		const rootOf = (key: string) => rootByAlias.get(key) ?? key;
 		const roots = new Set(requested.map(rootOf));
 		const keys = new Set([
 			...requested,
 			...roots,
 			...aliases.filter((row) => roots.has(row.item_key)).map((row) => row.alias_key),
 		]);
-		const evidence = this.sql
-			.exec<SqlRow>("SELECT work_id,source_item_id FROM work_evidence")
-			.toArray();
+		const ownersByProvider = new Map<string, Set<SqlRow[string]>>();
+		for (const row of lookup.evidence) {
+			const key = identity.canonical(textValue(row.source_item_id));
+			const owners = ownersByProvider.get(key) ?? new Set<SqlRow[string]>();
+			owners.add(row.work_id);
+			ownersByProvider.set(key, owners);
+		}
+		const exactLinks = [...ownersByProvider].flatMap(([provider, owners]) =>
+			owners.size === 1 && /^schoology:(assignment|event):/.test(provider)
+				? [{ provider, work: `work:${[...owners][0]}` }]
+				: [],
+		);
 		let grew = true;
 		while (grew) {
 			const size = keys.size;
-			for (const row of evidence) {
-				const provider = identity.canonical(textValue(row.source_item_id));
-				const owners = new Set(
-					evidence
-						.filter(
-							(candidate) =>
-								identity.canonical(textValue(candidate.source_item_id)) ===
-								provider,
-						)
-						.map((candidate) => candidate.work_id),
-				);
-				if (owners.size !== 1 || !/^schoology:(assignment|event):/.test(provider)) continue;
-				const work = `work:${row.work_id}`;
+			for (const { provider, work } of exactLinks) {
 				if (keys.has(work) || keys.has(provider)) {
 					keys.add(work);
 					keys.add(provider);
@@ -3126,7 +3264,7 @@ export class SccRepository {
 			for (const key of [...keys]) {
 				const root = rootOf(key);
 				keys.add(root);
-				for (const alias of aliases) if (alias.item_key === root) keys.add(alias.alias_key);
+				for (const alias of byRoot.get(root) ?? []) keys.add(alias);
 			}
 			grew = keys.size !== size;
 		}
@@ -3172,25 +3310,21 @@ export class SccRepository {
 		);
 		let applicationRows = 0;
 		for (const key of keys) {
-			if (
-				!one(this.sql.exec("SELECT item_key FROM legacy_manual_done WHERE item_key=?", key))
-			) {
-				this.setLegacyManualDone(
-					{
-						item_key: key,
-						done: false,
-						title: textValue((input.titles as JsonRecord | undefined)?.[key]),
-						marked_at: now,
-						updated_at: now,
-					},
-					"INHERITED",
-				);
-				applicationRows++;
-			}
+			if (lookup.legacy.has(key)) continue;
+			const row = {
+				item_key: key,
+				done: false,
+				title: textValue((input.titles as JsonRecord | undefined)?.[key]),
+				marked_at: now,
+				updated_at: now,
+			};
+			this.setLegacyManualDone(row, "INHERITED");
+			lookup.putLegacy({ ...row, done: 0 });
+			applicationRows++;
 		}
 		for (const key of keys) {
 			if (key === root) continue;
-			if (aliases.some((row) => row.alias_key === key && row.item_key === root)) continue;
+			if (physicalAliases.get(key) === root) continue;
 			this.sql.exec(
 				"INSERT INTO completion_aliases(alias_key,item_key,created_at) VALUES (?,?,?) ON CONFLICT(alias_key) DO UPDATE SET item_key=excluded.item_key",
 				key,
@@ -3205,14 +3339,27 @@ export class SccRepository {
 		const anyDone = [...keys].some(directDone);
 		for (const key of keys) {
 			this.setCompletionProvenance(key, "INHERITED", anyDone && !directDone(key), now);
-			applicationRows += this.sql.exec(
+			const ledgerWrites = this.sql.exec(
 				"UPDATE legacy_manual_done SET done=?,updated_at=? WHERE item_key=? AND done<>?",
 				Number(anyDone),
 				now,
 				key,
 				Number(anyDone),
 			).rowsWritten;
-			if (key.startsWith("work:")) {
+			applicationRows += ledgerWrites;
+			const row = lookup.legacy.get(key);
+			if (ledgerWrites && row)
+				lookup.putLegacy({ ...row, done: Number(anyDone), updated_at: now });
+			if (
+				key.startsWith("work:") &&
+				(anyDone ||
+					one(
+						this.sql.exec(
+							"SELECT work_id FROM manual_state WHERE work_id=? AND status='DONE'",
+							key.slice(5),
+						),
+					))
+			) {
 				const change = this.applyManualMutation(
 					"set_work_status",
 					{ work_id: key.slice(5), status: anyDone ? "DONE" : "NOT_DONE" },
@@ -3220,6 +3367,7 @@ export class SccRepository {
 					now,
 					"INHERITED",
 					identity,
+					lookup,
 				);
 				applicationRows += change.applicationRows;
 				if (change.changed) {
@@ -3260,51 +3408,40 @@ export class SccRepository {
 		updatedBy: string,
 		now: string,
 		completionIdentity?: CompletionIdentities,
+		completionLookup?: ReturnType<SccRepository["completionLookup"]>,
 	) {
-		if (operation === "link_equivalence")
-			return this.applyEquivalenceLink(
-				input,
-				updatedBy,
-				now,
-				completionIdentity ?? this.completionIdentities(),
-			);
-		if (!["mark_done", "unmark_done", "set_work_status"].includes(operation))
+		if (
+			!["link_equivalence", "mark_done", "unmark_done", "set_work_status"].includes(operation)
+		)
 			return this.applyManualMutation(operation, input, updatedBy, now);
 		const identity = completionIdentity ?? this.completionIdentities();
-		const evidence = this.sql
-			.exec<SqlRow>("SELECT work_id,source_item_id FROM work_evidence")
-			.toArray();
+		const lookup = completionLookup ?? this.completionLookup(identity);
+		if (operation === "link_equivalence")
+			return this.applyEquivalenceLink(input, updatedBy, now, identity, lookup);
+		const evidence = lookup.evidence;
 		const ownersByKey = new Map<string, Set<string>>();
-		for (const row of evidence) {
-			if (!row.work_id || !row.source_item_id) continue;
-			const key = identity.canonical(textValue(row.source_item_id));
-			const owners = ownersByKey.get(key) ?? new Set<string>();
-			owners.add(textValue(row.work_id));
-			ownersByKey.set(key, owners);
-		}
+		for (const [key, claims] of lookup.byProvider)
+			ownersByKey.set(key, new Set(claims.map((claim) => claim.workId).filter(Boolean)));
 		const isWorkIdentity = (key: string) =>
 			ownersByKey.get(key)?.size === 1 || /^schoology:(assignment|event):/.test(key);
 		const workKeys = (id: string) => [
 			`work:${id}`,
-			...evidence
-				.filter((row) => row.work_id === id)
-				.map((row) => identity.canonical(textValue(row.source_item_id)))
-				.filter((key) => Boolean(key) && isWorkIdentity(key)),
+			...[...(lookup.byWork.get(id) ?? [])].filter(
+				(key) => Boolean(key) && isWorkIdentity(key),
+			),
 		];
 		const aliases = this.sql
 			.exec<{ alias_key: string; item_key: string }>(
 				"SELECT alias_key,item_key FROM completion_aliases",
 			)
 			.toArray();
-		const legacyKeys = this.sql
-			.exec<{ item_key: string }>("SELECT item_key FROM legacy_manual_done")
-			.toArray();
+		const { byRoot, rootByAlias } = this.completionAliasIndex(identity, aliases);
+		// The previous item_key-only scan used SQLite's binary primary-key order.
 		const physicalRoot = new Map(
-			legacyKeys.map((row) => [identity.canonical(row.item_key), row.item_key]),
+			[...lookup.legacy.keys()].sort().map((key) => [identity.canonical(key), key]),
 		);
 		const rootOf = (key: string) =>
-			aliases.find((row) => identity.canonical(row.alias_key) === identity.canonical(key))
-				?.item_key ??
+			rootByAlias.get(identity.canonical(key)) ??
 			physicalRoot.get(identity.canonical(key)) ??
 			key;
 		const clear = input.clear_equivalence === true;
@@ -3339,23 +3476,10 @@ export class SccRepository {
 		];
 		const existingRoot = [...primaryKeys, ...explicitKeys]
 			.map(rootOf)
-			.find(
-				(key) =>
-					aliases.some((row) => row.item_key === key) ||
-					one(
-						this.sql.exec(
-							"SELECT item_key FROM legacy_manual_done WHERE item_key=?",
-							key,
-						),
-					),
-			);
+			.find((key) => byRoot.has(key) || lookup.legacy.has(key));
 		const root = existingRoot ?? primaryKeys[0];
-		const linkedAlready = primaryKeys.some((key) =>
-			aliases.some(
-				(row) =>
-					identity.canonical(row.alias_key) === identity.canonical(key) ||
-					row.item_key === key,
-			),
+		const linkedAlready = primaryKeys.some(
+			(key) => rootByAlias.has(identity.canonical(key)) || byRoot.has(key),
 		);
 		const needsGroup = linkedAlready || explicitKeys.length > 0;
 		const provenanceBefore = this.completionProvenanceRows();
@@ -3407,6 +3531,7 @@ export class SccRepository {
 			now,
 			initialProvenance,
 			identity,
+			lookup,
 		);
 		let applicationRows = applied.applicationRows;
 		let changed = applied.changed;
@@ -3443,11 +3568,7 @@ export class SccRepository {
 			let mergedRows = 0;
 			if (explicitKeys.length)
 				for (const candidateRoot of new Set(keys.map(rootOf))) {
-					if (
-						candidateRoot === groupRoot ||
-						!legacyKeys.some((row) => row.item_key === candidateRoot)
-					)
-						continue;
+					if (candidateRoot === groupRoot || !lookup.legacy.has(candidateRoot)) continue;
 					mergedRows += this.sql.exec(
 						"UPDATE completion_aliases SET item_key=? WHERE item_key=?",
 						groupRoot,
@@ -3478,6 +3599,7 @@ export class SccRepository {
 				now,
 				preserveDirect ? "CLEAR" : "INHERITED",
 				identity,
+				lookup,
 			);
 			recordSecondary({ ...transition, changed: transition.changed || mergedRows > 0 });
 			groupRoot = String(transition.result.item_key);
@@ -3523,6 +3645,7 @@ export class SccRepository {
 					now,
 					preserveDirect ? "CLEAR" : "INHERITED",
 					identity,
+					lookup,
 				),
 			);
 		}
@@ -3547,27 +3670,24 @@ export class SccRepository {
 			changed = true;
 		}
 		for (const key of linkedKeys) {
-			const prior = one(
-				this.sql.exec<SqlRow>("SELECT * FROM legacy_manual_done WHERE item_key=?", key),
-			);
+			const prior = lookup.legacy.get(key);
 			const done = preserveDirect ? directBeforeClear(key) : status === "DONE";
 			// A directly completed alias needs its own ledger after unlink.
 			if (!prior && !(preserveDirect && done && !key.startsWith("work:"))) continue;
 			if (prior && Number(prior.done) === Number(done)) continue;
 			const entityKey = `legacy_manual_done:${key}`;
 			const priorEntityVersion = this.entityVersion(entityKey, null);
-			this.setLegacyManualDone(
-				{
-					item_key: key,
-					done,
-					marked_at: now,
-					note: textValue(prior?.note),
-					course_name: textValue(prior?.course_name),
-					title: textValue(prior?.title),
-					updated_at: now,
-				},
-				preserveDirect ? "CLEAR" : "INHERITED",
-			);
+			const row = {
+				item_key: key,
+				done,
+				marked_at: now,
+				note: textValue(prior?.note),
+				course_name: textValue(prior?.course_name),
+				title: textValue(prior?.title),
+				updated_at: now,
+			};
+			this.setLegacyManualDone(row, preserveDirect ? "CLEAR" : "INHERITED");
+			lookup.putLegacy({ ...row, done: Number(done) });
 			recordSecondary({
 				changed: true,
 				applicationRows: 1,
@@ -3656,6 +3776,7 @@ export class SccRepository {
 		now: string,
 		completionProvenance: CompletionProvenanceMode = "DIRECT",
 		completionIdentity?: CompletionIdentities,
+		lookup?: ReturnType<SccRepository["completionLookup"]>,
 	): {
 		changed: boolean;
 		applicationRows: number;
@@ -3801,19 +3922,19 @@ export class SccRepository {
 			if (requestedRestoreMarkedAt && !itemKey.startsWith("benchmark:"))
 				throw new Error("restore_marked_at is restricted to benchmark records");
 			const nextMarkedAt = requestedRestoreMarkedAt || markedAt;
-			if (changed)
-				this.setLegacyManualDone(
-					{
-						item_key: itemKey,
-						done,
-						marked_at: nextMarkedAt,
-						note,
-						course_name: courseName,
-						title,
-						updated_at: now,
-					},
-					completionProvenance,
-				);
+			if (changed) {
+				const row = {
+					item_key: itemKey,
+					done,
+					marked_at: nextMarkedAt,
+					note,
+					course_name: courseName,
+					title,
+					updated_at: now,
+				};
+				this.setLegacyManualDone(row, completionProvenance);
+				lookup?.putLegacy({ ...row, done: Number(done) });
+			}
 			for (const alias of newAliases)
 				this.sql.exec(
 					"INSERT INTO completion_aliases(alias_key,item_key,created_at) VALUES (?,?,?)",
@@ -3872,55 +3993,48 @@ export class SccRepository {
 			if (operation === "claim_assessment_prompt") {
 				const date = boundedText(input.assessment_date, "assessment_date", 10, true);
 				const clock = classificationClock(new Date(now));
-				const raw = buildSqliteContext(
+				if (
+					prior ||
+					date !== clock.day ||
+					clock.hour >= 15 ||
+					textValue(work.canonical_status).toUpperCase() === "ARCHIVED" ||
+					one(this.sql.exec("SELECT work_id FROM manual_state WHERE work_id = ?", workId))
+				)
+					throw new Error("ASSESSMENT_PROMPT_NOT_ELIGIBLE");
+				const candidateWork = readAssessmentPromptWork(
 					this.sql,
-					clock.day,
-					clock.day,
+					work,
 					clock.day,
 					new Date(now),
-					true,
-				).context;
-				// No completion writes: this atomically claims only notification metadata.
-				const candidateWork = [
-					...(raw.school_work as JsonRecord[]),
-					...((raw.college as JsonRecord).work_items as JsonRecord[]),
-				].find((w) => w.work_id === workId);
+				);
 				const title = candidateWork?.title ?? work.title;
-				const state = one(
-					this.sql.exec<SqlRow>("SELECT * FROM manual_state WHERE work_id=?", workId),
-				);
-				const identities = this.completionIdentities();
-				const keys = new Set(
-					((candidateWork?.provider_keys as string[]) ?? []).map((key) =>
-						identities.canonical(key),
-					),
-				);
-				const transitions = (raw.manual_done as JsonRecord[])
-					.filter((row) => keys.has(identities.canonical(String(row.item_key))))
-					.sort((a, b) => String(b.marked_at).localeCompare(String(a.marked_at)));
-				const overlay = state ? { done: state.status === "DONE" } : transitions[0];
+				const keys = (candidateWork?.provider_keys as string[]) ?? [];
+				const identities = keys.length ? this.completionIdentities() : undefined;
+				const variants = new Set(keys.flatMap((key) => identities?.variants(key) ?? [key]));
+				const overlay =
+					variants.size > 0 &&
+					one(
+						this.sql.exec(
+							"SELECT item_key FROM legacy_manual_done WHERE item_key IN (SELECT value FROM json_each(?)) LIMIT 1",
+							JSON.stringify([...variants]),
+						),
+					);
 				const provider =
 					((candidateWork?.provider_assignments as JsonRecord[]) ?? [])[0] ?? {};
 				const lifecycle = assessmentLifecycle(
-					resolvedAssignment(
-						{
-							...provider,
-							trusted_assessment: trustedCourseAssessment(candidateWork ?? work),
-							title,
-							work_id: workId,
-							requirement: candidateWork?.requirement,
-						},
-						overlay,
-					),
+					resolvedAssignment({
+						...provider,
+						trusted_assessment: trustedCourseAssessment(candidateWork ?? work),
+						title,
+						work_id: workId,
+						requirement: candidateWork?.requirement,
+					}),
 					String(candidateWork?.section_id ?? ""),
 					clock.day,
 					date,
 				);
 				if (
-					prior ||
 					!suggestsAssessment(title) ||
-					date !== clock.day ||
-					clock.hour >= 15 ||
 					(planningCalendarDate(candidateWork?.due_at ?? work.due_at) ||
 						String(work.assessment_date ?? "")) !== date ||
 					lifecycle.assessment_kind ||
@@ -4036,6 +4150,9 @@ export class SccRepository {
 			const priorVersion = this.entityVersion(
 				entityKey,
 				optionalVersion(input.expected_version),
+				entityKey === `work_note:${workId}`
+					? `manual_state:${workId}`
+					: `work_note:${workId}`,
 			);
 			const changed = priorNote !== note;
 			if (changed) {
@@ -4134,6 +4251,7 @@ export class SccRepository {
 			const priorVersion = this.entityVersion(
 				entityKey,
 				optionalVersion(input.expected_version),
+				`work_note:${workId}`,
 			);
 			const prior = one(
 				this.sql.exec<SqlRow>("SELECT * FROM manual_state WHERE work_id = ?", workId),
@@ -4141,33 +4259,9 @@ export class SccRepository {
 			const priorStatus = textValue(prior?.status) || "NOT_DONE";
 			// A newer compatibility transition or exact provider counterpart may have
 			// changed the effective state since this WorkItem's own override was stored.
-			const identity = completionIdentity ?? this.completionIdentities();
-			const keys = new Set(
-				this.sql
-					.exec<SqlRow>(
-						"SELECT source_item_id FROM work_evidence WHERE work_id = ?",
-						workId,
-					)
-					.toArray()
-					.map((row) => identity.canonical(textValue(row.source_item_id))),
-			);
-			const transitions = this.sql
-				.exec<SqlRow>(
-					"SELECT e.source_item_id, m.status, m.status_set_at FROM work_evidence e JOIN manual_state m ON m.work_id=e.work_id",
-				)
-				.toArray()
-				.filter((row) => keys.has(identity.canonical(textValue(row.source_item_id))))
-				.map((row) => ({ status: row.status, at: textValue(row.status_set_at) }));
-			for (const row of this.sql
-				.exec<SqlRow>("SELECT item_key,done,marked_at FROM legacy_manual_done")
-				.toArray())
-				if (keys.has(identity.canonical(textValue(row.item_key))))
-					transitions.push({
-						status: Number(row.done) === 1 ? "DONE" : "NOT_DONE",
-						at: textValue(row.marked_at),
-					});
-			transitions.sort((a, b) => b.at.localeCompare(a.at));
-			const effectiveStatus = transitions[0]?.status ?? priorStatus;
+			const completion =
+				lookup ?? this.completionLookup(completionIdentity ?? this.completionIdentities());
+			const effectiveStatus = completion.effectiveStatus(workId) ?? priorStatus;
 			const dueOverride = isoTimestamp(
 				input.due_override_at === undefined
 					? textValue(prior?.due_override_at) || null
@@ -4224,6 +4318,7 @@ export class SccRepository {
 					},
 					completionProvenance,
 				);
+			if (changed) completion.states.set(workId, { status, at: statusSetAt || now });
 			if (changed && annotation)
 				this.sql.exec("DELETE FROM work_notes WHERE work_id=?", workId);
 			const manualState = {
@@ -4601,12 +4696,17 @@ export class SccRepository {
 		};
 	}
 
-	private entityVersion(entityKey: string, expected: number | null): number {
+	private entityVersion(
+		entityKey: string,
+		expected: number | null,
+		previousKey = entityKey,
+	): number {
 		const current = Number(
 			one(
 				this.sql.exec<{ entity_version: number }>(
-					"SELECT entity_version FROM manual_entity_versions WHERE entity_key = ?",
+					"SELECT MAX(entity_version) AS entity_version FROM manual_entity_versions WHERE entity_key IN (?, ?)",
 					entityKey,
+					previousKey,
 				),
 			)?.entity_version ?? 0,
 		);

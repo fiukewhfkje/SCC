@@ -16,6 +16,7 @@ const json = (v: unknown): Row => {
 		return {};
 	}
 };
+const active = (row: Row) => row.active === 1 || row.active === true || row.active === "1";
 const day = (v: unknown) => Date.parse(text(v).slice(0, 10));
 
 export type BlackboardScope = "VERIFIED" | "OTHER_COURSE" | "UNVERIFIED";
@@ -71,13 +72,15 @@ export function blackboardScope(
 
 export function trustedBlackboardWorks(works: Row[], evidence: Row[], sources: Row[]): Row[] {
 	const independent = new Set(
-		sources.filter((s) => s.source_type !== "BLACKBOARD_ICS").map((s) => text(s.source_id)),
+		sources
+			.filter(
+				(s) => s.source_type !== "BLACKBOARD_ICS" && (s.active === undefined || active(s)),
+			)
+			.map((s) => text(s.source_id)),
 	);
 	const ids = new Set(
 		evidence
-			.filter(
-				(e) => (e.active === 1 || e.active === true) && independent.has(text(e.source_id)),
-			)
+			.filter((e) => active(e) && independent.has(text(e.source_id)))
 			.map((e) => text(e.work_id)),
 	);
 	return works.filter((w) => ids.has(text(w.work_id)) && w.canonical_status !== "ARCHIVED");
@@ -122,7 +125,14 @@ export function blackboardWorkScope(
 		trustedWorks.some((w) => w.work_id === work.work_id)
 	)
 		return "VERIFIED";
-	const claims = evidence.filter((e) => e.work_id === work.work_id);
+	const activeFeeds = new Set(
+		sources
+			.filter((source) => active(source) && bb.has(text(source.source_id)))
+			.map((source) => text(source.source_id)),
+	);
+	const claims = evidence.filter(
+		(e) => e.work_id === work.work_id && active(e) && activeFeeds.has(text(e.source_id)),
+	);
 	return claims.some((e) => {
 		const observation = {
 			title: e.observed_title,

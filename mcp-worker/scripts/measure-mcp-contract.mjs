@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { createServer } from "../src/index.ts";
@@ -15,28 +16,29 @@ const server = createServer(
 			getByName: () => ({
 				fetch: async (url, init) => {
 					reads++;
-					if (String(url).includes("/phase4/context")) {
+					if (String(url).includes("/context/planning-v4")) {
 						const { from, to, today } = JSON.parse(init.body);
 						return Response.json({
 							context: {
 								target: { today, requested_range: { from, to } },
-								configured_courses: [
-									{ section_id: "1000000003", course_name: "CSA" },
-								],
-								source_context: [source],
-								source_health: [],
-								manual_done: [],
-								manual_tasks: [],
-								todos: [],
-								college: {
-									courses: [],
-									sources: [],
-									work_items: [],
-									reconciliation: [],
-									integrity: { ok: true },
+								view: "planning",
+								timezone: "America/New_York",
+								planning_contract_version: "4.0",
+								planning_evidence: {
+									courses: [{
+										kind: "SCHOOL",
+										section_id: source.section_id,
+										course_name: "CSA",
+										teacher_sources: [{ rows: [source] }],
+									}],
+									general_todos: [],
 								},
+								coverage_state: "COMPLETE",
+								system_health: "HEALTHY",
+								coverage_warnings: [],
 							},
-							snapshot: {},
+							timing_ms: {},
+							read_metrics: { queries: 1 },
 						});
 					}
 					if (String(url).includes("/phase4/integrity"))
@@ -76,6 +78,7 @@ for (const name of ["get_context", "diagnose_system", "check_integrity"]) {
 			name,
 			arguments: name === "get_context" ? { from: "2026-09-03", to: "2026-09-03" } : {},
 		});
+		assert.ok(!result.isError, `${name}: MCP result was an error`);
 		times.push(performance.now() - start);
 	}
 	const bytes = Buffer.byteLength(JSON.stringify(result));

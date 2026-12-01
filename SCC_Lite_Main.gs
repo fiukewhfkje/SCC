@@ -1,4 +1,7 @@
-/** Retired HOME storage web app. All application authority lives in SQLite. */
+/**
+ * Retired HOME storage web app. The Worker owns SQLite application state and scheduling.
+ * The separate SCHOOL Apps Script reads Docs and Sheets on request from the Worker relay.
+ */
 function doGet() { return sccRetiredResponse_(); }
 function doPost() { return sccRetiredResponse_(); }
 function sccRetiredResponse_() {

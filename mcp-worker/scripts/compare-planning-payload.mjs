@@ -5,6 +5,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 import { fastPlanningContext } from "../src/fast-context.ts";
 import { compactPlanningPayload, expandPlanningPayload } from "../src/planning-payload.ts";
 import { outputSchemas } from "../src/mcp-contract.ts";
@@ -37,7 +38,7 @@ try {
 	);
 	const before = reference(detailed),
 		after = compactPlanningPayload(fastPlanningContext(detailed));
-	assert.deepEqual(expandPlanningPayload(after), before, "unexplained change to a golden fact");
+	assert.ok(isDeepStrictEqual(expandPlanningPayload(after), before), "unexplained change to a golden fact");
 	const schema = outputSchemas.get_context.safeParse({ ...input.structuredContent, data: after });
 	assert.ok(schema.success, "optimized MCP output schema");
 	const report = {
@@ -59,8 +60,8 @@ try {
 		},
 		schema_valid: true,
 	};
+	if (process.argv[3]) fs.writeFileSync(process.argv[3], JSON.stringify(after), { flag: "wx", mode: 0o600 });
 	console.log(JSON.stringify(report, null, 2));
-	if (process.argv[3]) fs.writeFileSync(process.argv[3], JSON.stringify(after), { mode: 0o600 });
 } finally {
 	fs.rmSync(temp, { recursive: true, force: true });
 }

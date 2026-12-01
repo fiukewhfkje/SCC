@@ -1,3 +1,4 @@
+import { isSqlMutation } from "./readonly-sql.ts";
 import { WriteBudgetAlerter, type WriteBudgetAlertTransport } from "./write-budget-alerts.ts";
 
 export type WriteBudgetProfileName = "PAID_MIGRATION" | "FREE";
@@ -72,14 +73,9 @@ export type WriteBudgetReport = WriteBudgetStatus & {
 };
 
 type BudgetScope = {
-	operation: WriteBudgetOperation;
-	usageBefore: number;
-	reservedRows: number;
 	rowsWritten: number;
 };
 
-const MUTATION_SQL =
-	/\b(?:INSERT|UPDATE|DELETE|REPLACE|CREATE|ALTER|DROP|VACUUM|REINDEX|ANALYZE)\b/i;
 const ACCOUNTING_WRITES_PER_OPERATION = 2;
 
 export function parseWriteBudgetProfile(value: unknown): WriteBudgetProfileName {
@@ -98,11 +94,6 @@ function modeFor(profile: WriteBudgetProfileName, usedRows: number): WriteBudget
 	if (usedRows >= limits.degraded) return "DEGRADED";
 	if (usedRows >= limits.warning) return "WARNING";
 	return "NORMAL";
-}
-
-function isMutation(query: string): boolean {
-	const normalized = query.replace(/--[^\n]*/g, " ");
-	return MUTATION_SQL.test(normalized) || /\bPRAGMA\s+[A-Za-z_]+\s*=/i.test(normalized);
 }
 
 function budgetError(
@@ -160,7 +151,7 @@ export class WriteBudgetGuard {
 				query: string,
 				...bindings: SqlValue[]
 			): SqlStorageCursor<T> => {
-				if (isMutation(query) && !this.scope) {
+				if (!this.scope && isSqlMutation(query)) {
 					const error = budgetError(
 						"WRITE_BUDGET_STATE_INVALID",
 						{},
@@ -269,9 +260,6 @@ export class WriteBudgetGuard {
 			);
 
 		const scope: BudgetScope = {
-			operation,
-			usageBefore: before.used_rows,
-			reservedRows,
 			rowsWritten: 0,
 		};
 		this.scope = scope;
@@ -349,7 +337,12 @@ export class WriteBudgetGuard {
 		const now = input.now ?? new Date();
 		const current = currentPeriod(this.profile, now);
 		if (input.period !== current) throw new Error("WRITE_BUDGET_RECOVERY_PERIOD_INVALID");
-		if (!Number.isSafeInteger(input.usedRows) || input.usedRows < 0)
+		const recoveredUsage = input.usedRows + 1;
+		if (
+			!Number.isSafeInteger(input.usedRows) ||
+			input.usedRows < 0 ||
+			!Number.isSafeInteger(recoveredUsage)
+		)
 			throw new Error("WRITE_BUDGET_RECOVERY_USAGE_INVALID");
 		const reason = input.reason.trim().slice(0, 500);
 		const actor = input.actor.trim().slice(0, 120);
@@ -367,7 +360,7 @@ export class WriteBudgetGuard {
 			 last_recovery_actor = excluded.last_recovery_actor`,
 			this.profile,
 			input.period,
-			input.usedRows + 1,
+			recoveredUsage,
 			timestamp,
 			timestamp,
 			timestamp,

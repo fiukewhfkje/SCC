@@ -120,6 +120,8 @@ function validSourceOrder(value: unknown): value is number[] {
 }
 
 export function compareCollectorItems(left: CollectorItem, right: CollectorItem): number {
+	if (!left.source_order && right.source_order) return 1;
+	if (left.source_order && !right.source_order) return -1;
 	if (left.source_order && right.source_order) {
 		const width = Math.max(left.source_order.length, right.source_order.length);
 		for (let index = 0; index < width; index += 1) {

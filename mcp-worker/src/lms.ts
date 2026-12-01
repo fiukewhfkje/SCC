@@ -62,6 +62,7 @@ export function redactIcsLocation(value: string): string {
 
 function unfoldIcs(text: string): string[] {
 	const lines = String(text || "")
+		.replace(/^\uFEFF/, "")
 		.replace(/\r\n/g, "\n")
 		.replace(/\r/g, "\n")
 		.split("\n");
@@ -251,11 +252,8 @@ export function parseBlackboardIcs(
 	defaultTimeZone = "America/New_York",
 ): ParsedBlackboardIcs {
 	const lines = unfoldIcs(text);
-	if (
-		!lines.some((line) => line.toUpperCase() === "BEGIN:VCALENDAR") ||
-		!lines.some((line) => line.toUpperCase() === "END:VCALENDAR")
-	)
-		throw new Error("Blackboard ICS calendar envelope is malformed");
+	const stack: string[] = [];
+	let closed = false;
 
 	let ttlSeconds = DEFAULT_ICS_TTL_SECONDS;
 	const events: BlackboardIcsEvent[] = [];
@@ -263,15 +261,31 @@ export function parseBlackboardIcs(
 	let current: Record<string, { params: Record<string, string>; value: string }> | null = null;
 	for (const line of lines) {
 		if (!line) continue;
-		if (line.toUpperCase() === "BEGIN:VEVENT") {
-			if (current) throw new Error("Blackboard ICS contains nested VEVENT records");
-			current = {};
+		const property = parseContentLine(line);
+		const parent = stack[stack.length - 1];
+		if (property.name === "BEGIN") {
+			const component = property.value.toUpperCase();
+			if (
+				closed ||
+				!/^[A-Z0-9-]+$/.test(component) ||
+				(component === "VCALENDAR" ? parent !== undefined : parent === undefined) ||
+				(component === "VEVENT" && parent !== "VCALENDAR") ||
+				(component === "VALARM" && parent !== "VEVENT" && parent !== "VTODO")
+			)
+				throw new Error("Blackboard ICS calendar envelope is malformed");
+			stack.push(component);
+			if (component === "VEVENT") current = {};
 			continue;
 		}
-		if (line.toUpperCase() === "END:VEVENT") {
+		if (property.name === "END") {
+			const component = property.value.toUpperCase();
+			if (stack.pop() !== component)
+				throw new Error("Blackboard ICS calendar envelope is malformed");
+			if (component === "VCALENDAR") closed = true;
+			if (component !== "VEVENT") continue;
 			if (!current) throw new Error("Blackboard ICS contains an unmatched END:VEVENT");
 			const uid = unescapeIcsText(current.UID?.value || "").trim();
-			const title = unescapeIcsText(current.SUMMARY?.value || "").trim();
+			const title = redactIcsText(unescapeIcsText(current.SUMMARY?.value || ""));
 			if (!uid || !title || !current.DTSTART)
 				throw new Error("Blackboard ICS event is missing UID, SUMMARY, or DTSTART");
 			const start = parseIcsDateTime(
@@ -317,11 +331,13 @@ export function parseBlackboardIcs(
 			current = null;
 			continue;
 		}
-		const property = parseContentLine(line);
-		if (property.name === "X-PUBLISHED-TTL") ttlSeconds = parseTtlSeconds(property.value);
-		if (current) current[property.name] = { params: property.params, value: property.value };
+		if (!parent) throw new Error("Blackboard ICS calendar envelope is malformed");
+		if (parent === "VCALENDAR" && property.name === "X-PUBLISHED-TTL")
+			ttlSeconds = parseTtlSeconds(property.value);
+		if (parent === "VEVENT" && current)
+			current[property.name] = { params: property.params, value: property.value };
 	}
-	if (current) throw new Error("Blackboard ICS contains an unterminated VEVENT");
+	if (!closed || stack.length) throw new Error("Blackboard ICS calendar envelope is malformed");
 	events.sort(
 		(left, right) =>
 			left.due_at.localeCompare(right.due_at) || left.uid.localeCompare(right.uid),
@@ -343,5 +359,3 @@ export function filterIcsEvents(
 		return dateKey >= from && dateKey <= to;
 	});
 }
-
-export const ICS_DEFAULT_TTL_SECONDS = DEFAULT_ICS_TTL_SECONDS;

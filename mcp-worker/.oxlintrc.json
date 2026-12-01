@@ -8,6 +8,7 @@
 	},
 	"rules": {
 		"no-debugger": "off",
+		"no-underscore-dangle": ["warn", { "allow": ["_meta"] }],
 		"no-unused-vars": [
 			"error",
 			{

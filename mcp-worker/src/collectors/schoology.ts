@@ -41,13 +41,20 @@ export class SchoologyCollectorError extends Error {
 	readonly status: number | null;
 	readonly code: string;
 	readonly retryAfterSeconds: number | null;
+	readonly receivedAt: number;
 
-	constructor(status: number | null, code: string, retryAfterSeconds: number | null = null) {
+	constructor(
+		status: number | null,
+		code: string,
+		retryAfterSeconds: number | null = null,
+		receivedAt = Date.now(),
+	) {
 		super(code);
 		this.name = "SchoologyCollectorError";
 		this.status = status;
 		this.code = code;
 		this.retryAfterSeconds = retryAfterSeconds;
+		this.receivedAt = receivedAt;
 	}
 }
 function isRecord(value: unknown): value is JsonRecord {
@@ -74,14 +81,16 @@ function base64(value: ArrayBuffer): string {
 	return btoa(binary);
 }
 
+const compareAscii = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
 function normalizedParameters(url: URL, oauth: Record<string, string>): string {
 	const pairs = [...url.searchParams.entries(), ...Object.entries(oauth)].map(
 		([key, value]) => [percentEncode(key), percentEncode(value)] as const,
 	);
 	pairs.sort(([leftKey, leftValue], [rightKey, rightValue]) =>
 		leftKey === rightKey
-			? leftValue.localeCompare(rightValue)
-			: leftKey.localeCompare(rightKey),
+			? compareAscii(leftValue, rightValue)
+			: compareAscii(leftKey, rightKey),
 	);
 	return pairs.map(([key, value]) => `${key}=${value}`).join("&");
 }
@@ -114,7 +123,7 @@ export async function buildSchoologyAuthorizationHeader(
 	const signature = base64(await crypto.subtle.sign("HMAC", key, textEncoder.encode(baseString)));
 	return `OAuth ${[
 		["realm", "Schoology API"],
-		...Object.entries(oauth).sort(([left], [right]) => left.localeCompare(right)),
+		...Object.entries(oauth).sort(([left], [right]) => compareAscii(left, right)),
 		["oauth_signature", signature],
 	]
 		.map(([name, value]) => `${name}="${percentEncode(value)}"`)
@@ -141,6 +150,8 @@ function safeCode(value: unknown): string {
 }
 
 async function parseResponse(response: Response): Promise<JsonRecord> {
+	const receivedAt = Date.now();
+	const retryAfter = retryAfterSeconds(response.headers.get("Retry-After"), receivedAt);
 	let body: string;
 	try {
 		body = await readBoundedText(response, MAX_RESPONSE_CHARS);
@@ -148,20 +159,34 @@ async function parseResponse(response: Response): Promise<JsonRecord> {
 		throw new SchoologyCollectorError(
 			response.status,
 			error instanceof ResponseTooLargeError ? "response_too_large" : "network_error",
+			retryAfter,
+			receivedAt,
 		);
 	}
 	let value: unknown;
 	try {
 		value = JSON.parse(body);
 	} catch {
-		throw new SchoologyCollectorError(response.status, "malformed_response");
+		throw new SchoologyCollectorError(
+			response.status,
+			"malformed_response",
+			retryAfter,
+			receivedAt,
+		);
 	}
-	if (!isRecord(value)) throw new SchoologyCollectorError(response.status, "malformed_response");
+	if (!isRecord(value))
+		throw new SchoologyCollectorError(
+			response.status,
+			"malformed_response",
+			retryAfter,
+			receivedAt,
+		);
 	if (!response.ok)
 		throw new SchoologyCollectorError(
 			response.status,
 			safeCode(value.error ?? value.code),
-			retryAfterSeconds(response.headers.get("Retry-After")),
+			retryAfter,
+			receivedAt,
 		);
 	return value;
 }
@@ -228,12 +253,23 @@ async function getAll(
 	const visited = new Set<string>();
 	const rows: JsonRecord[] = [];
 	for (let page = 0; next && page < MAX_PAGES; page += 1) {
-		const url = new URL(next, baseUrl(input.base_url));
+		const url: URL = new URL(next, baseUrl(input.base_url));
 		if (!url.searchParams.has("limit")) url.searchParams.set("limit", "200");
 		if (visited.has(url.toString())) throw new SchoologyCollectorError(200, "pagination_loop");
 		visited.add(url.toString());
 		const payload = await schoologyGet(url.toString(), input, input);
-		rows.push(...collection(payload, key));
+		const pageRows = collection(payload, key);
+		const total = Number(payload.total ?? 0);
+		const siblingKeys =
+			key === "assignment" ? ["discussion", "assessment", "external_tool", "grade_item"] : [];
+		const hasExpectedKey =
+			Object.prototype.hasOwnProperty.call(payload, key) ||
+			siblingKeys.some((candidate) =>
+				Object.prototype.hasOwnProperty.call(payload, candidate),
+			);
+		if (total > 0 && !pageRows.length && !hasExpectedKey)
+			throw new SchoologyCollectorError(200, "malformed_collection");
+		rows.push(...pageRows);
 		if (rows.length > MAX_ITEMS) throw new SchoologyCollectorError(200, "collection_too_large");
 		const links = isRecord(payload.links) ? payload.links : {};
 		const linkedNext =
@@ -242,7 +278,16 @@ async function getAll(
 				: typeof links.next_page === "string"
 					? links.next_page
 					: null;
-		next = linkedNext;
+		if (linkedNext) next = linkedNext;
+		else if (
+			key !== "assignment" &&
+			total > rows.length &&
+			pageRows.length > 0 &&
+			pageRows.length >= Number(url.searchParams.get("limit") || 200)
+		) {
+			url.searchParams.set("start", String(rows.length));
+			next = url.toString();
+		} else next = null;
 	}
 	if (next) throw new SchoologyCollectorError(200, "pagination_limit_exceeded");
 	return rows;
@@ -271,8 +316,25 @@ function normalizedItem(
 	keys: string[],
 	fallbackScope?: string,
 ): CollectorItem {
-	const id = identifier(row.id) ?? identifier(row.uid) ?? identifier(row.assignment_id);
+	const id =
+		identifier(row.id) ??
+		identifier(row.uid) ??
+		identifier(row.assignment_id) ??
+		(prefix === "section" ? identifier(row.section_id) : null);
 	if (!id) throw new SchoologyCollectorError(200, `${prefix}_missing_id`);
+	if (prefix === "assignment" || prefix === "event") {
+		const date = prefix === "assignment" ? row.due : row.start;
+		if (
+			typeof row.title !== "string" ||
+			!row.title.trim() ||
+			(date !== undefined &&
+				date !== null &&
+				typeof date !== "string" &&
+				typeof date !== "number" &&
+				typeof date !== "boolean")
+		)
+			throw new SchoologyCollectorError(200, `malformed_${prefix}`);
+	}
 	return {
 		item_id: `schoology:${prefix}:${fallbackScope ? `${fallbackScope}:` : ""}${id}`,
 		kind: `SCHOOLOGY_${prefix.toUpperCase()}`,
@@ -308,7 +370,8 @@ function errorRecord(error: SchoologyCollectorError): CollectorError {
 }
 
 export async function collectSchoology(input: SchoologyCollectorInput): Promise<CollectorResult> {
-	const observedAt = input.observed_at ?? new Date().toISOString();
+	const startedAt = Date.now();
+	const observedAt = input.observed_at ?? new Date(startedAt).toISOString();
 	const source = {
 		provider: "SCHOOLOGY" as const,
 		source_id: input.source_id,
@@ -364,7 +427,21 @@ export async function collectSchoology(input: SchoologyCollectorInput): Promise<
 			),
 		];
 		const errors: CollectorError[] = [];
-		for (const sectionId of [...new Set(sectionIds)].slice(0, 50)) {
+		const uniqueSections = [...new Set(sectionIds)];
+		if (uniqueSections.length > 50)
+			errors.push(collectorError("section_limit_exceeded", 200, false));
+		let retryAfter: number | null = null;
+		const addError = (error: unknown) => {
+			const providerError = asCollectorError(error);
+			errors.push(errorRecord(providerError));
+			if (providerError.retryAfterSeconds !== null)
+				retryAfter = Math.max(
+					retryAfter ?? 0,
+					providerError.retryAfterSeconds +
+						Math.floor((providerError.receivedAt - startedAt) / 1000),
+				);
+		};
+		for (const sectionId of uniqueSections.slice(0, 50)) {
 			try {
 				const assignments = await getAll(
 					`/v1/sections/${encodeURIComponent(sectionId)}/grade_items`,
@@ -404,7 +481,7 @@ export async function collectSchoology(input: SchoologyCollectorInput): Promise<
 					),
 				);
 			} catch (error) {
-				errors.push(errorRecord(asCollectorError(error)));
+				addError(error);
 			}
 		}
 		try {
@@ -431,7 +508,7 @@ export async function collectSchoology(input: SchoologyCollectorInput): Promise<
 				),
 			);
 		} catch (error) {
-			errors.push(errorRecord(asCollectorError(error)));
+			addError(error);
 		}
 		const freshnessSeconds = Math.max(60, input.freshness_target_seconds ?? 1_800);
 		return createCollectorResult({
@@ -455,7 +532,7 @@ export async function collectSchoology(input: SchoologyCollectorInput): Promise<
 				).toISOString(),
 				last_modified: null,
 				etag: null,
-				retry_after_seconds: null,
+				retry_after_seconds: retryAfter,
 				errors,
 			},
 			previous_fingerprint: input.previous_fingerprint,
@@ -475,7 +552,11 @@ export async function collectSchoology(input: SchoologyCollectorInput): Promise<
 				fresh_until: null,
 				last_modified: null,
 				etag: null,
-				retry_after_seconds: providerError.retryAfterSeconds,
+				retry_after_seconds:
+					providerError.retryAfterSeconds === null
+						? null
+						: providerError.retryAfterSeconds +
+							Math.floor((providerError.receivedAt - startedAt) / 1000),
 				errors: [errorRecord(providerError)],
 			},
 		});

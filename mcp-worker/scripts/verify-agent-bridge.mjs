@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 import { createRequire } from "node:module";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -94,7 +95,10 @@ try {
 		delete copy.data?.timing_ms;
 		return copy;
 	};
-	assert.deepEqual(stable(mcp.structuredContent), stable(context));
+	assert.ok(
+		isDeepStrictEqual(stable(mcp.structuredContent), stable(context)),
+		"MCP and REST context differ after removing timestamps and timings",
+	);
 	const query = await client.callTool({
 		name: "query_database_readonly",
 		arguments: { sql: "SELECT 1" },
@@ -114,9 +118,12 @@ try {
 	assert.equal(health.structuredContent.ok, true);
 	const mcpDiagnostic = await client.callTool({ name: "diagnostics", arguments: {} });
 	assert.ok(!mcpDiagnostic.isError);
-	assert.deepEqual(
-		{ ...mcpDiagnostic.structuredContent.data, generated_at: null },
-		{ ...diagnostic, generated_at: null },
+	assert.ok(
+		isDeepStrictEqual(
+			{ ...mcpDiagnostic.structuredContent.data, generated_at: null },
+			{ ...diagnostic, generated_at: null },
+		),
+		"MCP and REST diagnostics differ after removing generated_at",
 	);
 	console.log(
 		JSON.stringify(
@@ -128,10 +135,7 @@ try {
 					notification: diagnostic.notification,
 					worker_version: diagnostic.worker_version,
 					integrity_ok: diagnostic.integrity_ok,
-					issues: diagnostic.issues.map((i) => ({
-						issue_id: i.issue_id,
-						evidence: i.evidence,
-					})),
+					issues: diagnostic.issues.map((i) => i.issue_id),
 				},
 				endpoint: origin + "/agent/mcp",
 				authenticated_rest: true,
@@ -139,9 +143,9 @@ try {
 				canonical_permissions_and_user_confirmation: true,
 				repeated_poll_quiet: true,
 				invalid_cursor_reset: true,
-				context_bytes: JSON.stringify(context).length,
+				context_bytes: Buffer.byteLength(JSON.stringify(context), "utf8"),
 				cursor_bytes: baseline.next_cursor.length,
-				coverage_state: context.coverage_state,
+				coverage_state: context.data.coverage_state,
 				tools: tools.map((t) => t.name),
 			},
 			null,

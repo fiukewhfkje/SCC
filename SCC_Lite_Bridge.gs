@@ -1,14 +1,27 @@
 /** SCHOOL-account read-only provider bridge. Cloudflare owns scheduling and SQLite ingestion. */
-var SCC_LITE_BRIDGE = Object.freeze({TIMEZONE: 'America/New_York'});
+var SCC_LITE_BRIDGE = Object.freeze({
+  TIMEZONE: 'America/New_York',
+  MAX_ROWS: 2000,
+  MAX_COLUMNS: 200,
+  // Match the Worker's SCHOOL bridge response limit.
+  MAX_RESPONSE_CHARS: 2000000,
+  SHEET_BATCH_CELLS: 1000
+});
 
 function doPost(e) {
-  var expected = PropertiesService
-    .getScriptProperties()
-    .getProperty('BRIDGE_SECRET');
-
-  var body = JSON.parse(
-    (e.postData && e.postData.contents) || '{}'
-  );
+  var body;
+  try {
+    body = JSON.parse(e && e.postData && e.postData.contents);
+    if (Object.prototype.toString.call(body) !== '[object Object]') throw new Error();
+  } catch (ignored) {
+    return bridgeJsonOutput_({
+      ok: false,
+      contract_version: 1,
+      code: 'INVALID_REQUEST_BODY',
+      error: 'A JSON object is required.'
+    });
+  }
+  var expected = PropertiesService.getScriptProperties().getProperty('BRIDGE_SECRET');
 
   if (!expected || body.secret !== expected) {
     return bridgeJsonOutput_({
@@ -65,15 +78,28 @@ function bridgeCollectSource_(target) {
       ['DOC', 'SHEET'].indexOf(sourceType) === -1) {
     throw new Error('Invalid collect_source target.');
   }
-  var extracted = bridgeExtractSource_(fileId, sourceType);
-  if ((extracted.blocks || []).length > 2000) throw new Error('Source block limit exceeded; incomplete extraction.');
-  var items = (extracted.blocks || []).map(function(block, index) {
-    if (Array.isArray(block.cells) && block.cells.length > 200) throw new Error('Source cell limit exceeded; incomplete extraction.');
+  var result = {
+    ok: true,
+    contract_version: 1,
+    items: [],
+    provider_metadata: {file_id: fileId, title: '', source_type: sourceType}
+  };
+  var responseChars = JSON.stringify(result).length;
+  function checkResponseSize() {
+    if (responseChars > SCC_LITE_BRIDGE.MAX_RESPONSE_CHARS) {
+      throw new Error('Source response limit exceeded; incomplete extraction.');
+    }
+  }
+  function addBlock(block, index) {
+    if (index >= SCC_LITE_BRIDGE.MAX_ROWS) throw new Error('Source block limit exceeded; incomplete extraction.');
     var cells = Array.isArray(block.cells) ? block.cells : null;
-    return {
+    if (cells && cells.length > SCC_LITE_BRIDGE.MAX_COLUMNS) throw new Error('Source cell limit exceeded; incomplete extraction.');
+    var content = cells ? {cells: cells} : {text: String(block.text || '')};
+    if (cells ? !cells.length : !content.text) return;
+    var item = {
       item_id: 'school-google:' + fileId + ':' + index,
       kind: cells ? 'GOOGLE_SHEET_ROW' : 'GOOGLE_DOC_BLOCK',
-      content: cells ? {cells: cells} : {text: String(block.text || '')},
+      content: content,
       source_order: [index],
       provider_metadata: {
         block_kind: String(block.kind || ''),
@@ -84,19 +110,16 @@ function bridgeCollectSource_(target) {
         sheet_name: String(block.sheetName || '')
       }
     };
-  }).filter(function(item) {
-    return item.content.cells ? item.content.cells.length : item.content.text;
-  });
-  return {
-    ok: true,
-    contract_version: 1,
-    items: items,
-    provider_metadata: {
-      file_id: fileId,
-      title: String(extracted.title || ''),
-      source_type: String(extracted.googleType || sourceType)
-    }
-  };
+    responseChars += JSON.stringify(item).length + (result.items.length ? 1 : 0);
+    checkResponseSize();
+    result.items.push(item);
+  }
+  var extracted = bridgeExtractSource_(fileId, sourceType, addBlock);
+  (extracted.blocks || []).forEach(addBlock);
+  result.provider_metadata.title = String(extracted.title || '');
+  responseChars += JSON.stringify(result.provider_metadata.title).length - 2;
+  checkResponseSize();
+  return result;
 }
 
 function bridgeJsonOutput_(value) {
@@ -104,19 +127,8 @@ function bridgeJsonOutput_(value) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
-function bridgeExtractSource_(fileId, requestedType) {
-  var types = requestedType && requestedType !== 'UNKNOWN' ? [requestedType] : ['DOC', 'SHEET', 'SLIDES'];
-  var lastError = null;
-  for (var index = 0; index < types.length; index += 1) {
-    try {
-      if (types[index] === 'DOC') return bridgeExtractDocument_(fileId);
-      if (types[index] === 'SHEET') return bridgeExtractSheet_(fileId);
-      if (types[index] === 'SLIDES') return bridgeExtractSlides_(fileId);
-    } catch (error) {
-      lastError = error;
-    }
-  }
-  throw lastError || new Error('Unsupported Google Workspace source type.');
+function bridgeExtractSource_(fileId, requestedType, addBlock) {
+  return requestedType === 'DOC' ? bridgeExtractDocument_(fileId) : bridgeExtractSheet_(fileId, addBlock);
 }
 
 function bridgeExtractDocument_(fileId) {
@@ -125,7 +137,7 @@ function bridgeExtractDocument_(fileId) {
   var tabs = document.getTabs && document.getTabs();
   if (tabs && tabs.length) tabs.forEach(function(tab) { bridgeReadDocumentTab_(tab, [], blocks); });
   else bridgeReadDocumentContainer_(document.getBody(), blocks);
-  return {googleType: 'DOC', title: document.getName(), blocks: blocks};
+  return {title: document.getName(), blocks: blocks};
 }
 
 function bridgeReadDocumentTab_(tab, parentTitles, output) {
@@ -168,60 +180,43 @@ function bridgeReadDocumentContainer_(container, output, tabLabel) {
   }
 }
 
-function bridgeExtractSheet_(fileId) {
+function bridgeExtractSheet_(fileId, addBlock) {
   var spreadsheet = SpreadsheetApp.openById(fileId);
-  var blocks = [];
+  var scannedRows = 0;
+  var blockIndex = 0;
   spreadsheet.getSheets().forEach(function(sheet) {
     var lastRow = sheet.getLastRow();
     var lastColumn = sheet.getLastColumn();
     if (!lastRow || !lastColumn) return;
-    var values = sheet.getRange(1, 1, lastRow, lastColumn).getValues();
-    var display = sheet.getRange(1, 1, lastRow, lastColumn).getDisplayValues();
-    for (var rowIndex = 0; rowIndex < display.length; rowIndex += 1) {
-      var cells = display[rowIndex].slice();
-      while (cells.length && cells[cells.length - 1] === '') cells.pop();
-      if (!cells.length) continue;
-      var anchor = '';
-      for (var cellIndex = 0; cellIndex < Math.min(3, cells.length); cellIndex += 1) {
-        var valueDate = bridgeDateKeyFromValue_(values[rowIndex][cellIndex]);
-        if (valueDate) { anchor = valueDate; break; }
-        if (!anchor && cells[cellIndex]) anchor = cells[cellIndex];
+    scannedRows += lastRow;
+    if (scannedRows > SCC_LITE_BRIDGE.MAX_ROWS) throw new Error('Source row limit exceeded; incomplete extraction.');
+    if (lastColumn > SCC_LITE_BRIDGE.MAX_COLUMNS) throw new Error('Source cell limit exceeded; incomplete extraction.');
+    var sheetName = sheet.getName();
+    var dateColumns = Math.min(lastColumn, 3);
+    var batchRows = Math.floor(SCC_LITE_BRIDGE.SHEET_BATCH_CELLS / lastColumn);
+    for (var firstRow = 1; firstRow <= lastRow; firstRow += batchRows) {
+      var rowCount = Math.min(batchRows, lastRow - firstRow + 1);
+      var range = sheet.getRange(firstRow, 1, rowCount, lastColumn);
+      var display = range.getDisplayValues();
+      var values = null;
+      for (var rowIndex = 0; rowIndex < display.length; rowIndex += 1) {
+        var cells = display[rowIndex];
+        while (cells.length && cells[cells.length - 1] === '') cells.pop();
+        if (!cells.length) continue;
+        if (!values) {
+          values = (dateColumns === lastColumn ? range : sheet.getRange(firstRow, 1, rowCount, dateColumns)).getValues();
+        }
+        var anchor = '';
+        for (var cellIndex = 0; cellIndex < Math.min(dateColumns, cells.length); cellIndex += 1) {
+          var valueDate = bridgeDateKeyFromValue_(values[rowIndex][cellIndex]);
+          if (valueDate) { anchor = valueDate; break; }
+          if (!anchor && cells[cellIndex]) anchor = cells[cellIndex];
+        }
+        addBlock({kind: 'SHEET_ROW', sheetName: sheetName, cells: cells, anchor: anchor}, blockIndex++);
       }
-      blocks.push({kind: 'SHEET_ROW', sheetName: sheet.getName(), cells: cells,
-        valueDates: values[rowIndex].map(bridgeDateKeyFromValue_), anchor: anchor,
-        text: '[Sheet: ' + sheet.getName() + ']\n' + cells.join('\t')});
     }
   });
-  return {googleType: 'SHEET', title: spreadsheet.getName(), blocks: blocks};
-}
-
-function bridgeExtractSlides_(fileId) {
-  var presentation = SlidesApp.openById(fileId);
-  var blocks = [];
-  presentation.getSlides().forEach(function(slide, index) {
-    var text = [];
-    slide.getPageElements().forEach(function(element) { bridgeReadSlideElement_(element, text); });
-    var combined = text.join('\n').trim();
-    if (combined) blocks.push({kind: 'SLIDE', anchor: text[0] || '', text: '[Slide ' + (index + 1) + ']\n' + combined});
-  });
-  return {googleType: 'SLIDES', title: presentation.getName(), blocks: blocks};
-}
-
-function bridgeReadSlideElement_(element, output) {
-  var type = element.getPageElementType();
-  if (type === SlidesApp.PageElementType.SHAPE) {
-    var shapeText = element.asShape().getText().asString();
-    if (shapeText) output.push(shapeText);
-  } else if (type === SlidesApp.PageElementType.TABLE) {
-    var table = element.asTable();
-    for (var row = 0; row < table.getNumRows(); row += 1) {
-      var cells = [];
-      for (var column = 0; column < table.getNumColumns(); column += 1) cells.push(table.getCell(row, column).getText().asString());
-      output.push(cells.join('\t'));
-    }
-  } else if (type === SlidesApp.PageElementType.GROUP) {
-    element.asGroup().getChildren().forEach(function(child) { bridgeReadSlideElement_(child, output); });
-  }
+  return {title: spreadsheet.getName()};
 }
 
 function bridgeDateKeyFromValue_(value) {

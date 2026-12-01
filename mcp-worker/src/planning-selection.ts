@@ -161,6 +161,8 @@ export function buildPlanningResponse(input: Row): Row {
 			},
 		];
 	}
+	let unresolved = 0;
+	const { from, to } = row(row(input.target).requested_range);
 	return {
 		...output,
 		planning_selection: selection.summary,
@@ -168,19 +170,14 @@ export function buildPlanningResponse(input: Row): Row {
 			.filter(
 				(question) =>
 					question.state === "UNRESOLVED" ||
-					(text(question.date) >= text(row(row(input.target).requested_range).from) &&
-						text(question.date) <= text(row(row(input.target).requested_range).to)),
+					(text(question.date) >= text(from) && text(question.date) <= text(to)),
 			)
 			.sort(
 				(a, b) =>
 					Number(Boolean(b.prompt_eligible)) - Number(Boolean(a.prompt_eligible)) ||
 					text(b.date).localeCompare(text(a.date)),
 			)
-			.filter(
-				(question, index, all) =>
-					question.state !== "UNRESOLVED" ||
-					all.slice(0, index).filter((row) => row.state === "UNRESOLVED").length < 2,
-			),
+			.filter((question) => question.state !== "UNRESOLVED" || unresolved++ < 2),
 		assessment_question_policy: {
 			max_questions_per_interaction: 2,
 			answer_planning_first: true,

@@ -3,7 +3,7 @@ function normalizedWords(value: unknown): string[] {
 		.normalize("NFKC")
 		.toLowerCase()
 		.replace(/&/g, " and ")
-		.replace(/[^a-z0-9]+/g, " ")
+		.replace(/[^\p{L}\p{N}\p{M}]+/gu, " ")
 		.trim()
 		.split(/\s+/)
 		.filter(Boolean);
@@ -22,9 +22,7 @@ export function mechanicalWorkTitleKey(value: unknown): string {
 		else if (word === "laboratory" || word === "lab") {
 			if (words[index + 1] === "activity") index += 1;
 			output.push("la");
-		} else if (word === "activity" && output[output.length - 1] === "lab")
-			output[output.length - 1] = "la";
-		else output.push(word);
+		} else output.push(word);
 	}
 	return output.join(" ");
 }

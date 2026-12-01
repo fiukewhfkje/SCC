@@ -1,4 +1,11 @@
 import {
+	readBoundedText,
+	readBoundedUtf8,
+	ResponseTooLargeError,
+	withRequestDeadline,
+} from "./response-body.ts";
+import { retryAfterSeconds } from "./policy.ts";
+import {
 	collectorError,
 	compareCollectorItems,
 	createCollectorResult,
@@ -243,6 +250,8 @@ function googlePageMarkers(body: string): SchoolBridgeGooglePageMarker[] {
 async function inspectBridgeResponse(
 	response: Response,
 	attemptAt: string,
+	signal: AbortSignal,
+	redirectedTo?: URL,
 ): Promise<{
 	diagnostic: SchoolBridgeResponseDiagnostic;
 	payload: unknown;
@@ -251,9 +260,9 @@ async function inspectBridgeResponse(
 	const diagnostic: SchoolBridgeResponseDiagnostic = {
 		attempt_at: attemptAt,
 		status: response.status,
-		redirected: response.redirected,
+		redirected: Boolean(redirectedTo) || response.redirected,
 		content_type: response.headers.get("content-type"),
-		final_host: responseFinalHost(response),
+		final_host: redirectedTo?.hostname ?? responseFinalHost(response),
 		response_kind: null,
 		response_code: null,
 		response_body_bytes: null,
@@ -262,12 +271,17 @@ async function inspectBridgeResponse(
 		google_page_markers: [],
 		correlation_headers_present: correlationHeadersPresent(response.headers),
 	};
-	const bodyBytes = new Uint8Array(await response.arrayBuffer());
-	const body = new TextDecoder().decode(bodyBytes);
-	if (body.length > MAX_BRIDGE_RESPONSE_CHARS) {
+	let bodyBytes: Uint8Array;
+	let body: string;
+	try {
+		({ bytes: bodyBytes, text: body } = await readBoundedUtf8(
+			response,
+			MAX_BRIDGE_RESPONSE_CHARS,
+			signal,
+		));
+	} catch (error) {
+		if (!(error instanceof ResponseTooLargeError)) throw error;
 		diagnostic.response_kind = "OVERSIZED";
-		diagnostic.response_body_bytes = bodyBytes.byteLength;
-		diagnostic.response_body_sha256 = await sha256Hex(bodyBytes);
 		return { diagnostic, payload: null, parsedJson: false };
 	}
 	let payload: unknown;
@@ -378,6 +392,40 @@ export function buildSchoolBridgeRequest(
 	};
 }
 
+async function requestBridge(
+	fetchImpl: FetchLike,
+	url: string,
+	body: string,
+	signal: AbortSignal,
+): Promise<{ response: Response; redirectedTo?: URL }> {
+	const response = await fetchImpl(url, {
+		method: "POST",
+		redirect: "manual",
+		headers: { Accept: "application/json", "Content-Type": "application/json" },
+		body,
+		signal,
+	});
+	const location = response.headers.get("Location");
+	if (![302, 303].includes(response.status) || !location) return { response };
+	const redirectedTo = new URL(location, url);
+	if (
+		redirectedTo.origin !== "https://script.googleusercontent.com" ||
+		redirectedTo.username ||
+		redirectedTo.password
+	)
+		return { response };
+	void response.body?.cancel().catch(() => {});
+	return {
+		response: await fetchImpl(redirectedTo.toString(), {
+			method: "GET",
+			redirect: "manual",
+			headers: { Accept: "application/json" },
+			signal,
+		}),
+		redirectedTo,
+	};
+}
+
 export async function probeSchoolBridgeAuthentication(input: {
 	bridge_url: string;
 	bridge_secret?: string;
@@ -392,17 +440,26 @@ export async function probeSchoolBridgeAuthentication(input: {
 		return { ok: false, code: "SCHOOL_BRIDGE_CONFIGURATION_INVALID" };
 	}
 	try {
-		const response = await (input.fetch_impl ?? fetch)(url.toString(), {
-			method: "POST",
-			redirect: "follow",
-			headers: { Accept: "application/json", "Content-Type": "application/json" },
-			body: JSON.stringify({
-				secret: input.bridge_secret,
-				action: "probe_auth",
-				contract_version: 1,
-			}),
+		const { response, payload } = await withRequestDeadline(async (signal) => {
+			const { response } = await requestBridge(
+				input.fetch_impl ?? fetch,
+				url.toString(),
+				JSON.stringify({
+					secret: input.bridge_secret,
+					action: "probe_auth",
+					contract_version: 1,
+				}),
+				signal,
+			);
+			const body = await readBoundedText(response, MAX_BRIDGE_RESPONSE_CHARS, signal);
+			let payload: unknown = null;
+			try {
+				payload = JSON.parse(body);
+			} catch {
+				// HTTP authentication statuses also apply to non-JSON responses.
+			}
+			return { response, payload };
 		});
-		const payload: unknown = await response.json().catch(() => null);
 		if (isRecord(payload) && payload.code === "BRIDGE_AUTHENTICATION_FAILED")
 			return { ok: false, code: "SCHOOL_BRIDGE_AUTHENTICATION_FAILED" };
 		if (!response.ok) {
@@ -433,7 +490,9 @@ function safeItems(value: unknown): { items: CollectorItem[]; rejected: number }
 			typeof item.item_id !== "string" ||
 			!item.item_id ||
 			typeof item.kind !== "string" ||
-			!isRecord(item.content)
+			!isRecord(item.content) ||
+			((!Array.isArray(item.content.cells) || "text" in item.content) &&
+				typeof item.content.text !== "string")
 		) {
 			rejected += 1;
 			return [];
@@ -513,6 +572,7 @@ export async function parseSchoolBridgePayload(
 					item.provider_metadata?.block_index ?? item.source_order?.[0] ?? index,
 				),
 				sourceOrder: item.source_order,
+				providerMetadata: item.provider_metadata,
 			},
 		];
 	});
@@ -584,6 +644,7 @@ export async function collectSchoolGoogleBridge(
 	const observedAt = input.observed_at ?? new Date().toISOString();
 	let responseDiagnostic = emptyResponseDiagnostic();
 	let attemptCount = 0;
+	let retryAfter: number | null = null;
 	let retryOccurred = false;
 	let retryOutcome: SchoolBridgeRequestDiagnostic["transient_404_retry_outcome"] =
 		"NOT_ATTEMPTED";
@@ -606,13 +667,22 @@ export async function collectSchoolGoogleBridge(
 			attemptCount += 1;
 			const attemptAt = new Date().toISOString();
 			responseDiagnostic = { ...emptyResponseDiagnostic(), attempt_at: attemptAt };
-			const response = await fetchImpl(requestUrl, {
-				method: "POST",
-				redirect: "follow",
-				headers: { Accept: "application/json", "Content-Type": "application/json" },
-				body: requestBody,
+			const { response, inspected } = await withRequestDeadline(async (signal) => {
+				const { response, redirectedTo } = await requestBridge(
+					fetchImpl,
+					requestUrl,
+					requestBody,
+					signal,
+				);
+				retryAfter = retryAfterSeconds(response.headers.get("Retry-After"));
+				const inspected = await inspectBridgeResponse(
+					response,
+					attemptAt,
+					signal,
+					redirectedTo,
+				);
+				return { response, inspected };
 			});
-			const inspected = await inspectBridgeResponse(response, attemptAt);
 			responseDiagnostic = inspected.diagnostic;
 			if (responseDiagnostic.response_kind === "OVERSIZED")
 				throw new Error("bridge_response_too_large");
@@ -689,9 +759,11 @@ export async function collectSchoolGoogleBridge(
 				? ("AUTHENTICATION_UNAVAILABLE" as const)
 				: status === 403
 					? ("AUTHORIZATION_BLOCKED" as const)
-					: /malformed|too_large/.test(code)
-						? ("MALFORMED_RESPONSE" as const)
-						: ("PROVIDER_UNAVAILABLE" as const);
+					: status === 429
+						? ("THROTTLED" as const)
+						: /malformed|too_large/.test(code)
+							? ("MALFORMED_RESPONSE" as const)
+							: ("PROVIDER_UNAVAILABLE" as const);
 		console.warn("SCHOOL_BRIDGE_REQUEST_FAILED", {
 			source_id: input.target.source_id,
 			code,
@@ -740,12 +812,12 @@ export async function collectSchoolGoogleBridge(
 				fresh_until: null,
 				last_modified: null,
 				etag: null,
-				retry_after_seconds: null,
+				retry_after_seconds: retryAfter,
 				errors: [
 					collectorError(
 						code,
 						status,
-						status === null || status >= 500,
+						status === null || status === 429 || status >= 500,
 						isRecord(error) && typeof error.detail === "string"
 							? error.detail
 							: responseDetail(responseDiagnostic),

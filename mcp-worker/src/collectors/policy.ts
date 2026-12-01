@@ -1,9 +1,3 @@
-export type CollectorCadence = {
-	minimum_interval_seconds: number;
-	freshness_target_seconds: number;
-	provider_ttl_seconds: number | null;
-};
-
 export type RetryPolicy = {
 	max_attempts: number;
 	base_delay_ms: number;
@@ -41,14 +35,4 @@ export function retryDelayMs(
 	const exponential = Math.min(policy.max_delay_ms, policy.base_delay_ms * 2 ** (attempt - 1));
 	const jitter = exponential * policy.jitter_ratio * (random() * 2 - 1);
 	return Math.max(0, Math.round(exponential + jitter));
-}
-
-export function conditionalHeaders(input: {
-	etag?: string | null;
-	last_modified?: string | null;
-}): Headers {
-	const headers = new Headers({ Accept: "application/json" });
-	if (input.etag) headers.set("If-None-Match", input.etag);
-	if (input.last_modified) headers.set("If-Modified-Since", input.last_modified);
-	return headers;
 }

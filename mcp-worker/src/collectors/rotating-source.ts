@@ -1,3 +1,4 @@
+import { courseSourcePolicy } from "../course-source-policy.ts";
 import {
 	discoverSchoologyGoogleSources,
 	selectRotatingGoogleSource,
@@ -6,19 +7,32 @@ import {
 } from "./schoology-google-discovery.ts";
 
 type Row = Record<string, any>;
+function sourceMetadata(value: unknown): Row | null {
+	try {
+		const parsed = typeof value === "string" ? JSON.parse(value) : (value ?? {});
+		return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+	} catch {
+		return null;
+	}
+}
+
 export function rotatingPolicy(source: Row, course: Row = {}) {
-	const metadata =
-		typeof source.metadata_json === "string" ? JSON.parse(source.metadata_json) : {};
-	const courseMetadata =
-		typeof course.metadata_json === "string" ? JSON.parse(course.metadata_json) : {};
-	const policy = { ...courseMetadata.source_policy, ...metadata.source_policy };
-	return {
-		enabled:
-			String(source.owner).toUpperCase() === "SCHOOL" &&
-			policy.discovery !== "DISABLED" &&
-			policy.teacher_source_mode !== "STATIC",
-		timezone: String(course.timezone || "America/New_York"),
-	};
+	const metadata = sourceMetadata(source.metadata_json);
+	const courseMetadata = sourceMetadata(course.metadata_json);
+	const policy = { ...courseMetadata?.source_policy, ...metadata?.source_policy };
+	const sectionId = String(courseMetadata?.section_id ?? metadata?.collector_scope_id ?? "");
+	const timezone = String(course.timezone || "America/New_York");
+	const enabled =
+		String(source.owner).toUpperCase() === "SCHOOL" &&
+		courseSourcePolicy(sectionId, { source_policy: policy }).discovery === "ENABLED" &&
+		policy.teacher_source_mode !== "STATIC";
+	try {
+		Intl.DateTimeFormat("en-CA", { timeZone: timezone }).format(0);
+		if (metadata && courseMetadata) return { enabled, timezone };
+	} catch {
+		// Invalid configuration is isolated to this source.
+	}
+	return { enabled: false, timezone, invalid_configuration: true };
 }
 export function configuredGoogleFileId(value: unknown): string | null {
 	return typeof value === "string" && /^[A-Za-z0-9_-]{5,200}$/.test(value) ? value : null;
@@ -36,8 +50,14 @@ export function courseDate(now: Date, timezone = "America/New_York"): string {
 	}).format(now);
 }
 export function currentness(rotation: Row | undefined, now: Date): string {
+	if (rotation?.invalid_configuration) return "UNKNOWN";
 	if (!rotation?.enabled) return "NOT_APPLICABLE";
-	const today = courseDate(now, rotation.timezone);
+	let today: string;
+	try {
+		today = courseDate(now, rotation.timezone);
+	} catch {
+		return "UNKNOWN";
+	}
 	const period = rotation.selected?.period;
 	// A freshly rediscovered school-week document remains current during its adjoining
 	// weekend. This does not extend its evidence dates or promise next-week coverage.
@@ -51,7 +71,15 @@ export function currentness(rotation: Row | undefined, now: Date): string {
 		new Date(end).getUTCDay() === 5 &&
 		end - start === 4 * 86400_000 &&
 		(elapsedDays === 1 || elapsedDays === 2);
-	if (period?.end < today && !adjoiningWeekend) return "STALE";
+	if (
+		!Number.isFinite(start) ||
+		!Number.isFinite(end) ||
+		end < start ||
+		new Date(start).toISOString().slice(0, 10) !== period.start ||
+		new Date(end).toISOString().slice(0, 10) !== period.end
+	)
+		return "UNKNOWN";
+	if (period.end < today && !adjoiningWeekend) return "STALE";
 	if (rotation.outcome !== "SELECTED" || !rotation.selected?.period) return "UNKNOWN";
 	if (
 		!Number.isFinite(Date.parse(rotation.attempted_at)) ||
@@ -75,15 +103,19 @@ export async function discoverRotatingSource(input: {
 	fetch_impl?: typeof fetch;
 }) {
 	const policy = rotatingPolicy(input.source, input.course);
-	const metadata = JSON.parse(String(input.source.metadata_json || "{}"));
+	const metadata = sourceMetadata(input.source.metadata_json) ?? {};
 	const prior = metadata.rotation?.selected;
 	const state: Row = {
 		...policy,
 		attempted_at: null,
 		last_attempt_at:
 			metadata.rotation?.last_attempt_at ?? metadata.rotation?.attempted_at ?? null,
-		outcome: "SKIPPED",
-		skip_reason: policy.enabled ? "MISSING_CREDENTIALS" : "POLICY_DISABLED",
+		outcome: policy.invalid_configuration ? "FAILED" : "SKIPPED",
+		skip_reason: policy.invalid_configuration
+			? "INVALID_CONFIGURATION"
+			: policy.enabled
+				? "MISSING_CREDENTIALS"
+				: "POLICY_DISABLED",
 		candidate_count: null,
 		selected: prior?.file_id === input.fileId ? prior : null,
 	};

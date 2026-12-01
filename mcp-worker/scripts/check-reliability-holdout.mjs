@@ -10,6 +10,7 @@ const cases = JSON.parse(
 		process.argv[2] ?? new URL("../tests/fixtures/reliability/holdout.json", import.meta.url),
 	),
 );
+assert.ok(Array.isArray(cases) && cases.length > 0, "A nonempty holdout is required");
 let obligations = 0;
 for (const scenario of cases) {
 	let detail = scenario.input;
@@ -32,7 +33,10 @@ for (const scenario of cases) {
 			...(c.manual_tasks ?? []),
 			...(c.school_work ?? []),
 			...(c.college_work ?? []),
-			...(c.teacher_sources ?? []).flatMap((source) => source.document_context ?? []),
+			...(c.teacher_sources ?? []).flatMap((source) => [
+				...(source.document_context ?? []),
+				...(source.document_excerpts ?? []),
+			]),
 			...(c.teacher_sources ?? []).flatMap((source) =>
 				(source.rows ?? []).flatMap((row) => [row, ...(row.completion_effects ?? [])]),
 			),
@@ -57,6 +61,7 @@ for (const scenario of cases) {
 		obligations++;
 	}
 }
+assert.ok(obligations > 0, "The holdout has no preservation obligations");
 console.log(
 	JSON.stringify({
 		status: "PASS",

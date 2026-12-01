@@ -6,6 +6,7 @@ const corpus = JSON.parse(
 		process.argv[3] ?? new URL("../tests/fixtures/reliability/semantic.json", import.meta.url),
 	),
 );
+if (!Array.isArray(corpus) || !corpus.length) throw Error("A nonempty semantic corpus is required");
 if (!process.argv[2]) {
 	console.error(
 		JSON.stringify({
@@ -17,7 +18,7 @@ if (!process.argv[2]) {
 	process.exit(2);
 }
 const run = JSON.parse(readFileSync(process.argv[2], "utf8"));
-if (!run.model || !run.run_id || !Array.isArray(run.cases))
+if (!run?.model || !run.run_id || !Array.isArray(run.cases) || !run.cases.length)
 	throw Error("Missing model/run identity or cases");
 const byId = new Map(run.cases.map((c) => [c.id, c]));
 if (
@@ -92,6 +93,7 @@ for (const c of corpus) {
 		});
 	else passed++;
 }
+if (tp + fn === 0) throw Error("The semantic corpus has no required selections to score");
 console.log(
 	JSON.stringify(
 		{
@@ -100,7 +102,7 @@ console.log(
 			run_id: run.run_id,
 			cases: corpus.length,
 			passed,
-			actionable_recall: tp / (tp + fn || 1),
+			actionable_recall: tp / (tp + fn),
 			actionable_precision:
 				acceptedSelections + fp ? acceptedSelections / (acceptedSelections + fp) : 1,
 			source_policy_violations: sourcePolicyViolations,

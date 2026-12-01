@@ -125,6 +125,14 @@ export function schoologyCompletionIdentities(events: Record<string, unknown>[])
 		const targets = links.get(key);
 		return targets?.size === 1 ? [...targets][0] : canonicalCompletionKey(key);
 	};
+	const eventsByTarget = new Map<string, string[]>();
+	for (const event of links.keys()) {
+		const target = canonical(event);
+		if (target === event) continue;
+		const events = eventsByTarget.get(target) ?? [];
+		events.push(event);
+		eventsByTarget.set(target, events);
+	}
 	return {
 		canonical,
 		variants(key: string) {
@@ -132,7 +140,7 @@ export function schoologyCompletionIdentities(events: Record<string, unknown>[])
 			return [
 				...new Set([
 					...completionKeyVariants(target),
-					...[...links.keys()].filter((event) => canonical(event) === target),
+					...(eventsByTarget.get(target) ?? []),
 				]),
 			];
 		},
