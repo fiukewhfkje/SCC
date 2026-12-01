@@ -71,14 +71,9 @@ function parseDateRange(value: unknown, now: Date): DateRange | null | undefined
 		/\b(\d{1,2})\s*\/\s*(\d{1,2})\s*(?:-|–|—|to|through)\s*(\d{1,2})\s*\/\s*(\d{1,2})\b/i.exec(
 			source,
 		);
-	if (!match) {
-		for (const date of source.matchAll(/(?<![\d/])\b(\d{1,2})\s*\/\s*(\d{1,2})(?![\d/])/g)) {
-			if (!dateAt(2000, Number(date[1]), Number(date[2]))) return null;
-		}
-		return undefined;
-	}
+	if (!match) return undefined;
 	const [, startMonth, startDay, endMonth, endDay] = match.map(Number);
-	const crossesYear = startMonth === 12 && endMonth === 1;
+	const crossesYear = startMonth >= 8 && endMonth <= 6;
 	let best: { range: DateRange; distance: number } | null = null;
 	for (const year of [now.getUTCFullYear() - 1, now.getUTCFullYear(), now.getUTCFullYear() + 1]) {
 		const start = dateAt(year, startMonth, startDay);

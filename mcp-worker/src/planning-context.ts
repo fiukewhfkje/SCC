@@ -118,7 +118,7 @@ export function resolvedAssignment(assignment: Row, overlay?: Row) {
 // Deliberately narrow mechanical segmentation. Raw evidence is never rewritten. A completion
 // applies only to a recomputed source-task key, not a substring or fuzzy title match.
 export async function resolveSourceTasks(row: Row, done: Map<string, Row>, document = false) {
-	const fragments = text(row.text)
+	const parsed = text(row.text)
 		.split(/\r?\n/)
 		.flatMap((line, index) => {
 			const label = document && row.excerpt === true ? line.match(excerptLineLabel) : null;
@@ -126,22 +126,28 @@ export async function resolveSourceTasks(row: Row, done: Map<string, Row>, docum
 			if (label && lineNumber === row.truncated_line) return [];
 			const original = label ? line.slice(label[0].length) : line;
 			return sourceTaskFragments(original).flatMap((evidence, fragmentIndex) =>
-				evidence
-					? [
-							{
-								evidence,
-								legacy:
-									document && fragmentIndex === 0
-										? `Line ${lineNumber}: ${original.split(";", 1)[0]}`.trim()
-										: null,
-							},
-						]
-					: [],
+				evidence ? [{ lineNumber, original, evidence, fragmentIndex }] : [],
 			);
 		});
+	const repeated = new Set(
+		document && Array.isArray(row.repeated_fragments)
+			? row.repeated_fragments.filter((v): v is string => typeof v === "string")
+			: [],
+	);
+	if (document) {
+		const counts = new Map<string, number>();
+		for (const entry of parsed)
+			counts.set(entry.evidence, (counts.get(entry.evidence) ?? 0) + 1);
+		for (const [evidence, count] of counts) if (count > 1) repeated.add(evidence);
+	}
 	return Promise.all(
-		fragments.map(async ({ evidence, legacy }) => {
-			const title = evidence;
+		parsed.map(async ({ lineNumber, original, evidence, fragmentIndex }) => {
+			const isRepeated = document && repeated.has(evidence);
+			const title = isRepeated ? `Line ${lineNumber}: ${evidence}` : evidence;
+			const legacy =
+				document && !isRepeated && fragmentIndex === 0
+					? `Line ${lineNumber}: ${original.split(";", 1)[0]}`.trim()
+					: null;
 			const section_id = text(row.section_id);
 			const source_task = { section_id, title };
 			if (
@@ -153,8 +159,8 @@ export async function resolveSourceTasks(row: Row, done: Map<string, Row>, docum
 				return {
 					item_key: null,
 					source_task: null,
-					title: evidence,
-					evidence_text: evidence,
+					title,
+					evidence_text: title,
 					completion_state: "UNKNOWN",
 					actionability:
 						row.source_authority === "HISTORICAL" ? "INFORMATIONAL" : "AMBIGUOUS",
@@ -179,7 +185,7 @@ export async function resolveSourceTasks(row: Row, done: Map<string, Row>, docum
 				item_key: overlay ? text(overlay.item_key) : item_key,
 				source_task,
 				title,
-				evidence_text: evidence,
+				evidence_text: title,
 				completion_state: completed ? "DONE" : overlay ? "NOT_DONE" : "UNKNOWN",
 				actionability: completed
 					? "COMPLETED"
@@ -578,7 +584,13 @@ export async function planningContext<T extends Row>(
 			(row) => row.source_authority === "HISTORICAL",
 		),
 		source_document_context: sourceDocumentRows.map(
-			({ source_url, last_success_at, truncated_line: _truncatedLine, ...row }) => {
+			({
+				source_url,
+				last_success_at,
+				truncated_line: _truncatedLine,
+				repeated_fragments: _repeatedFragments,
+				...row
+			}) => {
 				const locator = text(row.source_locator) || text(source_url) || null;
 				return {
 					...row,

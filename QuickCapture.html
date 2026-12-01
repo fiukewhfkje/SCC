@@ -82,6 +82,8 @@
         var pending = false;
         var pendingKey = 'sccCapturePending';
         var draftKey = 'sccCaptureDraft';
+        var legacyMutationKey = 'sccCaptureMutationId';
+        var legacyCapturedAtKey = 'sccCaptureCapturedAt';
         var storageNotice = document.getElementById('storageNotice');
         var accessKeyStorageKey = 'sccCaptureAccessKey';
         function getStorage(name) {
@@ -109,14 +111,28 @@
           storageRemove(localStore, accessKeyStorageKey);
           storageRemove(sessionStore, accessKeyStorageKey);
         }
+        function validSubmission(saved) {
+          return Boolean(
+            saved && typeof saved.text === 'string' && saved.text.trim() && saved.text.length <= 5000 &&
+            typeof saved.mutationId === 'string' && /^[A-Za-z0-9_-]{8,160}$/.test(saved.mutationId) &&
+            typeof saved.capturedAt === 'string' && Number.isFinite(Date.parse(saved.capturedAt))
+          );
+        }
         function loadSubmission() {
           try {
             var saved = JSON.parse(storageGet(sessionStore, pendingKey));
-            if (saved && typeof saved.text === 'string' && saved.text.trim() && saved.text.length <= 5000 &&
-                /^[A-Za-z0-9_-]{8,160}$/.test(saved.mutationId) && typeof saved.mutationId === 'string' &&
-                typeof saved.capturedAt === 'string' && Number.isFinite(Date.parse(saved.capturedAt))) return saved;
+            if (validSubmission(saved)) return saved;
           } catch (ignored) {}
-          return null;
+          var legacy = {
+            text: storageGet(sessionStore, draftKey),
+            mutationId: storageGet(sessionStore, legacyMutationKey),
+            capturedAt: storageGet(sessionStore, legacyCapturedAtKey)
+          };
+          return validSubmission(legacy) ? legacy : null;
+        }
+        function clearLegacyPending() {
+          storageRemove(sessionStore, legacyMutationKey);
+          storageRemove(sessionStore, legacyCapturedAtKey);
         }
         var submission = loadSubmission();
         text.value = storageGet(sessionStore, draftKey) ?? (submission ? submission.text : '');
@@ -165,6 +181,7 @@
           text.value = '';
           submission = null;
           if (!storageRemove(sessionStore, pendingKey)) storageNotice.hidden = false;
+          clearLegacyPending();
           submitButton.disabled = false;
           cancelButton.disabled = false;
           forgetKeyButton.disabled = false;
@@ -198,6 +215,7 @@
               };
             }
             if (!storageSet(sessionStore, pendingKey, JSON.stringify(submission))) storageNotice.hidden = false;
+            clearLegacyPending();
             google.script.run.withSuccessHandler(finishSuccess).withFailureHandler(finishFailure)
               .submitQuickCapture(submission.text, submission.mutationId, accessKey.value, submission.capturedAt);
           } catch (error) {

@@ -412,5 +412,16 @@ it("rejects ambiguous section scopes and never reuses a work from another course
 				.exec("SELECT course_id FROM work_items WHERE work_id = ?", moved.work_id)
 				.one().course_id,
 		).toBe("other");
+
+		storage.sql.exec("UPDATE courses SET active = 1 WHERE course_id = ?", course.course_id);
+		expect(obj.collectorIngestor.ingest(await observe(5, "Reading finalized"))).toMatchObject({
+			created_work_items: 0,
+			inactivated_evidence: 0,
+			upserted_reconciliation: 1,
+		});
+		expect(
+			storage.sql.exec("SELECT active FROM work_evidence WHERE source_id = 'schoology'").one()
+				.active,
+		).toBe(1);
 	});
 });

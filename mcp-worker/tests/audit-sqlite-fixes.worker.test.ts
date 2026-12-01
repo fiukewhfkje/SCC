@@ -104,7 +104,7 @@ it("replays an exact manual task receipt without accounting writes at hard stop"
 		).toThrow(/WRITE_BUDGET_EXHAUSTED/);
 	}));
 
-it("preserves unknown completion when linking incomplete work and excludes archived school work", () =>
+it("preserves unknown completion when linking incomplete work and retains archived school work and notes", () =>
 	fixture("unknown-completion", (_object, storage) => {
 		const repo = new SccRepository(storage);
 		seedCourse(repo);
@@ -112,14 +112,21 @@ it("preserves unknown completion when linking incomplete work and excludes archi
 		seedWork(repo, "linked", "Practice Worksheet");
 		seedWork(repo, "archived", "Archived Quiz", "ARCHIVED");
 		mutate(repo, "link", "link_equivalence", { item_keys: ["work:quiz", "work:linked"] });
+		mutate(repo, "archived-note", "set_manual_note", {
+			work_id: "archived",
+			note: "Teacher granted an extension",
+		});
 		expect(storage.sql.exec("SELECT work_id FROM manual_state").toArray()).toEqual([]);
 		expect(repo.phase4Context(DAY, DAY, DAY, new Date(NOW)).context.school_work).toEqual(
 			expect.arrayContaining([
 				expect.objectContaining({ work_id: "quiz", manual_state: null }),
+				expect.objectContaining({
+					work_id: "archived",
+					manual_state: expect.objectContaining({
+						manual_note: "Teacher granted an extension",
+					}),
+				}),
 			]),
-		);
-		expect(repo.phase4Context(DAY, DAY, DAY, new Date(NOW)).context.school_work).not.toEqual(
-			expect.arrayContaining([expect.objectContaining({ work_id: "archived" })]),
 		);
 		expect(
 			mutate(repo, "ask", "claim_assessment_prompt", {

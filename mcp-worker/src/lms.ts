@@ -62,6 +62,7 @@ export function redactIcsLocation(value: string): string {
 
 function unfoldIcs(text: string): string[] {
 	const lines = String(text || "")
+		.replace(/^\uFEFF/, "")
 		.replace(/\r\n/g, "\n")
 		.replace(/\r/g, "\n")
 		.split("\n");
@@ -269,7 +270,7 @@ export function parseBlackboardIcs(
 				!/^[A-Z0-9-]+$/.test(component) ||
 				(component === "VCALENDAR" ? parent !== undefined : parent === undefined) ||
 				(component === "VEVENT" && parent !== "VCALENDAR") ||
-				(component === "VALARM" && parent !== "VEVENT")
+				(component === "VALARM" && parent !== "VEVENT" && parent !== "VTODO")
 			)
 				throw new Error("Blackboard ICS calendar envelope is malformed");
 			stack.push(component);

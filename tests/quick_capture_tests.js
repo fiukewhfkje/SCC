@@ -289,4 +289,24 @@ elements.captureForm.listeners.submit({preventDefault() {}});
 elements.submitButton.listeners.click();
 assert.deepStrictEqual(calls.at(-1), changedCall, 'retry must work in memory when storage writes fail');
 
+failStorageWrite = false;
+sessionValues.clear();
+sessionValues.set('sccCaptureDraft', 'Legacy workbook capture');
+sessionValues.set('sccCaptureMutationId', 'capture_legacy_split_id');
+sessionValues.set('sccCaptureCapturedAt', '2026-11-30T17:00:00.000Z');
+vm.runInContext(scriptMatch[1], browser, {filename: 'QuickCapture.html'});
+assert.strictEqual(elements.captureText.value, 'Legacy workbook capture');
+elements.accessKey.value = 'page-key';
+elements.captureForm.listeners.submit({preventDefault() {}});
+elements.submitButton.listeners.click();
+assert.deepStrictEqual(calls.at(-1), [
+  'Legacy workbook capture',
+  'capture_legacy_split_id',
+  'page-key',
+  '2026-11-30T17:00:00.000Z',
+]);
+assert.strictEqual(sessionValues.has('sccCaptureMutationId'), false);
+assert.strictEqual(sessionValues.has('sccCaptureCapturedAt'), false);
+successHandler({ok: true, id: 'capture:legacy-id'});
+
 console.log('Quick Capture Apps Script/frontend tests passed.');

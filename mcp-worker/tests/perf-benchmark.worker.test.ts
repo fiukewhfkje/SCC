@@ -3,11 +3,7 @@ import { runInDurableObject } from "cloudflare:test";
 import { expect, it } from "vitest";
 import { CollectorIngestor } from "../src/collectors/ingestion.ts";
 import { createCollectorResult, type CollectorItem } from "../src/collectors/result.ts";
-import {
-	SccRepository,
-	type SccDurableObject,
-	type SccSql,
-} from "../src/scc-sqlite.ts";
+import { SccRepository, type SccDurableObject, type SccSql } from "../src/scc-sqlite.ts";
 import { WriteBudgetGuard } from "../src/write-budget.ts";
 
 const NOW = "2026-10-05T12:00:00.000Z";
@@ -123,10 +119,7 @@ function seedPlanningContextFixture(repo: SccRepository, storage: DurableObjectS
 		const active = i % 2 === 0;
 		const c = (active ? i / 2 : (i - 1) / 2) % 6;
 		const slot = Math.floor(i / 12);
-		const date =
-			slot === 0
-				? DAY
-				: `2026-09-${String(28 - slot).padStart(2, "0")}`;
+		const date = slot === 0 ? DAY : `2026-09-${String(28 - slot).padStart(2, "0")}`;
 		if (active) {
 			repo.insertSourceContext({
 				source_context_id: `sc_${i}`,

@@ -36,35 +36,15 @@ async function consumeBoundedBody(
 	}
 }
 
-export async function readBoundedBytes(
-	response: Response,
-	maxBytes: number,
-	signal?: AbortSignal,
-): Promise<Uint8Array> {
-	const chunks: Uint8Array[] = [];
-	const length = await consumeBoundedBody(
-		response,
-		maxBytes,
-		(chunk) => chunks.push(chunk),
-		signal,
-	);
-	if (chunks.length === 1) return chunks[0];
-	const bytes = new Uint8Array(length);
-	let offset = 0;
-	for (const chunk of chunks) {
-		bytes.set(chunk, offset);
-		offset += chunk.byteLength;
-	}
-	return bytes;
-}
-
-export async function readBoundedText(
+async function consumeBoundedUtf8(
 	response: Response,
 	maxChars: number,
+	collectBytes: boolean,
 	signal?: AbortSignal,
-): Promise<string> {
+): Promise<{ bytes: Uint8Array; text: string }> {
 	const decoder = new TextDecoder();
 	const parts: string[] = [];
+	const chunks: Uint8Array[] = [];
 	let length = 0;
 	const append = (part: string) => {
 		length += part.length;
@@ -72,11 +52,12 @@ export async function readBoundedText(
 		if (part) parts.push(part);
 	};
 	// UTF-8 uses at most three bytes per UTF-16 code unit, plus a possible BOM.
-	await consumeBoundedBody(
+	const totalBytes = await consumeBoundedBody(
 		response,
 		maxChars * 3 + 3,
 		(chunk) => {
 			if (chunk.byteLength > (maxChars - length) * 3 + 3) throw new ResponseTooLargeError();
+			if (collectBytes) chunks.push(chunk);
 			for (let offset = 0; offset < chunk.byteLength; ) {
 				const end = Math.min(
 					chunk.byteLength,
@@ -90,7 +71,35 @@ export async function readBoundedText(
 		signal,
 	);
 	append(decoder.decode());
-	return parts.join("");
+	let bytes: Uint8Array = new Uint8Array(0);
+	if (collectBytes) {
+		if (chunks.length === 1) bytes = chunks[0];
+		else {
+			bytes = new Uint8Array(totalBytes);
+			let offset = 0;
+			for (const chunk of chunks) {
+				bytes.set(chunk, offset);
+				offset += chunk.byteLength;
+			}
+		}
+	}
+	return { bytes, text: parts.join("") };
+}
+
+export async function readBoundedUtf8(
+	response: Response,
+	maxChars: number,
+	signal?: AbortSignal,
+): Promise<{ bytes: Uint8Array; text: string }> {
+	return consumeBoundedUtf8(response, maxChars, true, signal);
+}
+
+export async function readBoundedText(
+	response: Response,
+	maxChars: number,
+	signal?: AbortSignal,
+): Promise<string> {
+	return (await consumeBoundedUtf8(response, maxChars, false, signal)).text;
 }
 
 export async function withRequestDeadline<T>(

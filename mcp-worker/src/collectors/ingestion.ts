@@ -1112,6 +1112,12 @@ export class CollectorIngestor {
 			const observation = workObservation(item, result.source.provider, courseId);
 			if (!observation) continue;
 			if (!observation.courseId) {
+				if (
+					sectionId &&
+					courseScopes.has(sectionId) &&
+					sourceEvidenceByItemId.has(item.item_id)
+				)
+					expected.add(item.item_id);
 				this.putIssue(
 					result,
 					observation,

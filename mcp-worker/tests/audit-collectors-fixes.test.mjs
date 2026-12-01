@@ -183,7 +183,8 @@ test("Schoology retains the longest retry delay on partial collection and reject
 				return new Response("<html>", { status: 429, headers: { "Retry-After": "12" } });
 			if (path.includes("/2/grade_items"))
 				return new Response("<html>", { status: 503, headers: { "Retry-After": "57" } });
-			if (path.includes("/3/grade_items")) return Response.json({ total: 1, assignment: [] });
+			if (path.includes("/3/grade_items"))
+				return Response.json({ total: 1, unexpected: [{ id: 1 }] });
 			return Response.json({ event: [{ id: 1, start: NOW }] });
 		},
 	});
@@ -193,11 +194,45 @@ test("Schoology retains the longest retry delay on partial collection and reject
 		result.health.errors.map(({ code }) => code),
 		["malformed_response", "malformed_response", "malformed_collection", "malformed_event"],
 	);
+
+	const mixed = await collectSchoology({
+		...base,
+		fetch_impl: async (input) => {
+			const path = new URL(input).pathname;
+			if (path.endsWith("/me")) return Response.json({ id: 1 });
+			if (path.endsWith("/sections")) return Response.json({ section: [{ id: "1" }] });
+			if (path.includes("/1/grade_items"))
+				return Response.json({
+					total: 3,
+					assignment: [
+						{ id: "1", title: "Read", due: "TBD" },
+						{ id: "2", title: "Lab", due: "0000-00-00 00:00:00" },
+					],
+					discussion: [{ id: "9" }],
+				});
+			return Response.json({ event: [] });
+		},
+	});
+	assert.equal(mixed.complete, true);
+	assert.deepEqual(
+		mixed.items
+			.filter((item) => item.kind === "SCHOOLOGY_ASSIGNMENT")
+			.map((item) => item.content.title)
+			.sort(),
+		["Lab", "Read"],
+	);
 });
 
-test("ICS ignores alarm fields and rejects displaced calendar boundaries", () => {
+test("ICS ignores alarm fields, allows VTODO alarms and BOM, and rejects displaced calendar boundaries", () => {
 	const data = [
-		"BEGIN:VCALENDAR",
+		"\uFEFFBEGIN:VCALENDAR",
+		"BEGIN:VTODO",
+		"UID:todo1",
+		"DTSTART:20260912T120000Z",
+		"BEGIN:VALARM",
+		"SUMMARY:Todo alert",
+		"END:VALARM",
+		"END:VTODO",
 		"BEGIN:VEVENT",
 		"UID:event1",
 		"DTSTART:20260912T120000Z",
@@ -216,12 +251,39 @@ test("ICS ignores alarm fields and rejects displaced calendar boundaries", () =>
 	);
 });
 
+test("bridge accepts multibyte UTF-8 payloads within 2M UTF-16 chars", async () => {
+	const multibytePayload = JSON.stringify({
+		ok: true,
+		contract_version: 1,
+		items: Array.from({ length: 16 }, (_, index) => ({
+			item_id: `sheet:${index}`,
+			kind: "GOOGLE_SHEET_ROW",
+			content: { cells: ["漢".repeat(45_000)] },
+			provider_metadata: { sheet_name: `Tab${index}`, row_index: 0 },
+		})),
+	});
+	assert.ok(Buffer.byteLength(multibytePayload, "utf8") > 2_000_000);
+	assert.ok(multibytePayload.length < 2_000_000);
+	const accepted = await collectSchoolGoogleBridge({
+		...bridge,
+		fetch_impl: async () => new Response(multibytePayload),
+	});
+	assert.equal(accepted.complete, true);
+});
+
 test("date parsing rejects explicit invalid years and date ranges while retaining compact calendar content", () => {
 	for (const value of ["09/12/1999", "09/12/20268", "September 12 1999"])
 		assert.equal(parseStructuralDate(value, NOW), null);
 	assert.equal(parseStructuralDate("09/12/26", NOW), "2026-09-12");
+	assert.equal(parseStructuralDate("9/14-9/18", NOW), "2026-09-14");
+	assert.equal(parseStructuralDate("9/14-10/2", NOW), "2026-09-14");
+	assert.equal(parseStructuralDate("9/14-18", NOW), "2026-09-14");
 	assert.equal(sourceDateRange("Weekly agenda 9/12-9/00", new Date(NOW)), null);
 	assert.equal(sourceDateRange("Weekly agenda 10/12-9/12", new Date(NOW)), null);
+	assert.deepEqual(sourceDateRange("Semester 1 9/1-1/20", new Date(NOW)), {
+		start: "2026-09-01",
+		end: "2027-01-20",
+	});
 	assert.equal(
 		selectInitialGoogleSource(
 			[
@@ -236,6 +298,34 @@ test("date parsing rejects explicit invalid years and date ranges while retainin
 			new Date(NOW),
 		),
 		null,
+	);
+	assert.equal(
+		selectInitialGoogleSource(
+			[
+				{
+					fileId: "agenda-2526",
+					sourceType: "DOC",
+					title: "25/26 Weekly Agenda",
+					path: "",
+					order: 0,
+				},
+			],
+			new Date(NOW),
+		)?.fileId,
+		"agenda-2526",
+	);
+	const weeklyTable = classifyGoogleStructure(
+		[
+			{ tableId: "w", rowIndex: 0, cells: ["Date", "Work"] },
+			{ tableId: "w", rowIndex: 1, cells: ["9/14-9/18", "Read pages 10–15"] },
+		],
+		"weekly",
+		NOW,
+	);
+	assert.equal(weeklyTable.layout, "ROW_PER_DATE_TABLE");
+	assert.equal(
+		weeklyTable.items.find((item) => item.content.date === "2026-09-14")?.content.text,
+		"9/18 | Read pages 10–15",
 	);
 	const items = classifyGoogleStructure(
 		[

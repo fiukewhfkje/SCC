@@ -260,7 +260,14 @@ async function getAll(
 		const payload = await schoologyGet(url.toString(), input, input);
 		const pageRows = collection(payload, key);
 		const total = Number(payload.total ?? 0);
-		if (total > 0 && !pageRows.length)
+		const siblingKeys =
+			key === "assignment" ? ["discussion", "assessment", "external_tool", "grade_item"] : [];
+		const hasExpectedKey =
+			Object.prototype.hasOwnProperty.call(payload, key) ||
+			siblingKeys.some((candidate) =>
+				Object.prototype.hasOwnProperty.call(payload, candidate),
+			);
+		if (total > 0 && !pageRows.length && !hasExpectedKey)
 			throw new SchoologyCollectorError(200, "malformed_collection");
 		rows.push(...pageRows);
 		if (rows.length > MAX_ITEMS) throw new SchoologyCollectorError(200, "collection_too_large");
@@ -272,7 +279,12 @@ async function getAll(
 					? links.next_page
 					: null;
 		if (linkedNext) next = linkedNext;
-		else if (total > rows.length) {
+		else if (
+			key !== "assignment" &&
+			total > rows.length &&
+			pageRows.length > 0 &&
+			pageRows.length >= Number(url.searchParams.get("limit") || 200)
+		) {
 			url.searchParams.set("start", String(rows.length));
 			next = url.toString();
 		} else next = null;
@@ -315,8 +327,11 @@ function normalizedItem(
 		if (
 			typeof row.title !== "string" ||
 			!row.title.trim() ||
-			((prefix === "event" || (date !== undefined && date !== null && date !== "")) &&
-				(typeof date !== "string" || !Number.isFinite(Date.parse(date))))
+			(date !== undefined &&
+				date !== null &&
+				typeof date !== "string" &&
+				typeof date !== "number" &&
+				typeof date !== "boolean")
 		)
 			throw new SchoologyCollectorError(200, `malformed_${prefix}`);
 	}

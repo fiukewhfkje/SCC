@@ -94,7 +94,8 @@ const planningRawFixture = {
 		source_title: `Syllabus ${i}`,
 		text: Array.from(
 			{ length: 20 },
-			(_, line) => `2026-10-${String((line % 14) + 5).padStart(2, "0")} Complete task ${line}`,
+			(_, line) =>
+				`2026-10-${String((line % 14) + 5).padStart(2, "0")} Complete task ${line}`,
 		).join("\n"),
 		source_authority: "CURRENT",
 	})),
@@ -299,10 +300,7 @@ const googleRows = Array.from({ length: 2000 }, (_, rowIndex) => ({
 	tableId: "0",
 	rowIndex,
 	sourceOrder: [0, rowIndex],
-	cells: [
-		`2026-10-${String((rowIndex % 28) + 1).padStart(2, "0")}`,
-		`Task ${rowIndex}`,
-	],
+	cells: [`2026-10-${String((rowIndex % 28) + 1).padStart(2, "0")}`, `Task ${rowIndex}`],
 }));
 const googleStructureStats = bench(2, 10, () => {
 	classifyGoogleStructure(googleRows, "bench_doc", stamp);

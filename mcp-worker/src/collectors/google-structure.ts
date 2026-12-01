@@ -85,7 +85,7 @@ const NAMED_DATE = new RegExp(
 	"i",
 );
 const NUMERIC_DATE = new RegExp(
-	`^(?:${WEEKDAY.source},?\\s+)?(\\d{1,2})[/-](\\d{1,2})(?!\\d)(?:[/-](\\d+))?`,
+	`^(?:${WEEKDAY.source},?\\s+)?(\\d{1,2})([/-])(\\d{1,2})(?!\\d)(?:\\2(\\d+)(?![/-]\\d))?`,
 	"i",
 );
 const ISO_DATE = /^(20\d{2})[-/](\d{1,2})[-/](\d{1,2})(?!\d)/;
@@ -96,14 +96,21 @@ export function parseStructuralDate(value: unknown, observedAt: string): string 
 	const iso = ISO_DATE.exec(text);
 	if (iso) return dateKey(Number(iso[1]), Number(iso[2]), Number(iso[3]));
 	const named = NAMED_DATE.exec(text);
-	const numeric = named ? null : NUMERIC_DATE.exec(text);
-	const match = named ?? numeric;
-	if (!match || (match[3] && !EXPLICIT_YEAR.test(match[3]))) return null;
-	const month = named ? monthNumber(match[1]) : Number(match[1]);
-	const year = match[3]
-		? Number(match[3]) + (match[3].length === 2 ? 2000 : 0)
+	if (named) {
+		if (named[3] && !EXPLICIT_YEAR.test(named[3])) return null;
+		const month = monthNumber(named[1]);
+		const year = named[3]
+			? Number(named[3]) + (named[3].length === 2 ? 2000 : 0)
+			: academicYear(month, observedAt);
+		return dateKey(year, month, Number(named[2]));
+	}
+	const numeric = NUMERIC_DATE.exec(text);
+	if (!numeric || (numeric[4] && !EXPLICIT_YEAR.test(numeric[4]))) return null;
+	const month = Number(numeric[1]);
+	const year = numeric[4]
+		? Number(numeric[4]) + (numeric[4].length === 2 ? 2000 : 0)
 		: academicYear(month, observedAt);
-	return dateKey(year, month, Number(match[2]));
+	return dateKey(year, month, Number(numeric[3]));
 }
 
 function parseMonthHeading(value: unknown): MonthContext | null {
@@ -165,13 +172,15 @@ function calendarToken(value: unknown): CalendarToken | null {
 					inline: named[4],
 				}
 			: null;
-	const numeric = /^(\d{1,2})[/-](\d{1,2})(?:[/-](\d+))?(?:\s*[-–—]\s*(.*))?$/.exec(text);
+	const numeric = /^(\d{1,2})([/-])(\d{1,2})(?:\2(\d+)(?![/-]\d))?(?:\s*[-–—]\s*(.*))?$/.exec(
+		text,
+	);
 	if (numeric) {
-		if (numeric[3] && !EXPLICIT_YEAR.test(numeric[3])) return null;
-		let year = numeric[3] ? Number(numeric[3]) : null;
+		if (numeric[4] && !EXPLICIT_YEAR.test(numeric[4])) return null;
+		let year = numeric[4] ? Number(numeric[4]) : null;
 		if (year !== null && year < 100) year += 2000;
-		return Number(numeric[2]) <= 31
-			? { day: Number(numeric[2]), month: Number(numeric[1]), year, inline: numeric[4] }
+		return Number(numeric[3]) <= 31
+			? { day: Number(numeric[3]), month: Number(numeric[1]), year, inline: numeric[5] }
 			: null;
 	}
 	const plain = /^(\d{1,2})(?:\s*[-–—]\s*(.*))?$/.exec(text);
@@ -358,7 +367,7 @@ function tableRowStructure(
 }
 
 const DATE_CELL_PREFIX = new RegExp(
-	`^(?:${WEEKDAY.source},?\\s+)?(?:20\\d{2}[-/]\\d{1,2}[-/]\\d{1,2}|\\d{1,2}[/-]\\d{1,2}(?:[/-]\\d{2,4})?|[A-Za-z]+\\.?\\s+\\d{1,2}(?:,?\\s+20\\d{2})?)\\s*[:–—-]?\\s*`,
+	`^(?:${WEEKDAY.source},?\\s+)?(?:20\\d{2}[-/]\\d{1,2}[-/]\\d{1,2}|\\d{1,2}([/-])\\d{1,2}(?:\\1\\d{2,4}(?![/-]\\d))?|[A-Za-z]+\\.?\\s+\\d{1,2}(?:,?\\s+20\\d{2})?)\\s*[:–—-]?\\s*`,
 	"i",
 );
 

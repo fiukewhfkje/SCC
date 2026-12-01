@@ -142,17 +142,15 @@ export async function changesSince(
 	const revision = await hash(hashes);
 	const scope = JSON.stringify([input.from ?? null, input.to ?? null]);
 	const decoded = await decodeCursor(input.cursor, secret);
-	const previous = decoded?.scope === scope ? decoded : null;
-	// Upgrade old cursors by baselining the new section while still comparing their other sections.
+	const previous =
+		decoded?.scope === scope &&
+		Object.prototype.hasOwnProperty.call(decoded.sections, "general_completed_reference")
+			? decoded
+			: null;
 	const changed = previous
 		? [...new Set([...Object.keys(hashes), ...Object.keys(previous.sections)])]
 				.sort()
-				.filter(
-					(key) =>
-						hashes[key] !== previous.sections[key] &&
-						(key !== "general_completed_reference" ||
-							Object.prototype.hasOwnProperty.call(previous.sections, key)),
-				)
+				.filter((key) => hashes[key] !== previous.sections[key])
 		: [];
 	const unchanged = previous && previous.revision === revision;
 	const next = unchanged

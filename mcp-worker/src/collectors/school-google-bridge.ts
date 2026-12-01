@@ -1,4 +1,9 @@
-import { readBoundedBytes, ResponseTooLargeError, withRequestDeadline } from "./response-body.ts";
+import {
+	readBoundedText,
+	readBoundedUtf8,
+	ResponseTooLargeError,
+	withRequestDeadline,
+} from "./response-body.ts";
 import { retryAfterSeconds } from "./policy.ts";
 import {
 	collectorError,
@@ -13,7 +18,7 @@ import {
 	type StructuralRow,
 } from "./google-structure.ts";
 
-const MAX_BRIDGE_RESPONSE_BYTES = 2_000_000;
+const MAX_BRIDGE_RESPONSE_CHARS = 2_000_000;
 const MAX_HTML_DIAGNOSTIC_SCAN_CHARS = 64_000;
 const MAX_BRIDGE_ITEMS = 2_000;
 const SCHOOL_BRIDGE_MAX_ATTEMPTS = 2;
@@ -267,14 +272,18 @@ async function inspectBridgeResponse(
 		correlation_headers_present: correlationHeadersPresent(response.headers),
 	};
 	let bodyBytes: Uint8Array;
+	let body: string;
 	try {
-		bodyBytes = await readBoundedBytes(response, MAX_BRIDGE_RESPONSE_BYTES, signal);
+		({ bytes: bodyBytes, text: body } = await readBoundedUtf8(
+			response,
+			MAX_BRIDGE_RESPONSE_CHARS,
+			signal,
+		));
 	} catch (error) {
 		if (!(error instanceof ResponseTooLargeError)) throw error;
 		diagnostic.response_kind = "OVERSIZED";
 		return { diagnostic, payload: null, parsedJson: false };
 	}
-	const body = new TextDecoder().decode(bodyBytes);
 	let payload: unknown;
 	let parsedJson = false;
 	try {
@@ -442,10 +451,10 @@ export async function probeSchoolBridgeAuthentication(input: {
 				}),
 				signal,
 			);
-			const body = await readBoundedBytes(response, MAX_BRIDGE_RESPONSE_BYTES, signal);
+			const body = await readBoundedText(response, MAX_BRIDGE_RESPONSE_CHARS, signal);
 			let payload: unknown = null;
 			try {
-				payload = JSON.parse(new TextDecoder().decode(body));
+				payload = JSON.parse(body);
 			} catch {
 				// HTTP authentication statuses also apply to non-JSON responses.
 			}

@@ -27,6 +27,12 @@ export function planningDocumentExcerpts(doc: Row, from: string, to: string) {
 		"nov",
 		"dec",
 	];
+	const isRealDate = (date: string) => {
+		const timestamp = Date.parse(`${date}T12:00:00Z`);
+		return (
+			Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === date
+		);
+	};
 	const dates = (line: string) => {
 		const found = [...line.matchAll(/\b(20\d{2}-\d{2}-\d{2})\b/g)].map((m) => m[1]);
 		for (const m of line.matchAll(/\b(\d{1,2})\/(\d{1,2})(?:\/(20\d{2}))?\b/g))
@@ -39,24 +45,27 @@ export function planningDocumentExcerpts(doc: Row, from: string, to: string) {
 				found.push(
 					`${year}-${String(months.indexOf(m[1].slice(0, 3).toLowerCase()) + 1).padStart(2, "0")}-${m[2].padStart(2, "0")}`,
 				);
-		return found.filter((date) => {
-			const timestamp = Date.parse(`${date}T12:00:00Z`);
-			return (
-				Number.isFinite(timestamp) &&
-				new Date(timestamp).toISOString().slice(0, 10) === date
-			);
-		});
+		return found;
 	};
-	const lineDates = lines.map(dates);
-	for (const [i, mentions] of lineDates.entries()) {
-		hasDates ||= mentions.length > 0;
+	const lineRawDates = lines.map(dates);
+	for (const [i, mentions] of lineRawDates.entries()) {
+		hasDates ||= mentions.some(isRealDate);
 		if (mentions.some((date) => date >= from && date <= to)) {
 			selected.add(i);
 			// Adjacent undated instructions may be continuations; dated unrelated rows stay excluded.
 			for (const j of [i - 1, i + 1])
-				if (j >= 0 && j < lines.length && !lineDates[j].length) selected.add(j);
+				if (j >= 0 && j < lines.length && !lineRawDates[j].length) selected.add(j);
 		}
 	}
+	const fragmentCounts = new Map<string, number>();
+	for (const line of lines) {
+		for (const fragment of sourceTaskFragments(line)) {
+			if (fragment) fragmentCounts.set(fragment, (fragmentCounts.get(fragment) ?? 0) + 1);
+		}
+	}
+	const repeatedFragments = [...fragmentCounts.entries()]
+		.filter(([, count]) => count > 1)
+		.map(([fragment]) => fragment);
 	if (!hasDates) for (let i = 0; i < Math.min(lines.length, 8); i++) selected.add(i);
 	const ordered = [...selected].sort((a, b) => a - b);
 	const excerpts: { line: number; text: string }[] = [];
@@ -81,7 +90,15 @@ export function planningDocumentExcerpts(doc: Row, from: string, to: string) {
 		? new Set(
 				excerpts
 					.filter((e) => e.line !== truncatedLine)
-					.flatMap((e) => sourceTaskFragments(e.text)),
+					.flatMap((e) =>
+						sourceTaskFragments(e.text)
+							.filter(Boolean)
+							.map((fragment) =>
+								(fragmentCounts.get(fragment) ?? 0) > 1
+									? `Line ${e.line}: ${fragment}`
+									: fragment,
+							),
+					),
 			)
 		: null;
 	return {
@@ -92,6 +109,7 @@ export function planningDocumentExcerpts(doc: Row, from: string, to: string) {
 		text: excerpts.map((e) => `Line ${e.line}: ${e.text}`).join("\n"),
 		excerpt: true,
 		omitted_lines: omitted,
+		...(repeatedFragments.length ? { repeated_fragments: repeatedFragments } : {}),
 		...(truncatedLine ? { truncated_line: truncatedLine } : {}),
 		...(truncatedLine || (omitted && (!hasDates || excerpts.length < ordered.length))
 			? { review_required: true }

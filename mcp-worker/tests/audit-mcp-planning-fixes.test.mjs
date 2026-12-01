@@ -220,9 +220,57 @@ test("document review survives truncation and excerpt fragments resolve original
 		now,
 	);
 	assert.equal(buildPlanningResponse(detailed).document_review_required, true);
+
+	const malformedInWindow = planningDocumentExcerpts(
+		{
+			...base,
+			text: "February 26: Read chapter 2\nBring the book\n\n2026-02-30: Submit the lab report",
+		},
+		"2026-02-25",
+		"2026-03-05",
+	);
+	assert.match(malformedInWindow.text, /Submit the lab report/);
+	assert.equal(malformedInWindow.omitted_lines, 0);
+
+	const repeatedRaw = {
+		...base,
+		text: "2026-10-05\nComplete the worksheet\n2026-10-06\nComplete the worksheet",
+	};
+	const line2Key = await sourceTaskItemKey({
+		section_id,
+		title: "Line 2: Complete the worksheet",
+	});
+	for (const doc of [
+		repeatedRaw,
+		planningDocumentExcerpts(repeatedRaw, "2026-10-05", "2026-10-05"),
+	]) {
+		const repDetailed = await planningContext(
+			{
+				target: { today: date, requested_range: { from: "2026-10-05", to: "2026-10-06" } },
+				configured_courses: [{ section_id, course_name: "School" }],
+				source_document_context: [doc],
+				manual_done: [{ item_key: line2Key, done: true, marked_at: now.toISOString() }],
+			},
+			false,
+			now,
+		);
+		const effects = repDetailed.source_document_context[0].planning_tasks.filter((task) =>
+			task.title.includes("Complete the worksheet"),
+		);
+		assert.equal(effects[0].completion_state, "DONE");
+		assert.equal(effects[0].source_task.title, "Line 2: Complete the worksheet");
+		if (effects.length > 1) assert.equal(effects[1].completion_state, "UNKNOWN");
+		const repPlanning = buildPlanningResponse(repDetailed);
+		const [repExcerpt] =
+			repPlanning.planning_evidence.courses[0].teacher_sources[0].document_excerpts;
+		assert.deepEqual(
+			repExcerpt.completion_effects.map((e) => [e.title, e.completion_state]),
+			[["Line 2: Complete the worksheet", "DONE"]],
+		);
+	}
 });
 
-test("old signed cursors silently adopt the completed-todo section and then report changes", async () => {
+test("old signed cursors force one reset baseline with general_completed_reference and then track changes", async () => {
 	const secret = "test cursor secret";
 	let completed = [{ task_id: "todo:1" }];
 	const reader = async () => ({
@@ -256,10 +304,13 @@ test("old signed cursors silently adopt the completed-todo section and then repo
 	);
 	const cursor = `${body}.${await hmacBase64Url(secret, `scc-agent-cursor-v1:${body}`)}`;
 	const adopted = await changesSince(reader, secret, { cursor });
-	assert.equal(adopted.reset_required, false);
+	assert.equal(adopted.reset_required, true);
+	assert.equal(adopted.baseline, true);
 	assert.equal(adopted.has_changes, false);
+	assert.deepEqual(adopted.context.planning_evidence.general_completed_reference, completed);
 	completed = [...completed, { task_id: "todo:2" }];
 	const changed = await changesSince(reader, secret, { cursor: adopted.next_cursor });
+	assert.equal(changed.has_changes, true);
 	assert.deepEqual(changed.changes[0].changed_sections, ["general_completed_reference"]);
 });
 

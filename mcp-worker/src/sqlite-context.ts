@@ -1723,12 +1723,7 @@ export function buildSqliteContext(
 				: [],
 		school_work: works.flatMap((work) => {
 			const course = schoolCourseById.get(text(work.course_id));
-			if (
-				!course ||
-				text(work.canonical_status).toUpperCase() === "ARCHIVED" ||
-				inactiveProviderWorkIds.has(text(work.work_id))
-			)
-				return [];
+			if (!course || inactiveProviderWorkIds.has(text(work.work_id))) return [];
 			const workEvidence = allEvidenceByWork.get(text(work.work_id)) ?? [];
 			const activeWorkEvidence = evidenceByWork.get(text(work.work_id)) ?? [];
 			const manual = manualByWork.get(text(work.work_id));
