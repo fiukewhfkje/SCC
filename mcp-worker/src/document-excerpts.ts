@@ -93,7 +93,7 @@ export function planningDocumentExcerpts(doc: Row, from: string, to: string) {
 		excerpt: true,
 		omitted_lines: omitted,
 		...(truncatedLine ? { truncated_line: truncatedLine } : {}),
-		...(truncatedLine || !hasDates || excerpts.length < ordered.length
+		...(truncatedLine || (omitted && (!hasDates || excerpts.length < ordered.length))
 			? { review_required: true }
 			: {}),
 		...(included && Array.isArray(doc.planning_tasks)

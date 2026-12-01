@@ -159,8 +159,22 @@ test("confirmed college assessments keep lifecycle and SCHOOL overrides retain o
 
 test("document review survives truncation and excerpt fragments resolve original and legacy transitions", async () => {
 	const base = { section_id, source_id: "doc", source_document_context_id: "context" };
-	const excerpt = planningDocumentExcerpts(
+	const invalidDateFull = planningDocumentExcerpts(
 		{ ...base, text: "Completing something on 2/30" },
+		"2026-02-26",
+		"2026-03-04",
+	);
+	assert.equal(invalidDateFull.omitted_lines, 0);
+	assert.equal(invalidDateFull.review_required, undefined);
+	assert.match(invalidDateFull.text, /2\/30/);
+	const excerpt = planningDocumentExcerpts(
+		{
+			...base,
+			text: [
+				"Completing something on 2/30",
+				...Array.from({ length: 9 }, (_, i) => `Undated detail ${i + 2}`),
+			].join("\n"),
+		},
 		"2026-02-26",
 		"2026-03-04",
 	);
