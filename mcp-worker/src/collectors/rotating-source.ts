@@ -27,7 +27,7 @@ export function rotatingPolicy(source: Row, course: Row = {}) {
 		courseSourcePolicy(sectionId, { source_policy: policy }).discovery === "ENABLED" &&
 		policy.teacher_source_mode !== "STATIC";
 	try {
-		new Intl.DateTimeFormat("en-CA", { timeZone: timezone });
+		Intl.DateTimeFormat("en-CA", { timeZone: timezone }).format(0);
 		if (metadata && courseMetadata) return { enabled, timezone };
 	} catch {
 		// Invalid configuration is isolated to this source.

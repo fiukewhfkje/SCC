@@ -415,14 +415,16 @@ test("the active Schoology collector reads pagination and isolates malformed sib
 			if (url.pathname.endsWith("/7/grade_items"))
 				return Response.json(
 					url.searchParams.has("start")
-						? { assignment: [{ id: "second" }] }
+						? { assignment: [{ id: "second", title: "Second" }] }
 						: {
-								assignment: [{ id: "first" }],
+								assignment: [{ id: "first", title: "First" }],
 								links: { next: "/v1/sections/7/grade_items?start=1" },
 							},
 				);
 			assert.equal(url.pathname, "/v1/users/1/events");
-			return Response.json({ event: [{ id: "event" }] });
+			return Response.json({
+				event: [{ id: "event", title: "Event", start: "2026-10-06 10:00:00" }],
+			});
 		},
 	});
 	assert.equal(result.health.status, "PARTIAL");
