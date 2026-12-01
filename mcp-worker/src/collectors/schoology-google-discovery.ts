@@ -55,21 +55,36 @@ function googleReferences(
 function dateAt(year: number, month: number, day: number): string | null {
 	const value = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 	const parsed = new Date(`${value}T12:00:00.000Z`);
-	return parsed.toISOString().slice(0, 10) === value ? value : null;
+	return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
+		? value
+		: null;
 }
 
 export function sourceDateRange(value: unknown, now: Date): DateRange | null {
+	return parseDateRange(value, now) ?? null;
+}
+
+// Undefined means no advertised period; null means the advertised period is invalid.
+function parseDateRange(value: unknown, now: Date): DateRange | null | undefined {
+	const source = String(value ?? "");
 	const match =
-		/\b(1[0-2]|0?[1-9])\s*\/\s*([0-3]?\d)\s*(?:-|–|—|to|through)\s*(1[0-2]|0?[1-9])\s*\/\s*([0-3]?\d)\b/i.exec(
-			String(value ?? ""),
+		/\b(\d{1,2})\s*\/\s*(\d{1,2})\s*(?:-|–|—|to|through)\s*(\d{1,2})\s*\/\s*(\d{1,2})\b/i.exec(
+			source,
 		);
-	if (!match) return null;
+	if (!match) {
+		for (const date of source.matchAll(/(?<![\d/])\b(\d{1,2})\s*\/\s*(\d{1,2})(?![\d/])/g)) {
+			if (!dateAt(2000, Number(date[1]), Number(date[2]))) return null;
+		}
+		return undefined;
+	}
+	const [, startMonth, startDay, endMonth, endDay] = match.map(Number);
+	const crossesYear = startMonth === 12 && endMonth === 1;
 	let best: { range: DateRange; distance: number } | null = null;
 	for (const year of [now.getUTCFullYear() - 1, now.getUTCFullYear(), now.getUTCFullYear() + 1]) {
-		const start = dateAt(year, Number(match[1]), Number(match[2]));
-		const endYear = Number(match[3]) < Number(match[1]) ? year + 1 : year;
-		const end = dateAt(endYear, Number(match[3]), Number(match[4]));
-		if (!start || !end) continue;
+		const start = dateAt(year, startMonth, startDay);
+		const endYear = crossesYear ? year + 1 : year;
+		const end = dateAt(endYear, endMonth, endDay);
+		if (!start || !end || end < start) continue;
 		const today = now.toISOString().slice(0, 10);
 		const distance =
 			today < start
@@ -114,7 +129,7 @@ export function selectRotatingGoogleSource(
 	const today = now.toISOString().slice(0, 10);
 	const prepared = candidates.map((candidate) => ({
 		candidate,
-		range: sourceDateRange(`${candidate.title} ${candidate.path}`, now),
+		range: parseDateRange(`${candidate.title} ${candidate.path}`, now),
 		signal: sourceSignal(candidate),
 	}));
 	const previous = prepared.find((entry) => entry.candidate.fileId === previousFileId);
@@ -143,7 +158,7 @@ export function selectRotatingGoogleSource(
 				right.signal - left.signal || left.candidate.order - right.candidate.order,
 		);
 	if (current.length) return current[0].candidate;
-	return previous?.candidate ?? null;
+	return previous?.range === null ? null : (previous?.candidate ?? null);
 }
 
 export async function discoverSchoologyGoogleSources(input: {
@@ -274,12 +289,13 @@ export function selectInitialGoogleSource(
 		.map((candidate) => ({
 			candidate,
 			signal: sourceSignal(candidate),
-			range: sourceDateRange(`${candidate.title} ${candidate.path}`, now),
+			range: parseDateRange(`${candidate.title} ${candidate.path}`, now),
 		}))
 		.filter(
 			(entry) =>
 				entry.signal >= 54 &&
-				(!entry.range || (entry.range.start <= today && entry.range.end >= today)),
+				(entry.range === undefined ||
+					(entry.range && entry.range.start <= today && entry.range.end >= today)),
 		)
 		.sort((a, b) => b.signal - a.signal);
 	if (!ranked.length || (ranked[1] && ranked[0].signal === ranked[1].signal)) return null;

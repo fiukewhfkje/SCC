@@ -321,6 +321,16 @@ function changed(
 	);
 }
 
+function appendToIndex<T>(index: Map<string, T[]>, key: string, value: T): void {
+	const entries = index.get(key);
+	if (entries) entries.push(value);
+	else index.set(key, [value]);
+}
+
+function deadlineSet(values: unknown[]): string[] {
+	return [...new Set(values.map(dueDate).filter(Boolean))].sort();
+}
+
 export class CollectorIngestor {
 	private readonly storage: SccSqlStorage;
 	private readonly sql: SccSqlStorage["sql"];
@@ -342,7 +352,7 @@ export class CollectorIngestor {
 			{
 				category: "collector_canonical_ingestion",
 				importance: "BACKGROUND",
-				estimatedRows: Math.min(250_000, 24 + result.items.length * 12),
+				estimatedRows: this.estimateWrites(result),
 				source: `${result.source.provider}:${result.source.source_id}`,
 			},
 			() => this.storage.transactionSync(() => this.ingestTransaction(result)),
@@ -362,15 +372,79 @@ export class CollectorIngestor {
 		return { ...guarded.value, write_budget: guarded.budget };
 	}
 
+	private estimateWrites(result: CollectorResult): number {
+		if (!result.complete) return 4;
+		const sourceId = result.source.source_id;
+		if (
+			result.source.provider === "HOME_GOOGLE" ||
+			result.source.provider === "SCHOOL_GOOGLE_BRIDGE"
+		) {
+			const dates = new Set<string>();
+			for (const item of result.items)
+				for (const unit of contextUnits(item, result.observed_at)) dates.add(unit.date);
+			const prior = one(
+				this.sql.exec<SqlRow>(
+					"SELECT COUNT(*) AS count FROM source_context WHERE source_id = ? AND active = 1",
+					sourceId,
+				),
+			);
+			return 10 + 2 * (dates.size + Number(prior?.count ?? 0));
+		}
+		const prior = one(
+			this.sql.exec<SqlRow>(
+				"SELECT COUNT(*) AS count FROM work_evidence WHERE source_id = ? AND active = 1",
+				sourceId,
+			),
+		);
+		const itemCount = result.provider_metadata.conditional_not_modified
+			? Number(
+					one(
+						this.sql.exec<SqlRow>(
+							"SELECT CASE WHEN item_count = 0 THEN COALESCE(json_array_length(NULLIF(result_json, ''), '$.items'), 0) ELSE item_count END AS item_count FROM collector_state WHERE source_id = ?",
+							sourceId,
+						),
+					)?.item_count ?? 0,
+				)
+			: result.items.length;
+		return 8 + 4 * itemCount + Number(prior?.count ?? 0);
+	}
+
 	private ingestTransaction(result: CollectorResult): CollectorIngestionResult {
 		const state = one(
 			this.sql.exec<SqlRow>(
-				"SELECT * FROM collector_state WHERE source_id = ?",
+				`SELECT last_observed_at, last_complete_at, semantic_fingerprint, item_count, etag, last_modified
+				 ${result.provider_metadata.conditional_not_modified ? ", result_json" : ""}
+				 FROM collector_state WHERE source_id = ?`,
 				result.source.source_id,
 			),
 		);
 		if (state && Date.parse(result.observed_at) <= Date.parse(text(state.last_observed_at))) {
 			return this.response(result, "STALE_REJECTED");
+		}
+
+		const conditional = result.provider_metadata.conditional_not_modified === true;
+		const cachedItems = conditional ? json(state?.result_json).items : null;
+		const acceptedSnapshot =
+			Boolean(result.semantic_fingerprint) &&
+			result.semantic_fingerprint === text(state?.semantic_fingerprint);
+		if (conditional && (!acceptedSnapshot || !Array.isArray(cachedItems))) {
+			result = {
+				...result,
+				complete: false,
+				semantic_fingerprint: null,
+				changed: null,
+				health: {
+					...result.health,
+					status: "STALE_DEGRADED",
+					errors: [
+						{
+							code: "not_modified_without_current_baseline",
+							status: 304,
+							retryable: true,
+						},
+					],
+				},
+			};
 		}
 
 		const counters = {
@@ -387,10 +461,7 @@ export class CollectorIngestor {
 			reconciliation: 0,
 		};
 		const owner = ownerFor(result.source.provider);
-		let semanticNoChange =
-			result.changed === false ||
-			(Boolean(result.semantic_fingerprint) &&
-				result.semantic_fingerprint === text(state?.semantic_fingerprint));
+		let semanticNoChange = acceptedSnapshot;
 		const configuredSource = one(
 			this.sql.exec<SqlRow>(
 				"SELECT * FROM sources WHERE source_id = ?",
@@ -410,40 +481,58 @@ export class CollectorIngestor {
 			)
 				semanticNoChange = false;
 		}
-		if (!configuredSource) this.upsertSource(result, owner, counters);
+		const needsScope =
+			!configuredSource ||
+			(result.complete && (!semanticNoChange || result.source.provider === "BLACKBOARD_ICS"));
+		const courseScopes = needsScope ? this.courseScopes() : new Map<string, string | null>();
+		if (!configuredSource)
+			this.upsertSource(result, owner, counters, configuredSource, courseScopes);
 		if (
 			configuredSource &&
 			result.complete &&
 			semanticNoChange &&
 			result.provider_metadata.rotation
 		)
-			this.upsertSource(result, owner, counters);
+			this.upsertSource(result, owner, counters, configuredSource, courseScopes);
 
 		if (result.complete && !semanticNoChange) {
-			if (configuredSource) this.upsertSource(result, owner, counters);
+			if (configuredSource)
+				this.upsertSource(result, owner, counters, configuredSource, courseScopes);
 			if (
 				result.source.provider === "HOME_GOOGLE" ||
 				result.source.provider === "SCHOOL_GOOGLE_BRIDGE"
 			) {
 				this.applyContext(result, owner as "HOME" | "SCHOOL", counters);
 				this.applyDocumentContext(result, owner as "HOME" | "SCHOOL", counters);
-			} else this.applyWork(result, counters);
+			} else this.applyWork(result, counters, courseScopes);
 		}
 
 		// Re-evaluate scope on unchanged feeds too: old broad ingestion must not survive
 		// indefinitely behind an ETag. Replay cached observations on 304, never an empty feed.
 		if (result.source.provider === "BLACKBOARD_ICS" && result.complete && semanticNoChange) {
-			const cached = json(state?.result_json);
-			const items = result.provider_metadata.conditional_not_modified
-				? Array.isArray(cached.items)
-					? (cached.items as CollectorItem[])
-					: null
-				: result.items;
-			if (items) this.applyWork({ ...result, items }, counters, true);
+			const items = conditional ? (cachedItems as CollectorItem[]) : result.items;
+			this.applyWork({ ...result, items }, counters, courseScopes, true);
+		}
+
+		if (result.complete) {
+			result = {
+				...result,
+				changed: !semanticNoChange,
+				health: {
+					...result.health,
+					status: semanticNoChange ? "UNCHANGED" : "HEALTHY",
+				},
+			};
 		}
 
 		this.upsertHealth(result, owner, state, counters);
-		this.upsertState(result, state, counters, result.complete && !semanticNoChange);
+		this.upsertState(
+			result,
+			state,
+			counters,
+			result.complete && !semanticNoChange,
+			Array.isArray(cachedItems) ? cachedItems.length : null,
+		);
 
 		const status: CollectorIngestionStatus = !result.complete
 			? "HEALTH_ONLY"
@@ -494,14 +583,10 @@ export class CollectorIngestor {
 		result: CollectorResult,
 		owner: "HOME" | "SCHOOL" | "COLLEGE",
 		counters: { application: number },
+		prior: SqlRow | null,
+		courseScopes: Map<string, string | null>,
 	): void {
-		const prior = one(
-			this.sql.exec<SqlRow>(
-				"SELECT * FROM sources WHERE source_id = ?",
-				result.source.source_id,
-			),
-		);
-		const courseId = text(prior?.course_id) || this.courseForScope(result.source.scope_id);
+		const courseId = text(prior?.course_id) || courseScopes.get(result.source.scope_id);
 		const metadata: Record<string, any> = {
 			...json(prior?.metadata_json),
 			collector_provider: result.source.provider,
@@ -554,15 +639,17 @@ export class CollectorIngestor {
 		counters.application += 1;
 	}
 
-	private courseForScope(scopeId: string): string | null {
+	private courseScopes(): Map<string, string | null> {
+		const scopes = new Map<string, string | null>();
 		for (const course of this.sql
 			.exec<SqlRow>("SELECT course_id, metadata_json FROM courses WHERE active = 1")
 			.toArray()) {
 			const metadata = json(course.metadata_json);
-			if (text(metadata.section_id || metadata.lms_course_id) === scopeId)
-				return text(course.course_id);
+			const courseId = text(course.course_id);
+			for (const scope of new Set([text(metadata.section_id), text(metadata.lms_course_id)]))
+				if (scope) scopes.set(scope, scopes.has(scope) ? null : courseId);
 		}
-		return null;
+		return scopes;
 	}
 
 	private applyContext(
@@ -906,6 +993,7 @@ export class CollectorIngestor {
 			inactiveEvidence: number;
 			reconciliation: number;
 		},
+		courseScopes: Map<string, string | null>,
 		scopeReplay = false,
 	): void {
 		const source = one(
@@ -923,35 +1011,86 @@ export class CollectorIngestor {
 					),
 				)
 			: null;
-		const trusted = blackboard
+		const sourceId = result.source.source_id;
+		const sourceEvidence = this.sql
+			.exec<SqlRow>("SELECT * FROM work_evidence WHERE source_id = ?", sourceId)
+			.toArray();
+		const sourceEvidenceByItemId = new Map(
+			sourceEvidence.map((row) => [text(row.source_item_id), row]),
+		);
+		const workById = new Map<string, SqlRow>();
+		const workIndexes = new Map<
+			string,
+			{
+				byNormalizedTitle: Map<string, SqlRow[]>;
+				byAliasAndDue: Map<string, SqlRow[]>;
+				externalEvidence: SqlRow[];
+			}
+		>();
+		const competingByWorkId = new Map<string, string[]>();
+		const resolvedByWorkId = new Map<string, SqlRow[]>();
+		const aliasAndDue = (alias: string, due: string | null) => JSON.stringify([alias, due]);
+		const indexWork = (index: NonNullable<ReturnType<typeof workIndexes.get>>, row: SqlRow) => {
+			const title = normalizedTitle(row.title);
+			const alias = mechanicalWorkTitleKey(row.title);
+			if (title) appendToIndex(index.byNormalizedTitle, title, row);
+			if (alias) appendToIndex(index.byAliasAndDue, aliasAndDue(alias, iso(row.due_at)), row);
+		};
+		const loadCourse = (courseId: string) => {
+			const cached = workIndexes.get(courseId);
+			if (cached) return cached;
+			const index = {
+				byNormalizedTitle: new Map<string, SqlRow[]>(),
+				byAliasAndDue: new Map<string, SqlRow[]>(),
+				externalEvidence: this.sql
+					.exec<SqlRow>(
+						`SELECT e.work_id, e.source_id, e.course_id, e.active, e.observed_due_at FROM work_items w
+					 CROSS JOIN work_evidence e ON e.work_id = w.work_id
+					 WHERE w.course_id = ? AND e.active = 1 AND e.source_id <> ?`,
+						courseId,
+						sourceId,
+					)
+					.toArray(),
+			};
+			workIndexes.set(courseId, index);
+			const works = this.sql
+				.exec<SqlRow>("SELECT * FROM work_items WHERE course_id = ?", courseId)
+				.toArray();
+			for (const row of works) {
+				workById.set(text(row.work_id), row);
+				if (row.canonical_status !== "ARCHIVED") indexWork(index, row);
+			}
+			for (const row of index.externalEvidence) {
+				const due = dueDate(row.observed_due_at);
+				if (due) appendToIndex(competingByWorkId, text(row.work_id), due);
+			}
+			for (const row of this.sql.exec<SqlRow>(
+				`SELECT r.* FROM work_items w JOIN reconciliation r ON r.work_id = w.work_id
+				 WHERE w.course_id = ? AND r.status = 'RESOLVED' AND r.issue_type = 'CONFLICTING_DUE_DATE'`,
+				courseId,
+			))
+				appendToIndex(resolvedByWorkId, text(row.work_id), row);
+			return index;
+		};
+		const scopedCourseId = text(source?.course_id);
+		const scoped = blackboard && scopedCourseId ? loadCourse(scopedCourseId) : null;
+		const trusted = scoped?.externalEvidence.length
 			? trustedBlackboardWorks(
+					[...workById.values()].filter((work) => work.course_id === scopedCourseId),
+					scoped.externalEvidence.filter(
+						(evidence) => evidence.course_id === scopedCourseId,
+					),
 					this.sql
 						.exec<SqlRow>(
-							"SELECT * FROM work_items WHERE course_id = ?",
-							text(source?.course_id),
+							"SELECT source_id, source_type, active FROM sources WHERE active = 1",
 						)
 						.toArray(),
-					this.sql
-						.exec<SqlRow>(
-							"SELECT * FROM work_evidence WHERE course_id = ?",
-							text(source?.course_id),
-						)
-						.toArray(),
-					this.sql.exec<SqlRow>("SELECT * FROM sources").toArray(),
 				)
 			: [];
 		const knownUids = blackboard
-			? trustedBlackboardUids(
-					trusted,
-					this.sql
-						.exec<SqlRow>(
-							"SELECT * FROM work_evidence WHERE source_id = ?",
-							result.source.source_id,
-						)
-						.toArray(),
-					result.source.source_id,
-				)
+			? trustedBlackboardUids(trusted, sourceEvidence, sourceId)
 			: new Set<string>();
+
 		const resolveScope = createBlackboardScopeResolver(scopeCourse ?? {}, trusted, knownUids);
 		const expected = new Set<string>();
 		for (const item of result.items) {
@@ -968,7 +1107,7 @@ export class CollectorIngestor {
 				continue;
 			const sectionId = text(item.provider_metadata?.section_id || item.content.section_id);
 			const courseId = sectionId
-				? this.courseForScope(sectionId)
+				? (courseScopes.get(sectionId) ?? null)
 				: text(source?.course_id) || null;
 			const observation = workObservation(item, result.source.provider, courseId);
 			if (!observation) continue;
@@ -984,35 +1123,23 @@ export class CollectorIngestor {
 				continue;
 			}
 			expected.add(item.item_id);
-			const existingEvidence = one(
-				this.sql.exec<SqlRow>(
-					"SELECT * FROM work_evidence WHERE source_id = ? AND source_item_id = ?",
-					result.source.source_id,
-					item.item_id,
-				),
-			);
-			let workId = text(existingEvidence?.work_id);
+			const index = loadCourse(observation.courseId);
+			const existingEvidence = sourceEvidenceByItemId.get(item.item_id) ?? null;
+			const linkedWork = workById.get(text(existingEvidence?.work_id));
+			let workId =
+				linkedWork?.course_id === observation.courseId ? text(linkedWork.work_id) : "";
 			let ambiguity = false;
-			let identityMatch = "";
+			const title = normalizedTitle(observation.title);
+			const alias = mechanicalWorkTitleKey(observation.title);
+			const oldFacts = workId ? json(existingEvidence?.source_text) : {};
+			let identityMatch =
+				oldFacts.identity_key === alias ? text(oldFacts.identity_match) : "";
 			if (!workId) {
-				const activeWorks = this.sql
-					.exec<SqlRow>(
-						"SELECT * FROM work_items WHERE course_id = ? AND canonical_status <> 'ARCHIVED'",
-						observation.courseId,
-					)
-					.toArray();
-				const titleMatches = activeWorks.filter(
-					(work) => normalizedTitle(work.title) === normalizedTitle(observation.title),
-				);
-				const aliasDueMatches = activeWorks.filter(
-					(work) =>
-						mechanicalWorkTitleKey(work.title) ===
-							mechanicalWorkTitleKey(observation.title) &&
-						(iso(work.due_at) ?? null) === observation.dueAt,
-				);
-				const exact = titleMatches.filter(
-					(work) => (iso(work.due_at) ?? null) === observation.dueAt,
-				);
+				const titleMatches = title ? (index.byNormalizedTitle.get(title) ?? []) : [];
+				const aliasDueMatches = alias
+					? (index.byAliasAndDue.get(aliasAndDue(alias, observation.dueAt)) ?? [])
+					: [];
+				const exact = titleMatches.filter((work) => iso(work.due_at) === observation.dueAt);
 				if (aliasDueMatches.length === 1) {
 					workId = text(aliasDueMatches[0].work_id);
 					identityMatch =
@@ -1026,7 +1153,17 @@ export class CollectorIngestor {
 				else if (titleMatches.length > 1) ambiguity = true;
 			}
 			if (!workId) {
-				workId = deterministicId("work:collector", result.source.source_id, item.item_id);
+				workId = deterministicId("work:collector", sourceId, item.item_id);
+				if (existingEvidence?.work_id)
+					workId = deterministicId(
+						"work:collector",
+						sourceId,
+						item.item_id,
+						observation.courseId,
+					);
+			}
+			let work = workById.get(workId);
+			if (!work) {
 				this.sql.exec(
 					`INSERT INTO work_items (work_id, course_id, title, work_type, requirement, due_mode,
 					 due_at, late_until, assessment_date, available_from, available_until, canonical_status,
@@ -1044,27 +1181,25 @@ export class CollectorIngestor {
 				);
 				counters.application += 1;
 				counters.createdWork += 1;
+				work = {
+					work_id: workId,
+					course_id: observation.courseId,
+					title: observation.title,
+					work_type: observation.workType,
+					due_at: observation.dueAt,
+					primary_source_id: sourceId,
+					canonical_status: "ACTIVE",
+					updated_at: result.observed_at,
+				};
+				workById.set(workId, work);
+				indexWork(index, work);
 			}
-			const work = one(
-				this.sql.exec<SqlRow>("SELECT * FROM work_items WHERE work_id = ?", workId),
-			);
-			const otherDueClaims = this.sql
-				.exec<SqlRow>(
-					"SELECT observed_due_at FROM work_evidence WHERE work_id = ? AND active = 1 AND source_id <> ? AND observed_due_at IS NOT NULL",
-					workId,
-					result.source.source_id,
-				)
-				.toArray()
-				.map((row) => iso(row.observed_due_at))
-				.filter(Boolean);
-			const dueConflict = Boolean(
-				observation.dueAt &&
-				((otherDueClaims.length &&
-					otherDueClaims.some((due) => dueDate(due) !== dueDate(observation.dueAt))) ||
-					(text(work?.due_at) &&
-						dueDate(work?.due_at) !== dueDate(observation.dueAt) &&
-						text(work?.primary_source_id) !== result.source.source_id)),
-			);
+			const deadlines = deadlineSet([
+				observation.dueAt,
+				...(competingByWorkId.get(workId) ?? []),
+				work.primary_source_id !== sourceId ? work.due_at : null,
+			]);
+			const dueConflict = observation.dueAt !== null && deadlines.length > 1;
 			if (
 				!scopeReplay &&
 				work &&
@@ -1073,6 +1208,7 @@ export class CollectorIngestor {
 			) {
 				if (
 					text(work.title) !== observation.title ||
+					text(work.work_type) !== observation.workType ||
 					(iso(work.due_at) ?? null) !== observation.dueAt
 				) {
 					this.sql.exec(
@@ -1085,19 +1221,49 @@ export class CollectorIngestor {
 						workId,
 					);
 					counters.application += 1;
+					const oldTitle = normalizedTitle(work.title);
+					const oldAlias = aliasAndDue(
+						mechanicalWorkTitleKey(work.title),
+						iso(work.due_at),
+					);
+					const titleEntries = index.byNormalizedTitle.get(oldTitle);
+					const aliasEntries = index.byAliasAndDue.get(oldAlias);
+					if (titleEntries)
+						index.byNormalizedTitle.set(
+							oldTitle,
+							titleEntries.filter((row) => row !== work),
+						);
+					if (aliasEntries)
+						index.byAliasAndDue.set(
+							oldAlias,
+							aliasEntries.filter((row) => row !== work),
+						);
+					Object.assign(work, {
+						title: observation.title,
+						work_type: observation.workType,
+						due_at: observation.dueAt,
+						updated_at: result.observed_at,
+					});
+					if (work.canonical_status !== "ARCHIVED") indexWork(index, work);
 					counters.updatedWork += 1;
 				}
 			}
 			const evidenceId =
 				text(existingEvidence?.evidence_id) ||
 				deterministicId("evidence:collector", result.source.source_id, item.item_id);
-			const evidenceText = identityMatch
-				? stableJson({
-						provider_facts: json(observation.text),
-						identity_match: identityMatch,
-						identity_key: mechanicalWorkTitleKey(observation.title),
-					})
-				: observation.text;
+			const evidenceText =
+				scopeReplay && linkedWork === work && existingEvidence
+					? text(existingEvidence.source_text)
+					: identityMatch
+						? stableJson({
+								provider_facts:
+									result.source.provider === "SCHOOLOGY"
+										? json(observation.text)
+										: observation.text,
+								identity_match: identityMatch,
+								identity_key: mechanicalWorkTitleKey(observation.title),
+							})
+						: observation.text;
 			const nextEvidence: Record<string, SqlValue> = {
 				evidence_id: evidenceId,
 				work_id: workId,
@@ -1114,7 +1280,14 @@ export class CollectorIngestor {
 				observed_at: result.observed_at,
 				active: 1,
 			};
-			if (changed(existingEvidence, nextEvidence, ["observed_at"])) {
+			if (
+				changed(existingEvidence, nextEvidence, [
+					"observed_at",
+					"observed_assessment_date",
+					"observed_available_from",
+					"observed_available_until",
+				])
+			) {
 				this.sql.exec(
 					`INSERT INTO work_evidence (evidence_id, work_id, course_id, source_id, source_item_id,
 					 observed_title, observed_due_at, observed_assessment_date, observed_available_from,
@@ -1138,7 +1311,30 @@ export class CollectorIngestor {
 					"WARNING",
 					counters,
 				);
-			if (dueConflict)
+			const resolutionMatches =
+				dueConflict &&
+				resolvedByWorkId.get(workId)?.some((issue) => {
+					const details = json(issue.details);
+					const resolvedDeadlines = Array.isArray(details.competing_deadlines)
+						? deadlineSet(details.competing_deadlines)
+						: Array.isArray(details.claims)
+							? deadlineSet(details.claims.map((claim) => record(claim).due_at))
+							: [];
+					if (resolvedDeadlines.length)
+						return stableJson(resolvedDeadlines) === stableJson(deadlines);
+					// Legacy resolutions without claim details can only cover evidence dated
+					// at or before the resolution, with the same observed and canonical dates.
+					const resolvedAt = Date.parse(text(issue.resolved_at));
+					return (
+						Date.parse(text(work.updated_at)) <= resolvedAt &&
+						(linkedWork === work && existingEvidence
+							? Date.parse(text(existingEvidence.observed_at)) <= resolvedAt &&
+								dueDate(existingEvidence.observed_due_at) ===
+									dueDate(observation.dueAt)
+							: Date.parse(result.observed_at) <= resolvedAt)
+					);
+				});
+			if (dueConflict && !resolutionMatches)
 				this.putIssue(
 					result,
 					observation,
@@ -1146,16 +1342,12 @@ export class CollectorIngestor {
 					"CONFLICTING_DUE_DATE",
 					"WARNING",
 					counters,
+					deadlines,
 				);
 		}
-		for (const evidence of this.sql
-			.exec<SqlRow>(
-				"SELECT source_item_id FROM work_evidence WHERE source_id = ? AND active = 1",
-				result.source.source_id,
-			)
-			.toArray()) {
+		for (const evidence of sourceEvidence) {
 			const sourceItemId = text(evidence.source_item_id);
-			if (expected.has(sourceItemId)) continue;
+			if (Number(evidence.active) !== 1 || expected.has(sourceItemId)) continue;
 			this.sql.exec(
 				"UPDATE work_evidence SET active = 0, observed_at = ? WHERE source_id = ? AND source_item_id = ? AND active = 1",
 				result.observed_at,
@@ -1175,38 +1367,47 @@ export class CollectorIngestor {
 		issueType: string,
 		severity: string,
 		counters: { application: number; reconciliation: number },
+		deadlines?: string[],
 	): void {
-		const issueId = deterministicId(
+		let issueId = deterministicId(
 			"issue:collector",
 			issueType,
 			result.source.source_id,
 			observation.item.item_id,
+			...(deadlines ? [workId, deadlines.join(",")] : []),
 		);
-		const prior = one(
+		let prior = one(
 			this.sql.exec<SqlRow>("SELECT * FROM reconciliation WHERE issue_id = ?", issueId),
 		);
-		if (
-			issueType === "CONFLICTING_DUE_DATE" &&
-			workId &&
-			one(
-				this.sql.exec<SqlRow>(
-					"SELECT issue_id FROM reconciliation WHERE work_id = ? AND issue_type = 'CONFLICTING_DUE_DATE' AND status = 'RESOLVED' LIMIT 1",
-					workId,
-				),
-			)
-		) {
-			if (prior && text(prior.status) !== "RESOLVED") {
-				this.sql.exec("DELETE FROM reconciliation WHERE issue_id = ?", issueId);
-				counters.application += 1;
-				counters.reconciliation += 1;
+		if (deadlines && !prior) {
+			const legacyId = deterministicId(
+				"issue:collector",
+				issueType,
+				result.source.source_id,
+				observation.item.item_id,
+			);
+			const legacy = one(
+				this.sql.exec<SqlRow>("SELECT * FROM reconciliation WHERE issue_id = ?", legacyId),
+			);
+			const details = json(legacy?.details);
+			if (
+				legacy?.work_id === workId &&
+				legacy.status === "OPEN" &&
+				dueDate(details.due_at) === dueDate(observation.dueAt) &&
+				(!details.competing_deadlines ||
+					stableJson(details.competing_deadlines) === stableJson(deadlines))
+			) {
+				issueId = legacyId;
+				prior = legacy;
 			}
-			return;
 		}
+
 		const details = stableJson({
 			provider: result.source.provider,
 			title: observation.title,
 			due_at: observation.dueAt,
 			reason: issueType,
+			...(deadlines ? { competing_deadlines: deadlines } : {}),
 		});
 		if (prior && text(prior.details) === details && text(prior.status) === "OPEN") return;
 		this.sql.exec(
@@ -1278,11 +1479,28 @@ export class CollectorIngestor {
 		const rotationDegraded =
 			success && !["VALID", "UPCOMING", "NOT_APPLICABLE"].includes(rotationState);
 		const bridgeRequestDiagnostic = bridgeRequestHealthDiagnostic(result, prior, success);
-		const retryAfterAt = result.health.retry_after_seconds
-			? new Date(
-					Date.parse(result.observed_at) + result.health.retry_after_seconds * 1_000,
-				).toISOString()
-			: result.health.fresh_until;
+		const bodyAccepted = success && !result.provider_metadata.conditional_not_modified;
+		const ttl =
+			bodyAccepted && result.health.fresh_until
+				? Math.max(
+						60,
+						Math.round(
+							(Date.parse(result.health.fresh_until) -
+								Date.parse(result.observed_at)) /
+								1_000,
+						),
+					)
+				: Number(prior?.ttl_seconds) || null;
+		const retryAfterAt =
+			result.health.retry_after_seconds !== null
+				? new Date(
+						Date.parse(result.observed_at) + result.health.retry_after_seconds * 1_000,
+					).toISOString()
+				: success && ttl
+					? bodyAccepted
+						? result.health.fresh_until
+						: new Date(Date.parse(result.observed_at) + ttl * 1000).toISOString()
+					: (prior?.refresh_after_at ?? null);
 		this.sql.exec(
 			`INSERT INTO source_health (health_id, source_id, owner, section_id, status, warning_code,
 			 last_attempt_at, last_success_at, last_error, last_known_good_at, has_last_known_good,
@@ -1307,21 +1525,14 @@ export class CollectorIngestor {
 			healthError(result),
 			lastSuccess,
 			lastSuccess ? 1 : 0,
-			result.health.fresh_until
-				? Math.max(
-						60,
-						Math.round(
-							(Date.parse(result.health.fresh_until) -
-								Date.parse(result.observed_at)) /
-								1_000,
-						),
-					)
-				: null,
+			ttl,
 			retryAfterAt,
 			stableJson({
 				provider: result.source.provider,
-				etag: result.health.etag,
-				last_modified: result.health.last_modified,
+				etag: bodyAccepted ? result.health.etag : (state?.etag ?? null),
+				last_modified: bodyAccepted
+					? result.health.last_modified
+					: (state?.last_modified ?? null),
 				prior_complete_at: state?.last_complete_at ?? null,
 				structural_diagnostic: result.provider_metadata.structural_diagnostic ?? null,
 				...(bridgeRequestDiagnostic
@@ -1340,6 +1551,7 @@ export class CollectorIngestor {
 		state: SqlRow | null,
 		counters: { observability: number },
 		acceptedSemanticChange: boolean,
+		cachedItemCount: number | null,
 	): void {
 		const lastCompleteAt = result.complete
 			? result.observed_at
@@ -1347,36 +1559,41 @@ export class CollectorIngestor {
 		const fingerprint = result.complete
 			? result.semantic_fingerprint
 			: text(state?.semantic_fingerprint) || null;
-		const itemCount = result.complete ? result.items.length : Number(state?.item_count ?? 0);
-		const resultJson =
-			result.complete && acceptedSemanticChange
-				? stableJson(result)
-				: text(state?.result_json) || (result.complete ? stableJson(result) : "");
+		const bodyAccepted = result.complete && !result.provider_metadata.conditional_not_modified;
+		const itemCount = bodyAccepted
+			? result.items.length
+			: ((result.complete ? cachedItemCount : null) ?? Number(state?.item_count ?? 0));
+		const replaceSnapshot = !state || acceptedSemanticChange;
+		const resultJson = result.complete && replaceSnapshot ? stableJson(result) : "";
+
 		this.sql.exec(
-			`INSERT INTO collector_state (source_id, provider, last_observed_at, last_complete_at,
-			 semantic_fingerprint, item_count, etag, last_modified, retry_after_at, result_json, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			 ON CONFLICT(source_id) DO UPDATE SET provider = excluded.provider,
-			 last_observed_at = excluded.last_observed_at, last_complete_at = excluded.last_complete_at,
-			 semantic_fingerprint = excluded.semantic_fingerprint, item_count = excluded.item_count,
-			 etag = excluded.etag, last_modified = excluded.last_modified,
-			 retry_after_at = excluded.retry_after_at, result_json = excluded.result_json,
-			 updated_at = excluded.updated_at`,
-			result.source.source_id,
+			replaceSnapshot
+				? `INSERT INTO collector_state (source_id, provider, last_observed_at, last_complete_at,
+				 semantic_fingerprint, item_count, etag, last_modified, retry_after_at, updated_at, result_json)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				 ON CONFLICT(source_id) DO UPDATE SET provider = excluded.provider,
+				 last_observed_at = excluded.last_observed_at, last_complete_at = excluded.last_complete_at,
+				 semantic_fingerprint = excluded.semantic_fingerprint, item_count = excluded.item_count,
+				 etag = excluded.etag, last_modified = excluded.last_modified,
+				 retry_after_at = excluded.retry_after_at, updated_at = excluded.updated_at, result_json = excluded.result_json`
+				: `UPDATE collector_state SET provider = ?, last_observed_at = ?, last_complete_at = ?,
+				 semantic_fingerprint = ?, item_count = ?, etag = ?, last_modified = ?, retry_after_at = ?,
+				 updated_at = ? WHERE source_id = ?`,
+			...(replaceSnapshot ? [result.source.source_id] : []),
 			result.source.provider,
 			result.observed_at,
 			lastCompleteAt,
 			fingerprint,
 			itemCount,
-			result.health.etag ?? (text(state?.etag) || null),
-			result.health.last_modified ?? (text(state?.last_modified) || null),
-			result.health.retry_after_seconds
+			bodyAccepted ? result.health.etag : (state?.etag ?? null),
+			bodyAccepted ? result.health.last_modified : (state?.last_modified ?? null),
+			result.health.retry_after_seconds !== null
 				? new Date(
 						Date.parse(result.observed_at) + result.health.retry_after_seconds * 1_000,
 					).toISOString()
 				: null,
-			resultJson,
 			result.observed_at,
+			replaceSnapshot ? resultJson : result.source.source_id,
 		);
 		counters.observability += 1;
 	}

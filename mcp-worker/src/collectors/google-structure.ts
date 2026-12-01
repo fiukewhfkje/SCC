@@ -38,7 +38,7 @@ export type StructuralParse = {
 };
 
 type MonthContext = { month: number; year: number };
-type CalendarToken = { day: number; month: number | null; year: number | null };
+type CalendarToken = { day: number; month: number | null; year: number | null; inline?: string };
 
 const WEEKDAY =
 	/(?:Monday|Mon|Tuesday|Tue|Tues|Tu|Wednesday|Wed|W|Thursday|Thu|Thur|Th|Friday|Fri|F|Saturday|Sat|Sunday|Sun)/i;
@@ -80,31 +80,30 @@ function dateKey(year: number, month: number, day: number): string | null {
 		: value;
 }
 
+const NAMED_DATE = new RegExp(
+	`^(?:${WEEKDAY.source},?\\s+)?(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\.?\\s+(\\d{1,2})(?!\\d)(?:,?\\s+(\\d{4,})(?!\\d))?`,
+	"i",
+);
+const NUMERIC_DATE = new RegExp(
+	`^(?:${WEEKDAY.source},?\\s+)?(\\d{1,2})[/-](\\d{1,2})(?!\\d)(?:[/-](\\d+))?`,
+	"i",
+);
+const ISO_DATE = /^(20\d{2})[-/](\d{1,2})[-/](\d{1,2})(?!\d)/;
+const EXPLICIT_YEAR = /^(?:20\d{2}|\d{2})$/;
+
 export function parseStructuralDate(value: unknown, observedAt: string): string | null {
 	const text = clean(value).replace(/^(?:due|date)\s*:\s*/i, "");
-	if (!text) return null;
-	const iso = /^(20\d{2})[-/](\d{1,2})[-/](\d{1,2})(?:\b|\D)/.exec(text);
+	const iso = ISO_DATE.exec(text);
 	if (iso) return dateKey(Number(iso[1]), Number(iso[2]), Number(iso[3]));
-	const named = new RegExp(
-		`^(?:${WEEKDAY.source},?\\s+)?(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\.?\\s+(\\d{1,2})(?!\\d)(?:,?\\s+(20\\d{2}))?`,
-		"i",
-	).exec(text);
-	if (named) {
-		const month = monthNumber(named[1]);
-		return dateKey(
-			named[3] ? Number(named[3]) : academicYear(month, observedAt),
-			month,
-			Number(named[2]),
-		);
-	}
-	const numeric = new RegExp(
-		`^(?:${WEEKDAY.source},?\\s+)?(\\d{1,2})[/-](\\d{1,2})(?:[/-](20\\d{2}|\\d{2}))?(?=\\D|$)`,
-		"i",
-	).exec(text);
-	if (!numeric) return null;
-	let year = numeric[3] ? Number(numeric[3]) : academicYear(Number(numeric[1]), observedAt);
-	if (year < 100) year += 2000;
-	return dateKey(year, Number(numeric[1]), Number(numeric[2]));
+	const named = NAMED_DATE.exec(text);
+	const numeric = named ? null : NUMERIC_DATE.exec(text);
+	const match = named ?? numeric;
+	if (!match || (match[3] && !EXPLICIT_YEAR.test(match[3]))) return null;
+	const month = named ? monthNumber(match[1]) : Number(match[1]);
+	const year = match[3]
+		? Number(match[3]) + (match[3].length === 2 ? 2000 : 0)
+		: academicYear(month, observedAt);
+	return dateKey(year, month, Number(match[2]));
 }
 
 function parseMonthHeading(value: unknown): MonthContext | null {
@@ -154,7 +153,7 @@ function calendarToken(value: unknown): CalendarToken | null {
 	const text = clean(value);
 	if (!text) return null;
 	const named =
-		/^(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(\d{1,2})(?:,?\s+(20\d{2}))?(?:\s*[-–—]\s*.*)?$/i.exec(
+		/^(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\s+(\d{1,2})(?:,?\s+(20\d{2}))?(?:\s*[-–—]\s*(.*))?$/i.exec(
 			text,
 		);
 	if (named)
@@ -163,19 +162,21 @@ function calendarToken(value: unknown): CalendarToken | null {
 					day: Number(named[2]),
 					month: monthNumber(named[1]),
 					year: named[3] ? Number(named[3]) : null,
+					inline: named[4],
 				}
 			: null;
-	const numeric = /^(\d{1,2})[/-](\d{1,2})(?:[/-](20\d{2}|\d{2}))?(?:\s*[-–—]\s*.*)?$/.exec(text);
+	const numeric = /^(\d{1,2})[/-](\d{1,2})(?:[/-](\d+))?(?:\s*[-–—]\s*(.*))?$/.exec(text);
 	if (numeric) {
+		if (numeric[3] && !EXPLICIT_YEAR.test(numeric[3])) return null;
 		let year = numeric[3] ? Number(numeric[3]) : null;
 		if (year !== null && year < 100) year += 2000;
 		return Number(numeric[2]) <= 31
-			? { day: Number(numeric[2]), month: Number(numeric[1]), year }
+			? { day: Number(numeric[2]), month: Number(numeric[1]), year, inline: numeric[4] }
 			: null;
 	}
-	const plain = /^(\d{1,2})(?:\s*[-–—]\s*.*)?$/.exec(text);
+	const plain = /^(\d{1,2})(?:\s*[-–—]\s*(.*))?$/.exec(text);
 	return plain && Number(plain[1]) <= 31
-		? { day: Number(plain[1]), month: null, year: null }
+		? { day: Number(plain[1]), month: null, year: null, inline: plain[2] }
 		: null;
 }
 
@@ -246,7 +247,11 @@ function parseCalendarDateRow(
 
 function groupRows(rows: StructuralRow[]): StructuralRow[][] {
 	const tables = new Map<string, StructuralRow[]>();
-	for (const row of rows) tables.set(row.tableId, [...(tables.get(row.tableId) ?? []), row]);
+	for (const row of rows) {
+		const table = tables.get(row.tableId);
+		if (table) table.push(row);
+		else tables.set(row.tableId, [row]);
+	}
 	return [...tables.values()].map((table) => table.sort((a, b) => a.rowIndex - b.rowIndex));
 }
 
@@ -352,45 +357,17 @@ function tableRowStructure(
 	return { kind: "TABLE_ROW", cells };
 }
 
-export function inferGoogleTableRowStructures(
-	rows: StructuralRow[],
-	observedAt: string,
-): Array<{ tableId: string; rowIndex: number; structure: SingularSourceStructure }> {
-	return dateTables(rows, observedAt).flatMap(({ table, dateColumn, start, headers }) =>
-		table.slice(start).flatMap((row) => {
-			const date = parseStructuralDate(row.cells[dateColumn], observedAt);
-			const text = row.cells
-				.map((cell, index) =>
-					index === dateColumn ? dateCellContent(cell, observedAt) : cell,
-				)
-				.filter((cell) => clean(cell))
-				.map(clean)
-				.join(" | ");
-			return date && text
-				? [
-						{
-							tableId: row.tableId,
-							rowIndex: row.rowIndex,
-							structure: tableRowStructure(row, dateColumn, headers),
-						},
-					]
-				: [];
-		}),
-	);
-}
+const DATE_CELL_PREFIX = new RegExp(
+	`^(?:${WEEKDAY.source},?\\s+)?(?:20\\d{2}[-/]\\d{1,2}[-/]\\d{1,2}|\\d{1,2}[/-]\\d{1,2}(?:[/-]\\d{2,4})?|[A-Za-z]+\\.?\\s+\\d{1,2}(?:,?\\s+20\\d{2})?)\\s*[:–—-]?\\s*`,
+	"i",
+);
 
 // The date prefix is descriptive; any remaining instructions remain evidence.
 function dateCellContent(value: string, observedAt: string): string {
 	if (!parseStructuralDate(value, observedAt)) return value;
 	return clean(value)
 		.replace(/^(?:due|date)\s*:\s*/i, "")
-		.replace(
-			new RegExp(
-				`^(?:${WEEKDAY.source},?\\s+)?(?:20\\d{2}[-/]\\d{1,2}[-/]\\d{1,2}|\\d{1,2}[/-]\\d{1,2}(?:[/-]\\d{2,4})?|[A-Za-z]+\\.?\\s+\\d{1,2}(?:,?\\s+20\\d{2})?)\\s*[:–—-]?\\s*`,
-				"i",
-			),
-			"",
-		)
+		.replace(DATE_CELL_PREFIX, "")
 		.trim();
 }
 
@@ -454,8 +431,7 @@ function parseCalendarTables(
 					month: explicit.month,
 					year: explicit.year ?? academicYear(explicit.month, observedAt),
 				};
-				if (tokens[0] !== explicit && tokens[0].day > explicit.day)
-					context = shiftMonth(context, -1);
+				if (tokens[0] && tokens[0].day > explicit.day) context = shiftMonth(context, -1);
 			}
 		}
 		if (headerIndex < 0 && !context) continue;
@@ -469,14 +445,8 @@ function parseCalendarTables(
 			const dates = parseCalendarDateRow(table[index].cells, context, !seenMonths.has(key));
 			if (!dates) continue;
 			const next = table[index + 1];
-			const inline = table[index].cells.map((cell) => {
-				const text = clean(cell);
-				const separator = /\s+[-–—]\s*|[–—]\s*/.exec(text);
-				return separator ? text.slice(separator.index + separator[0].length) : text;
-			});
-			const hasInline = table[index].cells.some(
-				(cell, column) => inline[column] !== clean(cell),
-			);
+			const inline = table[index].cells.map((cell) => calendarToken(cell)?.inline);
+			const hasInline = inline.some((value) => value !== undefined);
 			const hasContent = Boolean(
 				!hasInline &&
 				next &&
@@ -489,13 +459,7 @@ function parseCalendarTables(
 			dates.forEach((date, column) => {
 				if (!date) return;
 				const text = clean(
-					hasInline
-						? inline[column] !== clean(table[index].cells[column])
-							? inline[column]
-							: ""
-						: hasContent
-							? next.cells[column]
-							: "",
+					hasInline ? inline[column] : hasContent ? next.cells[column] : "",
 				);
 				if (text)
 					items.push(
@@ -611,12 +575,20 @@ export function classifyGoogleStructure(
 		metadata?.tab_index === undefined
 			? ""
 			: `Observed tab ${JSON.stringify(metadata.tab_title ?? metadata.tab_id ?? metadata.tab_index)}${metadata.tab_id ? ` (${JSON.stringify(metadata.tab_id)})` : ""}:\n`;
+	const datesByRow = new Map<string, string[]>();
+	const rowKey = (tableId: unknown, rowIndex: unknown) => JSON.stringify([tableId, rowIndex]);
+	for (const entry of parsed.items) {
+		const metadata = entry.provider_metadata;
+		if (metadata?.table_id === undefined || metadata.row_index === undefined) continue;
+		const key = rowKey(metadata.table_id, metadata.row_index);
+		const annotation = ` [parsed date: ${entry.content.date}${metadata.column_index !== undefined ? `; column: ${Number(metadata.column_index) + 1}` : ""}]`;
+		const dates = datesByRow.get(key);
+		if (dates) dates.push(annotation);
+		else datesByRow.set(key, [annotation]);
+	}
 	const evidence = groupRows(rows)
 		.filter((table) => table.some((row) => row.cells.some((cell) => clean(cell))))
 		.map((table) => {
-			const dates = parsed.items.filter(
-				(entry) => entry.provider_metadata?.table_id === table[0].tableId,
-			);
 			return {
 				text:
 					tabLabel(table[0].providerMetadata) +
@@ -624,16 +596,7 @@ export function classifyGoogleStructure(
 					table
 						.map(
 							(row) =>
-								`Row ${row.rowIndex + 1}: ${JSON.stringify(row.cells)}${dates
-									.filter(
-										(entry) =>
-											entry.provider_metadata?.row_index === row.rowIndex,
-									)
-									.map(
-										(entry) =>
-											` [parsed date: ${entry.content.date}${entry.provider_metadata?.column_index !== undefined ? `; column: ${Number(entry.provider_metadata.column_index) + 1}` : ""}]`,
-									)
-									.join("")}`,
+								`Row ${row.rowIndex + 1}: ${JSON.stringify(row.cells)}${datesByRow.get(rowKey(row.tableId, row.rowIndex))?.join("") ?? ""}`,
 						)
 						.join("\n"),
 				sourceOrder: table[0].sourceOrder ?? [Number(table[0].tableId) || 0],
@@ -664,7 +627,9 @@ export function classifyGoogleStructure(
 					paragraphs: evidence.map((entry, index) => ({ index, text: entry.text })),
 				},
 			},
-			source_order: evidence[0].sourceOrder,
+			...(parsed.items.some((entry) => !entry.source_order)
+				? {}
+				: { source_order: evidence[0].sourceOrder }),
 			provider_metadata: { context_scope: "SOURCE" },
 		});
 	if (evidence.length > 2000 || evidence.some((entry) => entry.text.length > 200_000))

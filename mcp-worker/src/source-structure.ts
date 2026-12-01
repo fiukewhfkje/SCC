@@ -75,7 +75,7 @@ function normalizeSingular(value: unknown): SingularSourceStructure | null {
 		candidate.cells.length > MAX_STRUCTURE_CELLS
 	)
 		return null;
-	const cells = candidate.cells.map(normalizeCell);
+	const cells = Array.from(candidate.cells, normalizeCell);
 	return cells.every((cell): cell is SourceStructureCell => cell !== null)
 		? { kind: "TABLE_ROW", cells }
 		: null;
@@ -99,7 +99,7 @@ export function normalizeSourceStructure(value: unknown): SourceStructure | null
 		candidate.items.length > MAX_STRUCTURE_ITEMS
 	)
 		return null;
-	const items = candidate.items.map(normalizeSingular);
+	const items = Array.from(candidate.items, normalizeSingular);
 	return items.every((item): item is SingularSourceStructure => item !== null)
 		? { kind: "SOURCE_ITEMS", items }
 		: null;
@@ -141,7 +141,7 @@ export function normalizeSourceDocumentStructure(value: unknown): SourceDocument
 		candidate.paragraphs.length > MAX_DOCUMENT_PARAGRAPHS
 	)
 		return null;
-	const paragraphs = candidate.paragraphs.map((value, index) => {
+	const paragraphs = Array.from(candidate.paragraphs, (value, index) => {
 		const paragraph = record(value);
 		return paragraph &&
 			onlyKeys(paragraph, ["index", "text"]) &&

@@ -20,7 +20,10 @@ export function courseSourcePolicy(sectionId: string, metadata: Row = {}): Cours
 				: configured?.teacher_document === "REQUIRED"
 					? "REQUIRED"
 					: fallback,
-		discovery: configured?.discovery === "DISABLED" ? "DISABLED" : "ENABLED",
+		discovery:
+			configured?.discovery === "DISABLED" || configured?.discovery === "ENABLED"
+				? configured.discovery
+				: (COURSE_SOURCE_POLICIES[sectionId]?.discovery ?? "ENABLED"),
 	};
 }
 export function planningSourceState(health: Row | undefined, now: Date): string {

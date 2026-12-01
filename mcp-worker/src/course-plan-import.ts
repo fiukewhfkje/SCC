@@ -1,3 +1,5 @@
+import { mechanicalWorkTitleKey } from "./work-identity.ts";
+
 type SqlValue = string | number | ArrayBuffer | null;
 
 type Sql = {
@@ -116,7 +118,6 @@ type DbRow = Record<string, SqlValue>;
 
 export type PreparedCoursePlanCommit = {
 	preview: CoursePlanPreview;
-	course: DbRow;
 	source: DbRow;
 	workRows: DbRow[];
 	evidenceRows: DbRow[];
@@ -178,9 +179,14 @@ function trimRequired(value: unknown, field: string, max: number): string {
 function isoTimestamp(value: unknown, field: string): string | null {
 	const result = text(value).trim();
 	if (!result) return null;
-	if (!/^\d{4}-\d{2}-\d{2}T/.test(result) || !Number.isFinite(Date.parse(result))) {
-		throw new Error(`${field} must be an ISO-8601 timestamp with an explicit time`);
+	const match =
+		/^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)$/.exec(
+			result,
+		);
+	if (!match || !Number.isFinite(Date.parse(result))) {
+		throw new Error(`${field} must be an ISO-8601 timestamp with an explicit timezone`);
 	}
+	isoDate(match[1], field);
 	return result;
 }
 
@@ -190,7 +196,8 @@ function isoDate(value: unknown, field: string): string | null {
 	const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(result);
 	if (!match) throw new Error(`${field} must be YYYY-MM-DD`);
 	const date = new Date(`${result}T00:00:00.000Z`);
-	if (date.toISOString().slice(0, 10) !== result) throw new Error(`${field} is not a real date`);
+	if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== result)
+		throw new Error(`${field} is not a real date`);
 	return result;
 }
 
@@ -308,7 +315,11 @@ function validateProposal(input: CoursePlanProposal): CoursePlanProposal {
 			`items[${index}].available_until`,
 		);
 		const lateUntil = isoTimestamp(item.late_until, `items[${index}].late_until`);
-		if (availableFrom && availableUntil && availableFrom > availableUntil) {
+		if (
+			availableFrom &&
+			availableUntil &&
+			Date.parse(availableFrom) > Date.parse(availableUntil)
+		) {
 			throw new Error(`items[${index}] availability window is reversed`);
 		}
 		return {
@@ -397,6 +408,26 @@ export function shouldAutomaticallySurfaceAssessment(
 	return days >= 0 && days <= threshold;
 }
 
+function indexRow(index: Map<string, DbRow[]>, key: string, row: DbRow): void {
+	const rows = index.get(key);
+	if (rows) rows.push(row);
+	else index.set(key, [row]);
+}
+
+function aliasAndDue(title: unknown, dueAt: unknown): string | null {
+	const alias = mechanicalWorkTitleKey(title);
+	const due = Date.parse(text(dueAt));
+	return alias && Number.isFinite(due) ? JSON.stringify([alias, due]) : null;
+}
+
+function logicalSourceKey(source: DbRow): unknown {
+	try {
+		return JSON.parse(text(source.metadata_json))?.logical_source_key;
+	} catch {
+		return null;
+	}
+}
+
 export class CoursePlanImporter {
 	private readonly sql: Sql;
 	private readonly storage: CoursePlanStorage;
@@ -430,12 +461,12 @@ export class CoursePlanImporter {
 				{
 					category: "course_plan_commit",
 					importance: "ESSENTIAL",
-					estimatedRows: Math.min(250_000, 64 + plan.workRows.length * 10),
+					estimatedRows: plan.preview.changes.application_rows_written,
 					source: plan.preview.source_id,
 				},
 				() =>
 					this.storage.transactionSync(() =>
-						this.applyPreparedCommit(plan, now, testFailureAfterWrites),
+						this.applyPreparedCommit(plan, now, testFailureAfterWrites, true),
 					),
 			).value;
 		}
@@ -465,7 +496,39 @@ export class CoursePlanImporter {
 		plan: PreparedCoursePlanCommit,
 		now: string,
 		testFailureAfterWrites?: number,
+		reservationIncludesPlan = false,
 	) {
+		const existingSource = one(
+			this.sql.exec<DbRow>(
+				"SELECT * FROM sources WHERE source_id = ?",
+				plan.source.source_id,
+			),
+		);
+		this.assertSourceIdentity(
+			existingSource,
+			plan.source.course_id,
+			logicalSourceKey(plan.source),
+		);
+		if (!reservationIncludesPlan && this.writeBudget?.inMutationScope) {
+			const status = this.writeBudget.readOnlyStatus();
+			// The enclosing canonical mutation can clean up 25 receipts and write four metadata rows.
+			if (
+				status.used_rows + plan.preview.changes.application_rows_written + 29 >=
+				status.hard_limit
+			)
+				throw new Error(
+					JSON.stringify({
+						code: "WRITE_BUDGET_EXHAUSTED",
+						reason: "PREFLIGHT_RESERVATION_REACHES_HARD_STOP",
+						current_period: status.period,
+						usage: status.used_rows,
+						active_profile: status.profile,
+						hard_limit: status.hard_limit,
+						operation_category: "course_plan_canonical_commit",
+						source: plan.source.source_id,
+					}),
+				);
+		}
 		let writes = 0;
 		const execute = (query: string, ...values: SqlValue[]) => {
 			this.sql.exec(query, ...values);
@@ -474,119 +537,97 @@ export class CoursePlanImporter {
 				throw new Error("injected course-plan commit failure");
 			}
 		};
-		{
-			if (plan.preview.changes.courses_inserted) {
+		if (plan.preview.changes.sources_inserted) {
+			execute(
+				`INSERT INTO sources (source_id, course_id, source_type, source_title, owner, origin, refresh_mode, last_checked_at, last_imported_at, active, metadata_json, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, 'COLLEGE', 'CHATGPT_STRUCTURED_IMPORT', 'MANUAL', NULL, ?, 1, ?, ?, ?)`,
+				plan.source.source_id,
+				plan.source.course_id,
+				plan.source.source_type,
+				plan.source.source_title,
+				plan.source.last_imported_at,
+				plan.source.metadata_json,
+				plan.source.created_at,
+				plan.source.updated_at,
+			);
+		} else if (plan.preview.changes.sources_updated) {
+			execute(
+				"UPDATE sources SET source_title = ?, last_imported_at = ?, active = 1, metadata_json = ?, updated_at = ? WHERE source_id = ?",
+				plan.source.source_title,
+				plan.source.last_imported_at,
+				plan.source.metadata_json,
+				plan.source.updated_at,
+				plan.source.source_id,
+			);
+		}
+		for (const work of plan.workRows) {
+			const existing = one(
+				this.sql.exec<DbRow>("SELECT * FROM work_items WHERE work_id = ?", work.work_id),
+			);
+			if (!existing) {
 				execute(
-					`INSERT INTO courses (course_id, institution, course_code, course_name, term, lms, timezone, active, metadata_json, created_at, updated_at)
-					 VALUES (?, ?, ?, ?, ?, ?, ?, 1, '{}', ?, ?)`,
-					...([
-						plan.course.course_id,
-						plan.course.institution,
-						plan.course.course_code,
-						plan.course.course_name,
-						plan.course.term,
-						plan.course.lms,
-						plan.course.timezone,
-						plan.course.created_at,
-						plan.course.updated_at,
-					] as SqlValue[]),
+					`INSERT INTO work_items (${WORK_COLUMNS.join(", ")}) VALUES (${WORK_COLUMNS.map(() => "?").join(", ")})`,
+					...WORK_COLUMNS.map((column) => work[column] as SqlValue),
 				);
-			}
-			if (plan.preview.changes.sources_inserted) {
+			} else {
 				execute(
-					`INSERT INTO sources (source_id, course_id, source_type, source_title, owner, origin, refresh_mode, last_checked_at, last_imported_at, active, metadata_json, created_at, updated_at)
-					 VALUES (?, ?, ?, ?, 'COLLEGE', 'CHATGPT_STRUCTURED_IMPORT', 'MANUAL', NULL, ?, 1, ?, ?, ?)`,
-					plan.source.source_id,
-					plan.source.course_id,
-					plan.source.source_type,
-					plan.source.source_title,
-					plan.source.last_imported_at,
-					plan.source.metadata_json,
-					plan.source.created_at,
-					plan.source.updated_at,
+					`UPDATE work_items SET ${WORK_COLUMNS.slice(1)
+						.map((column) => `${column} = ?`)
+						.join(", ")} WHERE work_id = ?`,
+					...WORK_COLUMNS.slice(1).map((column) => work[column] as SqlValue),
+					work.work_id,
 				);
-			} else if (plan.preview.changes.sources_updated) {
+			}
+		}
+		for (const evidence of plan.evidenceRows) {
+			const existing = one(
+				this.sql.exec<DbRow>(
+					"SELECT * FROM work_evidence WHERE evidence_id = ?",
+					evidence.evidence_id,
+				),
+			);
+			if (!existing) {
 				execute(
-					"UPDATE sources SET source_title = ?, last_imported_at = ?, active = 1, metadata_json = ?, updated_at = ? WHERE source_id = ?",
-					plan.source.source_title,
-					plan.source.last_imported_at,
-					plan.source.metadata_json,
-					plan.source.updated_at,
-					plan.source.source_id,
+					`INSERT INTO work_evidence (${EVIDENCE_COLUMNS.join(", ")}) VALUES (${EVIDENCE_COLUMNS.map(() => "?").join(", ")})`,
+					...EVIDENCE_COLUMNS.map((column) => evidence[column] as SqlValue),
 				);
-			}
-			for (const work of plan.workRows) {
-				const existing = one(
-					this.sql.exec<DbRow>(
-						"SELECT * FROM work_items WHERE work_id = ?",
-						work.work_id,
-					),
-				);
-				if (!existing) {
-					execute(
-						`INSERT INTO work_items (${WORK_COLUMNS.join(", ")}) VALUES (${WORK_COLUMNS.map(() => "?").join(", ")})`,
-						...WORK_COLUMNS.map((column) => work[column] as SqlValue),
-					);
-				} else {
-					execute(
-						`UPDATE work_items SET ${WORK_COLUMNS.slice(1)
-							.map((column) => `${column} = ?`)
-							.join(", ")} WHERE work_id = ?`,
-						...WORK_COLUMNS.slice(1).map((column) => work[column] as SqlValue),
-						work.work_id,
-					);
-				}
-			}
-			for (const evidence of plan.evidenceRows) {
-				const existing = one(
-					this.sql.exec<DbRow>(
-						"SELECT * FROM work_evidence WHERE evidence_id = ?",
-						evidence.evidence_id,
-					),
-				);
-				if (!existing) {
-					execute(
-						`INSERT INTO work_evidence (${EVIDENCE_COLUMNS.join(", ")}) VALUES (${EVIDENCE_COLUMNS.map(() => "?").join(", ")})`,
-						...EVIDENCE_COLUMNS.map((column) => evidence[column] as SqlValue),
-					);
-				} else {
-					execute(
-						`UPDATE work_evidence SET ${EVIDENCE_COLUMNS.slice(1)
-							.map((column) => `${column} = ?`)
-							.join(", ")} WHERE evidence_id = ?`,
-						...EVIDENCE_COLUMNS.slice(1).map((column) => evidence[column] as SqlValue),
-						evidence.evidence_id,
-					);
-				}
-			}
-			for (const evidenceId of plan.deactivateEvidenceIds) {
+			} else {
 				execute(
-					"UPDATE work_evidence SET active = 0, observed_at = ? WHERE evidence_id = ? AND active = 1",
-					now,
-					evidenceId,
+					`UPDATE work_evidence SET ${EVIDENCE_COLUMNS.slice(1)
+						.map((column) => `${column} = ?`)
+						.join(", ")} WHERE evidence_id = ?`,
+					...EVIDENCE_COLUMNS.slice(1).map((column) => evidence[column] as SqlValue),
+					evidence.evidence_id,
 				);
 			}
-			for (const issue of plan.reconciliationRows) {
-				execute(
-					`INSERT INTO reconciliation (issue_id, course_id, work_id, source_id, source_item_id, issue_type, severity, details, status, created_at, updated_at, resolved_at)
-					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-					 ON CONFLICT(issue_id) DO UPDATE SET details = excluded.details, status = excluded.status, updated_at = excluded.updated_at, resolved_at = excluded.resolved_at`,
-					...([
-						issue.issue_id,
-						issue.course_id,
-						issue.work_id,
-						issue.source_id,
-						issue.source_item_id,
-						issue.issue_type,
-						issue.severity,
-						issue.details,
-						issue.status,
-						issue.created_at,
-						issue.updated_at,
-						issue.resolved_at,
-					] as SqlValue[]),
-				);
-			}
+		}
+		for (const evidenceId of plan.deactivateEvidenceIds) {
+			execute(
+				"UPDATE work_evidence SET active = 0, observed_at = ? WHERE evidence_id = ? AND active = 1",
+				now,
+				evidenceId,
+			);
+		}
+		for (const issue of plan.reconciliationRows) {
+			execute(
+				`INSERT INTO reconciliation (issue_id, course_id, work_id, source_id, source_item_id, issue_type, severity, details, status, created_at, updated_at, resolved_at)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				 ON CONFLICT(issue_id) DO UPDATE SET details = excluded.details, status = excluded.status, updated_at = excluded.updated_at, resolved_at = excluded.resolved_at`,
+				...([
+					issue.issue_id,
+					issue.course_id,
+					issue.work_id,
+					issue.source_id,
+					issue.source_item_id,
+					issue.issue_type,
+					issue.severity,
+					issue.details,
+					issue.status,
+					issue.created_at,
+					issue.updated_at,
+					issue.resolved_at,
+				] as SqlValue[]),
+			);
 		}
 		return {
 			ok: true,
@@ -597,6 +638,20 @@ export class CoursePlanImporter {
 			work_ids: plan.preview.items.map((item) => item.work_id),
 			changes: plan.preview.changes,
 		};
+	}
+
+	private assertSourceIdentity(
+		source: DbRow | null,
+		courseId: unknown,
+		sourceKey: unknown,
+	): void {
+		if (
+			source &&
+			(source.course_id !== courseId ||
+				source.source_type !== "COURSE_PLAN_PDF" ||
+				logicalSourceKey(source) !== sourceKey)
+		)
+			throw new Error("Logical source identity collides with a different canonical source");
 	}
 
 	private async plan(input: CoursePlanProposal, now: string): Promise<PreparedCoursePlanCommit> {
@@ -628,13 +683,11 @@ export class CoursePlanImporter {
 		const existingSource = one(
 			this.sql.exec<DbRow>("SELECT * FROM sources WHERE source_id = ?", sourceId),
 		);
-		if (
-			existingSource &&
-			(text(existingSource.course_id) !== proposal.course.course_id ||
-				text(existingSource.source_type) !== "COURSE_PLAN_PDF")
-		) {
-			throw new Error("Logical source identity collides with a different canonical source");
-		}
+		this.assertSourceIdentity(
+			existingSource,
+			proposal.course.course_id,
+			proposal.source.logical_source_key,
+		);
 		const metadata = proposalMetadata(proposal);
 		const sourceSemanticChanged =
 			!existingSource ||
@@ -655,7 +708,7 @@ export class CoursePlanImporter {
 		};
 		const works = this.sql
 			.exec<DbRow>(
-				"SELECT * FROM work_items WHERE course_id = ? AND canonical_status <> 'ARCHIVED' ORDER BY work_id",
+				"SELECT * FROM work_items WHERE course_id = ? ORDER BY work_id",
 				proposal.course.course_id,
 			)
 			.toArray();
@@ -667,6 +720,21 @@ export class CoursePlanImporter {
 			)
 			.toArray();
 		const workById = new Map(works.map((work) => [text(work.work_id), work]));
+		const worksByTitle = new Map<string, DbRow[]>();
+		const worksByAliasAndDue = new Map<string, DbRow[]>();
+		for (const work of works) {
+			if (work.canonical_status === "ARCHIVED") continue;
+			const title = normalizedTitle(text(work.title));
+			const alias = aliasAndDue(work.title, work.due_at);
+			if (title) indexRow(worksByTitle, title, work);
+			if (alias) indexRow(worksByAliasAndDue, alias, work);
+		}
+		const evidenceByWorkId = new Map<string, DbRow[]>();
+		const evidenceBySourceItem = new Map<string, DbRow>();
+		for (const row of evidence) {
+			indexRow(evidenceByWorkId, text(row.work_id), row);
+			if (row.source_id === sourceId) evidenceBySourceItem.set(text(row.source_item_id), row);
+		}
 		const resolutionByKey = new Map(
 			(proposal.conflict_resolutions ?? []).map((resolution) => [
 				resolution.source_item_key,
@@ -686,11 +754,7 @@ export class CoursePlanImporter {
 		let evidenceUpdated = 0;
 
 		for (const item of proposal.items) {
-			const existingEvidence = evidence.find(
-				(row) =>
-					text(row.source_id) === sourceId &&
-					text(row.source_item_id) === item.source_item_key,
-			);
+			const existingEvidence = evidenceBySourceItem.get(item.source_item_key);
 			const resolution = resolutionByKey.get(item.source_item_key);
 			let work = existingEvidence ? workById.get(text(existingEvidence.work_id)) : undefined;
 			let matchedBy: PlannedCoursePlanItem["matched_by"] = "SOURCE_ITEM";
@@ -703,11 +767,16 @@ export class CoursePlanImporter {
 				matchedBy = "EXPLICIT_RESOLUTION";
 			}
 			if (!work) {
-				const candidates = works.filter(
-					(candidate) =>
-						!claimedWorkIds.has(text(candidate.work_id)) &&
-						normalizedTitle(text(candidate.title)) === normalizedTitle(item.title),
+				const unclaimed = (candidate: DbRow) =>
+					!claimedWorkIds.has(text(candidate.work_id));
+				const titleMatches = (worksByTitle.get(normalizedTitle(item.title)) ?? []).filter(
+					unclaimed,
 				);
+				const alias = aliasAndDue(item.title, item.due_at);
+				const candidates =
+					titleMatches.length || !alias
+						? titleMatches
+						: (worksByAliasAndDue.get(alias) ?? []).filter(unclaimed);
 				if (candidates.length === 1) {
 					work = candidates[0];
 					matchedBy = "NORMALIZED_TITLE";
@@ -731,11 +800,10 @@ export class CoursePlanImporter {
 				matchedBy = "NEW";
 			}
 			claimedWorkIds.add(workId);
-			const otherEvidence = evidence.filter(
+			const otherEvidence = (evidenceByWorkId.get(workId) ?? []).filter(
 				(row) =>
 					Number(row.active) === 1 &&
 					Number(row.source_active) === 1 &&
-					text(row.work_id) === workId &&
 					text(row.source_id) !== sourceId,
 			);
 			const otherClaims = otherEvidence
@@ -789,7 +857,7 @@ export class CoursePlanImporter {
 				title: preserveOther ? text(work?.title) || item.title : item.title,
 				work_type: item.work_type,
 				requirement: item.requirement,
-				due_mode: item.due_at
+				due_mode: canonicalDueAt
 					? "DUE"
 					: item.available_from || item.available_until
 						? "WINDOW"
@@ -815,7 +883,9 @@ export class CoursePlanImporter {
 				if (work) workUpdated += 1;
 				else workInserted += 1;
 			}
-			const evidenceId = `evidence:course-plan:${fnv1a(`${sourceId}|${item.source_item_key}`)}`;
+			const evidenceId =
+				text(existingEvidence?.evidence_id) ||
+				`evidence:course-plan:${fnv1a(`${sourceId}|${item.source_item_key}`)}`;
 			const nextEvidence: DbRow = {
 				evidence_id: evidenceId,
 				work_id: workId,
@@ -887,31 +957,38 @@ export class CoursePlanImporter {
 			});
 		}
 
-		const deactivateEvidence = evidence.filter(
-			(row) =>
-				text(row.source_id) === sourceId &&
-				Number(row.active) === 1 &&
-				!incomingKeys.has(text(row.source_item_id)),
+		const deactivateEvidence = [...evidenceBySourceItem.values()].filter(
+			(row) => Number(row.active) === 1 && !incomingKeys.has(text(row.source_item_id)),
 		);
+		const remainingWorkIds = new Set(plannedItems.map((item) => item.work_id));
+		for (const [workId, claims] of evidenceByWorkId) {
+			if (
+				claims.some(
+					(claim) =>
+						claim.source_id !== sourceId &&
+						Number(claim.active) === 1 &&
+						Number(claim.source_active) === 1,
+				)
+			)
+				remainingWorkIds.add(workId);
+		}
+		const markedMissing = new Set<string>();
 		for (const row of deactivateEvidence) {
-			const linkedWork = workById.get(text(row.work_id));
-			const hasRemainingActiveEvidence = evidence.some(
-				(candidate) =>
-					text(candidate.work_id) === text(row.work_id) &&
-					Number(candidate.active) === 1 &&
-					text(candidate.evidence_id) !== text(row.evidence_id),
-			);
+			const workId = text(row.work_id);
+			const linkedWork = workById.get(workId);
 			if (
 				linkedWork &&
-				!hasRemainingActiveEvidence &&
-				text(linkedWork.canonical_status) !== "SOURCE_MISSING" &&
-				!workRows.some((candidate) => candidate.work_id === linkedWork.work_id)
+				!remainingWorkIds.has(workId) &&
+				!markedMissing.has(workId) &&
+				linkedWork.canonical_status !== "ARCHIVED" &&
+				linkedWork.canonical_status !== "SOURCE_MISSING"
 			) {
 				workRows.push({
 					...linkedWork,
 					canonical_status: "SOURCE_MISSING",
 					updated_at: now,
 				});
+				markedMissing.add(workId);
 				workUpdated += 1;
 			}
 			const id = issueId(
@@ -966,7 +1043,6 @@ export class CoursePlanImporter {
 				conflicts,
 				changes,
 			},
-			course: { ...proposal.course, created_at: now, updated_at: now },
 			source,
 			workRows,
 			evidenceRows,
