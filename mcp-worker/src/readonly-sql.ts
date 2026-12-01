@@ -23,27 +23,27 @@ const MUTATING_TOKENS = new Set([
 	"VACUUM",
 ]);
 
-const READ_ONLY_PRAGMAS = new Set([
-	"COLLATION_LIST",
-	"COMPILE_OPTIONS",
-	"DATABASE_LIST",
-	"ENCODING",
-	"FOREIGN_KEY_LIST",
-	"FOREIGN_KEYS",
-	"FREELIST_COUNT",
-	"FUNCTION_LIST",
-	"INDEX_INFO",
-	"INDEX_LIST",
-	"INDEX_XINFO",
-	"INTEGRITY_CHECK",
-	"MODULE_LIST",
-	"PAGE_COUNT",
-	"PAGE_SIZE",
-	"PRAGMA_LIST",
-	"QUICK_CHECK",
-	"TABLE_INFO",
-	"TABLE_LIST",
-	"TABLE_XINFO",
+const READ_ONLY_PRAGMAS = new Map<string, "none" | "name" | "optional-name" | "check">([
+	["COLLATION_LIST", "none"],
+	["COMPILE_OPTIONS", "none"],
+	["DATABASE_LIST", "none"],
+	["ENCODING", "none"],
+	["FOREIGN_KEY_LIST", "name"],
+	["FOREIGN_KEYS", "none"],
+	["FREELIST_COUNT", "none"],
+	["FUNCTION_LIST", "none"],
+	["INDEX_INFO", "name"],
+	["INDEX_LIST", "name"],
+	["INDEX_XINFO", "name"],
+	["INTEGRITY_CHECK", "check"],
+	["MODULE_LIST", "none"],
+	["PAGE_COUNT", "none"],
+	["PAGE_SIZE", "none"],
+	["PRAGMA_LIST", "none"],
+	["QUICK_CHECK", "check"],
+	["TABLE_INFO", "name"],
+	["TABLE_LIST", "optional-name"],
+	["TABLE_XINFO", "name"],
 ]);
 
 const PERSISTENT_WRITE_OPCODES = new Set([
@@ -59,82 +59,55 @@ const PERSISTENT_WRITE_OPCODES = new Set([
 	"VUPDATE",
 ]);
 
-type SqlScan = {
-	tokens: string[];
-	semicolons: number[];
-};
+const SQL_TRIVIA = /(?:[ \t\r\n\f\uFEFF]+|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/y;
+const SQL_TOKEN =
+	/(?:'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\]|[A-Za-z_\u0080-\uFFFF][A-Za-z0-9_$\u0080-\uFFFF]*|[0-9]+|[^])/y;
+const SQL_NAME =
+	/^(?:[A-Za-z_\u0080-\uFFFF][A-Za-z0-9_$\u0080-\uFFFF]*|'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^\]]*\])$/;
 
-function scanSql(sql: string): SqlScan {
+function scanSql(sql: string): string[] {
+	if (sql.includes("\0")) throw new Error("READONLY_SQL_NUL_BYTE_REJECTED");
 	const tokens: string[] = [];
-	const semicolons: number[] = [];
-	let index = 0;
-	while (index < sql.length) {
-		const character = sql[index];
-		const next = sql[index + 1];
-		if (character === "\0") throw new Error("READONLY_SQL_NUL_BYTE_REJECTED");
-		if (character === "-" && next === "-") {
-			index += 2;
-			while (index < sql.length && sql[index] !== "\n") index += 1;
-			continue;
-		}
-		if (character === "/" && next === "*") {
-			const end = sql.indexOf("*/", index + 2);
-			if (end < 0) throw new Error("READONLY_SQL_UNTERMINATED_COMMENT");
-			index = end + 2;
-			continue;
-		}
-		if (character === "'" || character === '"' || character === "`") {
-			const quote = character;
-			index += 1;
-			let closed = false;
-			while (index < sql.length) {
-				if (sql[index] !== quote) {
-					index += 1;
-					continue;
-				}
-				if (sql[index + 1] === quote) {
-					index += 2;
-					continue;
-				}
-				index += 1;
-				closed = true;
-				break;
-			}
-			if (!closed) throw new Error("READONLY_SQL_UNTERMINATED_QUOTE");
-			continue;
-		}
-		if (character === "[") {
-			const end = sql.indexOf("]", index + 1);
-			if (end < 0) throw new Error("READONLY_SQL_UNTERMINATED_IDENTIFIER");
-			index = end + 1;
-			continue;
-		}
-		if (character === ";") {
-			semicolons.push(index);
-			index += 1;
-			continue;
-		}
-		if (character === "=") {
-			tokens.push("=");
-			index += 1;
-			continue;
-		}
-		if (/[A-Za-z_]/.test(character)) {
-			let end = index + 1;
-			while (end < sql.length && /[A-Za-z0-9_$]/.test(sql[end])) end += 1;
-			tokens.push(sql.slice(index, end).toUpperCase());
-			index = end;
-			continue;
-		}
-		index += 1;
+	for (let index = 0; index < sql.length; ) {
+		SQL_TRIVIA.lastIndex = index;
+		SQL_TRIVIA.exec(sql);
+		index = SQL_TRIVIA.lastIndex;
+		if (index === sql.length) break;
+		if (sql.startsWith("/*", index)) throw new Error("READONLY_SQL_UNTERMINATED_COMMENT");
+		SQL_TOKEN.lastIndex = index;
+		const token = SQL_TOKEN.exec(sql)?.[0] ?? "";
+		if (token.length === 1 && ["'", '"', "`", "["].includes(token))
+			throw new Error("READONLY_SQL_UNTERMINATED_QUOTE");
+		tokens.push(token.toUpperCase());
+		index = SQL_TOKEN.lastIndex;
 	}
-	return { tokens, semicolons };
+	return tokens;
 }
 
-function hasSqlAfterTrailingSemicolon(sql: string, semicolon: number): boolean {
+function mutationToken(tokens: string[]): string | undefined {
+	return tokens.find(
+		(token, i) =>
+			(MUTATING_TOKENS.has(token) && !(token === "REPLACE" && tokens[i + 1] === "(")) ||
+			(token === "END" && (i === 0 || tokens[i - 1] === ";")),
+	);
+}
+
+function readonlyPragma(tokens: string[]): boolean {
+	const shape = READ_ONLY_PRAGMAS.get(tokens[1]);
+	if (!shape) return false;
+	if (tokens.length === 2) return shape !== "name";
+	if (shape === "none" || tokens.length !== 5 || tokens[2] !== "(" || tokens[4] !== ")")
+		return false;
+	return SQL_NAME.test(tokens[3]) || (shape === "check" && /^[0-9]+$/.test(tokens[3]));
+}
+
+export function isSqlMutation(query: string): boolean {
+	const tokens = scanSql(query);
+	if (tokens[tokens.length - 1] === ";") tokens.pop();
 	return (
-		scanSql(sql.slice(semicolon + 1)).tokens.length > 0 ||
-		scanSql(sql.slice(semicolon + 1)).semicolons.length > 0
+		Boolean(mutationToken(tokens)) ||
+		tokens.includes(";") ||
+		(tokens[0] === "PRAGMA" && !readonlyPragma(tokens))
 	);
 }
 
@@ -142,38 +115,35 @@ export function validateReadonlySql(value: unknown): string {
 	const sql = String(value ?? "").trim();
 	if (!sql) throw new Error("READONLY_SQL_REQUIRED");
 	if (sql.length > MAX_SQL_LENGTH) throw new Error("READONLY_SQL_TOO_LONG");
-	const scan = scanSql(sql);
-	if (!scan.tokens.length) throw new Error("READONLY_SQL_REQUIRED");
-	if (
-		scan.semicolons.length > 1 ||
-		(scan.semicolons.length === 1 && hasSqlAfterTrailingSemicolon(sql, scan.semicolons[0]))
-	) {
-		throw new Error("READONLY_SQL_MULTIPLE_STATEMENTS_REJECTED");
-	}
-	for (const token of scan.tokens) {
-		if (MUTATING_TOKENS.has(token)) throw new Error(`READONLY_SQL_MUTATION_REJECTED:${token}`);
-	}
+	const tokens = scanSql(sql);
+	if (tokens[tokens.length - 1] === ";") tokens.pop();
+	if (tokens.includes(";")) throw new Error("READONLY_SQL_MULTIPLE_STATEMENTS_REJECTED");
+	const first = tokens[0];
+	if (!first) throw new Error("READONLY_SQL_REQUIRED");
 
-	const first = scan.tokens[0];
 	if (first === "PRAGMA") {
-		const pragma = scan.tokens[1] ?? "";
-		if (!READ_ONLY_PRAGMAS.has(pragma) || scan.tokens.includes("="))
-			throw new Error(`READONLY_SQL_PRAGMA_REJECTED:${pragma || "UNKNOWN"}`);
+		if (!readonlyPragma(tokens))
+			throw new Error(`READONLY_SQL_PRAGMA_REJECTED:${tokens[1] || "UNKNOWN"}`);
 		return sql;
 	}
+	const mutation = mutationToken(tokens);
+	if (mutation) throw new Error(`READONLY_SQL_MUTATION_REJECTED:${mutation}`);
 	if (first === "EXPLAIN") {
-		const explained =
-			scan.tokens[1] === "QUERY" && scan.tokens[2] === "PLAN"
-				? scan.tokens[3]
-				: scan.tokens[1];
+		const explained = tokens[1] === "QUERY" && tokens[2] === "PLAN" ? tokens[3] : tokens[1];
 		if (explained !== "SELECT" && explained !== "WITH")
 			throw new Error("READONLY_SQL_EXPLAIN_REJECTED");
 		return sql;
 	}
 	if (first !== "SELECT" && first !== "WITH") throw new Error("READONLY_SQL_STATEMENT_REJECTED");
-	if (first === "WITH" && !scan.tokens.includes("SELECT"))
+	if (first === "WITH" && !tokens.includes("SELECT"))
 		throw new Error("READONLY_SQL_CTE_REJECTED");
 	return sql;
+}
+
+export function isSqlExplain(statement: string): boolean {
+	SQL_TRIVIA.lastIndex = 0;
+	SQL_TRIVIA.exec(statement);
+	return /^EXPLAIN\b/i.test(statement.slice(SQL_TRIVIA.lastIndex));
 }
 
 export function readonlyQueryRowLimit(value: unknown): number {

@@ -106,11 +106,7 @@ export class WriteBudgetAlerter {
 		if (!code) return;
 		const isoTimestamp = timestamp.toISOString();
 		this.deliver({
-			event_id: this.eventId(
-				status.period,
-				status.mode,
-				`${status.updated_at}:${status.last_recovery_at ?? "none"}`,
-			),
+			event_id: this.eventId(status.period, status.mode, status.last_recovery_at ?? "none"),
 			event_type: "WRITE_BUDGET_STATE_TRANSITION",
 			code,
 			active_profile: status.profile,

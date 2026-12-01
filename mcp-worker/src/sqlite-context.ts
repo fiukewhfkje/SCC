@@ -5,7 +5,7 @@ import {
 	trustedBlackboardWorks,
 	trustedBlackboardUids,
 } from "./blackboard-scope.ts";
-import { canonicalCompletionKey } from "./manual-done.ts";
+import { canonicalCompletionKey, completionKeyVariants } from "./manual-done.ts";
 import { planningCalendarDate } from "./planning-context.ts";
 import {
 	courseSourcePolicy,
@@ -87,6 +87,17 @@ function planningEvidenceExcerpt(value: unknown) {
 	};
 }
 
+function groupBy<T>(rows: Iterable<T>, key: (row: T) => string): Map<string, T[]> {
+	const groups = new Map<string, T[]>();
+	for (const row of rows) {
+		const id = key(row);
+		const group = groups.get(id) ?? [];
+		group.push(row);
+		groups.set(id, group);
+	}
+	return groups;
+}
+
 function truthy(value: unknown): boolean {
 	return (
 		value === true ||
@@ -131,11 +142,7 @@ export function inactiveProviderWork(
 ) {
 	const sourceById = new Map(sources.map((row) => [text(row.source_id), row]));
 	const manualById = new Map(manuals.map((row) => [text(row.work_id), row]));
-	const evidenceById = new Map<string, Json[]>();
-	for (const evidence of evidences) {
-		const id = text(evidence.work_id);
-		evidenceById.set(id, [...(evidenceById.get(id) ?? []), evidence]);
-	}
+	const evidenceById = groupBy(evidences, (row) => text(row.work_id));
 	const latestDone = new Map<string, Json>();
 	for (const row of [...manualDone].sort((a, b) =>
 		text(a.marked_at).localeCompare(text(b.marked_at)),
@@ -178,6 +185,7 @@ export function inactiveProviderWork(
 				].filter(Boolean),
 			),
 		];
+		const evidenceBySource = groupBy(evidence, (row) => text(row.source_id));
 		if (
 			!sourceIds.every((id) => {
 				const source = sourceById.get(id),
@@ -193,12 +201,10 @@ export function inactiveProviderWork(
 					Number.isFinite(success) &&
 					success <= now.getTime() &&
 					planningSourceState(health, now) === "HEALTHY" &&
-					evidence
-						.filter((row) => text(row.source_id) === id)
-						.every((row) => {
-							const observed = Date.parse(text(row.observed_at));
-							return Number.isFinite(observed) && success >= observed;
-						})
+					(evidenceBySource.get(id) ?? []).every((row) => {
+						const observed = Date.parse(text(row.observed_at));
+						return Number.isFinite(observed) && success >= observed;
+					})
 				);
 			})
 		)
@@ -383,106 +389,122 @@ function dueFor(
 	};
 }
 
-function primarySource(work: SqlRow, evidence: SqlRow[], sources: Map<string, SqlRow>): string {
-	if (text(work.primary_source_id)) return text(work.primary_source_id);
-	let selected: { id: string; rank: number; observed: string } | undefined;
+function primarySourcesByCourse(evidence: SqlRow[], sources: Map<string, SqlRow>) {
+	const selected = new Map<string, { id: string; rank: number; observed: string }>();
 	for (const row of evidence) {
 		const source = sources.get(text(row.source_id));
-		if (
-			!truthy(row.active) ||
-			text(row.course_id) !== text(work.course_id) ||
-			!source ||
-			!truthy(source.active)
-		)
-			continue;
+		if (!truthy(row.active) || !source || !truthy(source.active)) continue;
+		const courseId = text(row.course_id);
+		const prior = selected.get(courseId);
 		const candidate = {
 			id: text(source.source_id),
 			rank: sourceRank(source.source_type),
 			observed: text(row.observed_at),
 		};
 		if (
-			!selected ||
-			candidate.rank > selected.rank ||
-			(candidate.rank === selected.rank && candidate.observed > selected.observed)
+			!prior ||
+			candidate.rank > prior.rank ||
+			(candidate.rank === prior.rank && candidate.observed > prior.observed)
 		)
-			selected = candidate;
+			selected.set(courseId, candidate);
 	}
-	return selected?.id ?? "";
+	return selected;
 }
 
-function integrity(
+function collegeIntegrity(
 	courses: SqlRow[],
-	sources: SqlRow[],
-	healthRows: SqlRow[],
-	works: SqlRow[],
-	evidences: SqlRow[],
-	manuals: SqlRow[],
-	issues: SqlRow[],
+	allSources: SqlRow[],
+	allHealthRows: SqlRow[],
+	allWorks: SqlRow[],
+	allEvidences: SqlRow[],
+	allManuals: SqlRow[],
+	allIssues: SqlRow[],
 	now: Date,
 ) {
 	const courseIds = new Set(courses.map((row) => text(row.course_id)));
-	const workIds = new Set(works.map((row) => text(row.work_id)));
-	const duplicateWorkIds = works
-		.map((row) => text(row.work_id))
-		.filter((id, index, all) => all.indexOf(id) !== index);
-	const duplicateEvidenceIds = evidences
-		.map((row) => text(row.evidence_id))
-		.filter((id, index, all) => all.indexOf(id) !== index);
-	const orphanedManualState = manuals
-		.filter((row) => !workIds.has(text(row.work_id)))
+	const collegeIds = new Set(
+		courses
+			.filter((row) => text(row.lms).toUpperCase() !== "SCHOOLOGY")
+			.map((row) => text(row.course_id)),
+	);
+	const workById = new Map(allWorks.map((row) => [text(row.work_id), row]));
+	const sources = allSources.filter((row) => row.owner === "COLLEGE");
+	const healthRows = allHealthRows.filter((row) => row.owner === "COLLEGE");
+	const works = allWorks.filter((row) => collegeIds.has(text(row.course_id)));
+	const evidences = allEvidences.filter((row) => collegeIds.has(text(row.course_id)));
+	const manuals = allManuals.filter((row) =>
+		collegeIds.has(text(workById.get(text(row.work_id))?.course_id)),
+	);
+	const issues = allIssues.filter(
+		(row) => !text(row.course_id) || collegeIds.has(text(row.course_id)),
+	);
+	const duplicates = (rows: SqlRow[], field: string) => {
+		const seen = new Set<string>();
+		return rows
+			.map((row) => text(row[field]))
+			.filter((id) => {
+				if (seen.has(id)) return true;
+				seen.add(id);
+				return false;
+			});
+	};
+	const duplicateWorkIds = duplicates(works, "work_id");
+	const duplicateEvidenceIds = duplicates(evidences, "evidence_id");
+	const orphanedManualState = allManuals
+		.filter((row) => !workById.has(text(row.work_id)))
 		.map((row) => text(row.work_id));
-	const orphanedEvidence = evidences
-		.filter((row) => text(row.work_id) && !workIds.has(text(row.work_id)))
+	const orphanedEvidence = allEvidences
+		.filter((row) => text(row.work_id) && !workById.has(text(row.work_id)))
 		.map((row) => text(row.evidence_id));
 	const invalidCourseReferences = [
-		...works
+		...allWorks
 			.filter((row) => !courseIds.has(text(row.course_id)))
 			.map((row) => text(row.work_id)),
-		...evidences
+		...allEvidences
 			.filter((row) => !courseIds.has(text(row.course_id)))
 			.map((row) => text(row.evidence_id)),
 	];
-	const groups = new Map<string, string[]>();
-	for (const work of works.filter(
-		(row) => text(row.canonical_status).toUpperCase() !== "ARCHIVED",
-	)) {
-		const normalizedTitle = mechanicalWorkTitleKey(work.title);
-		const key = `${text(work.course_id)}|${normalizedTitle}|${dateKey(work.due_at)}`;
-		groups.set(key, [...(groups.get(key) ?? []), text(work.work_id)]);
-	}
+	const groups = groupBy(
+		works.filter((row) => text(row.canonical_status).toUpperCase() !== "ARCHIVED"),
+		(work) =>
+			`${text(work.course_id)}|${mechanicalWorkTitleKey(work.title)}|${dateKey(work.due_at)}`,
+	);
 	const duplicateCandidateGroups = [...groups.entries()]
-		.filter(([key, ids]) => Boolean(key.split("|")[1]) && ids.length > 1)
-		.map(([, workIds]) => {
-			const first = works.find((work) => text(work.work_id) === workIds[0]);
+		.filter(([key, group]) => Boolean(key.split("|")[1]) && group.length > 1)
+		.map(([, group]) => {
+			const first = group[0];
 			return {
-				course_id: text(first?.course_id),
-				normalized_title: mechanicalWorkTitleKey(first?.title),
-				due_date: dateKey(first?.due_at),
-				work_ids: workIds,
+				course_id: text(first.course_id),
+				normalized_title: mechanicalWorkTitleKey(first.title),
+				due_date: dateKey(first.due_at),
+				work_ids: group.map((work) => text(work.work_id)),
 			};
 		});
-	const syntheticEvidenceIds = evidences
-		.filter((row) => truthy(row.active) && explicitlySyntheticEvidence(row))
-		.map((row) => text(row.evidence_id));
+	const activeEvidence = evidences.filter((row) => truthy(row.active));
+	const syntheticEvidence = activeEvidence.filter(explicitlySyntheticEvidence);
+	const syntheticEvidenceIds = syntheticEvidence.map((row) => text(row.evidence_id));
 	const syntheticWorkIds = [
-		...new Set(
-			evidences
-				.filter((row) => truthy(row.active) && explicitlySyntheticEvidence(row))
-				.map((row) => text(row.work_id))
-				.filter(Boolean),
-		),
+		...new Set(syntheticEvidence.map((row) => text(row.work_id)).filter(Boolean)),
 	];
+	const dueClaims = groupBy(
+		activeEvidence.filter((row) => text(row.observed_due_at)),
+		(row) => text(row.work_id),
+	);
+	const resolvedDueConflicts = new Set(
+		issues
+			.filter(
+				(issue) =>
+					issue.issue_type === "CONFLICTING_DUE_DATE" &&
+					text(issue.status).toUpperCase() === "RESOLVED",
+			)
+			.map((issue) => text(issue.work_id)),
+	);
 	const unresolved = issues.filter((row) => text(row.status).toUpperCase() !== "RESOLVED");
 	const sourceById = new Map(sources.map((row) => [text(row.source_id), row]));
 	let sourceConflicts = 0;
 	let resolvedSourceConflicts = 0;
 	for (const work of works) {
-		const claims = evidences.filter(
-			(row) =>
-				text(row.work_id) === text(work.work_id) &&
-				truthy(row.active) &&
-				text(row.observed_due_at),
-		);
+		const claims = dueClaims.get(text(work.work_id)) ?? [];
 		const datesBySource = new Map<string, Set<string>>();
 		for (const claim of claims) {
 			const sourceId = text(claim.source_id);
@@ -495,13 +517,7 @@ function integrity(
 			new Set([...datesBySource.values()].flatMap((dates) => [...dates])).size <= 1
 		)
 			continue;
-		const resolved = issues.some(
-			(issue) =>
-				text(issue.work_id) === text(work.work_id) &&
-				text(issue.issue_type) === "CONFLICTING_DUE_DATE" &&
-				text(issue.status).toUpperCase() === "RESOLVED",
-		);
-		if (resolved) resolvedSourceConflicts += 1;
+		if (resolvedDueConflicts.has(text(work.work_id))) resolvedSourceConflicts += 1;
 		else sourceConflicts += 1;
 	}
 	const latestSuccessBySource = new Map<string, number>();
@@ -557,7 +573,7 @@ function integrity(
 			(row) => text(row.canonical_status).toUpperCase() !== "ARCHIVED",
 		).length,
 		evidence_count: evidences.length,
-		active_evidence_count: evidences.filter((row) => truthy(row.active)).length,
+		active_evidence_count: activeEvidence.length,
 		manual_state_count: manuals.length,
 		unresolved_reconciliation: unresolved.length,
 		duplicate_candidates: duplicateCandidateGroups.length,
@@ -580,6 +596,373 @@ function integrity(
 			(row) => text(row.source_type).toUpperCase() === "BLACKBOARD_ICS",
 		).length,
 	};
+}
+
+export function readSqliteIntegrity(sql: SccSql, now: Date) {
+	const courses = sql.exec<SqlRow>("SELECT * FROM courses ORDER BY course_id").toArray();
+	const sources = sql.exec<SqlRow>("SELECT * FROM sources ORDER BY source_id").toArray();
+	const health = sql.exec<SqlRow>("SELECT * FROM source_health ORDER BY health_id").toArray();
+	const works = sql.exec<SqlRow>("SELECT * FROM work_items ORDER BY work_id").toArray();
+	const evidence = sql
+		.exec<SqlRow>("SELECT * FROM work_evidence ORDER BY work_id, evidence_id")
+		.toArray();
+	const manuals = sql.exec<SqlRow>("SELECT * FROM manual_state ORDER BY work_id").toArray();
+	const done = sql
+		.exec<SqlRow>(
+			"SELECT item_key, done, marked_at FROM legacy_manual_done ORDER BY marked_at, item_key",
+		)
+		.toArray()
+		.sort((left, right) => text(left.item_key).localeCompare(text(right.item_key)));
+	const issues = sql
+		.exec<SqlRow>("SELECT * FROM reconciliation ORDER BY created_at, issue_id")
+		.toArray();
+	return {
+		inactive_provider_work: inactiveProviderWork(
+			works,
+			evidence,
+			sources,
+			health,
+			manuals,
+			done,
+			now,
+		),
+		...collegeIntegrity(courses, sources, health, works, evidence, manuals, issues, now),
+	};
+}
+
+type CollegeCandidate = { due_key: string; assessment_key: string; item: Json };
+
+function selectCollegeCandidates(
+	candidates: CollegeCandidate[],
+	from: string,
+	to: string,
+	today: string,
+	includeRecentOverdue: boolean,
+) {
+	let selected = candidates.filter(
+		(candidate) =>
+			(candidate.due_key && candidate.due_key >= from && candidate.due_key <= to) ||
+			(candidate.assessment_key &&
+				candidate.assessment_key >= from &&
+				candidate.assessment_key <= to) ||
+			(candidate.assessment_key &&
+				shouldAutomaticallySurfaceAssessment(
+					text(candidate.item.work_type) as CoursePlanWorkType,
+					candidate.assessment_key,
+					today,
+				)),
+	);
+	const fallbackSelected = new Set<(typeof candidates)[number]>();
+	if (!selected.some((candidate) => candidate.item.blackboard_scope === "VERIFIED")) {
+		const orderedUpcoming = candidates
+			.filter(
+				(candidate) =>
+					candidate.due_key && candidate.due_key > to && candidate.item.status !== "DONE",
+			)
+			.sort(
+				(left, right) =>
+					left.due_key.localeCompare(right.due_key) ||
+					text(left.item.title).localeCompare(text(right.item.title)),
+			);
+		// Retain the original forensic fallback while ensuring unverified account
+		// entries cannot crowd verified course work out of normal planning.
+		const upcoming = [
+			...new Set([
+				...orderedUpcoming.slice(0, 3),
+				...orderedUpcoming
+					.filter((candidate) => candidate.item.blackboard_scope === "VERIFIED")
+					.slice(0, 3),
+			]),
+		];
+		for (const candidate of upcoming) fallbackSelected.add(candidate);
+		selected = [...selected, ...upcoming];
+	}
+	const selectedSet = new Set(selected);
+	const retained = candidates.filter(
+		(candidate) =>
+			!selectedSet.has(candidate) &&
+			((includeRecentOverdue &&
+				candidate.item.status !== "DONE" &&
+				(!(candidate.due_key || candidate.assessment_key) ||
+					(candidate.due_key || candidate.assessment_key) < from)) ||
+				candidate.item.has_conflict === true),
+	);
+	return { selected, retained, fallbackSelected };
+}
+
+function collegeBlackboardScopes(
+	coursesById: Map<string, SqlRow>,
+	works: SqlRow[],
+	evidences: SqlRow[],
+	sources: SqlRow[],
+	allEvidenceByWork: Map<string, SqlRow[]>,
+) {
+	const trustedCollegeWorks = trustedBlackboardWorks(works, evidences, sources);
+	const trustedByCourse = groupBy(trustedCollegeWorks, (work) => text(work.course_id));
+	const evidenceBySource = groupBy(evidences, (row) => text(row.source_id));
+	const blackboardSources = sources.filter((source) => source.source_type === "BLACKBOARD_ICS");
+	const trustedWorkIds = new Set(trustedCollegeWorks.map((row) => row.work_id));
+	const blackboardSourceIds = new Set(blackboardSources.map((row) => text(row.source_id)));
+	const scopeResolvers = new Map(
+		blackboardSources.map((source) => {
+			const course = coursesById.get(text(source.course_id));
+			const trusted = course ? (trustedByCourse.get(text(course.course_id)) ?? []) : [];
+			return [
+				text(source.source_id),
+				createBlackboardScopeResolver(
+					course ?? {},
+					trusted,
+					trustedBlackboardUids(
+						trusted,
+						evidenceBySource.get(text(source.source_id)) ?? [],
+						text(source.source_id),
+					),
+				),
+			];
+		}),
+	);
+	return {
+		blackboardSources,
+		scopeResolvers,
+		scope: (course: SqlRow, work: SqlRow) =>
+			!blackboardSourceIds.has(text(work.primary_source_id)) ||
+			trustedWorkIds.has(work.work_id)
+				? "VERIFIED"
+				: blackboardWorkScope(
+						course,
+						work,
+						allEvidenceByWork.get(text(work.work_id)) ?? [],
+						blackboardSources,
+						[],
+						(observation, sourceId) =>
+							scopeResolvers.get(sourceId)?.(observation) ?? "UNVERIFIED",
+					),
+	};
+}
+
+function keepsInactiveWork(work: SqlRow, cutover: string | undefined) {
+	const day = dateKey(work.due_at) || dateKey(work.created_at);
+	return Boolean(
+		cutover !== undefined &&
+		day &&
+		day >= cutover &&
+		["REQUIRED", "CATCH_UP"].includes(text(work.requirement)) &&
+		work.work_type !== "EVENT",
+	);
+}
+
+function schoolProviderKeys(evidence: SqlRow[], uniquelyOwned: (key: string) => boolean) {
+	return evidence
+		.map((row) => text(row.source_item_id))
+		.filter(
+			(key) =>
+				uniquelyOwned(key) ||
+				/^(?:schoology:(?:assignment|event):|section:[^:]+:assignment:)/.test(key),
+		);
+}
+
+function isSchoolAssignment(row: SqlRow) {
+	return text(row.source_item_id).startsWith("schoology:assignment:");
+}
+
+function schoolAssignmentFacts(row: SqlRow) {
+	const parsed = json(row.source_text);
+	return parsed.provider_facts ?? parsed;
+}
+
+export function readAssessmentPromptWork(
+	sql: SccSql,
+	work: SqlRow,
+	day: string,
+	now: Date,
+): Json | undefined {
+	const read = (query: string, ...values: string[]) =>
+		sql.exec<SqlRow>(query, ...values).toArray();
+	const workId = text(work.work_id);
+	const course = read("SELECT * FROM courses WHERE course_id = ?", text(work.course_id))[0];
+	if (!truthy(course?.active) || text(work.canonical_status).toUpperCase() === "ARCHIVED")
+		return undefined;
+	const evidence = read(
+		"SELECT * FROM work_evidence WHERE work_id = ? ORDER BY evidence_id",
+		workId,
+	);
+	const onlyInactiveEvidence = (claims: SqlRow[]) =>
+		claims.length > 0 && !claims.some((row) => truthy(row.active));
+	const cutover = () => {
+		const value = read(
+			"SELECT state_value FROM system_state WHERE state_key = 'planning:v4_cutover_date'",
+		)[0]?.state_value;
+		return typeof value === "string" ? value : undefined;
+	};
+	const canWithdraw = (item: SqlRow, claims: SqlRow[], cutover: string | undefined) =>
+		text(item.canonical_status).toUpperCase() === "ACTIVE" &&
+		onlyInactiveEvidence(claims) &&
+		!keepsInactiveWork(item, cutover);
+	const linkedSourceIds = JSON.stringify([
+		...new Set([...evidence.map((row) => text(row.source_id)), text(work.primary_source_id)]),
+	]);
+	const sources = evidence.length
+		? read(
+				"SELECT * FROM sources WHERE source_id IN (SELECT value FROM json_each(?)) ORDER BY source_id",
+				linkedSourceIds,
+			)
+		: [];
+	const relevant = (id: string) =>
+		read(
+			`SELECT 1 FROM work_notes WHERE work_id = ?
+		UNION ALL SELECT 1 FROM assessment_classifications WHERE work_id = ?
+		UNION ALL SELECT 1 FROM assessment_prompts WHERE work_id = ? LIMIT 1`,
+			id,
+			id,
+			id,
+		).length > 0;
+	if (
+		onlyInactiveEvidence(evidence) &&
+		canWithdraw(work, evidence, cutover()) &&
+		!relevant(workId)
+	) {
+		const health = read(
+			"SELECT * FROM source_health WHERE source_id IN (SELECT value FROM json_each(?)) ORDER BY health_id",
+			linkedSourceIds,
+		);
+		const keys = [`work:${workId}`, ...evidence.map((row) => text(row.source_item_id))];
+		const doneKeys = [...new Set(keys.flatMap(completionKeyVariants))];
+		const done = read(
+			"SELECT item_key, done, marked_at FROM legacy_manual_done WHERE item_key IN (SELECT value FROM json_each(?)) ORDER BY item_key",
+			JSON.stringify(doneKeys),
+		).sort((left, right) => text(left.item_key).localeCompare(text(right.item_key)));
+		if (inactiveProviderWork([work], evidence, sources, health, [], done, now).length)
+			return undefined;
+	}
+	const active = evidence.filter((row) => truthy(row.active));
+	if (text(course.lms).toUpperCase() === "SCHOOLOGY") {
+		const owners = evidence.length
+			? read(
+					`SELECT source_item_id FROM work_evidence
+			 WHERE work_id IS NOT NULL AND work_id <> '' AND source_item_id IN (SELECT value FROM json_each(?))
+			 GROUP BY source_item_id HAVING COUNT(DISTINCT work_id) = 1`,
+					JSON.stringify([
+						...new Set(evidence.map((row) => text(row.source_item_id)).filter(Boolean)),
+					]),
+				)
+			: [];
+		const unique = new Set(owners.map((row) => text(row.source_item_id)));
+		const assignment = active.find(isSchoolAssignment);
+		return {
+			...work,
+			section_id: text(json(course.metadata_json).section_id),
+			provider_keys: schoolProviderKeys(evidence, (key) => unique.has(key)),
+			provider_assignments: assignment ? [schoolAssignmentFacts(assignment)] : [],
+		};
+	}
+	if (active.length && active.every(explicitlySyntheticEvidence)) return undefined;
+	const sourceById = new Map(sources.map((row) => [text(row.source_id), row]));
+	const due = dueFor(work, active, undefined, sourceById);
+	const projected = {
+		...work,
+		...due,
+		requirement: text(work.requirement) || "REQUIRED",
+	};
+	// Outside a future course fallback, presence in the one-day college projection
+	// depends only on this work and its evidence.
+	const dueDay = dateKey(due.due_at);
+	const assessmentDay = text(work.assessment_date);
+	if (
+		dueDay === day ||
+		assessmentDay === day ||
+		due.has_conflict ||
+		(dueDay || assessmentDay) <= day ||
+		shouldAutomaticallySurfaceAssessment(
+			text(work.work_type) as CoursePlanWorkType,
+			assessmentDay,
+			day,
+		)
+	)
+		return projected;
+	if (!dueDay || (dateKey(work.due_at) || assessmentDay) !== day) return undefined;
+
+	// A provider may move today's raw due date into the future. Resolve that rare
+	// ambiguity with the same ordered fallback the college course exposes.
+	const courseId = text(course.course_id);
+	const allSources = read("SELECT * FROM sources ORDER BY source_id");
+	const allCourses = read("SELECT * FROM courses ORDER BY course_id");
+	const collegeCourses = new Map(
+		allCourses
+			.filter((row) => truthy(row.active) && text(row.lms).toUpperCase() !== "SCHOOLOGY")
+			.map((row) => [text(row.course_id), row]),
+	);
+	const scopeCourses = `SELECT course_id FROM sources WHERE source_type = 'BLACKBOARD_ICS'`;
+	const courseWorks = read(
+		`SELECT * FROM work_items
+		WHERE course_id = ? OR course_id IN (${scopeCourses}) ORDER BY work_id`,
+		courseId,
+	);
+	const allEvidence = read(
+		`SELECT e.* FROM work_evidence e JOIN work_items w ON w.work_id = e.work_id
+		WHERE w.course_id = ? OR w.course_id IN (${scopeCourses}) ORDER BY e.work_id, e.evidence_id`,
+		courseId,
+	);
+	const evidenceByWork = groupBy(allEvidence, (row) => text(row.work_id));
+	const { scope } = collegeBlackboardScopes(
+		collegeCourses,
+		courseWorks,
+		allEvidence,
+		allSources,
+		evidenceByWork,
+	);
+	const manuals = read("SELECT * FROM manual_state ORDER BY work_id");
+	const manualByWork = new Map(manuals.map((row) => [text(row.work_id), row]));
+	const health = read("SELECT * FROM source_health ORDER BY health_id");
+	const done = read(
+		"SELECT item_key, done, marked_at FROM legacy_manual_done ORDER BY marked_at, item_key",
+	).sort((left, right) => text(left.item_key).localeCompare(text(right.item_key)));
+	const bySource = new Map(allSources.map((row) => [text(row.source_id), row]));
+	const cutoverDate = cutover();
+	const candidates = courseWorks.flatMap((item) => {
+		if (
+			text(item.course_id) !== courseId ||
+			text(item.canonical_status).toUpperCase() === "ARCHIVED"
+		)
+			return [];
+		const id = text(item.work_id);
+		const claims = evidenceByWork.get(id) ?? [];
+		const manual = manualByWork.get(id);
+		if (
+			canWithdraw(item, claims, cutoverDate) &&
+			!relevant(id) &&
+			inactiveProviderWork(
+				[item],
+				claims,
+				allSources,
+				health,
+				manual ? [manual] : [],
+				done,
+				now,
+			).length
+		)
+			return [];
+		const active = claims.filter((row) => truthy(row.active));
+		if (active.length && active.every(explicitlySyntheticEvidence)) return [];
+		const due = dueFor(item, active, manual, bySource);
+		return [
+			{
+				due_key: dateKey(due.due_at),
+				assessment_key: text(item.assessment_date),
+				item: {
+					work_id: id,
+					title: text(manual?.title_override).trim() || text(item.title),
+					work_type: text(item.work_type) || "OTHER",
+					status: text(manual?.status).toUpperCase() === "DONE" ? "DONE" : "NOT_DONE",
+					has_conflict: due.has_conflict,
+					blackboard_scope: scope(course, item),
+				},
+			},
+		];
+	});
+	const { fallbackSelected } = selectCollegeCandidates(candidates, day, day, day, true);
+	return [...fallbackSelected].some((candidate) => candidate.item.work_id === workId)
+		? projected
+		: undefined;
 }
 
 export function buildSqliteContext(
@@ -616,23 +999,51 @@ export function buildSqliteContext(
 		return result;
 	};
 	const courses = readRows("SELECT * FROM courses ORDER BY course_id");
+	const legacyCourses = courses.filter(
+		(row) => text(row.lms).toUpperCase() === "SCHOOLOGY" && truthy(row.active),
+	);
+	const allCollegeCourses = courses.filter((row) => text(row.lms).toUpperCase() !== "SCHOOLOGY");
+	const collegeCourses = allCollegeCourses.filter((row) => truthy(row.active));
+	const configuredCourses = legacyCourses.map((course) => {
+		const metadata = json(course.metadata_json);
+		return {
+			course_name: text(course.course_name),
+			section_id: text(metadata.section_id),
+			source_policy: courseSourcePolicy(text(metadata.section_id), metadata),
+			course_id: text(metadata.section_id) ? text(course.course_id) : "",
+		};
+	});
+	const enabledSections = new Set(configuredCourses.map((course) => course.section_id));
+	const collegeCourseById = new Map(collegeCourses.map((row) => [text(row.course_id), row]));
+	const schoolCourseById = new Map(
+		configuredCourses.map((row, index) => [text(legacyCourses[index].course_id), row]),
+	);
+	const firstCourseBySection = new Map(
+		configuredCourses
+			.slice()
+			.reverse()
+			.map((row) => [row.section_id, row]),
+	);
+	const sections = JSON.stringify([...enabledSections]);
 	const sources = readRows("SELECT * FROM sources ORDER BY source_id");
 	// Row dates are evidence anchors, not deadlines. Keep older evidence; the model
 	// resolves relevance and completion. Never silently truncate the canonical rows.
-	const contextRows = readRows(
-		`SELECT source_id, source_context_id, row_observed_at, row_last_changed_at, superseded_at, source_ref, section_id, course_name, context_date, source_title, source_locator,
+	const contextRows = enabledSections.size
+		? readRows(
+				`SELECT source_id, source_context_id, row_observed_at, row_last_changed_at, superseded_at, source_ref, section_id, course_name, context_date, source_title, source_locator,
 			 context_text, structure_json, last_success_at, source_authority
 		 FROM (
 		  SELECT source_id, source_context_id, observed_at AS row_observed_at, updated_at AS row_last_changed_at, NULL AS superseded_at, source_ref, section_id, course_name, context_date, source_title, source_locator,
 			   context_text, structure_json, last_success_at, 'CURRENT' AS source_authority
 		  FROM source_context
-		  WHERE active = 1 AND context_date <= ?
+		  WHERE active = 1 AND context_date <= ? AND section_id IN (SELECT value FROM json_each(?))
 		  UNION ALL
 		  SELECT history.source_id, history.source_context_id, history.observed_at, NULL, history.archived_at, history.source_ref, history.section_id, history.course_name, history.context_date,
 			   history.source_title, history.source_locator, history.context_text, history.structure_json,
 		   history.last_success_at, 'HISTORICAL' AS source_authority
 		  FROM source_context_history history
 		  WHERE history.context_date <= ? AND history.context_date < ?
+		   AND history.section_id IN (SELECT value FROM json_each(?))
 		   AND NOT EXISTS (
 		    SELECT 1 FROM source_context current
 		    WHERE current.active = 1 AND current.owner = history.owner
@@ -641,16 +1052,22 @@ export function buildSqliteContext(
 		   )
 		 )
 		 ORDER BY context_date, course_name, source_authority`,
-		to,
-		to,
-		today,
-	);
-	const documentContextRows = readRows(
-		`SELECT source_document_context_id, source_id, section_id, course_name, source_title,
-		 source_locator, context_text, structure_json, last_success_at
-		 FROM source_document_context WHERE active = 1
+				to,
+				sections,
+				to,
+				today,
+				sections,
+			)
+		: [];
+	const documentContextRows = enabledSections.size
+		? readRows(
+				`SELECT source_document_context_id, source_id, section_id, course_name, source_title,
+		 source_locator, context_text, ${planning ? "" : "structure_json,"} last_success_at
+		 FROM source_document_context WHERE active = 1 AND section_id IN (SELECT value FROM json_each(?))
 		 ORDER BY course_name, source_title, source_id`,
-	);
+				sections,
+			)
+		: [];
 	const healthRows = readRows("SELECT * FROM source_health ORDER BY health_id");
 	const manualDoneRows = readRows(
 		"SELECT * FROM legacy_manual_done ORDER BY marked_at, item_key",
@@ -733,16 +1150,12 @@ export function buildSqliteContext(
 		),
 	);
 	for (const work of works) {
-		const day = planningCalendarDate(work.due_at) || planningCalendarDate(work.created_at);
+		const id = text(work.work_id);
 		if (
-			explicitlyRelevant.has(text(work.work_id)) ||
-			(v4 &&
-				day &&
-				day >= system["planning:v4_cutover_date"] &&
-				["REQUIRED", "CATCH_UP"].includes(text(work.requirement)) &&
-				work.work_type !== "EVENT")
+			explicitlyRelevant.has(id) ||
+			keepsInactiveWork(work, v4 ? system["planning:v4_cutover_date"] : undefined)
 		)
-			inactiveProviderWorkIds.delete(text(work.work_id));
+			inactiveProviderWorkIds.delete(id);
 	}
 	const manualByWork = new Map(manuals.map((row) => [text(row.work_id), row]));
 	for (const note of workNotes)
@@ -759,27 +1172,11 @@ export function buildSqliteContext(
 		evidenceOwners.set(key, owners);
 	}
 
-	const evidenceByWork = new Map<string, SqlRow[]>();
-	for (const evidence of evidences.filter((row) => truthy(row.active) && text(row.work_id))) {
-		const id = text(evidence.work_id);
-		evidenceByWork.set(id, [...(evidenceByWork.get(id) ?? []), evidence]);
-	}
-	const legacyCourses = courses.filter(
-		(row) => text(row.lms).toUpperCase() === "SCHOOLOGY" && truthy(row.active),
+	const evidenceByWork = groupBy(
+		evidences.filter((row) => truthy(row.active) && text(row.work_id)),
+		(row) => text(row.work_id),
 	);
-	const allCollegeCourses = courses.filter((row) => text(row.lms).toUpperCase() !== "SCHOOLOGY");
-	const allCollegeCourseIds = new Set(allCollegeCourses.map((row) => text(row.course_id)));
-	const collegeCourses = allCollegeCourses.filter((row) => truthy(row.active));
-	const configuredCourses = legacyCourses.map((course) => {
-		const metadata = json(course.metadata_json);
-		return {
-			course_name: text(course.course_name),
-			section_id: text(metadata.section_id),
-			source_policy: courseSourcePolicy(text(metadata.section_id), metadata),
-			course_id: text(metadata.section_id) ? text(course.course_id) : "",
-		};
-	});
-	const enabledSections = new Set(configuredCourses.map((course) => course.section_id));
+	const allEvidenceByWork = groupBy(evidences, (row) => text(row.work_id));
 	const activeGoogleSourceIds = new Set(
 		sources
 			.filter(
@@ -789,45 +1186,40 @@ export function buildSqliteContext(
 			)
 			.map((row) => text(row.source_id)),
 	);
-	const sourceContext = contextRows
-		.filter((row) => enabledSections.has(text(row.section_id)))
-		.map((row) => ({
-			source_ref: text(row.source_ref),
-			source_id: text(row.source_id) || null,
-			row_observed_at: apiValue(row.row_observed_at),
-			row_last_changed_at: apiValue(row.row_last_changed_at),
-			superseded_at: apiValue(row.superseded_at),
-			section_id: text(row.section_id),
-			course_name: text(row.course_name),
-			date: text(row.context_date),
-			source_title: text(row.source_title),
-			source_url: text(row.source_locator),
-			text: text(row.context_text),
-			structure:
-				parseSourceStructureJson(row.structure_json).structure ?? emptySourceStructure(),
-			manual_note: "",
-			last_success_at: apiValue(row.last_success_at),
-			source_authority: text(row.source_authority),
-		}));
+	const sourceContext = contextRows.map((row) => ({
+		source_ref: text(row.source_ref),
+		source_id: text(row.source_id) || null,
+		row_observed_at: apiValue(row.row_observed_at),
+		row_last_changed_at: apiValue(row.row_last_changed_at),
+		superseded_at: apiValue(row.superseded_at),
+		section_id: text(row.section_id),
+		course_name: text(row.course_name),
+		date: text(row.context_date),
+		source_title: text(row.source_title),
+		source_url: text(row.source_locator),
+		text: text(row.context_text),
+		structure: parseSourceStructureJson(row.structure_json).structure ?? emptySourceStructure(),
+		manual_note: "",
+		last_success_at: apiValue(row.last_success_at),
+		source_authority: text(row.source_authority),
+	}));
 	const notes = new Map(noteRows.map((row) => [text(row.source_ref), text(row.note)]));
 	for (const row of sourceContext) row.manual_note = notes.get(row.source_ref) ?? "";
-	const sourceDocumentContext = documentContextRows
-		.filter((row) => enabledSections.has(text(row.section_id)))
-		.map((row) => ({
-			source_document_context_id: text(row.source_document_context_id),
-			source_id: text(row.source_id),
-			section_id: text(row.section_id),
-			course_name: text(row.course_name),
-			context_scope: "SOURCE",
-			source_title: text(row.source_title),
-			source_url: text(row.source_locator),
-			text: text(row.context_text),
-			structure: planning
-				? undefined
-				: parseSourceDocumentStructureJson(row.structure_json).structure,
-			last_success_at: apiValue(row.last_success_at),
-			source_authority: "CURRENT",
-		}));
+	const sourceDocumentContext = documentContextRows.map((row) => ({
+		source_document_context_id: text(row.source_document_context_id),
+		source_id: text(row.source_id),
+		section_id: text(row.section_id),
+		course_name: text(row.course_name),
+		context_scope: "SOURCE",
+		source_title: text(row.source_title),
+		source_url: text(row.source_locator),
+		text: text(row.context_text),
+		structure: planning
+			? undefined
+			: parseSourceDocumentStructureJson(row.structure_json).structure,
+		last_success_at: apiValue(row.last_success_at),
+		source_authority: "CURRENT",
+	}));
 	const sourceHealthWithAuthority = healthRows
 		.filter(
 			(row) =>
@@ -842,8 +1234,7 @@ export function buildSqliteContext(
 				section_id: text(row.section_id),
 				course_name:
 					text(metadata.course_name) ||
-					configuredCourses.find((course) => course.section_id === text(row.section_id))
-						?.course_name ||
+					firstCourseBySection.get(text(row.section_id))?.course_name ||
 					"",
 				status: text(row.status),
 				warning_code: text(row.warning_code),
@@ -1076,43 +1467,34 @@ export function buildSqliteContext(
 				notes: text(metadata.notes),
 			};
 		});
-	const trustedCollegeWorks = trustedBlackboardWorks(works, evidences, sources);
-	const scopeResolvers = new Map(
-		sources
-			.filter((source) => source.source_type === "BLACKBOARD_ICS")
-			.map((source) => {
-				const course =
-					collegeCourses.find((course) => course.course_id === source.course_id) ?? {};
-				const trusted = trustedCollegeWorks.filter(
-					(work) => work.course_id === course.course_id,
-				);
-				return [
-					text(source.source_id),
-					createBlackboardScopeResolver(
-						course,
-						trusted,
-						trustedBlackboardUids(trusted, evidences, text(source.source_id)),
-					),
-				];
-			}),
+	const { scope, scopeResolvers, blackboardSources } = collegeBlackboardScopes(
+		collegeCourseById,
+		works,
+		evidences,
+		sources,
+		allEvidenceByWork,
 	);
+	const activeBlackboardSourceIds = blackboardSources
+		.filter((source) => truthy(source.active))
+		.map((source) => text(source.source_id));
 	const unverifiedBlackboardEvents: Json[] = [];
 	// Project only in-window event fields inside SQLite; do not materialize account caches.
-	const accountEvents = readRows(
-		`SELECT state.source_id,
+	const accountEvents = activeBlackboardSourceIds.length
+		? readRows(
+				`SELECT state.source_id,
 	 json_extract(CASE WHEN event.type = 'object' THEN event.value ELSE '{}' END, '$.content') AS content_json,
 	 json_extract(CASE WHEN event.type = 'object' THEN event.value ELSE '{}' END, '$.provider_metadata') AS metadata_json
-	 FROM collector_state state,
-	 json_each(CASE WHEN json_valid(state.result_json) THEN state.result_json ELSE '{}' END, '$.items') event
-	 WHERE state.provider = 'BLACKBOARD_ICS'
+	 FROM collector_state state
+	 CROSS JOIN json_each(CASE WHEN json_valid(state.result_json) THEN state.result_json ELSE '{}' END, '$.items') event
+	 WHERE state.provider = 'BLACKBOARD_ICS' AND state.source_id IN (SELECT value FROM json_each(?))
 	 AND substr(json_extract(CASE WHEN event.type = 'object' THEN event.value ELSE '{}' END, '$.content.due_at'), 1, 10) >= ?
 	 AND substr(json_extract(CASE WHEN event.type = 'object' THEN event.value ELSE '{}' END, '$.content.due_at'), 1, 10) <= ?`,
-		new Date(broadRangeStart).toISOString().slice(0, 10),
-		new Date(broadRangeEnd).toISOString().slice(0, 10),
-	);
+				JSON.stringify(activeBlackboardSourceIds),
+				new Date(broadRangeStart).toISOString().slice(0, 10),
+				new Date(broadRangeEnd).toISOString().slice(0, 10),
+			)
+		: [];
 	for (const event of accountEvents) {
-		const source = sourceById.get(text(event.source_id));
-		if (!truthy(source?.active)) continue;
 		const resolveScope = scopeResolvers.get(text(event.source_id));
 		const content = json(event.content_json),
 			metadata = json(event.metadata_json);
@@ -1129,10 +1511,11 @@ export function buildSqliteContext(
 			description: text(content.description),
 		});
 	}
-	const workCandidates: { due_key: string; assessment_key: string; item: Json }[] = [];
+	const primarySourceByCourse = primarySourcesByCourse(evidences, sourceById);
+	const workCandidates: CollegeCandidate[] = [];
 	let evidenceSelectionMs = 0;
 	for (const work of works) {
-		const course = collegeCourses.find((row) => text(row.course_id) === text(work.course_id));
+		const course = collegeCourseById.get(text(work.course_id));
 		if (
 			!course ||
 			text(work.canonical_status).toUpperCase() === "ARCHIVED" ||
@@ -1152,15 +1535,7 @@ export function buildSqliteContext(
 			item: {
 				work_id: text(work.work_id),
 				manual_completion_state: text(manual?.status) || "UNKNOWN",
-				blackboard_scope: blackboardWorkScope(
-					course,
-					work,
-					evidences,
-					sources,
-					trustedCollegeWorks.filter((w) => w.course_id === work.course_id),
-					(observation, sourceId) =>
-						scopeResolvers.get(sourceId)?.(observation) ?? "UNVERIFIED",
-				),
+				blackboard_scope: scope(course, work),
 				course_id: text(work.course_id),
 				course_code: text(course.course_code),
 				course_name: text(course.course_name),
@@ -1180,7 +1555,10 @@ export function buildSqliteContext(
 				available_until: text(work.available_until),
 				status: text(manual?.status).toUpperCase() === "DONE" ? "DONE" : "NOT_DONE",
 				canonical_status: text(work.canonical_status) || "ACTIVE",
-				primary_source_id: primarySource(work, evidences, sourceById),
+				primary_source_id:
+					text(work.primary_source_id) ||
+					primarySourceByCourse.get(text(work.course_id))?.id ||
+					"",
 				due_source: due.due_source,
 				has_conflict: due.has_conflict,
 				manual_note: text(manual?.manual_note),
@@ -1210,69 +1588,29 @@ export function buildSqliteContext(
 			},
 		});
 	}
+	const workCandidatesByCourse = groupBy(workCandidates, (candidate) =>
+		text(candidate.item.course_id),
+	);
 	const workItems: Json[] = [];
 	const returnedWorkIds = new Set<string>();
 	const upcomingFallbacks: Json[] = [];
 	for (const course of collegeCourses) {
 		const courseId = text(course.course_id);
-		const candidates = workCandidates.filter(
-			(candidate) => text(candidate.item.course_id) === courseId,
+		const candidates = workCandidatesByCourse.get(courseId) ?? [];
+		const { selected, retained, fallbackSelected } = selectCollegeCandidates(
+			candidates,
+			from,
+			to,
+			today,
+			includeRecentOverdue,
 		);
-		let selected = candidates.filter(
-			(candidate) =>
-				(candidate.due_key && candidate.due_key >= from && candidate.due_key <= to) ||
-				(candidate.assessment_key &&
-					candidate.assessment_key >= from &&
-					candidate.assessment_key <= to) ||
-				(candidate.assessment_key &&
-					shouldAutomaticallySurfaceAssessment(
-						text(candidate.item.work_type) as CoursePlanWorkType,
-						candidate.assessment_key,
-						today,
-					)),
-		);
-		const fallbackSelected = new Set<(typeof candidates)[number]>();
-		if (!selected.some((candidate) => candidate.item.blackboard_scope === "VERIFIED")) {
-			const orderedUpcoming = candidates
-				.filter(
-					(candidate) =>
-						candidate.due_key &&
-						candidate.due_key > to &&
-						candidate.item.status !== "DONE",
-				)
-				.sort(
-					(left, right) =>
-						left.due_key.localeCompare(right.due_key) ||
-						text(left.item.title).localeCompare(text(right.item.title)),
-				);
-			// Retain the original forensic fallback while ensuring unverified account
-			// entries cannot crowd verified course work out of normal planning.
-			const upcoming = [
-				...new Set([
-					...orderedUpcoming.slice(0, 3),
-					...orderedUpcoming
-						.filter((candidate) => candidate.item.blackboard_scope === "VERIFIED")
-						.slice(0, 3),
-				]),
-			];
-			for (const candidate of upcoming) fallbackSelected.add(candidate);
-			selected = [...selected, ...upcoming];
-			if (upcoming.length)
-				upcomingFallbacks.push({
-					course_id: courseId,
-					item_count: upcoming.length,
-					next_due_at: upcoming[0].item.due_at,
-				});
-		}
-		const retained = candidates.filter(
-			(candidate) =>
-				!selected.includes(candidate) &&
-				((includeRecentOverdue &&
-					candidate.item.status !== "DONE" &&
-					(!(candidate.due_key || candidate.assessment_key) ||
-						(candidate.due_key || candidate.assessment_key) < from)) ||
-					candidate.item.has_conflict === true),
-		);
+		const next = fallbackSelected.values().next().value;
+		if (next)
+			upcomingFallbacks.push({
+				course_id: courseId,
+				item_count: fallbackSelected.size,
+				next_due_at: next.item.due_at,
+			});
 		for (const candidate of retained) {
 			candidate.item.selection_mode = candidate.item.has_conflict
 				? "UNRESOLVED_CONFLICT"
@@ -1306,8 +1644,7 @@ export function buildSqliteContext(
 	const unresolved = issues.filter(
 		(issue) =>
 			text(issue.status).toUpperCase() !== "RESOLVED" &&
-			(!text(issue.course_id) ||
-				collegeCourses.some((course) => text(course.course_id) === text(issue.course_id))),
+			(!text(issue.course_id) || collegeCourseById.has(text(issue.course_id))),
 	);
 	const relevantIssues = unresolved.filter(
 		(issue) => !text(issue.work_id) || returnedWorkIds.has(text(issue.work_id)),
@@ -1334,6 +1671,9 @@ export function buildSqliteContext(
 		.sort((left, right) =>
 			text(right.last_attempt_at).localeCompare(text(left.last_attempt_at)),
 		)[0];
+	const schoolConflicts = new Set(
+		issues.filter((issue) => issue.status !== "RESOLVED").map((issue) => text(issue.work_id)),
+	);
 	const context: Json = {
 		target: { today, requested_range: { from, to } },
 		manual_tasks: manualTasks,
@@ -1382,47 +1722,36 @@ export function buildSqliteContext(
 					)
 				: [],
 		school_work: works.flatMap((work) => {
-			const course = legacyCourses.find((course) => course.course_id === work.course_id);
-			if (!course || inactiveProviderWorkIds.has(text(work.work_id))) return [];
+			const course = schoolCourseById.get(text(work.course_id));
+			if (
+				!course ||
+				text(work.canonical_status).toUpperCase() === "ARCHIVED" ||
+				inactiveProviderWorkIds.has(text(work.work_id))
+			)
+				return [];
+			const workEvidence = allEvidenceByWork.get(text(work.work_id)) ?? [];
+			const activeWorkEvidence = evidenceByWork.get(text(work.work_id)) ?? [];
 			const manual = manualByWork.get(text(work.work_id));
 			return [
 				{
 					...work,
-					provider_only: evidences
-						.filter((e) => e.work_id === work.work_id)
-						.every((e) =>
-							["SCHOOLOGY_API", "BLACKBOARD_ICS"].includes(
-								text(sourceById.get(text(e.source_id))?.source_type),
-							),
+					provider_only: workEvidence.every((e) =>
+						["SCHOOLOGY_API", "BLACKBOARD_ICS"].includes(
+							text(sourceById.get(text(e.source_id))?.source_type),
 						),
-					section_id: text(json(course.metadata_json).section_id),
+					),
+					section_id: course.section_id,
 					course_name: text(course.course_name),
-					provider_keys: evidences
-						.filter(
-							(evidence) =>
-								evidence.work_id === work.work_id &&
-								(evidenceOwners.get(text(evidence.source_item_id))?.size === 1 ||
-									/^(?:schoology:(?:assignment|event):|section:[^:]+:assignment:)/.test(
-										text(evidence.source_item_id),
-									)),
-						)
-						.map((evidence) => text(evidence.source_item_id)),
-					provider_assignments: evidences
-						.filter(
-							(e) =>
-								e.work_id === work.work_id &&
-								truthy(e.active) &&
-								text(e.source_item_id).startsWith("schoology:assignment:"),
-						)
-						.map((e) => {
-							const parsed = json(e.source_text);
-							return parsed.provider_facts ?? parsed;
-						}),
-					provider_events: evidences
-						.filter(
-							(evidence) =>
-								evidence.work_id === work.work_id &&
-								text(evidence.source_item_id).startsWith("schoology:event:"),
+					provider_keys: schoolProviderKeys(
+						workEvidence,
+						(key) => evidenceOwners.get(key)?.size === 1,
+					),
+					provider_assignments: activeWorkEvidence
+						.filter(isSchoolAssignment)
+						.map(schoolAssignmentFacts),
+					provider_events: workEvidence
+						.filter((evidence) =>
+							text(evidence.source_item_id).startsWith("schoology:event:"),
 						)
 						.map((evidence) => {
 							const parsed = json(evidence.source_text);
@@ -1430,16 +1759,14 @@ export function buildSqliteContext(
 								...(parsed.provider_facts
 									? json(JSON.stringify(parsed.provider_facts))
 									: parsed),
-								section_id: text(json(course.metadata_json).section_id),
+								section_id: course.section_id,
 								event_id: text(evidence.source_item_id).slice(
 									"schoology:event:".length,
 								),
 							};
 						}),
 					manual_state: manual ?? null,
-					has_conflict: issues.some(
-						(issue) => issue.work_id === work.work_id && issue.status !== "RESOLVED",
-					),
+					has_conflict: schoolConflicts.has(text(work.work_id)),
 				},
 			];
 		}),
@@ -1479,23 +1806,14 @@ export function buildSqliteContext(
 			},
 			integrity: {
 				inactive_provider_work: inactiveProviderWorks,
-				...integrity(
-					allCollegeCourses,
-					sources.filter((row) => text(row.owner) === "COLLEGE"),
-					healthRows.filter((row) => text(row.owner) === "COLLEGE"),
-					works.filter((row) => allCollegeCourseIds.has(text(row.course_id))),
-					evidences.filter((row) => allCollegeCourseIds.has(text(row.course_id))),
-					manuals.filter((row) =>
-						works.some(
-							(work) =>
-								text(work.work_id) === text(row.work_id) &&
-								allCollegeCourseIds.has(text(work.course_id)),
-						),
-					),
-					issues.filter(
-						(row) =>
-							!text(row.course_id) || allCollegeCourseIds.has(text(row.course_id)),
-					),
+				...collegeIntegrity(
+					courses,
+					sources,
+					healthRows,
+					works,
+					evidences,
+					manuals,
+					issues,
 					now,
 				),
 			},
