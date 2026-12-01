@@ -100,10 +100,18 @@ function text(value: unknown): string {
 	return typeof value === "string" ? value : value == null ? "" : String(value);
 }
 
+const credentialField =
+	/(?:^|_)(?:refresh_token|access_token|client_secret|consumer_secret|bridge_secret|vapid(?:_private_key)?|ics_url|feed_url|signing_secret|encryption_key|login_secret|api_key)$/i;
+const credentialAssignment =
+	/\b(?:refresh_token|access_token|client_secret|consumer_secret|bridge_secret|vapid(?:_private_key)?|ics_url|feed_url|signing_secret|encryption_key|login_secret|api_key|bearer|token|secret)\s*[:=]\s*[^\s,;]+/gi;
+const credentialValue =
+	/\b(?:Bearer\s+[A-Za-z0-9._~+/-]{12,}|ya29\.[\w-]{12,}|1\/\/[\w-]{12,}|GOCSPX-[\w-]{12,})/gi;
+
 function safeDiagnosticText(value: unknown): string {
 	return text(value)
 		.replace(/https?:\/\/\S+/gi, "[REDACTED_URL]")
-		.replace(/\b(bearer|token|secret)\s*[=:]\s*\S+/gi, "$1=[REDACTED]")
+		.replace(credentialAssignment, "[REDACTED_CREDENTIAL]")
+		.replace(credentialValue, "[REDACTED_CREDENTIAL]")
 		.replace(/[\r\n\t]+/g, " ")
 		.slice(0, 500);
 }
@@ -142,13 +150,33 @@ function healthEvidenceTime(row: Json): number {
 
 function statusFromHealth(status: string, stale: boolean, enabled: boolean) {
 	if (!enabled) return "EXPECTED_DISABLED";
-	if (!status) return "NOT_RUN";
+	if (!status || status === "NOT_RUN") return "NOT_RUN";
 	if (stale) return "STALE_DEGRADED";
 	if (status === "HEALTHY" || status === "UNCHANGED") return "HEALTHY";
 	return "FAILING";
 }
 
+function groupByText(rows: Json[], key: string) {
+	const groups = new Map<string, Json[]>();
+	for (const row of rows) {
+		const value = text(row[key]);
+		const group = groups.get(value);
+		if (group) group.push(row);
+		else groups.set(value, [row]);
+	}
+	return groups;
+}
+
+export const HOME_GOOGLE_SCOPE_FINDING =
+	"HOME Google grant scopes do not match collection requirements.";
+
 function collectorSections(snapshot: SqliteDiagnosticSnapshot, now: Date) {
+	const statesByProvider = groupByText(snapshot.collector_state, "provider");
+	const healthBySource = groupByText(snapshot.source_health, "source_id");
+	for (const health of healthBySource.values())
+		health.sort((left, right) => healthEvidenceTime(right) - healthEvidenceTime(left));
+	const coverageBySource = groupByText(snapshot.source_coverage ?? [], "source_id");
+	const coursesById = groupByText(snapshot.courses ?? [], "course_id");
 	return Object.fromEntries(
 		PROVIDERS.map((provider) => {
 			if (provider === "CANVAS") {
@@ -164,37 +192,38 @@ function collectorSections(snapshot: SqliteDiagnosticSnapshot, now: Date) {
 					},
 				];
 			}
-			const states = snapshot.collector_state.filter(
-				(row) => text(row.provider) === provider,
-			);
-			const stateIds = new Set(states.map((row) => text(row.source_id)));
+			const states = statesByProvider.get(provider) ?? [];
+			const stateBySource = groupByText(states, "source_id");
 			const configuredSources = snapshot.sources.filter((source) => {
 				const owner = text(source.owner).toUpperCase();
 				const type = text(source.source_type).toUpperCase();
 				return (
-					stateIds.has(text(source.source_id)) ||
+					stateBySource.has(text(source.source_id)) ||
 					(provider === "HOME_GOOGLE" &&
 						owner === "HOME" &&
 						["DOC", "SHEET", "GOOGLE_DOC", "GOOGLE_SHEET"].includes(type)) ||
 					(provider === "SCHOOL_GOOGLE_BRIDGE" &&
 						owner === "SCHOOL" &&
 						["DOC", "SHEET", "GOOGLE_DOC", "GOOGLE_SHEET"].includes(type)) ||
-					(provider === "BLACKBOARD_ICS" && type === "BLACKBOARD_ICS")
+					(provider === "BLACKBOARD_ICS" && type === "BLACKBOARD_ICS") ||
+					(provider === "SCHOOLOGY" && type === "SCHOOLOGY_API")
 				);
 			});
 			const sourceIds = new Set([
 				...states.map((row) => text(row.source_id)),
 				...configuredSources.map((row) => text(row.source_id)),
 			]);
-			if (provider === "SCHOOLOGY" && states.length === 0)
+			if (
+				provider === "SCHOOLOGY" &&
+				!states.length &&
+				healthBySource.has("collector:schoology")
+			)
 				sourceIds.add("collector:schoology");
+			const sourceById = groupByText(configuredSources, "source_id");
 			const sources = [...sourceIds].filter(Boolean).map((sourceId) => {
-				const source =
-					configuredSources.find((row) => text(row.source_id) === sourceId) ?? {};
-				const state = states.find((row) => text(row.source_id) === sourceId) ?? {};
-				const matchingHealth = snapshot.source_health
-					.filter((row) => text(row.source_id) === sourceId)
-					.sort((left, right) => healthEvidenceTime(right) - healthEvidenceTime(left));
+				const source = sourceById.get(sourceId)?.[0] ?? {};
+				const state = stateBySource.get(sourceId)?.[0] ?? {};
+				const matchingHealth = healthBySource.get(sourceId) ?? [];
 				const currentCollectorState = Object.keys(state).length > 0;
 				const health =
 					(currentCollectorState
@@ -240,7 +269,10 @@ function collectorSections(snapshot: SqliteDiagnosticSnapshot, now: Date) {
 				const semanticResult =
 					result.complete === false ||
 					(currentAttemptHealth &&
-						!["HEALTHY", "UNCHANGED", "FRESH", "OK"].includes(collectionStatus))
+						collectionStatus &&
+						!["HEALTHY", "UNCHANGED", "FRESH", "OK", "NOT_RUN"].includes(
+							collectionStatus,
+						))
 						? "FAILED"
 						: changed === false || healthStatus === "UNCHANGED"
 							? "UNCHANGED"
@@ -249,8 +281,7 @@ function collectorSections(snapshot: SqliteDiagnosticSnapshot, now: Date) {
 								: lastAttempt
 									? "UNKNOWN"
 									: "NOT_RUN";
-				const course =
-					snapshot.courses?.find((row) => row.course_id === source.course_id) ?? {};
+				const course = coursesById.get(text(source.course_id))?.[0] ?? {};
 				const rotation = {
 					...record(parseJson(health.metadata_json).rotation),
 					...rotatingPolicy(source, course),
@@ -267,10 +298,7 @@ function collectorSections(snapshot: SqliteDiagnosticSnapshot, now: Date) {
 									currentness: rotatingState,
 									active_identity:
 										parseJson(source.metadata_json).rotation ?? null,
-									active_coverage:
-										snapshot.source_coverage?.find(
-											(row) => row.source_id === sourceId,
-										) ?? null,
+									active_coverage: coverageBySource.get(sourceId)?.[0] ?? null,
 								}
 							: null,
 					source_id: sourceId,
@@ -324,10 +352,11 @@ function collectorSections(snapshot: SqliteDiagnosticSnapshot, now: Date) {
 				};
 			});
 			const configured =
-				configuredSources.length > 0 || states.length > 0 || provider === "SCHOOLOGY";
+				configuredSources.length > 0 || states.length > 0 || sources.length > 0;
 			const enabled = sources.some((source) => source.enabled === true);
 			const failing = sources.some((source) => source.status === "FAILING");
 			const stale = sources.some((source) => source.status === "STALE_DEGRADED");
+			const ran = sources.some((source) => source.enabled && source.status !== "NOT_RUN");
 			return [
 				provider.toLowerCase(),
 				{
@@ -338,9 +367,13 @@ function collectorSections(snapshot: SqliteDiagnosticSnapshot, now: Date) {
 						? "FAILING"
 						: stale
 							? "STALE_DEGRADED"
-							: configured
-								? "HEALTHY"
-								: "NOT_CONFIGURED",
+							: enabled
+								? ran
+									? "HEALTHY"
+									: "NOT_RUN"
+								: configured
+									? "EXPECTED_DISABLED"
+									: "NOT_CONFIGURED",
 					sources,
 				},
 			];
@@ -349,13 +382,15 @@ function collectorSections(snapshot: SqliteDiagnosticSnapshot, now: Date) {
 }
 
 function secretSafe(report: unknown): void {
-	const serialized = JSON.stringify(report);
-	if (
-		/refresh_token|client_secret|consumer_secret|bridge_secret|vapid|ics_url|feed_url/i.test(
-			serialized,
+	JSON.stringify(report, (key, value) => {
+		if (
+			(credentialField.test(key) && value != null && value !== "") ||
+			(typeof value === "string" &&
+				(value.search(credentialAssignment) >= 0 || value.search(credentialValue) >= 0))
 		)
-	)
-		throw new Error("DIAGNOSTIC_SECRET_REDACTION_FAILED");
+			throw new Error("DIAGNOSTIC_SECRET_REDACTION_FAILED");
+		return value;
+	});
 }
 
 export function buildSystemDiagnostic(input: BuildDiagnosticInput): Json {
@@ -537,7 +572,7 @@ export function buildSystemDiagnostic(input: BuildDiagnosticInput): Json {
 	for (const [provider, raw] of Object.entries(collectors)) {
 		if (provider === "canvas") continue;
 		const section = raw as Json;
-		if (section.status === "FAILING" || section.status === "STALE_DEGRADED")
+		if (["FAILING", "STALE_DEGRADED", "NOT_RUN"].includes(text(section.status)))
 			degrade(`${provider} collector is ${text(section.status).toLowerCase()}.`);
 	}
 
@@ -585,6 +620,35 @@ export function buildSystemDiagnostic(input: BuildDiagnosticInput): Json {
 		auth.encrypted_credential_healthy === false
 	)
 		degrade("HOME Google encrypted credential metadata is invalid.");
+	if (record(collectors.home_google).enabled === true && auth.expected_scopes_valid === false)
+		degrade(HOME_GOOGLE_SCOPE_FINDING);
+
+	const teacherCoursesBySource = new Map<unknown, Set<unknown>>();
+	for (const source of sqlite.sources) {
+		if (number(source.active) !== 1 || !["HOME", "SCHOOL"].includes(text(source.owner)))
+			continue;
+		const courses = teacherCoursesBySource.get(source.source_id) ?? new Set<unknown>();
+		courses.add(source.course_id);
+		teacherCoursesBySource.set(source.source_id, courses);
+	}
+	const schoologySources = new Set(
+		sqlite.collector_state
+			.filter((row) => row.provider === "SCHOOLOGY")
+			.map((row) => row.source_id),
+	);
+	const teacherHealthByCourse = new Map<unknown, { health: Json; time: number }>();
+	let schoologyHealth: { health: Json; time: number } | undefined;
+	for (const health of sqlite.source_health) {
+		const courses = teacherCoursesBySource.get(health.source_id);
+		const isSchoology = schoologySources.has(health.source_id);
+		if (!courses && !isSchoology) continue;
+		const time = healthEvidenceTime(health);
+		for (const course of courses ?? [])
+			if (time > (teacherHealthByCourse.get(course)?.time ?? -Infinity))
+				teacherHealthByCourse.set(course, { health, time });
+		if (isSchoology && time > (schoologyHealth?.time ?? -Infinity))
+			schoologyHealth = { health, time };
+	}
 	const overallStatus = verdict as DiagnosticVerdict;
 	const schoolAttempts = schoolSources
 		.map((source) => text(source.last_attempt_at))
@@ -720,35 +784,14 @@ export function buildSystemDiagnostic(input: BuildDiagnosticInput): Json {
 		course_coverage: (sqlite.courses ?? []).map((course) => {
 			const metadata = parseJson(course.metadata_json);
 			const section_id = text(metadata.section_id);
-			const teacherIds = new Set(
-				sqlite.sources
-					.filter(
-						(source) =>
-							source.course_id === course.course_id &&
-							number(source.active) === 1 &&
-							["HOME", "SCHOOL"].includes(text(source.owner)),
-					)
-					.map((source) => source.source_id),
-			);
-			const teacher = sqlite.source_health
-				.filter((row) => teacherIds.has(row.source_id))
-				.sort((a, b) => healthEvidenceTime(b) - healthEvidenceTime(a))[0];
-			const schoologyIds = new Set(
-				sqlite.collector_state
-					.filter((row) => row.provider === "SCHOOLOGY")
-					.map((row) => row.source_id),
-			);
-			const schoology = sqlite.source_health
-				.filter((row) => schoologyIds.has(row.source_id))
-				.sort((a, b) => healthEvidenceTime(b) - healthEvidenceTime(a))[0];
 			return courseCoverage(
 				{
 					section_id,
 					course_name: text(course.course_name),
 					source_policy: courseSourcePolicy(section_id, metadata),
 				},
-				teacher,
-				schoology,
+				teacherHealthByCourse.get(course.course_id)?.health,
+				schoologyHealth?.health,
 				now,
 			);
 		}),

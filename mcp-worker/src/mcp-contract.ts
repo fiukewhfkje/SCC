@@ -752,11 +752,6 @@ function domainIssues(
 			"PREVIEW_CONFLICT",
 			"Resolve the reported conflicts and preview again before committing.",
 		);
-	if (name === "import_captured_items")
-		add(
-			"CANONICAL_PROCESSING_REQUIRED",
-			"This receipt returns raw captures, not canonical tasks. Complete canonical writes with stable mutation IDs; replay this receipt after uncertain delivery.",
-		);
 	if (name === "diagnose_system") {
 		const overall = data.overall as Record<string, unknown> | undefined;
 		if (overall?.status !== "HEALTHY")
@@ -949,8 +944,24 @@ export function compactNullableSchema(value: unknown): any {
 	return node;
 }
 
-// Standard Schema adapter changes only JSON Schema serialization; validation remains Zod's.
-export function compactWireSchema<S extends z.ZodType>(schema: S) {
+export function freezeJson<T>(value: T): T {
+	if (value && typeof value === "object" && !Object.isFrozen(value)) {
+		for (const child of Object.values(value)) freezeJson(child);
+		Object.freeze(value);
+	}
+	return value;
+}
+
+// Each wire representation is shared by registrations using the same Zod schema.
+const wireSchemas = new WeakMap<z.ZodType, ReturnType<typeof createWireSchema>>();
+export function compactWireSchema(schema: z.ZodType) {
+	const cached = wireSchemas.get(schema);
+	if (cached) return cached;
+	const wire = createWireSchema(schema);
+	wireSchemas.set(schema, wire);
+	return wire;
+}
+function createWireSchema(schema: z.ZodType) {
 	const cache = new Map<string, ReturnType<typeof compactNullableSchema>>();
 	const convert = (io: "input" | "output") => {
 		if (cache.has(io)) return cache.get(io)!;
@@ -960,15 +971,15 @@ export function compactWireSchema<S extends z.ZodType>(schema: S) {
 		);
 		const result =
 			JSON.stringify(referenced).length < JSON.stringify(inline).length ? referenced : inline;
-		cache.set(io, result);
+		cache.set(io, freezeJson(result));
 		return result;
 	};
-	return {
+	return freezeJson({
 		"~standard": {
 			...schema["~standard"],
 			jsonSchema: { input: () => convert("input"), output: () => convert("output") },
 		},
-	};
+	});
 }
 
 export type ToolExecutionPolicy = { caller: string; scheduled?: boolean };
@@ -996,33 +1007,39 @@ const registries = new WeakMap<McpServer, Map<string, CanonicalTool>>();
 export function canonicalTools(server: McpServer) {
 	return [...(registries.get(server)?.values() ?? [])];
 }
+let lastContract:
+	| { key: string; definition: { revision: string; schema_fingerprint: string } }
+	| undefined;
 export function canonicalContract(server: McpServer) {
-	return {
+	const tools = canonicalTools(server)
+		.map((tool) => ({ name: tool.name, schema_fingerprint: tool.schemaFingerprint }))
+		.sort((a, b) => a.name.localeCompare(b.name));
+	const key = JSON.stringify(tools);
+	if (lastContract?.key === key) return lastContract.definition;
+	const definition = Object.freeze({
 		revision: SCC_CONTRACT_REVISION,
-		schema_fingerprint: schemaFingerprint(
-			canonicalTools(server)
-				.map((tool) => ({ name: tool.name, schema_fingerprint: tool.schemaFingerprint }))
-				.sort((a, b) => a.name.localeCompare(b.name)),
-		),
-	};
+		schema_fingerprint: schemaFingerprint(tools),
+	});
+	lastContract = { key, definition };
+	return definition;
 }
 export async function invokeCanonicalTool(server: McpServer, name: string, input: unknown) {
 	const tool = registries.get(server)?.get(name);
 	if (!tool) throw new Error("Unknown canonical tool");
 	return tool.invoke(input);
 }
-export function registerSccTool<S extends z.ZodType>(
-	server: McpServer,
-	name: string,
-	config: {
-		inputSchema: S;
-		policy: ToolPolicy;
-		annotations?: Record<string, unknown>;
-		_meta?: Record<string, unknown>;
-		[key: string]: unknown;
-	},
-	handler: (input: z.infer<S>) => Promise<DomainResult>,
-) {
+type ToolConfig<S extends z.ZodType> = {
+	inputSchema: S;
+	policy: ToolPolicy;
+	annotations?: Record<string, unknown>;
+	_meta?: Record<string, unknown>;
+	[key: string]: unknown;
+};
+
+// Lazy configs are reserved for createServer's fixed, principal-independent catalog.
+// Ad hoc registrations pass a config object and build their own definition.
+const catalog = new Map<string, ReturnType<typeof defineTool>>();
+function defineTool(name: string, config: ToolConfig<z.ZodType>) {
 	const schema = outputSchemas[name];
 	if (!schema) throw new Error(`Missing output schema for ${name}`);
 	const { policy: declaredPolicy, ...mcpConfig } = config;
@@ -1052,8 +1069,8 @@ export function registerSccTool<S extends z.ZodType>(
 	].join("\n\n");
 	const wireInput = compactWireSchema(inputSchema);
 	const wireOutput = compactWireSchema(schema);
-	const annotations = { ...config.annotations, readOnlyHint: readOnly };
-	const contract = {
+	const annotations = Object.freeze({ ...config.annotations, readOnlyHint: readOnly });
+	const contract = Object.freeze({
 		revision: SCC_CONTRACT_REVISION,
 		schema_fingerprint: schemaFingerprint({
 			name,
@@ -1064,7 +1081,56 @@ export function registerSccTool<S extends z.ZodType>(
 			inputSchema: wireInput["~standard"].jsonSchema.input(),
 			outputSchema: wireOutput["~standard"].jsonSchema.output(),
 		}),
+	});
+	const registration = Object.freeze({
+		...mcpConfig,
+		description,
+		annotations,
+		_meta: freezeJson({
+			...config._meta,
+			"scc/policy": toolPolicy,
+			"scc/contract": contract,
+		}),
+		inputSchema: freezeJson({
+			"~standard": {
+				...wireInput["~standard"],
+				// Keep SDK discovery intact; canonical invoke validates raw arguments once.
+				validate: (value: unknown) => ({ value }),
+			},
+		}),
+		outputSchema: wireOutput,
+	});
+	return {
+		tool: Object.freeze({
+			name,
+			description,
+			inputSchema,
+			outputSchema: schema,
+			policy: toolPolicy,
+			schemaFingerprint: contract.schema_fingerprint,
+		}),
+		registration,
+		contract,
 	};
+}
+
+export function registerSccTool<S extends z.ZodType>(
+	server: McpServer,
+	name: string,
+	config: ToolConfig<S> | (() => ToolConfig<S>),
+	handler: (input: z.infer<S>) => Promise<DomainResult>,
+) {
+	let definition;
+	if (typeof config === "function") {
+		definition = catalog.get(name);
+		if (!definition) {
+			definition = defineTool(name, config());
+			catalog.set(name, definition);
+		}
+	} else definition = defineTool(name, config);
+	const { tool, registration, contract } = definition;
+	const { inputSchema, policy: toolPolicy } = tool;
+	const readOnly = toolPolicy.kind === "read";
 	const invoke = async (input: unknown) => {
 		const started = performance.now();
 		const parsed = inputSchema.safeParse(input);
@@ -1131,26 +1197,7 @@ export function registerSccTool<S extends z.ZodType>(
 		return { ...formatted, _meta: { performance: measurement, "scc/contract": contract } };
 	};
 	const registry = registries.get(server) ?? new Map<string, CanonicalTool>();
-	registry.set(name, {
-		name,
-		description,
-		inputSchema,
-		outputSchema: schema,
-		policy: toolPolicy,
-		schemaFingerprint: contract.schema_fingerprint,
-		invoke,
-	});
+	registry.set(name, { ...tool, invoke });
 	registries.set(server, registry);
-	return server.registerTool(
-		name,
-		{
-			...mcpConfig,
-			description,
-			annotations,
-			_meta: { ...config._meta, "scc/policy": toolPolicy, "scc/contract": contract },
-			inputSchema: wireInput,
-			outputSchema: wireOutput,
-		},
-		invoke,
-	);
+	return server.registerTool(name, registration, invoke);
 }

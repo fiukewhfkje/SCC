@@ -1,3 +1,4 @@
+import { excerptLineLabel, sourceTaskFragments } from "./document-excerpts.ts";
 import { provisionalAssessment } from "./assessment-workflow.ts";
 import { assessmentLifecycle, trustedCourseAssessment } from "./assessment-policy.ts";
 import {
@@ -18,18 +19,17 @@ export function instant(value: unknown): string | null {
 }
 // Explicit instants use the planning timezone; date-only/naive provider values
 // retain their supplied calendar date without inventing an offset.
+const planningCalendar = new Intl.DateTimeFormat("en-US", {
+	timeZone: "America/New_York",
+	year: "numeric",
+	month: "2-digit",
+	day: "2-digit",
+});
 export function planningCalendarDate(value: unknown): string | null {
 	const at = instant(value);
 	if (at) {
 		const parts = Object.fromEntries(
-			new Intl.DateTimeFormat("en-US", {
-				timeZone: "America/New_York",
-				year: "numeric",
-				month: "2-digit",
-				day: "2-digit",
-			})
-				.formatToParts(new Date(at))
-				.map((part) => [part.type, part.value]),
+			planningCalendar.formatToParts(new Date(at)).map((part) => [part.type, part.value]),
 		);
 		return `${parts.year}-${parts.month}-${parts.day}`;
 	}
@@ -117,13 +117,30 @@ export function resolvedAssignment(assignment: Row, overlay?: Row) {
 
 // Deliberately narrow mechanical segmentation. Raw evidence is never rewritten. A completion
 // applies only to a recomputed source-task key, not a substring or fuzzy title match.
-export async function resolveSourceTasks(row: Row, done: Map<string, Row>) {
+export async function resolveSourceTasks(row: Row, done: Map<string, Row>, document = false) {
 	const fragments = text(row.text)
-		.split(/\r?\n|;/)
-		.map((s) => s.trim().replace(/^[•*-]\s+/, ""))
-		.filter(Boolean);
+		.split(/\r?\n/)
+		.flatMap((line, index) => {
+			const label = document && row.excerpt === true ? line.match(excerptLineLabel) : null;
+			const lineNumber = label ? Number(label[1]) : index + 1;
+			if (label && lineNumber === row.truncated_line) return [];
+			const original = label ? line.slice(label[0].length) : line;
+			return sourceTaskFragments(original).flatMap((evidence, fragmentIndex) =>
+				evidence
+					? [
+							{
+								evidence,
+								legacy:
+									document && fragmentIndex === 0
+										? `Line ${lineNumber}: ${original.split(";", 1)[0]}`.trim()
+										: null,
+							},
+						]
+					: [],
+			);
+		});
 	return Promise.all(
-		fragments.map(async (evidence) => {
+		fragments.map(async ({ evidence, legacy }) => {
 			const title = evidence;
 			const section_id = text(row.section_id);
 			const source_task = { section_id, title };
@@ -144,7 +161,18 @@ export async function resolveSourceTasks(row: Row, done: Map<string, Row>) {
 					resolution_basis: "SOURCE_EVIDENCE",
 				};
 			const item_key = await sourceTaskItemKey(source_task);
-			const overlay = done.get(canonicalCompletionKey(item_key));
+			let overlay = done.get(canonicalCompletionKey(item_key));
+			if (done.size && legacy && legacy.length <= 500) {
+				const legacyKey = await sourceTaskItemKey({ section_id, title: legacy });
+				const prior = done.get(canonicalCompletionKey(legacyKey));
+				if (
+					prior &&
+					(!overlay ||
+						text(prior.marked_at) > text(overlay.marked_at) ||
+						(text(prior.marked_at) === text(overlay.marked_at) && prior.done === false))
+				)
+					overlay = prior;
+			}
 			const historical = row.source_authority === "HISTORICAL";
 			const completed = overlay?.done === true;
 			return {
@@ -393,7 +421,7 @@ export async function planningContext<T extends Row>(
 		planning_tasks: Awaited<ReturnType<typeof resolveSourceTasks>>;
 	})[] = await Promise.all(
 		rows(input.source_document_context).map(async (row) => {
-			const planning_tasks = await resolveSourceTasks(row, done);
+			const planning_tasks = await resolveSourceTasks(row, done, true);
 			for (const task of planning_tasks) if (task.item_key) relevantKeys.add(task.item_key);
 			return { ...row, planning_tasks };
 		}),
@@ -410,109 +438,124 @@ export async function planningContext<T extends Row>(
 		"allow_dropbox",
 		"dropbox_locked",
 	];
-	const courses = rows(schoology.courses).map((course) => ({
-		...course,
-		section_id: text(course.section_id),
-		course_name: text(course.course_name),
-		events: rows(course.events).map((event) => {
-			const item_key = identity.canonical(
-				text(event.item_key) || (event.event_id ? `schoology:event:${event.event_id}` : ""),
-			);
-			relevantKeys.add(identity.canonical(item_key));
-			const providerAssignment = rows(course.assignments).find(
-				(assignment) => identity.canonical(text(assignment.item_key)) === item_key,
-			);
-			return normalizeLifecycle(
-				resolvedAssignment(
-					{
-						...event,
-						grading_category: providerAssignment?.grading_category,
-						informational_event: !providerAssignment && event.type !== "assignment",
-						pre_cutover_history: preCutover(
-							providerAssignment?.due ?? event.start,
-							workByKey.get(item_key),
-						),
-						requirement:
-							record(workByKey.get(item_key)?.manual_state).requirement_override ||
-							workByKey.get(item_key)?.requirement,
-						has_conflict: workByKey.get(item_key)?.has_conflict,
-						manual_note: record(workByKey.get(item_key)?.manual_state).manual_note,
-						item_key,
-						...(workByKey.get(item_key)
-							? { work_id: workByKey.get(item_key)!.work_id }
-							: {}),
-						...(providerAssignment
-							? {
-									submission_state: providerAssignment.submission_state,
-									submitted: providerAssignment.submitted,
-									submitted_at: providerAssignment.submitted_at,
-								}
-							: {}),
-					},
-					done.get(identity.canonical(item_key)),
-				),
-				text(course.section_id),
-				text(record(input.target).today),
-				planningCalendarDate(providerAssignment?.due ?? event.start) ?? "",
-			);
-		}),
-		assignments: rows(course.assignments).map((assignment) => {
-			const sourceDue =
-				"due" in assignment
-					? assignment.due
-					: (record(assignment.provider_metadata).source_due ??
-						assignment.due_at ??
-						assignment.due_local ??
-						assignment.due_date);
-			const item_key = identity.canonical(text(assignment.item_key));
-			relevantKeys.add(identity.canonical(item_key));
-			const result: Row = normalizeLifecycle(
-				resolvedAssignment(
-					{
-						...assignment,
-						pre_cutover_history: preCutover(sourceDue, workByKey.get(item_key)),
-						requirement:
-							record(workByKey.get(item_key)?.manual_state).requirement_override ||
-							workByKey.get(item_key)?.requirement ||
-							assignment.requirement,
-						has_conflict: workByKey.get(item_key)?.has_conflict,
-						manual_note: record(workByKey.get(item_key)?.manual_state).manual_note,
-						item_key,
-						...(workByKey.get(item_key)
-							? { work_id: workByKey.get(item_key)!.work_id }
-							: {}),
-					},
-					done.get(identity.canonical(item_key)),
-				),
-				text(course.section_id),
-				text(record(input.target).today),
-				planningCalendarDate(sourceDue) ?? "",
-			);
-			const provider_metadata: Row = { ...record(assignment.provider_metadata) };
-			for (const key of secondary) {
-				if (key in result) {
-					provider_metadata[key] = result[key];
-					delete result[key];
+	const courses = rows(schoology.courses).map((course) => {
+		const assignments = rows(course.assignments);
+		const assignmentByKey = new Map<string, Row>();
+		for (const assignment of assignments) {
+			const key = identity.canonical(text(assignment.item_key));
+			if (!assignmentByKey.has(key)) assignmentByKey.set(key, assignment);
+		}
+		return {
+			...course,
+			section_id: text(course.section_id),
+			course_name: text(course.course_name),
+			events: rows(course.events).map((event) => {
+				const item_key = identity.canonical(
+					text(event.item_key) ||
+						(event.event_id ? `schoology:event:${event.event_id}` : ""),
+				);
+				relevantKeys.add(identity.canonical(item_key));
+				const providerAssignment = assignmentByKey.get(item_key);
+				return normalizeLifecycle(
+					resolvedAssignment(
+						{
+							...event,
+							grading_category: providerAssignment?.grading_category,
+							informational_event: !providerAssignment && event.type !== "assignment",
+							pre_cutover_history: preCutover(
+								providerAssignment?.due ?? event.start,
+								workByKey.get(item_key),
+							),
+							requirement:
+								record(workByKey.get(item_key)?.manual_state)
+									.requirement_override || workByKey.get(item_key)?.requirement,
+							has_conflict: workByKey.get(item_key)?.has_conflict,
+							manual_note: record(workByKey.get(item_key)?.manual_state).manual_note,
+							item_key,
+							...(workByKey.get(item_key)
+								? { work_id: workByKey.get(item_key)!.work_id }
+								: {}),
+							...(providerAssignment
+								? {
+										submission_state: providerAssignment.submission_state,
+										submitted: providerAssignment.submitted,
+										submitted_at: providerAssignment.submitted_at,
+									}
+								: {}),
+						},
+						done.get(identity.canonical(item_key)),
+					),
+					text(course.section_id),
+					text(record(input.target).today),
+					planningCalendarDate(providerAssignment?.due ?? event.start) ?? "",
+				);
+			}),
+			assignments: assignments.map((assignment) => {
+				const sourceDue =
+					"due" in assignment
+						? assignment.due
+						: (record(assignment.provider_metadata).source_due ??
+							assignment.due_at ??
+							assignment.due_local ??
+							assignment.due_date);
+				const item_key = identity.canonical(text(assignment.item_key));
+				relevantKeys.add(identity.canonical(item_key));
+				const work = workByKey.get(item_key);
+				const manual = record(work?.manual_state);
+				const titleOverride = text(manual.title_override).trim();
+				const dueOverride = text(manual.due_override_at).trim();
+				const due = dueOverride || sourceDue;
+				const dueAt = instant(due);
+				const dueDate = planningCalendarDate(due);
+				const result: Row = normalizeLifecycle(
+					resolvedAssignment(
+						{
+							...assignment,
+							...(titleOverride ? { title: titleOverride } : {}),
+							pre_cutover_history: preCutover(due, work),
+							requirement:
+								manual.requirement_override ||
+								work?.requirement ||
+								assignment.requirement,
+							has_conflict: work?.has_conflict,
+							manual_note: manual.manual_note,
+							item_key,
+							...(work ? { work_id: work.work_id } : {}),
+						},
+						done.get(identity.canonical(item_key)),
+					),
+					text(course.section_id),
+					text(record(input.target).today),
+					dueDate ?? "",
+				);
+				const provider_metadata: Row = { ...record(assignment.provider_metadata) };
+				for (const key of secondary) {
+					if (key in result) {
+						provider_metadata[key] = result[key];
+						delete result[key];
+					}
 				}
-			}
-			provider_metadata.source_due = sourceDue ?? null;
-			delete result.due;
-			return {
-				...result,
-				due_at: instant(sourceDue),
-				...(!instant(sourceDue) &&
-				/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(text(sourceDue))
-					? { due_local: planningTime(text(sourceDue)) }
-					: {}),
-				due_date: planningCalendarDate(sourceDue),
-				due_timezone_state: instant(sourceDue) ? "EXPLICIT" : "UNKNOWN",
-				provider_metadata,
-				selection_mode: "COLLECTOR_CACHE",
-				selection_reason:
-					"Provider cache may include assignments outside the requested teacher-anchor window; inspect due before scheduling.",
-			};
-		}),
-	}));
+				provider_metadata.source_due = sourceDue ?? null;
+				if (titleOverride && !("source_title" in provider_metadata))
+					provider_metadata.source_title = assignment.title ?? null;
+				delete result.due;
+				if (dueOverride) delete result.due_local;
+				return {
+					...result,
+					due_at: dueAt,
+					...(!dueAt && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(text(due))
+						? { due_local: planningTime(text(due)) }
+						: {}),
+					due_date: dueDate,
+					due_timezone_state: dueAt ? "EXPLICIT" : "UNKNOWN",
+					provider_metadata,
+					selection_mode: "COLLECTOR_CACHE",
+					selection_reason:
+						"Provider cache may include assignments outside the requested teacher-anchor window; inspect due before scheduling.",
+				};
+			}),
+		};
+	});
 	const health = rows(input.source_health);
 	const source_health = health
 		.filter((row) => row.health_role === "CURRENT_COLLECTOR")
@@ -535,7 +578,7 @@ export async function planningContext<T extends Row>(
 			(row) => row.source_authority === "HISTORICAL",
 		),
 		source_document_context: sourceDocumentRows.map(
-			({ source_url, last_success_at, ...row }) => {
+			({ source_url, last_success_at, truncated_line: _truncatedLine, ...row }) => {
 				const locator = text(row.source_locator) || text(source_url) || null;
 				return {
 					...row,
@@ -719,6 +762,8 @@ export async function planningContext<T extends Row>(
 				? transitions[0].done === true
 				: state.status === "DONE";
 			const provider = rows(work.provider_assignments)[0] ?? {};
+			const dueOverride = text(state.due_override_at).trim();
+			const due = dueOverride || work.due_at;
 			return normalizeLifecycle(
 				{
 					provider_metadata: provider,
@@ -730,23 +775,23 @@ export async function planningContext<T extends Row>(
 					work_id: work.work_id,
 					section_id: work.section_id,
 					course_name: work.course_name,
-					title: work.title,
-					due_at: work.due_at,
+					title: text(state.title_override).trim() || work.title,
+					due_at: due,
 					provider_keys: keys,
 					completion_state: completed
 						? "DONE"
-						: state.status || transitions[0] || !preCutover(work.due_at, work)
+						: state.status || transitions[0] || !preCutover(due, work)
 							? "NOT_DONE"
 							: "UNKNOWN",
 					planning_status: completed
 						? "COMPLETED"
-						: state.status || transitions[0] || !preCutover(work.due_at, work)
+						: state.status || transitions[0] || !preCutover(due, work)
 							? undefined
 							: "HISTORICAL",
 					resolution_basis:
 						state.status || transitions[0]
 							? "MANUAL_STATE"
-							: preCutover(work.due_at, work)
+							: preCutover(due, work)
 								? "PRE_CUTOVER_HISTORY"
 								: "SOURCE_EVIDENCE",
 					requirement: state.requirement_override || work.requirement,
@@ -756,9 +801,7 @@ export async function planningContext<T extends Row>(
 							  (state.requirement_override || work.requirement) === "CONDITIONAL"
 							? "AMBIGUOUS"
 							: (state.requirement_override || work.requirement) === "OPTIONAL" ||
-								  (!state.status &&
-										!transitions[0] &&
-										preCutover(work.due_at, work)) ||
+								  (!state.status && !transitions[0] && preCutover(due, work)) ||
 								  work.work_type === "EVENT"
 								? "INFORMATIONAL"
 								: "ACTIONABLE",
@@ -771,7 +814,7 @@ export async function planningContext<T extends Row>(
 				},
 				text(work.section_id),
 				text(record(input.target).today),
-				planningCalendarDate(provider.due ?? work.due_at) ?? "",
+				planningCalendarDate(dueOverride || (provider.due ?? work.due_at)) ?? "",
 			);
 		})
 		.filter((work) => work.completion_state !== "DONE" || work.has_conflict);
@@ -896,6 +939,7 @@ export async function planningContext<T extends Row>(
 		const representative = representatives.get(root);
 		if (representative) {
 			item.actionability = "INFORMATIONAL";
+			if (item.planning_status === "ACTION_REQUIRED") item.planning_status = "INFORMATIONAL";
 			item.equivalent_to = representative;
 		} else representatives.set(root, key);
 	}

@@ -1,3 +1,5 @@
+import { HOME_GOOGLE_SCOPE_FINDING } from "./diagnostics.ts";
+
 /** Allowlisted projection only: never serialize legacy diagnostic text or metadata. */
 type Row = Record<string, unknown>;
 export type DiagnosticReader = () => Promise<Row>;
@@ -6,8 +8,6 @@ const row = (v: unknown): Row =>
 const rows = (v: unknown): Row[] => (Array.isArray(v) ? v.map(row) : []);
 const coverage = (v: unknown) => (v === "COMPLETE" || v === "INCOMPLETE" ? v : "UNKNOWN");
 
-export const AGENT_FLOW =
-	"For a normal brief, call get_context directly once. Its system_health, coverage_state, per-course coverage and coverage_warnings accompany the planning payload. If healthy and complete enough, produce the homework brief. Call diagnostics only for degraded/incomplete coverage, suspicious warnings, unexpected SCC behavior, or explicit troubleshooting. Standalone health is an optional lightweight health-only sanity probe, not a prerequisite to get_context. For QUIET or isolated QUIET_RECHECK with usable context, give the normal brief without mentioning the backend issue. Notify for unknown, persistent, materially inaccurate context or genuine backend issues, with a concise evidence-backed cause and low-risk fix/pitch for Astra. If cause or fix is uncertain, say so; do not speculate. Follow retry guidance; incomplete coverage never means no work. Never invent deadlines or assignment semantics. Scheduling and polling cadence are entirely client-controlled. Improvement pitches must include the observed problem, proposed change, benefit and regression/security risk; agents must not implement backend changes.";
 export const DIAGNOSTICS_DESCRIPTION =
 	"Bounded, deterministic, read-only follow-up when get_context shows degraded/incomplete coverage, suspicious warnings or unexpected behavior, or for explicit troubleshooting. Classifies current source coverage and existing integrity/operational signals with safe evidence, QUIET/QUIET_RECHECK/NOTIFY and retry/escalation guidance. No refresh, repairs, SQL, files, incident storage or LLM. Persistence must be established by comparing client-retained checks.";
 
@@ -259,6 +259,13 @@ export async function agentDiagnostics(
 			),
 		);
 	const explainedReasons = new Set<string>();
+	if (
+		row(row(system.collectors).home_google).enabled === true &&
+		row(row(system.auth).home_google).expected_scopes_valid === false
+	) {
+		explainedReasons.add(HOME_GOOGLE_SCOPE_FINDING);
+		add(issue("HOME_GOOGLE_SCOPE_MISMATCH", "upstream_source", HOME_GOOGLE_SCOPE_FINDING));
+	}
 	for (const name of [
 		"school_google_bridge",
 		"home_google",
@@ -314,7 +321,7 @@ export async function agentDiagnostics(
 					{ subsystem: name },
 				),
 			);
-		if (collector.status === "FAILING" || collector.status === "STALE_DEGRADED") {
+		if (["FAILING", "STALE_DEGRADED", "NOT_RUN"].includes(String(collector.status))) {
 			explainedReasons.add(`${name} collector is ${String(collector.status).toLowerCase()}.`);
 			if (!failures)
 				add(

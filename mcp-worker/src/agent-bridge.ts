@@ -2,7 +2,12 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
-import { canonicalTools, canonicalContract, invokeCanonicalTool } from "./mcp-contract.ts";
+import {
+	canonicalTools,
+	canonicalContract,
+	freezeJson,
+	invokeCanonicalTool,
+} from "./mcp-contract.ts";
 import { SCC_CONTRACT_REVISION } from "./contract-revision.ts";
 import { readBoundedText, ResponseTooLargeError } from "./collectors/response-body.ts";
 import { bytesToBase64Url, hmacBase64Url } from "./oauth-crypto.ts";
@@ -12,12 +17,6 @@ export type AgentEnvironment = {
 	SCC_AGENT_RATE_LIMIT?: { limit(input: { key: string }): Promise<{ success: boolean }> };
 };
 export const MAX_CURSOR = 65536;
-const date = z
-	.string()
-	.regex(/^\d{4}-\d{2}-\d{2}$/)
-	.optional();
-export const contextInput = z.object({ from: date, to: date }).strict();
-const changesInput = contextInput.extend({ cursor: z.string().max(MAX_CURSOR).optional() });
 export type AgentReader = (
 	from?: string,
 	to?: string,
@@ -115,7 +114,7 @@ async function decodeCursor(cursor: string | undefined, secret: string): Promise
 export async function changesSince(
 	reader: AgentReader,
 	secret: string,
-	input: z.infer<typeof changesInput>,
+	input: { from?: string; to?: string; cursor?: string },
 ) {
 	const context = await reader(input.from, input.to);
 	const evidence = record(context.planning_evidence);
@@ -123,6 +122,7 @@ export async function changesSince(
 	for (const [key, value] of Object.entries(context))
 		if (key !== "planning_evidence" && !operational.has(key)) sections[key] = value;
 	sections.general_todos = evidence.general_todos ?? [];
+	sections.general_completed_reference = evidence.general_completed_reference ?? [];
 	for (const [index, value] of (Array.isArray(evidence.courses)
 		? evidence.courses
 		: []
@@ -143,10 +143,16 @@ export async function changesSince(
 	const scope = JSON.stringify([input.from ?? null, input.to ?? null]);
 	const decoded = await decodeCursor(input.cursor, secret);
 	const previous = decoded?.scope === scope ? decoded : null;
+	// Upgrade old cursors by baselining the new section while still comparing their other sections.
 	const changed = previous
 		? [...new Set([...Object.keys(hashes), ...Object.keys(previous.sections)])]
 				.sort()
-				.filter((key) => hashes[key] !== previous.sections[key])
+				.filter(
+					(key) =>
+						hashes[key] !== previous.sections[key] &&
+						(key !== "general_completed_reference" ||
+							Object.prototype.hasOwnProperty.call(previous.sections, key)),
+				)
 		: [];
 	const unchanged = previous && previous.revision === revision;
 	const next = unchanged
@@ -186,6 +192,16 @@ export async function changesSince(
 
 export type BridgePrincipal = { sub: string; scope: string; scheduled?: boolean };
 export type CanonicalServerFactory = (principal: BridgePrincipal) => McpServer;
+const openApiInputs = new WeakMap<z.ZodType, z.core.JSONSchema.JSONSchema>();
+const openApiOutputs = new WeakMap<z.ZodType, z.core.JSONSchema.JSONSchema>();
+function openApiSchema(schema: z.ZodType, io: "input" | "output") {
+	const cache = io === "input" ? openApiInputs : openApiOutputs;
+	const cached = cache.get(schema);
+	if (cached) return cached;
+	const converted = freezeJson(z.toJSONSchema(schema, { io }));
+	cache.set(schema, converted);
+	return converted;
+}
 export function agentOpenApi(origin: string, instructions: string, server: McpServer) {
 	const paths: Row = {};
 	for (const tool of canonicalTools(server))
@@ -204,7 +220,7 @@ export function agentOpenApi(origin: string, instructions: string, server: McpSe
 					required: true,
 					content: {
 						"application/json": {
-							schema: z.toJSONSchema(tool.inputSchema, { io: "input" }),
+							schema: openApiSchema(tool.inputSchema, "input"),
 						},
 					},
 				},
@@ -212,7 +228,9 @@ export function agentOpenApi(origin: string, instructions: string, server: McpSe
 					"200": {
 						description: "Canonical SCC v4 result",
 						content: {
-							"application/json": { schema: z.toJSONSchema(tool.outputSchema) },
+							"application/json": {
+								schema: openApiSchema(tool.outputSchema, "output"),
+							},
 						},
 					},
 					"401": { description: "Invalid credential" },
