@@ -259,26 +259,26 @@ The benchmark keeps environment-variable compatibility and checks credentials in
 2. `SCC_MCP_LOGIN_SECRET` from the process environment.
 3. `mcp_login_secret` from the existing `~/.scc-lite/credentials.json` local store.
 
-The local store must be a regular JSON file inaccessible to group and other users (normally mode `0600`). It already holds SCC Lite's local Schoology developer credentials; adding `mcp_login_secret` reuses that store rather than creating a second credential system. The benchmark never prints credential values.
+The local store must be a regular JSON file inaccessible to group and other users (normally mode `0600`). It already holds SCC Lite's local Schoology developer credentials; adding `mcp_login_secret` reuses that store rather than creating a second credential system. The benchmark sends login secrets only to the production Worker origin. Use an explicit `SCC_BENCHMARK_TOKEN` with `SCC_BENCHMARK_URL` for an alternate endpoint.
 
-Use `--from YYYY-MM-DD --to YYYY-MM-DD` to measure a specific context window and `--dump` to inspect the returned payload. Context summaries report median, p75, p95, min, max, sample count, backend stage timings, Worker merge/serialization time, and response bytes. For example:
+Use `--from YYYY-MM-DD --to YYYY-MM-DD` to measure a specific context window and `--dump` to inspect the returned payload. Context summaries report median, p75, p95, min, max, sample count, Worker and SQLite timing, SQLite query count, and UTF-8 bytes of the serialized tool payload. Each sample reports its planning coverage state and warning count. For example:
 
 ```sh
 ../benchmark --operation context --samples 9 --from 2026-08-20 --to 2026-09-03
 ../benchmark --operation context --samples 1 --from 2026-08-20 --to 2026-09-03 --dump
 ```
 
-The source project is kept at `~/Documents/SCC-Lite/mcp-worker` because it contains the existing Wrangler deployment configuration and dependency lockfile. The two Apps Script files in `~/Documents/SCC-Lite` are the canonical spreadsheet-side production files.
-
-Worker-to-Apps-Script HMAC canonicalization includes the HTTP method, operation, range fields, timestamp, nonce, and the lowercase hexadecimal SHA-256 digest of the exact request body encoded as UTF-8. The full JSON body is still sent unchanged and is verified against that digest before any operation runs.
+The Worker uses SQLite as the authoritative store. The HOME Apps Script endpoint returns
+`LEGACY_OPERATION_RETIRED`. The SCHOOL Apps Script reads teacher sources and the separate
+Quick Capture app forwards new captures to the Worker.
 
 ## SCHOOL source scheduler
 
 The ten-minute Worker Cron authenticates to `/internal/school-collector-relay` with the existing
 `SCHOOL_BRIDGE_SECRET`. That fetch-runtime handler selects due SCHOOL targets, calls the Apps
-Script `collect_source` action, validates and classifies the response, and performs canonical
-ingestion. `setupSccLiteBridge()` removes legacy Apps Script scheduling triggers and installs
-none. Apps Script remains only the native school-account Docs/Sheets reader.
+Script `collect_source` action, validates and classifies the response, and ingests the result
+into SQLite. The SCHOOL Apps Script runs on demand using the school account's Docs and Sheets
+permissions. Its `BRIDGE_SECRET` Script Property must match the Worker's `SCHOOL_BRIDGE_SECRET`.
 
 Set the secret interactively before deployment:
 

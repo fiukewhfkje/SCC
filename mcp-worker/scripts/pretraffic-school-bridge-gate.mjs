@@ -267,8 +267,20 @@ function base64Url(bytes) {
 	return Buffer.from(bytes).toString("base64url");
 }
 
+function trustedEndpoint(endpoint) {
+	const url = new URL(endpoint);
+	if (
+		url.origin !== new URL(DEFAULT_ENDPOINT).origin ||
+		url.pathname !== "/mcp" ||
+		url.username ||
+		url.password
+	)
+		throw new Error("--endpoint must be an /mcp URL on the production Worker origin");
+	return url.origin;
+}
+
 export async function accessToken(endpoint) {
-	const origin = new URL(endpoint).origin;
+	const origin = trustedEndpoint(endpoint);
 	const clientId = "https://chatgpt.com";
 	const redirectUri = "https://chatgpt.com/connector_platform_oauth_redirect";
 	const verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)));
@@ -370,9 +382,7 @@ export async function main() {
 	if (candidateVersion === currentVersion)
 		throw new Error("Candidate and current versions must differ");
 	const endpoint = argument("--endpoint") || DEFAULT_ENDPOINT;
-	const parsedEndpoint = new URL(endpoint);
-	if (parsedEndpoint.protocol !== "https:" || parsedEndpoint.pathname !== "/mcp")
-		throw new Error("--endpoint must be an HTTPS /mcp URL");
+	trustedEndpoint(endpoint);
 	const current = wranglerJson(["versions", "view", currentVersion, "--json"]);
 	const candidate = wranglerJson(["versions", "view", candidateVersion, "--json"]);
 	const expectedCommit = argument("--expected-commit");

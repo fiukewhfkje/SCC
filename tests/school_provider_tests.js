@@ -101,6 +101,10 @@ assert.throws(
 
 let bridgeHttpGoogleReads = 0;
 let bridgeHttpMutationCalls = 0;
+let sheetRows = 2;
+let sheetColumns = 3;
+let largeCells = false;
+const rangeReads = [];
 const bridgeHttp = loadHooks(path.join(root, 'SCC_Lite_Bridge.gs'), 'SCC_LITE_BRIDGE_TEST_HOOKS', {
   PropertiesService: {
     getScriptProperties: () => ({
@@ -130,12 +134,36 @@ const bridgeHttp = loadHooks(path.join(root, 'SCC_Lite_Bridge.gs'), 'SCC_LITE_BR
       };
     },
   },
-  SpreadsheetApp: {openById: () => { bridgeHttpMutationCalls += 1; throw new Error('unexpected spreadsheet access'); }},
+  SpreadsheetApp: {
+    openById: () => ({
+      getName: () => 'Teacher spreadsheet',
+      getSheets: () => [{
+        getName: () => 'Homework',
+        getLastRow: () => sheetRows,
+        getLastColumn: () => sheetColumns,
+        getRange(firstRow, firstColumn, rows, columns) {
+          rangeReads.push([firstRow, firstColumn, rows, columns]);
+          return {
+            getDisplayValues: () => largeCells
+              ? Array.from({length: rows}, () => Array(columns).fill('x'.repeat(3000)))
+              : [['Sept 1', 'Read the chapter', ''], ['', '', '']],
+            getValues: () => Array.from({length: rows}, (_, index) =>
+              index === 0 ? [new Date('2026-09-01T15:00:00Z'), 'Read the chapter', ''] : ['', '', '']),
+          };
+        },
+      }],
+    }),
+  },
   UrlFetchApp: {fetch: () => { bridgeHttpMutationCalls += 1; throw new Error('unexpected mirror access'); }},
   LockService: {getScriptLock: () => { bridgeHttpMutationCalls += 1; throw new Error('unexpected lock access'); }},
 });
 function bridgePost(body) {
   return bridgeHttp.doPost({postData: {contents: JSON.stringify(body)}});
+}
+for (const contents of ['{"secret":"private",', 'null', '[]', '"private"']) {
+  assert.deepStrictEqual(JSON.parse(bridgeHttp.doPost({postData: {contents}}).text), {
+    ok: false, contract_version: 1, code: 'INVALID_REQUEST_BODY', error: 'A JSON object is required.',
+  });
 }
 assert.deepStrictEqual(
   JSON.parse(bridgePost({secret: 'wrong'}).text),
@@ -168,6 +196,35 @@ assert.strictEqual(bridgeHttpResult.ok, true);
 assert.strictEqual(bridgeHttpResult.items.length, 1);
 assert.strictEqual(bridgeHttpGoogleReads, 1, 'collect_source must read the requested Google source exactly once');
 assert.strictEqual(bridgeHttpMutationCalls, 0, 'collect_source must not touch SCC storage, health, locks, or the retired storage');
+
+const sheetRequest = {
+  secret: 'bridge-secret',
+  action: 'collect_source',
+  contract_version: 1,
+  target: {source_id: 'school-sheet', section_id: 'physics-section', file_id: 'teacher-sheet', source_type: 'SHEET'},
+};
+const validSheet = JSON.parse(bridgePost(sheetRequest).text);
+assert.equal(validSheet.ok, true);
+assert.equal(validSheet.items.length, 1);
+assert.deepStrictEqual(validSheet.items[0].content.cells, ['Sept 1', 'Read the chapter']);
+assert.equal(validSheet.items[0].provider_metadata.anchor, '2026-09-01', 'the typed date must determine the anchor');
+rangeReads.length = 0;
+
+for (const [rows, columns, limit] of [[500_000, 3, 'row'], [2, 2000, 'cell']]) {
+  sheetRows = rows;
+  sheetColumns = columns;
+  const rejected = JSON.parse(bridgePost(sheetRequest).text);
+  assert.equal(rejected.code, 'COLLECT_SOURCE_FAILED');
+  assert.match(rejected.error, new RegExp(limit + ' limit exceeded'));
+  assert.equal(rangeReads.length, 0, 'distant cells must be rejected before reading the bounding range');
+}
+sheetRows = 100;
+sheetColumns = 100;
+largeCells = true;
+const oversized = JSON.parse(bridgePost(sheetRequest).text);
+assert.equal(oversized.code, 'COLLECT_SOURCE_FAILED');
+assert.match(oversized.error, /response limit exceeded/);
+assert.deepStrictEqual(rangeReads, [[1, 1, 10, 100], [1, 1, 10, 3]], 'stop after the first batch exhausts the response budget');
 
 
 console.log('Read-only SCHOOL provider tests passed.');

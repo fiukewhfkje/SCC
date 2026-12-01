@@ -55,6 +55,7 @@
           <button class="primary" id="reviewButton" type="submit">Review &amp; submit</button>
         </div>
       </form>
+      <p id="storageNotice" role="status" hidden>Browser storage is unavailable. Reloading may lose your draft and retry details.</p>
       <p id="status" role="status" aria-live="polite"></p>
     </main>
     <dialog id="reviewDialog" aria-labelledby="reviewTitle">
@@ -79,34 +80,46 @@
         var cancelButton = document.getElementById('cancelButton');
         var charCount = document.getElementById('charCount');
         var pending = false;
+        var pendingKey = 'sccCapturePending';
+        var draftKey = 'sccCaptureDraft';
+        var storageNotice = document.getElementById('storageNotice');
         var accessKeyStorageKey = 'sccCaptureAccessKey';
         function getStorage(name) {
           try { return window[name] || null; } catch (ignored) { return null; }
         }
         function storageGet(storage, key) {
-          try { return storage ? storage.getItem(key) || '' : ''; } catch (ignored) { return ''; }
+          try { return storage ? storage.getItem(key) : null; } catch (ignored) { return null; }
         }
         function storageSet(storage, key, value) {
           try { if (!storage) return false; storage.setItem(key, value); return true; } catch (ignored) { return false; }
         }
         function storageRemove(storage, key) {
-          try { if (storage) storage.removeItem(key); } catch (ignored) {}
+          try { if (!storage) return false; storage.removeItem(key); return true; } catch (ignored) { return false; }
         }
         var localStore = getStorage('localStorage');
         var sessionStore = getStorage('sessionStorage');
         function savedAccessKey() {
-          return storageGet(localStore, accessKeyStorageKey) || storageGet(sessionStore, accessKeyStorageKey);
+          return storageGet(localStore, accessKeyStorageKey) || storageGet(sessionStore, accessKeyStorageKey) || '';
         }
         function saveAccessKey(value) {
-          if (!storageSet(localStore, accessKeyStorageKey, value)) storageSet(sessionStore, accessKeyStorageKey, value);
+          if (!storageSet(localStore, accessKeyStorageKey, value) &&
+              !storageSet(sessionStore, accessKeyStorageKey, value)) storageNotice.hidden = false;
         }
         function forgetSavedAccessKey() {
           storageRemove(localStore, accessKeyStorageKey);
           storageRemove(sessionStore, accessKeyStorageKey);
         }
-        var mutationId = storageGet(sessionStore, 'sccCaptureMutationId');
-        var captureTimestamp = storageGet(sessionStore, 'sccCaptureCapturedAt');
-        text.value = storageGet(sessionStore, 'sccCaptureDraft');
+        function loadSubmission() {
+          try {
+            var saved = JSON.parse(storageGet(sessionStore, pendingKey));
+            if (saved && typeof saved.text === 'string' && saved.text.trim() && saved.text.length <= 5000 &&
+                /^[A-Za-z0-9_-]{8,160}$/.test(saved.mutationId) && typeof saved.mutationId === 'string' &&
+                typeof saved.capturedAt === 'string' && Number.isFinite(Date.parse(saved.capturedAt))) return saved;
+          } catch (ignored) {}
+          return null;
+        }
+        var submission = loadSubmission();
+        text.value = storageGet(sessionStore, draftKey) ?? (submission ? submission.text : '');
         accessKey.value = savedAccessKey();
 
         function newMutationId() {
@@ -119,34 +132,39 @@
         }
         function updateCount() {
           charCount.textContent = String(text.value.length);
-          storageSet(sessionStore, 'sccCaptureDraft', text.value);
+          if (!storageSet(sessionStore, draftKey, text.value)) storageNotice.hidden = false;
         }
         function finishFailure(error) {
           pending = false;
           submitButton.disabled = false;
           cancelButton.disabled = false;
           forgetKeyButton.disabled = false;
-          var message = (error && error.message) || 'The capture failed. Please retry.';
+          dialog.close();
+          var message = (error && error.message) || '';
           if (/access key is incorrect/i.test(message)) {
             forgetSavedAccessKey();
             accessKey.value = '';
             setStatus('The saved key no longer works. Enter the capture access key again.', 'error');
             accessKey.focus();
+          } else if (/Capture conflict:/i.test(message)) {
+            setStatus('This capture conflicts with one already submitted. Check your to-dos before submitting another.', 'error');
+            text.focus();
+          } else if (/Capture rejected:|Enter something to capture|Capture text must be|capture request ID is invalid/i.test(message)) {
+            setStatus('The capture was rejected. Review or edit the text before submitting again.', 'error');
+            text.focus();
+          } else if (/Quick Capture is not configured/i.test(message)) {
+            setStatus('Quick Capture is unavailable until its configuration is fixed.', 'error');
           } else {
-            setStatus(message, 'error');
+            setStatus('Saving could not be confirmed. Retry in this tab to use the same capture request.', 'error');
           }
-          dialog.close();
         }
         function finishSuccess(result) {
           if (!result || result.ok !== true || !result.id) return finishFailure(new Error('The server did not confirm the capture.'));
           pending = false;
           saveAccessKey(accessKey.value);
           text.value = '';
-          mutationId = '';
-          captureTimestamp = '';
-          storageRemove(sessionStore, 'sccCaptureDraft');
-          storageRemove(sessionStore, 'sccCaptureMutationId');
-          storageRemove(sessionStore, 'sccCaptureCapturedAt');
+          submission = null;
+          if (!storageRemove(sessionStore, pendingKey)) storageNotice.hidden = false;
           submitButton.disabled = false;
           cancelButton.disabled = false;
           forgetKeyButton.disabled = false;
@@ -160,8 +178,6 @@
           if (pending) return;
           if (!text.value.trim()) return setStatus('Enter something to capture.', 'error');
           if (!accessKey.value) return setStatus('Enter the capture access key.', 'error');
-          mutationId = mutationId || newMutationId();
-          storageSet(sessionStore, 'sccCaptureMutationId', mutationId);
           reviewText.textContent = text.value;
           setStatus('', '');
           dialog.showModal();
@@ -173,10 +189,20 @@
           cancelButton.disabled = true;
           forgetKeyButton.disabled = true;
           setStatus('Saving…', '');
-          captureTimestamp = captureTimestamp || new Date().toISOString();
-          storageSet(sessionStore, 'sccCaptureCapturedAt', captureTimestamp);
-          google.script.run.withSuccessHandler(finishSuccess).withFailureHandler(finishFailure)
-            .submitQuickCapture(text.value, mutationId, accessKey.value, captureTimestamp);
+          try {
+            if (!submission || submission.text !== reviewText.textContent) {
+              submission = {
+                text: reviewText.textContent,
+                mutationId: newMutationId(),
+                capturedAt: new Date().toISOString()
+              };
+            }
+            if (!storageSet(sessionStore, pendingKey, JSON.stringify(submission))) storageNotice.hidden = false;
+            google.script.run.withSuccessHandler(finishSuccess).withFailureHandler(finishFailure)
+              .submitQuickCapture(submission.text, submission.mutationId, accessKey.value, submission.capturedAt);
+          } catch (error) {
+            finishFailure(error);
+          }
         });
         cancelButton.addEventListener('click', function () { if (!pending) dialog.close(); });
         dialog.addEventListener('cancel', function (event) {
@@ -190,13 +216,7 @@
           accessKey.focus();
           setStatus('Saved key forgotten. Enter it again.', '');
         });
-        text.addEventListener('input', function () {
-          mutationId = '';
-          captureTimestamp = '';
-          storageRemove(sessionStore, 'sccCaptureMutationId');
-          storageRemove(sessionStore, 'sccCaptureCapturedAt');
-          updateCount();
-        });
+        text.addEventListener('input', updateCount);
         updateCount();
       }());
     </script>

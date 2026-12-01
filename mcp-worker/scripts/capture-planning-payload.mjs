@@ -1,12 +1,20 @@
 // Existing authenticated read-only transport. Private captures stay outside the repository.
 import fs from "node:fs";
+import path from "node:path";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { accessToken, createMcpClient, contextFromToolResult } = require("../../benchmark");
-const directory = process.argv[2];
-if (!directory || !directory.startsWith("/tmp/"))
-	throw Error("Supply a private /tmp capture directory");
-fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+const argument = process.argv[2];
+if (!argument?.startsWith("/tmp/")) throw Error("Supply a fresh private /tmp capture directory");
+const tmp = fs.realpathSync("/tmp");
+const directory = path.join(fs.realpathSync(path.dirname(argument)), path.basename(argument));
+if (!directory.startsWith(tmp + path.sep)) throw Error("Capture directory must be inside /tmp");
+fs.mkdirSync(directory, { mode: 0o700 });
+const writePrivate = (name, value) =>
+	fs.writeFileSync(path.join(directory, name), JSON.stringify(value), {
+		flag: "wx",
+		mode: 0o600,
+	});
 const endpoint = "https://scc-mcp.example.workers.dev/mcp";
 const client = createMcpClient(endpoint, await accessToken(endpoint));
 await client.initialize();
@@ -20,12 +28,11 @@ for (let i = 0; i < 5; i++) {
 		planning_bytes: Buffer.byteLength(JSON.stringify(data)),
 		tool_bytes: Buffer.byteLength(JSON.stringify(result)),
 	});
-	if (i === 0)
-		fs.writeFileSync(`${directory}/planning.json`, JSON.stringify(result), { mode: 0o600 });
+	if (i === 0) writePrivate("planning.json", result);
 }
 const detailed = await client.callTool("get_context", { view: "detailed" });
 const data = contextFromToolResult(detailed);
-fs.writeFileSync(`${directory}/detailed.json`, JSON.stringify(detailed), { mode: 0o600 });
+writePrivate("detailed.json", detailed);
 const diagnostic = contextFromToolResult(await client.callTool("diagnose_system"));
 const report = {
 	checked_at: new Date().toISOString(),
@@ -37,5 +44,5 @@ const report = {
 	health: diagnostic.overall.status,
 	collectors: diagnostic.collectors,
 };
-fs.writeFileSync(`${directory}/metrics.json`, JSON.stringify(report, null, 2), { mode: 0o600 });
+writePrivate("metrics.json", report);
 console.log(JSON.stringify(report, null, 2));

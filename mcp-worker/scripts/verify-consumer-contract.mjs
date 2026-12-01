@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import { createRequire } from "node:module";
 import assert from "node:assert/strict";
+import { isDeepStrictEqual } from "node:util";
 import Ajv2020 from "ajv/dist/2020.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -86,7 +87,7 @@ const syntheticWorkId = `policy-verification-missing:${crypto.randomUUID()}`;
 const missing = await get("/agent/tools/query_database_readonly", {
 	sql: `SELECT work_id FROM work_items WHERE work_id='${syntheticWorkId}'`,
 });
-assert.deepEqual(missing.data.rows, []);
+assert.equal(missing.data.rows.length, 0, "Synthetic verification identity must be absent");
 const deniedWrites = {
 	set_work_status: { work_id: syntheticWorkId, status: "DONE" },
 	set_manual_note: { work_id: syntheticWorkId, note: "Synthetic verification only" },
@@ -174,7 +175,10 @@ for (const [surface, path, token] of [
 			const reply = await client.callTool({ name: "get_context", arguments: { view } });
 			assert.ok(!reply.isError);
 			const data = reply.structuredContent.data;
-			assert.ok(validate(reply.structuredContent), JSON.stringify(validate.errors));
+			assert.ok(
+				validate(reply.structuredContent),
+				JSON.stringify(validate.errors?.map(({ instancePath, keyword }) => ({ instancePath, keyword }))),
+			);
 			if (view === "planning") {
 				const expanded = expandPlanningPayload(data);
 				const items = expanded.planning_evidence.courses
@@ -209,21 +213,21 @@ for (const [surface, path, token] of [
 						? "NOT_DONE/ACTIONABLE/ACTION_REQUIRED"
 						: "outside current selection",
 				};
-			} else
-				results.detailed = {
-					schema_valid: true,
-					stable_fields: [
-						"completion_aliases",
-						"completion_provenance",
-						"history_access",
-						"upstream_errors",
-					].every((k) => k in data),
-				};
+			} else {
+				const missingFields = [
+					"completion_aliases",
+					"completion_provenance",
+					"history_access",
+					"upstream_errors",
+				].filter((key) => !Object.hasOwn(data, key));
+				assert.equal(missingFields.length, 0, `${surface} detailed: missing ${missingFields.join(", ")}`);
+				results.detailed = { schema_valid: true, stable_fields: true };
+			}
 		}
 		for (const [name, args] of Object.entries(deniedWrites)) {
 			const denied = await client.callTool({ name, arguments: args });
 			assert.equal(denied.isError, true);
-			assert.match(JSON.stringify(denied), /user_authorization/);
+			assert.ok(JSON.stringify(denied).includes("user_authorization"), `${name}: missing authorization rejection`);
 		}
 		results.unauthorized_writes_rejected = true;
 		results.canonical_policy_metadata = true;
@@ -258,7 +262,7 @@ for (const [surface, path, token] of [
 				},
 			});
 			assert.equal(denied.isError, true);
-			assert.match(denied.structuredContent.issues[0].message, /Scheduled execution cannot/);
+			assert.ok(denied.structuredContent.issues[0].message.includes("Scheduled execution cannot"), `${name}: missing scheduled execution rejection`);
 		}
 		// A proven absent identity reaches the existing domain eligibility check without claiming
 		// a real prompt. Successful once-only claims and unchanged coursework are fixture-tested.
@@ -270,7 +274,7 @@ for (const [surface, path, token] of [
 			},
 		});
 		assert.equal(claim.isError, true);
-		assert.match(claim.structuredContent.issues[0].message, /Unknown work_id/);
+		assert.ok(claim.structuredContent.issues[0].message.includes("Unknown work_id"), "Synthetic claim did not reach eligibility check");
 		summary.surfaces[surface].scheduled_semantic_writes_rejected = true;
 		summary.surfaces[surface].scheduled_prompt_domain_check_reached_without_write = true;
 	} finally {
@@ -287,11 +291,11 @@ summary.diagnostics = {
 };
 if (candidateIndex >= 0) assert.equal(diagnostic.worker_version, process.argv[candidateIndex + 1]);
 assert.equal(diagnostic.integrity_ok, true);
-assert.deepEqual(
-	await authoritySnapshot(),
-	before,
-	"Verification must preserve stored user authority and prompt metadata",
-);
+const after = await authoritySnapshot();
+const changedTables = authorityTables
+	.filter((table) => !isDeepStrictEqual(after[table], before[table]))
+	.map((table) => `${table} (${before[table].length} → ${after[table].length} rows)`);
+assert.equal(changedTables.length, 0, `Stored authority changed: ${changedTables.join(", ")}`);
 summary.canonical_tool_count = registry.length;
 summary.coursework_authority_and_prompts_unchanged = true;
 console.log(JSON.stringify(summary, null, 2));

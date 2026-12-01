@@ -45,7 +45,7 @@ function submitQuickCapture(rawText, mutationId, accessKey, capturedAt) {
   };
   if (capturedAt !== undefined && capturedAt !== null && String(capturedAt).trim()) {
     capturedAt = String(capturedAt).trim();
-    if (capturedAt.length > 80) throw new Error('The capture timestamp is invalid. Please retry.');
+    if (capturedAt.length > 80) throw new Error('Capture rejected: invalid timestamp.');
     payload.captured_at = capturedAt;
   }
   var response = UrlFetchApp.fetch(url, {
@@ -56,11 +56,21 @@ function submitQuickCapture(rawText, mutationId, accessKey, capturedAt) {
     muteHttpExceptions: true
   });
   var code = response.getResponseCode();
+  if (code === 409) throw new Error('Capture conflict: request ID already used.');
+  if (code === 401 || code === 403) throw new Error('Quick Capture is not configured.');
+  if (code === 413 || code === 422) throw new Error('Capture rejected: invalid request.');
   var parsed;
   try {
     parsed = JSON.parse(response.getContentText());
   } catch (ignored) {
     throw new Error('The capture service returned an invalid response. Please retry.');
+  }
+  // The current Worker also reports SQLite conflicts and validation failures as HTTP 400.
+  if (code === 400 && parsed && typeof parsed.error === 'string') {
+    if (/^Idempotency conflict:/i.test(parsed.error)) throw new Error('Capture conflict: request ID already used.');
+    if (/^(?:A JSON request body is required|(?:raw_text|captured_at|source|mutation_id) (?:is |must )|Invalid (?:captured_at|timezone|due_at))/i.test(parsed.error)) {
+      throw new Error('Capture rejected: invalid request.');
+    }
   }
   if (code < 200 || code >= 300 || !parsed || parsed.ok !== true || (!parsed.task && !(parsed.legacy_processed === true && parsed.entry))) {
     throw new Error('The capture was not accepted. Please retry.');
@@ -92,9 +102,3 @@ function quickCaptureConstantTimeEqual_(left, right) {
   }
   return difference === 0;
 }
-
-
-var SCC_QUICK_CAPTURE_TEST_HOOKS = {
-  constantTimeEqual: quickCaptureConstantTimeEqual_,
-  submitQuickCapture: submitQuickCapture
-};
