@@ -15,6 +15,7 @@ import {
 	readSqliteIntegrity,
 } from "./sqlite-context.ts";
 import { CoursePlanImporter, type CoursePlanProposal } from "./course-plan-import.ts";
+import { deadlineSet, dueResolutionMarker, lmsHash } from "./due-conflicts.ts";
 import { CollectorIngestor } from "./collectors/ingestion.ts";
 import type { CollectorResult } from "./collectors/result.ts";
 import { WriteBudgetGuard, type WriteBudgetImportance } from "./write-budget.ts";
@@ -683,15 +684,6 @@ function normalizedTitle(value: unknown): string {
 		.toLowerCase()
 		.replace(/[^a-z0-9]+/g, " ")
 		.trim();
-}
-
-function lmsHash(value: string): string {
-	let hash = 2_166_136_261;
-	for (let index = 0; index < value.length; index += 1) {
-		hash ^= value.charCodeAt(index);
-		hash = (hash * 16_777_619) >>> 0;
-	}
-	return hash.toString(16).padStart(8, "0");
 }
 
 function isoTimestamp(value: string | null | undefined, field: string): string | null {
@@ -4437,24 +4429,18 @@ export class SccRepository {
 					left.source_id.localeCompare(right.source_id) ||
 					left.due_at.localeCompare(right.due_at),
 			);
-		const fingerprint = lmsHash(
-			claims
-				.map((claim) => [claim.source_type, claim.source_id, claim.due_at].join("|"))
-				.join("\n"),
-		);
 		const resolutionDetails = boundedText(
 			`Active evidence contains conflicting due dates: ${claims
 				.map((claim) => `${claim.source_type} claims ${claim.due_at}`)
 				.join(
 					"; ",
-				)}. [SCC_DUE_RESOLUTION:${fingerprint}] Resolution: live Blackboard ICS was selected as the authoritative current planning date; course-plan PDF evidence is preserved for auditability.`,
+				)}. ${dueResolutionMarker(claims)} Resolution: live Blackboard ICS was selected as the authoritative current planning date; course-plan PDF evidence is preserved for auditability.`,
 			"resolution_details",
 			1200,
 		);
 		const issueChanged =
 			textValue(issue.status) !== "RESOLVED" ||
 			textValue(issue.details) !== resolutionDetails;
-		const changed = workChanged || issueChanged;
 		if (workChanged)
 			this.sql.exec(
 				"UPDATE work_items SET due_mode = 'DUE', due_at = ?, primary_source_id = ?, updated_at = ? WHERE work_id = ?",
@@ -4473,9 +4459,29 @@ export class SccRepository {
 				now,
 				issueId,
 			);
+		const collectorIssuesResolved = this.sql
+			.exec(
+				`UPDATE reconciliation SET status = 'RESOLVED', resolved_at = ?, updated_at = ?
+			 WHERE course_id = ? AND work_id = ? AND source_id = ? AND source_item_id = ?
+			 AND issue_type = 'CONFLICTING_DUE_DATE' AND severity = 'WARNING' AND status = 'OPEN'
+			 AND CASE WHEN json_valid(details) THEN
+				json_extract(details, '$.due_at') = ? AND json_extract(details, '$.competing_deadlines') = ? END
+			 RETURNING issue_id`,
+				now,
+				now,
+				courseId,
+				workId,
+				sourceId,
+				blackboard[0].source_item_id,
+				expectedBlackboardDue,
+				JSON.stringify(deadlineSet(claims.map(({ due_at }) => due_at))),
+			)
+			.toArray().length;
+		const applicationRows =
+			Number(workChanged) + Number(issueChanged) + collectorIssuesResolved;
 		return {
-			changed,
-			applicationRows: Number(workChanged) + Number(issueChanged),
+			changed: applicationRows > 0,
+			applicationRows,
 			entityKey,
 			domain: "reconciliation",
 			recordKey: workId,

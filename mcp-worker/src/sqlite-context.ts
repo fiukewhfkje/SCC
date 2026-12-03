@@ -500,6 +500,16 @@ function collegeIntegrity(
 			.map((issue) => text(issue.work_id)),
 	);
 	const unresolved = issues.filter((row) => text(row.status).toUpperCase() !== "RESOLVED");
+	const dueDateWarnings = new Set(
+		allIssues.filter(
+			(issue) =>
+				issue.issue_type === "CONFLICTING_DUE_DATE" &&
+				text(issue.status).toUpperCase() === "OPEN" &&
+				["WARN", "WARNING"].includes(text(issue.severity).toUpperCase()) &&
+				Boolean(issue.course_id) &&
+				workById.get(text(issue.work_id))?.course_id === issue.course_id,
+		),
+	);
 	const sourceById = new Map(sources.map((row) => [text(row.source_id), row]));
 	let sourceConflicts = 0;
 	let resolvedSourceConflicts = 0;
@@ -565,8 +575,7 @@ function collegeIntegrity(
 			!invalidCourseReferences.length &&
 			!duplicateCandidateGroups.length &&
 			!syntheticEvidenceIds.length &&
-			!sourceConflicts &&
-			!unresolved.length &&
+			!unresolved.some((issue) => !dueDateWarnings.has(issue)) &&
 			!unlinkedIcs.length,
 		canonical_work_count: works.length,
 		active_work_count: works.filter(
@@ -576,6 +585,7 @@ function collegeIntegrity(
 		active_evidence_count: activeEvidence.length,
 		manual_state_count: manuals.length,
 		unresolved_reconciliation: unresolved.length,
+		due_date_warnings: dueDateWarnings.size,
 		duplicate_candidates: duplicateCandidateGroups.length,
 		duplicate_candidate_groups: duplicateCandidateGroups,
 		synthetic_evidence_ids: syntheticEvidenceIds,

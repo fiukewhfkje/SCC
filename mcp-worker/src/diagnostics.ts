@@ -533,20 +533,18 @@ export function buildSystemDiagnostic(input: BuildDiagnosticInput): Json {
 	const unlinkedIcsEvents = Array.isArray(sqlite.integrity.unlinked_ics_events)
 		? sqlite.integrity.unlinked_ics_events.length
 		: 0;
+	const dueDateWarnings = number(sqlite.integrity.due_date_warnings);
+	const otherUnresolved = sqlite.reconciliation.unresolved - dueDateWarnings;
+	if (dueDateWarnings > 0 || number(sqlite.integrity.source_conflicts) > 0)
+		warnings.push(
+			"Published due dates disagree. Review both source claims in planning context.",
+		);
 	if (structuralIntegrityFailure) action("Canonical SQLite structural integrity audit failed.");
 	else if (!integrityOk && staleCanonicalSources > 0)
 		degrade("One or more canonical provider sources are stale.");
-	else if (
-		!integrityOk &&
-		(number(sqlite.integrity.source_conflicts) > 0 || unlinkedIcsEvents > 0)
-	)
-		degrade("Canonical provider evidence has unresolved linkage or source conflicts.");
-	else if (
-		!integrityOk &&
-		sqlite.reconciliation.unresolved === 0 &&
-		number(sqlite.integrity.source_conflicts) === 0 &&
-		unlinkedIcsEvents === 0
-	)
+	else if (!integrityOk && unlinkedIcsEvents > 0)
+		degrade("Canonical provider evidence has unresolved linkage.");
+	else if (!integrityOk && otherUnresolved === 0)
 		action("Canonical SQLite integrity audit failed for an unknown reason.");
 	if (!invariantsOk) action("MM #3/MM #5 historical invariants are not intact.");
 	const manualStateCount = sqlite.counts.manual_state ?? 0;
@@ -559,8 +557,7 @@ export function buildSystemDiagnostic(input: BuildDiagnosticInput): Json {
 		action("Ambiguous canonical identity issues are unresolved.");
 	if (sqlite.reconciliation.critical_unresolved > 0)
 		action("Critical reconciliation issues are unresolved.");
-	else if (sqlite.reconciliation.unresolved > 0)
-		degrade("Noncritical reconciliation issues are unresolved.");
+	else if (otherUnresolved > 0) degrade("Noncritical reconciliation issues are unresolved.");
 
 	const budget = sqlite.write_budget;
 	if (budget.state_valid === false) action("Write-budget breaker state is invalid.");

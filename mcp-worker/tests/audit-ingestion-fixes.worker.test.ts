@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import { collectBlackboardIcs } from "../src/collectors/blackboard.ts";
 import { createCollectorResult, type CollectorItem } from "../src/collectors/result.ts";
 import { CoursePlanImporter, type CoursePlanProposal } from "../src/course-plan-import.ts";
+import { lmsHash } from "../src/due-conflicts.ts";
 import type { SccDurableObject } from "../src/scc-sqlite.ts";
 
 const stamp = (day: number) => `2026-09-${String(day).padStart(2, "0")}T12:00:00Z`;
@@ -212,6 +213,116 @@ it("preserves identity and other evidence fields on unchanged replay and opens a
 		expect(
 			storage.sql.exec("SELECT status FROM reconciliation ORDER BY created_at").toArray(),
 		).toEqual([{ status: "RESOLVED" }, { status: "OPEN" }]);
+	});
+});
+
+it("keeps college date disagreements readable and recognizes past resolutions only for the same claims", async () => {
+	await inObject("resolved-source-deadline", async (obj, storage) => {
+		const repository = obj.repository;
+		for (const [id, type] of [
+			["feed", "BLACKBOARD_ICS"],
+			["syllabus", "COURSE_PLAN_PDF"],
+		]) {
+			repository.insertSource({
+				source_id: id,
+				course_id: course.course_id,
+				source_type: type,
+				owner: "COLLEGE",
+				active: true,
+				created_at: stamp(1),
+				updated_at: stamp(1),
+			});
+		}
+		const title = "Chapter 1 Reading";
+		const workId = "work:date-warning";
+		const blackboardDue = new Date(stamp(10)).toISOString();
+		const pdfDue = new Date(stamp(9)).toISOString();
+		repository.insertWorkItem({
+			work_id: workId,
+			course_id: course.course_id,
+			title,
+			due_at: blackboardDue,
+			due_mode: "DUE",
+			primary_source_id: "feed",
+			canonical_status: "ACTIVE",
+			created_at: stamp(1),
+			updated_at: stamp(1),
+		});
+		repository.insertWorkEvidence({
+			evidence_id: "evidence:syllabus",
+			work_id: workId,
+			course_id: course.course_id,
+			source_id: "syllabus",
+			source_item_id: "syllabus:reading",
+			observed_title: title,
+			observed_due_at: pdfDue,
+			observed_at: stamp(1),
+			active: true,
+		});
+		expect(
+			obj.collectorIngestor.ingest(await snapshot(event(title), 2)).upserted_reconciliation,
+		).toBe(1);
+		expect(repository.currentIntegrity(new Date(stamp(2)))).toMatchObject({
+			ok: true,
+			due_date_warnings: 1,
+			unresolved_reconciliation: 1,
+			source_conflicts: 1,
+		});
+		const issueId = `issue:${lmsHash([course.course_id, workId, "", "", "CONFLICTING_DUE_DATE"].join("\n"))}`;
+		repository.putReconciliation({
+			issue_id: issueId,
+			course_id: course.course_id,
+			work_id: workId,
+			issue_type: "CONFLICTING_DUE_DATE",
+			severity: "WARN",
+			details: "Prior review",
+			status: "OPEN",
+			created_at: stamp(2),
+			updated_at: stamp(2),
+		});
+		const resolution = repository.mutateManual(
+			{
+				mutation_id: "preserve_existing_deadline",
+				operation: "resolve_blackboard_due_conflict",
+				updated_by: "user",
+				input: {
+					course_id: course.course_id,
+					title,
+					expected_pdf_due_at: pdfDue,
+					expected_blackboard_due_at: blackboardDue,
+				},
+			},
+			() => stamp(3),
+		);
+		expect(resolution).toMatchObject({ changed: true, writes: { application_rows: 2 } });
+		expect(repository.currentIntegrity(new Date(stamp(3)))).toMatchObject({
+			ok: true,
+			unresolved_reconciliation: 0,
+		});
+		storage.sql.exec(
+			"UPDATE work_items SET updated_at = ? WHERE work_id = ?",
+			stamp(4),
+			workId,
+		);
+		const refreshed = event(title);
+		refreshed.content.description = "New description";
+		expect(obj.collectorIngestor.ingest(await snapshot(refreshed, 5))).toMatchObject({
+			status: "APPLIED",
+			upserted_reconciliation: 0,
+		});
+		expect(
+			obj.collectorIngestor.ingest(await snapshot(event(title, stamp(11)), 6))
+				.upserted_reconciliation,
+		).toBe(1);
+		expect(repository.currentIntegrity(new Date(stamp(6)))).toMatchObject({
+			ok: true,
+			due_date_warnings: 1,
+		});
+		storage.sql.exec("UPDATE reconciliation SET severity = 'ERROR' WHERE status = 'OPEN'");
+		expect(repository.currentIntegrity(new Date(stamp(6)))).toMatchObject({
+			ok: false,
+			due_date_warnings: 0,
+		});
 	});
 });
 

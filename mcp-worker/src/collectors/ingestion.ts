@@ -4,6 +4,7 @@ import {
 	trustedBlackboardUids,
 } from "../blackboard-scope.ts";
 import { canonicalGoogleUrl, currentness } from "./rotating-source.ts";
+import { deadlineSet, dueResolutionMarker, type DueClaim } from "../due-conflicts.ts";
 import type { SccSqlStorage } from "../scc-sqlite.ts";
 import { WriteBudgetGuard, type WriteBudgetReport } from "../write-budget.ts";
 import { exactNormalizedWorkTitle, mechanicalWorkTitleKey } from "../work-identity.ts";
@@ -325,10 +326,6 @@ function appendToIndex<T>(index: Map<string, T[]>, key: string, value: T): void 
 	const entries = index.get(key);
 	if (entries) entries.push(value);
 	else index.set(key, [value]);
-}
-
-function deadlineSet(values: unknown[]): string[] {
-	return [...new Set(values.map(dueDate).filter(Boolean))].sort();
 }
 
 export class CollectorIngestor {
@@ -1317,6 +1314,7 @@ export class CollectorIngestor {
 					"WARNING",
 					counters,
 				);
+			let activeResolutionMarker: string | undefined;
 			const resolutionMatches =
 				dueConflict &&
 				resolvedByWorkId.get(workId)?.some((issue) => {
@@ -1328,6 +1326,22 @@ export class CollectorIngestor {
 							: [];
 					if (resolvedDeadlines.length)
 						return stableJson(resolvedDeadlines) === stableJson(deadlines);
+					const recorded = text(issue.details).match(
+						/\[SCC_DUE_RESOLUTION:[a-f0-9]{8}\]/,
+					)?.[0];
+					if (recorded) {
+						activeResolutionMarker ??= dueResolutionMarker(
+							this.sql
+								.exec<DueClaim>(
+									`SELECT e.source_id, UPPER(s.source_type) AS source_type, e.observed_due_at AS due_at
+								 FROM work_evidence e JOIN sources s ON s.source_id = e.source_id
+								 WHERE e.work_id = ? AND e.active = 1 AND COALESCE(e.observed_due_at, '') <> ''`,
+									workId,
+								)
+								.toArray(),
+						);
+						return recorded === activeResolutionMarker;
+					}
 					// Legacy resolutions without claim details can only cover evidence dated
 					// at or before the resolution, with the same observed and canonical dates.
 					const resolvedAt = Date.parse(text(issue.resolved_at));
