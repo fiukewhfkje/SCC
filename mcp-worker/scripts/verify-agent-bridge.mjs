@@ -20,7 +20,7 @@ const candidate = process.argv[process.argv.indexOf("--candidate") + 1];
 const headers = {
 	authorization: `Bearer ${token}`,
 	...(process.argv.includes("--candidate")
-		? { "Cloudflare-Workers-Version-Overrides": `scc-lite-mcp="${candidate}"` }
+		? { "Cloudflare-Workers-Version-Overrides": `scc-mcp="${candidate}"` }
 		: {}),
 };
 const rest = async (route, body, auth = headers) =>

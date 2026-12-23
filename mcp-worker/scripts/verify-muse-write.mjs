@@ -38,7 +38,7 @@ const headers = {
 if (candidateIndex >= 0) {
 	const candidate = process.argv[candidateIndex + 1];
 	assert.match(candidate ?? "", /^[A-Za-z0-9_-]+$/);
-	headers["Cloudflare-Workers-Version-Overrides"] = `scc-lite-mcp="${candidate}"`;
+	headers["Cloudflare-Workers-Version-Overrides"] = `scc-mcp="${candidate}"`;
 }
 // Identical retry bodies preserve mutation IDs if a response is lost.
 async function call(tool, body, extraHeaders = {}) {

@@ -30,7 +30,7 @@ Wrangler OAuth credential. Namespace names came from the control-plane REST API;
 deployment history came from `wrangler deployments list --json`. No SQL, Data
 Studio, production diagnostics, collectors, or homework mutations were invoked.
 
-For `scc-lite-mcp_SccDurableObject`:
+For `scc-mcp_SccDurableObject`:
 
 | Observation | Cloudflare-reported value |
 | --- | ---: |

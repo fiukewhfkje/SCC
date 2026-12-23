@@ -96,7 +96,7 @@ The recovery/catch-up gate is satisfied by the successful sibling differential m
 
 For the remainder of the active SQLite migration and background-ingestion debugging period, the existing production trigger is changed in place from `0 * * * *` to `*/10 * * * *`. This uses the same production `scheduled()` handler, authenticated internal relay, pinned placement, SCHOOL Apps Script bridge, and differential SQLite mirrors; it is not a parallel scheduler or synthetic refresh route. The ten-minute cadence remains temporary and must be revisited before final collector architecture/Phase 8 using observed provider rate limits and 429 behavior, latency, freshness requirements, Cloudflare quotas, SCHOOL Apps Script quotas, reliability, and differential read/write telemetry.
 
-Commit `f57c526` deployed the trigger-only successor `0a213744-bcef-44b5-a1af-ba2f7a5716b4`. Wrangler and the Cloudflare production trigger view both showed `*/10 * * * *` attached to `scc-lite-mcp`; the production deployment was 100% on that version.
+Commit `f57c526` deployed the trigger-only successor `0a213744-bcef-44b5-a1af-ba2f7a5716b4`. Wrangler and the Cloudflare production trigger view both showed `*/10 * * * *` attached to `scc-mcp`; the production deployment was 100% on that version.
 
 ### Corrected natural-cron certification
 

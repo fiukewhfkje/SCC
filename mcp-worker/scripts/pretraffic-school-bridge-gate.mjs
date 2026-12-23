@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const DEFAULT_ENDPOINT = "https://scc-mcp.example.workers.dev/mcp";
-const WORKER_NAME = "scc-lite-mcp";
+const WORKER_NAME = "scc-mcp";
 const REQUEST_TIMEOUT_MS = 30_000;
 const SCHOOL_BRIDGE_RELAY_URL =
 	"https://scc-mcp.example.workers.dev/internal/school-collector-relay";

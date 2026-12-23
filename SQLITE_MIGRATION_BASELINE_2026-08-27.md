@@ -91,7 +91,7 @@ Foreign keys preserve concept relationships while permitting the current nullabl
 
 ## Durable Object and migration strategy
 
-`SccDurableObject` is separate from `SccAuthState` and is registered through `SCC_SQLITE` in the existing `scc-lite-mcp` Wrangler configuration. The Worker-level Cloudflare migration tag is `v2-scc-sqlite-foundation` with `new_sqlite_classes: ["SccDurableObject"]`.
+`SccDurableObject` is separate from `SccAuthState` and is registered through `SCC_SQLITE` in the existing `scc-mcp` Wrangler configuration. The Worker-level Cloudflare migration tag is `v2-scc-sqlite-foundation` with `new_sqlite_classes: ["SccDurableObject"]`.
 
 On object construction, `blockConcurrencyWhile` applies only local schema initialization before requests can arrive. Application migrations are ordered, synchronous SQL transactions. Version 1 creates the explicit SCC concepts; version 2 adds read indexes. Applied versions are recorded in `_sql_schema_migrations` because Durable Object SQLite does not support `PRAGMA user_version`. Reapplying the current target is a no-op. Repository helpers use bound values, typed records, explicit logical IDs, and synchronous transactional storage semantics without a generic ORM or raw-SQL transport.
 

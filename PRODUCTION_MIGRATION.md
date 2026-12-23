@@ -83,7 +83,7 @@ Set `SCC_MCP_RESOURCE_URL` to the exact public Worker `/mcp` URL when deploying 
 
 ## Latest production verification — 2026-08-27
 
-- HOME Apps Script was updated in the existing project and existing web-app deployment in place to version 17. The production `scc-lite-mcp` Worker was deployed in place as version `a3d72616-da24-4e94-a564-169c10ad9f76`.
+- HOME Apps Script was updated in the existing project and existing web-app deployment in place to version 17. The production `scc-mcp` Worker was deployed in place as version `a3d72616-da24-4e94-a564-169c10ad9f76`.
 - A forced production Blackboard ICS refresh completed with `status: OK`: 185 events parsed, 58 scoped to the configured course, 127 ignored as unrelated, 58 linked, and 0 unlinked.
 - Production readback shows 63 canonical WorkItems with stable IDs, 248 total evidence rows, 185 total ICS evidence rows, and 58 active linked ICS rows. No canonical WorkItems were created, deleted, or renamed.
 - The refresh resolved all 181 historical `UNLINKED_ICS_EVENT` reconciliation records. Two `CONFLICTING_DUE_DATE` records remain open for inspection; no ambiguous candidates, duplicate IDs, orphaned records, or stale ICS sources were found.

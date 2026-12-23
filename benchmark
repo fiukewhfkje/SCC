@@ -193,7 +193,7 @@ function createMcpClient(endpoint, token, { versionOverride } = {}) {
 			accept: "application/json, text/event-stream",
 			"content-type": "application/json",
 			"mcp-protocol-version": "2025-06-18",
-            ...(versionOverride ? {"Cloudflare-Workers-Version-Overrides": `scc-lite-mcp="${versionOverride}"`} : {}),
+            ...(versionOverride ? {"Cloudflare-Workers-Version-Overrides": `scc-mcp="${versionOverride}"`} : {}),
 		};
 		if (sessionId) headers["mcp-session-id"] = sessionId;
 		const response = await fetch(endpoint, {

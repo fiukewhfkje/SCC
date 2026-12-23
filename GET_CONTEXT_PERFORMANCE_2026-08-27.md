@@ -65,4 +65,4 @@ The remaining latency is not required by the logical college data volume, but it
 - Final integrity: `ok: true`, 63 canonical/active work items, 248 evidence rows (121 active), 0 ManualState, 0 unresolved reconciliation, 0 active source conflicts, 2 resolved source conflicts, 0 unlinked ICS events, 0 stale ICS sources, Blackboard ICS `OK`.
 - Apps Script project: `HOME_APPS_SCRIPT_ID_PLACEHOLDER`.
 - Apps Script deployment: `LEGACY_DEPLOYMENT_ID_PLACEHOLDER`, version 21.
-- Worker: `scc-lite-mcp`, version `a7c8f61f-475e-44a3-9c67-9327a3de1f27`.
+- Worker: `scc-mcp`, version `a7c8f61f-475e-44a3-9c67-9327a3de1f27`.

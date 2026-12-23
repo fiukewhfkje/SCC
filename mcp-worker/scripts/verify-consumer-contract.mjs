@@ -32,7 +32,7 @@ const extra =
 	candidateIndex < 0
 		? {}
 		: {
-				"Cloudflare-Workers-Version-Overrides": `scc-lite-mcp="${process.argv[candidateIndex + 1]}"`,
+				"Cloudflare-Workers-Version-Overrides": `scc-mcp="${process.argv[candidateIndex + 1]}"`,
 			};
 const get = async (route, body) => {
 	const result = await fetch(origin + route, {
