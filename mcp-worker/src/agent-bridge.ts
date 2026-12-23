@@ -239,7 +239,7 @@ export function agentOpenApi(origin: string, instructions: string, server: McpSe
 	return {
 		openapi: "3.1.0",
 		info: {
-			title: "SCC Canonical API",
+			title: "SCC",
 			version: SCC_CONTRACT_REVISION,
 			description: instructions,
 		},

@@ -24,7 +24,7 @@ The failures are fidelity failures, not merely availability or formatting observ
 - Audit base commit: `7d9400f703a7d192296cf61517888092d0c44914` (`document diagnostic fix soak baseline`).
 - Required production candidate `b7e568b5adb75f8ad758fa03d09859c7bc5d8159` was verified as an ancestor of the audit base.
 - Audit branch: `codex/scc-import-parsing-certification`.
-- Audit worktree: `/Users/developer/Documents/SCC-Lite-import-audit`.
+- Audit worktree: `/Users/developer/Documents/SCC-import-audit`.
 - The audit worktree was created directly at the required base. No existing worktree was switched or modified.
 
 ## Method and safety boundary
@@ -282,7 +282,7 @@ The existing Google legacy cache contains 429 rows in the academic-year read: Ph
 
 ## Validation performed
 
-- `node tests/scc_lite_pure_tests.js` — PASS. Covers legacy Google discovery, date-column tables, calendar grids, cross-month spill rows, blank structural rows, weekly/quarterly rotation, and stable source refs.
+- `node tests/scc_pure_tests.js` — PASS. Covers legacy Google discovery, date-column tables, calendar grids, cross-month spill rows, blank structural rows, weekly/quarterly rotation, and stable source refs.
 - `node tests/scc_lms_tests.js` — PASS.
 - Targeted Node collector/parser/semantic tests — 31/31 PASS.
 - `vitest run tests/collector-ingestion.worker.test.ts` — 6/6 PASS.

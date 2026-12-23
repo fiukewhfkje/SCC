@@ -63,7 +63,7 @@ The existing Calculus source-health warning (`REFRESH_FAILED`, previous source r
 
 ## Foreground read-after-write barrier
 
-The disposable `benchmark:scc-lite-targeted-write` ManualDone row began logically false. A bounded mark followed immediately by `get_context` proved that SQLite saw `done=true` before the mutation was acknowledged to the next read:
+The disposable `benchmark:scc-targeted-write` ManualDone row began logically false. A bounded mark followed immediately by `get_context` proved that SQLite saw `done=true` before the mutation was acknowledged to the next read:
 
 - Google mutation round trip: 17,908 ms
 - foreground SQLite mirror: `COMPLETED`, 116 ms

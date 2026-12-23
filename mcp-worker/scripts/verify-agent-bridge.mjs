@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 const origin = "https://scc-mcp.example.workers.dev";
-const credentialPath = path.join(os.homedir(), ".scc-lite", "agent-credentials.json");
+const credentialPath = path.join(os.homedir(), ".scc", "agent-credentials.json");
 const token =
 	process.env.SCC_AGENT_READ_TOKEN ||
 	(() => {

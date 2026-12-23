@@ -76,7 +76,7 @@ be recorded separately.
 
 ## Deployment and smoke-test evidence
 
-[PR #7](https://github.com/fiukewhfkje/SCC-Lite/pull/7) was merged as
+[PR #7](https://github.com/fiukewhfkje/SCC/pull/7) was merged as
 `9057c211bbbf48c74e16f15b7d51429277a707c9`. The deployed source commit is
 `6eedbafd0b0b41b4aa7325d34992219cbcc456e5`, rebased onto current main to preserve
 the already merged repository fixes. Production version

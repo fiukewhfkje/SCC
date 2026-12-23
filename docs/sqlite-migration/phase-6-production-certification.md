@@ -23,12 +23,12 @@ Final production state:
 
 ## Exact production mutation and restoration
 
-The dedicated `benchmark:scc-lite-targeted-write` row began with this exact state:
+The dedicated `benchmark:scc-targeted-write` row began with this exact state:
 
 - `done=false`
 - `marked_at=2026-08-29T04:05:17.000Z`
 - note `Safe disposable benchmark record.`
-- course `SCC Lite Benchmark`
+- course `SCC Benchmark`
 - title `Disposable targeted-write benchmark`
 - 16 ManualDone rows and 0 ManualState rows
 

@@ -17,7 +17,7 @@ import {
 } from "../src/mcp-contract.ts";
 import { SCC_CONTRACT_REVISION } from "../src/contract-revision.ts";
 const origin = "https://scc-mcp.example.workers.dev";
-const credentialPath = os.homedir() + "/.scc-lite/agent-credentials.json";
+const credentialPath = os.homedir() + "/.scc/agent-credentials.json";
 const agentToken =
 	process.env.SCC_AGENT_READ_TOKEN ||
 	(() => {

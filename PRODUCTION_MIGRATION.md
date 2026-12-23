@@ -8,9 +8,9 @@
 
 - `SCC_Main.gs` is the HOME Apps Script. It owns recursive Schoology source discovery, current `SourceTargets`, `HomeSourceCache`, and the authenticated Apps Script API used by the Worker.
 - `SCC_Bridge.gs` is the SCHOOL Apps Script. It follows `SCHOOL`-owned `SourceTargets` and owns only `SchoolSourceCache`.
-- The production Worker is `/Users/developer/Documents/SCC-Lite/mcp-worker/src/index.ts`; its Wrangler project is `/Users/developer/Documents/SCC-Lite/mcp-worker`.
+- The production Worker is `/Users/developer/Documents/SCC/mcp-worker/src/index.ts`; its Wrangler project is `/Users/developer/Documents/SCC/mcp-worker`.
 
-The production Apps Script identities are existing projects and are updated in place: HOME `SCC Lite` is Script ID `HOME_APPS_SCRIPT_ID_PLACEHOLDER`; SCHOOL/Bridge `SCC Bridge V2` is Script ID `SCHOOL_BRIDGE_SCRIPT_ID_PLACEHOLDER`. Do not create a new Apps Script project or replace either deployment.
+The production Apps Script identities are existing projects and are updated in place: HOME `SCC` is Script ID `HOME_APPS_SCRIPT_ID_PLACEHOLDER`; SCHOOL/Bridge `SCC Bridge V2` is Script ID `SCHOOL_BRIDGE_SCRIPT_ID_PLACEHOLDER`. Do not create a new Apps Script project or replace either deployment.
 
 ## Active architecture
 
@@ -89,7 +89,7 @@ Set `SCC_MCP_RESOURCE_URL` to the exact public Worker `/mcp` URL when deploying 
 - The refresh resolved all 181 historical `UNLINKED_ICS_EVENT` reconciliation records. Two `CONFLICTING_DUE_DATE` records remain open for inspection; no ambiguous candidates, duplicate IDs, orphaned records, or stale ICS sources were found.
 - `ManualState` remains empty and unchanged; the 13 legacy `ManualDone` rows remain unchanged. The final integrity result is `ok: false` only because the two genuine source conflicts remain open; active unlinked ICS events are zero and Blackboard ICS health is `OK` with no recorded error.
 
-Rollback copies of the pre-migration Apps Script files are under `.migration-backups/20260821-201701/`. The pre-migration Worker source is `/Users/developer/Documents/SCC-Lite/mcp-worker/src/index.ts.before-production-20260821-203447.bak`.
+Rollback copies of the pre-migration Apps Script files are under `.migration-backups/20260821-201701/`. The pre-migration Worker source is `/Users/developer/Documents/SCC/mcp-worker/src/index.ts.before-production-20260821-203447.bak`.
 
 Repair-time backups of the immediately preceding canonical files are under `.repair-backups/20260822-150642/`.
 The follow-up calendar-scope backup is under `.repair-backups/20260822-152840/`.

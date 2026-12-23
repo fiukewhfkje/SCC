@@ -80,7 +80,7 @@ adapter must preserve Phase 6 manual authority and write only source-owned domai
 - Existing Phase 6 tables (`sources`, `source_context`, `work_evidence`, `source_health`) were read to
   define the narrow future landing adapter. Manual tables and the certified manual outbox were left
   untouched.
-- Existing `SCC_Lite_Bridge.gs` shared-secret request model was preserved. No Apps Script code or
+- Existing `SCC_Bridge.gs` shared-secret request model was preserved. No Apps Script code or
   deployment was changed.
 
 ## Auth-spike implementation reused
@@ -243,7 +243,7 @@ Likely files for that later wiring:
   design is approved.
 - `mcp-worker/wrangler.jsonc`: provider configuration and final cadence only during a deployment
   task; Canvas must remain absent/dormant unless separately enabled.
-- `SCC_Lite_Bridge.gs`: versioned SCHOOL read response, only after a separate review/deployment
+- `SCC_Bridge.gs`: versioned SCHOOL read response, only after a separate review/deployment
   authorization.
 
 ## Merge-conflict and open-question assessment

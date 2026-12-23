@@ -13,7 +13,7 @@ mutated production SQLite, or touched the Phase 7 residual observation baseline.
 - Base commit: `65caf6d09331fcbb385113ac2a89ef60ff9e0c78`
 - Included Phase 7 qualified lineage: `16129c4953679539d0969a8fdbbdef17c950faa4`
 - Branch: `codex/scc-phase8a-operational-retirement`
-- Isolated worktree: `/Users/developer/Documents/SCC-Lite-phase8a`
+- Isolated worktree: `/Users/developer/Documents/SCC-phase8a`
 - Final implementation commit (code, tests, and initial report):
   `ea8fcfbb9ad03158be9b3db297ab013c8e80a283`.
 - The final handoff records the later documentation-only branch-head commit that adds this immutable
@@ -60,8 +60,8 @@ Unknown, absent, or historical configuration values cannot select Google-first w
 | Apps Script `context`, `courses`, manual mutations, `sync_ics`, and health mutation API operations | The HOME API rejects them with `LEGACY_OPERATION_RETIRED`. Only cold snapshot readers and downstream `sqlite_manual_apply` remain accepted. |
 | `/internal/school-refresh` scheduler relay and `SCHOOL_BRIDGE_RELAY_URL` | Route is a `410 LEGACY_SCHOOL_RELAY_DISABLED` tombstone; config removed; scheduler no longer self-relays. |
 | `/internal/sqlite-mirror` routine whole-snapshot notifications | Remains a `410 LEGACY_ROUTINE_MIRROR_DISABLED` tombstone and is never called by the routine scheduler. |
-| HOME Apps Script hourly `refreshSccLite` trigger | Setup deletes the old trigger and installs none. The legacy entrypoint is a tombstone. |
-| SCHOOL Apps Script hourly `syncSccLiteBridge` / `syncRestrictedSources` triggers | Setup deletes both old trigger names and installs none. Both legacy entrypoints are tombstones. |
+| HOME Apps Script hourly `refreshScc` trigger | Setup deletes the old trigger and installs none. The legacy entrypoint is a tombstone. |
+| SCHOOL Apps Script hourly `syncSccBridge` / `syncRestrictedSources` triggers | Setup deletes both old trigger names and installs none. Both legacy entrypoints are tombstones. |
 | SCHOOL bridge HTTP fallback to whole legacy sync | Replaced with `LEGACY_SCHOOL_SYNC_RETIRED`; only authenticated `collect_source` remains normal. |
 | Old direct Schoology query assembly in `get_context` | Not reachable from normal reads. Schoology data comes from canonical collector state in SQLite. |
 | Old Blackboard Apps Script mutation | Not reachable from the MCP refresh tool or scheduler; Blackboard ICS uses direct canonical collector ingestion. |

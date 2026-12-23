@@ -1649,7 +1649,7 @@ const toolAuthWrite = {
 
 export function createServer(env: SccEnv, principal: SccPrincipal) {
 	const server = new McpServer(
-		{ name: "SCC MCP", version: SCC_CONTRACT_REVISION },
+		{ name: "SCC", title: "SCC", version: SCC_CONTRACT_REVISION },
 		{ instructions: contextInstructions() },
 	);
 	setToolExecutionPolicy(server, { caller: principal.sub, scheduled: principal.scheduled });

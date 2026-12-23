@@ -92,4 +92,4 @@ The 22:41 live reliability audit passed with HEALTHY status, clean integrity,
 COMPLETE planning coverage and zero failures. Exact user-authority snapshots and
 all 85 CSA dated rows matched the baseline after that real collection cycle.
 
-The final scheduled-cycle gate result is recorded in [PR #11](https://github.com/fiukewhfkje/SCC-Lite/pull/11).
+The final scheduled-cycle gate result is recorded in [PR #11](https://github.com/fiukewhfkje/SCC/pull/11).

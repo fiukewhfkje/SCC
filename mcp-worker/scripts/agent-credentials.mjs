@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { randomBytes } from "node:crypto";
-const directory = path.join(os.homedir(), ".scc-lite");
+const directory = path.join(os.homedir(), ".scc");
 const destination = path.join(directory, "agent-credentials.json");
 fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
 if (!fs.lstatSync(directory).isDirectory()) throw Error("Credential directory must be a directory");

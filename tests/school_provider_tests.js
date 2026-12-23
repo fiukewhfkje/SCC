@@ -187,7 +187,7 @@ assert.deepStrictEqual(
 );
 assert.strictEqual(bridgeHttpGoogleReads, 0);
 assert.deepStrictEqual(
-  JSON.parse(bridgePost({secret: 'bridge-secret', action: 'syncSccLiteBridge', contract_version: 1}).text),
+  JSON.parse(bridgePost({secret: 'bridge-secret', action: 'syncSccBridge', contract_version: 1}).text),
   {ok: false, contract_version: 1, code: 'UNSUPPORTED_ACTION', error: 'Use the collect_source or probe_auth action.'}
 );
 assert.strictEqual(bridgeHttpGoogleReads, 0);

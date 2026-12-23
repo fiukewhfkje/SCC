@@ -70,7 +70,7 @@ path if a Worker ends after commit but before setting the immediate alarm.
   decisions, so source refresh cannot regress newer user state.
 - Full backfill is blocked after Phase 6 authority is first exercised.
 
-The dedicated `benchmark:scc-lite-targeted-write` record alone accepts `restore_marked_at` during
+The dedicated `benchmark:scc-targeted-write` record alone accepts `restore_marked_at` during
 `unmark_done`; this bounded certification seam permits exact restoration of its pre-test audit
 timestamp. Ordinary records reject the field.
 

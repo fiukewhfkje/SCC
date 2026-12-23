@@ -14,7 +14,7 @@ Known starting state: Phase 4 is speculative local code. Production still builds
 | --- | --- |
 | MCP registration and entry | `mcp-worker/src/index.ts`, `createServer`, `TOOLS.GET_CONTEXT` (registration begins near line 2275) |
 | Google context call | `getAppsScriptContext` (`op=context`) and `getProductionContext` |
-| Google context assembly | `SCC_Lite_Main.gs`, `doPost`/context dispatch and its context helpers |
+| Google context assembly | `SCC_Main.gs`, `doPost`/context dispatch and its context helpers |
 | Live Schoology merge | `getProductionContext`; direct Schoology results are merged after the Apps Script context |
 | SQLite mirror snapshot | `getSqliteMirrorSnapshot` and `mirrorFromGoogle` |
 | Phase 4 SQLite assembly | service-binding request to `https://scc-sqlite.internal/phase4/context`; handled by `mcp-worker/src/phase4-shadow.ts` |

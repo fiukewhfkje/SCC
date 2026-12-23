@@ -8,7 +8,7 @@ After Phase 5 is certified, make SQLite authoritative for user/manual operationa
 
 ## Current write inventory
 
-All MCP handlers are registered in `mcp-worker/src/index.ts:createServer` and call `runAppsScriptMutation` (near line 1315). It validates/normalizes enough to call Apps Script, receives the Google-authoritative result, then invokes `mirrorFromGoogle`; with a scheduler the mirror is deferred. Apps Script dispatch and `sccMutationResponse_` are in `SCC_Lite_Main.gs`.
+All MCP handlers are registered in `mcp-worker/src/index.ts:createServer` and call `runAppsScriptMutation` (near line 1315). It validates/normalizes enough to call Apps Script, receives the Google-authoritative result, then invokes `mirrorFromGoogle`; with a scheduler the mirror is deferred. Apps Script dispatch and `sccMutationResponse_` are in `SCC_Main.gs`.
 
 | Operation | Current Google mutation | Authority/domain | Phase 6 disposition |
 | --- | --- | --- | --- |

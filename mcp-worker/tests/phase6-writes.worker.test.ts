@@ -295,7 +295,7 @@ describe("Phase 6 SQLite-first manual writes", () => {
 
 	it("allows exact timestamp restoration only for the dedicated benchmark record", async () => {
 		await withRepository("phase6-exact-restore", (repository) => {
-			const benchmarkItem = "benchmark:scc-lite-targeted-write";
+			const benchmarkItem = "benchmark:scc-targeted-write";
 			repository.setLegacyManualDone({
 				item_key: benchmarkItem,
 				done: false,

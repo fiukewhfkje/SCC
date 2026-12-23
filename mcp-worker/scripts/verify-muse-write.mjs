@@ -14,10 +14,10 @@ assert.ok(
 const token =
 	process.env.SCC_AGENT_READ_TOKEN ||
 	(() => {
-		const credentialPath = path.join(os.homedir(), ".scc-lite", "agent-credentials.json");
+		const credentialPath = path.join(os.homedir(), ".scc", "agent-credentials.json");
 		assert.ok(
 			fs.existsSync(credentialPath),
-			"Bind the existing SCC_AGENT_READ_TOKEN or use the existing private ~/.scc-lite/agent-credentials.json store.",
+			"Bind the existing SCC_AGENT_READ_TOKEN or use the existing private ~/.scc/agent-credentials.json store.",
 		);
 		const stat = fs.lstatSync(credentialPath);
 		assert.ok(stat.isFile() && !stat.isSymbolicLink() && !(stat.mode & 0o077));

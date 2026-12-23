@@ -257,7 +257,7 @@ The benchmark keeps environment-variable compatibility and checks credentials in
 
 1. `SCC_BENCHMARK_TOKEN` from the process environment.
 2. `SCC_MCP_LOGIN_SECRET` from the process environment.
-3. `mcp_login_secret` from the existing `~/.scc-lite/credentials.json` local store.
+3. `mcp_login_secret` from the existing `~/.scc/credentials.json` local store.
 
 The local store must be a regular JSON file inaccessible to group and other users (normally mode `0600`). It already holds SCC's local Schoology developer credentials; adding `mcp_login_secret` reuses that store rather than creating a second credential system. The benchmark sends login secrets only to the production Worker origin. Use an explicit `SCC_BENCHMARK_TOKEN` with `SCC_BENCHMARK_URL` for an alternate endpoint.
 

@@ -17,8 +17,8 @@ At this planning checkpoint, current collectors and Blackboard still depend on G
 | `getAppsScriptContext` / Apps Script `context` | Google operational read authority | Obsolete hot read; remove from normal path after fallback retention |
 | `getProductionContext` Google branch | read/fallback and live Schoology merge | Keep shared merge; disable then remove Google storage provider |
 | `runAppsScriptMutation` and Apps Script manual mutation helpers | Google operational write authority/mirror | Replace normal path with SQLite; retain bounded mirror adapter only while recovery policy needs it |
-| `SCC_Lite_Main.gs` HOME refresh and cache/system sheets | collector/input plus operational storage staging | Collector reads may remain; publish normalized payload directly to authenticated Worker/SQLite; cache writes become optional mirror/inspection |
-| `SCC_Lite_Bridge.gs` SCHOOL refresh, `SchoolSourceCache`, `_System` | collector/input plus storage staging | Publish normalized payload directly to Worker/SQLite; Sheets no longer gate freshness |
+| `SCC_Main.gs` HOME refresh and cache/system sheets | collector/input plus operational storage staging | Collector reads may remain; publish normalized payload directly to authenticated Worker/SQLite; cache writes become optional mirror/inspection |
+| `SCC_Bridge.gs` SCHOOL refresh, `SchoolSourceCache`, `_System` | collector/input plus storage staging | Publish normalized payload directly to Worker/SQLite; Sheets no longer gate freshness |
 | Blackboard Worker flow | reads secret ICS, calls Google `sync_ics`/health, then mirrors snapshot | Ingest parsed normalized Blackboard state directly in one SQLite transaction; Google mirror optional |
 | Schoology in `getProductionContext` | direct live GET-only provider, not Google storage | Keep collector/input path; isolate availability/source health |
 | `getSqliteMirrorSnapshot` / `mirrorFromGoogle` | broad Google→SQLite migration/mirror | Disable by default after direct ingestion; retain only during bounded recovery window, then remove broad normal use |

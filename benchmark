@@ -7,7 +7,7 @@ const path = require("node:path");
 const DEFAULT_ENDPOINT = "https://scc-mcp.example.workers.dev/mcp";
 const DEFAULT_SAMPLES = 7;
 const REQUEST_TIMEOUT_MS = 120_000;
-const DEFAULT_CREDENTIALS_PATH = path.join(os.homedir(), ".scc-lite", "credentials.json");
+const DEFAULT_CREDENTIALS_PATH = path.join(os.homedir(), ".scc", "credentials.json");
 
 function localCredentials(credentialsPath = DEFAULT_CREDENTIALS_PATH) {
 	let metadata;
@@ -124,7 +124,7 @@ async function accessToken(endpoint) {
 	if (token) return token;
 	if (!loginSecret) {
 		throw new Error(
-			"Set SCC_MCP_LOGIN_SECRET or add mcp_login_secret to the existing ~/.scc-lite/credentials.json store.",
+			"Set SCC_MCP_LOGIN_SECRET or add mcp_login_secret to the existing ~/.scc/credentials.json store.",
 		);
 	}
 
@@ -462,8 +462,8 @@ async function main() {
 			throw new Error("Production source_context is missing stable source refs");
 		}
 		const benchmarkItem = {
-			item_key: "benchmark:scc-lite-targeted-write",
-			course_name: "SCC Lite Benchmark",
+			item_key: "benchmark:scc-targeted-write",
+			course_name: "SCC Benchmark",
 			title: "Disposable SQLite benchmark",
 			note: "Safe disposable benchmark record.",
 		};
@@ -534,8 +534,8 @@ async function main() {
 				result = await client.callTool(operation, manualNoteArguments);
 			} else {
 				result = await client.callTool(operation, {
-					item_key: "benchmark:scc-lite-targeted-write",
-					course_name: "SCC Lite Benchmark",
+					item_key: "benchmark:scc-targeted-write",
+					course_name: "SCC Benchmark",
 					title: "Disposable SQLite benchmark",
 					note: "Safe disposable benchmark record.",
 				});

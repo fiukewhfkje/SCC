@@ -6,7 +6,7 @@ Date: 2026-08-29
 
 - Exact base commit: `dee90d8862fff629a9cbeedcf9b171a2d96b2de1`.
 - Branch: `codex/scc-full-diagnostics`.
-- Worktree: `/Users/developer/Documents/SCC-Lite-diagnostics`.
+- Worktree: `/Users/developer/Documents/SCC-diagnostics`.
 - Validated implementation commit: `99efc178038edb5ff244ca982966466ea4b0557c`.
 - `16129c4953679539d0969a8fdbbdef17c950faa4` (Phase 7 qualification) is an ancestor.
 - `65caf6d09331fcbb385113ac2a89ef60ff9e0c78` (write-budget alerts) is an ancestor.

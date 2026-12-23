@@ -11,7 +11,7 @@ configuration changed.
 
 - `mcp-worker`: `npm run type-check` passed; `npm test` passed all 410 Node
   tests and all 215 Worker Vitest tests.
-- Root Apps Script fixtures: `node tests/scc_lite_pure_tests.js`,
+- Root Apps Script fixtures: `node tests/scc_pure_tests.js`,
   `node tests/scc_lms_tests.js`, and `node tests/quick_capture_tests.js` passed.
 - Watch shared delivery code: `swift test --package-path watch-app` passed
   all 29 XCTest cases on macOS.

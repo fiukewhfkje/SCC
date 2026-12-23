@@ -38,7 +38,7 @@ not reused as current results. No production data was used as a test fixture.
 
 **Finding: Escape could expose an in-flight capture draft**
 
-[PR #3](https://github.com/fiukewhfkje/SCC-Lite/pull/3) changes
+[PR #3](https://github.com/fiukewhfkje/SCC/pull/3) changes
 `QuickCapture.html` and its existing frontend regression suite.
 
 The Save button disables the dialog's buttons, but a native HTML dialog can
@@ -59,7 +59,7 @@ Chromebook/browser acceptance was not performed in this Linux environment.
 
 **Finding: source ordering could hide duplicate collector IDs**
 
-[PR #4](https://github.com/fiukewhfkje/SCC-Lite/pull/4) hardens collector result
+[PR #4](https://github.com/fiukewhfkje/SCC/pull/4) hardens collector result
 validation and provider backoff handling.
 
 Collector normalization sorts by numeric source position when present. Its
@@ -173,7 +173,7 @@ persistence, credential, timer, or retry behavior was changed.
 
 **Dependency advisories and compatible updates**
 
-[PR #5](https://github.com/fiukewhfkje/SCC-Lite/pull/5) refreshes only the lockfile
+[PR #5](https://github.com/fiukewhfkje/SCC/pull/5) refreshes only the lockfile
 within the existing manifest ranges. The initial npm audit reported nine
 advisory entries: six high, three moderate, zero critical. Those entries include
 parent packages affected through transitive dependencies; they are not nine
@@ -246,7 +246,7 @@ pre-traffic gate. Dry-run builds do not satisfy that live gate.
 
 Native macOS/Watch tests and physical device checks cannot run in this Linux
 executor. The new macOS CI job passed the widget guard and all 29 native
-delivery tests in the [initial CI run](https://github.com/fiukewhfkje/SCC-Lite/actions/runs/37234564809).
+delivery tests in the [initial CI run](https://github.com/fiukewhfkje/SCC/actions/runs/37234564809).
 That run also exposed the colored-output wrapper defect described above. Physical
 Chromebook Escape behavior, Watch rendering/install, dictation delivery and
 live provider collection remain outside the local evidence above.

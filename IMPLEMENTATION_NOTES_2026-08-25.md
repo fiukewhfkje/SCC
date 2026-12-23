@@ -2,7 +2,7 @@
 
 ## Root-cause diagnosis (recorded before the production change)
 
-The backend already returned the evidence needed to avoid the reported omission. `SCC_Lite_Main.gs` reads each cached teacher-source row once, keeps its prose raw, filters only by requested anchor-date window, and returns `section_id`, course, date, source metadata, text, and freshness. The Worker filters those rows only to enabled configured sections. It does not rank source items behind Schoology assignments or filter them for homework labels or due dates. Schoology and Apps Script reads also run in parallel.
+The backend already returned the evidence needed to avoid the reported omission. `SCC_Main.gs` reads each cached teacher-source row once, keeps its prose raw, filters only by requested anchor-date window, and returns `section_id`, course, date, source metadata, text, and freshness. The Worker filters those rows only to enabled configured sections. It does not rank source items behind Schoology assignments or filter them for homework labels or due dates. Schoology and Apps Script reads also run in parallel.
 
 The failure remained possible at the downstream reasoning boundary:
 
@@ -36,7 +36,7 @@ The fixture test asserts the same five upstream calls. Live before/after product
 
 Historical shell evidence shows that production benchmarks were enabled by `read -s` followed by `export SCC_MCP_LOGIN_SECRET`, then several benchmark runs in the same Terminal shell. The value was correctly absent from shell history. There was no shell-startup export, launchd variable, benchmark wrapper, `.env`/`.dev.vars` loader, Codex shell snapshot, or durable Codex configuration containing the value. The earlier autonomous behavior therefore lasted for the life of that exported shell environment; the old process no longer exists.
 
-The established local credential store is `~/.scc-lite/credentials.json`, a user-owned mode-`0600` regular file. Before this continuation it held only `consumer_key` and `consumer_secret`, used for local Schoology developer access. The benchmark now optionally reads `mcp_login_secret` from that same store, with existing environment variables retaining precedence. No new credential file or authentication subsystem was introduced.
+The established local credential store is `~/.scc/credentials.json`, a user-owned mode-`0600` regular file. Before this continuation it held only `consumer_key` and `consumer_secret`, used for local Schoology developer access. The benchmark now optionally reads `mcp_login_secret` from that same store, with existing environment variables retaining precedence. No new credential file or authentication subsystem was introduced.
 
 ## Production deployment and live verification — 2026-08-26
 

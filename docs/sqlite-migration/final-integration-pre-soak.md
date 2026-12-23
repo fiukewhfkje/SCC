@@ -9,7 +9,7 @@ The isolated work began at exactly `7fc3c96059413708fe972befc41d6b3364476882`.
 ## 2. Branch and worktree
 
 - Branch: `codex/scc-final-integration`
-- Worktree: `/Users/developer/Documents/SCC-Lite-final-integration`
+- Worktree: `/Users/developer/Documents/SCC-final-integration`
 
 ## 3. Final candidate commit
 
@@ -32,7 +32,7 @@ Each defective Worker deployment was rolled back to `53634d44-a4c9-48ec-bc86-090
 
 ## 6. Proof `collect_source` is read-only
 
-Focused regressions prove successful authenticated collection, version validation, source selection, and zero calls to `syncSccLiteBridge`, SchoolSourceCache/system-health writers, the legacy SQLite mirror, or an Apps Script canonical mutation. Production natural slots then proved the Version 5 contract was accepted, normalized, and ingested once per slot with no legacy relay/mirror activity in Worker traces.
+Focused regressions prove successful authenticated collection, version validation, source selection, and zero calls to `syncSccBridge`, SchoolSourceCache/system-health writers, the legacy SQLite mirror, or an Apps Script canonical mutation. Production natural slots then proved the Version 5 contract was accepted, normalized, and ingested once per slot with no legacy relay/mirror activity in Worker traces.
 
 The final full gate passed: benchmark self-test; Apps Script pure/focused, LMS/storage, and syntax checks; 127 Node tests; 84 Vitest tests; TypeScript; oxlint; changed-file formatting; secret/config hygiene; Wrangler dry-run; `git diff --check`; and `./verify.sh`.
 
@@ -52,7 +52,7 @@ The existing deployment ID and URL were preserved; no replacement deployment was
 
 ## 9. Legacy trigger disposition
 
-Under `student@school.example`, the live trigger dashboard showed one disabled historical and one enabled time-based `syncSccLiteBridge` trigger for `SCC Bridge V2`. After positive row-level identification and explicit user confirmation, only the enabled trigger was permanently deleted. The dashboard then showed one trigger: the disabled historical record. Cloudflare is the sole routine scheduler owner.
+Under `student@school.example`, the live trigger dashboard showed one disabled historical and one enabled time-based `syncSccBridge` trigger for `SCC Bridge V2`. After positive row-level identification and explicit user confirmation, only the enabled trigger was permanently deleted. The dashboard then showed one trigger: the disabled historical record. Cloudflare is the sole routine scheduler owner.
 
 ## 10. Exact collector cadence semantics
 
@@ -96,7 +96,7 @@ All three HOME sources ran exactly once per slot. All nine ingestions were seman
 
 ## 16. SCHOOL results
 
-Version 5 served one authenticated read-only SCHOOL extraction per slot. All three were accepted and ingested with the `0/3/2` unchanged envelope. No `syncSccLiteBridge`, SchoolSourceCache write, legacy health/cache write, legacy mirror, or second provider read appeared in the normal Worker traces.
+Version 5 served one authenticated read-only SCHOOL extraction per slot. All three were accepted and ingested with the `0/3/2` unchanged envelope. No `syncSccBridge`, SchoolSourceCache write, legacy health/cache write, legacy mirror, or second provider read appeared in the normal Worker traces.
 
 ## 17. Schoology results
 

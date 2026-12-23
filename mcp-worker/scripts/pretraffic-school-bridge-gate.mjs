@@ -251,7 +251,7 @@ function attachCandidateAtZero(currentVersion, candidateVersion) {
 
 export function localLoginSecret(environment = process.env) {
 	if (environment.SCC_MCP_LOGIN_SECRET) return environment.SCC_MCP_LOGIN_SECRET;
-	const credentialsPath = path.join(os.homedir(), ".scc-lite", "credentials.json");
+	const credentialsPath = path.join(os.homedir(), ".scc", "credentials.json");
 	const metadata = fs.lstatSync(credentialsPath);
 	if (!metadata.isFile() || metadata.isSymbolicLink())
 		throw new Error("SCC credential store must be a regular file");

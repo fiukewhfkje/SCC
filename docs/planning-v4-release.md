@@ -1,6 +1,6 @@
 # SCC planning/MCP v4 release report
 
-Status: [PR #1](https://github.com/fiukewhfkje/SCC-Lite/pull/1) was reviewed,
+Status: [PR #1](https://github.com/fiukewhfkje/SCC/pull/1) was reviewed,
 merged and deployed on **October 4, 2026**. Production MCP/OpenAPI verification,
 schema 19 migration checks, read-only measurements and the authorized Respondus
 note clearing passed. Consumer account-side refresh, old OAuth reconnection and

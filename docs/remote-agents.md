@@ -22,7 +22,7 @@ scopes or consumer-specific tool sets are added.
 | ChatGPT | `https://scc-mcp.example.workers.dev/mcp` | OAuth, `scc:read scc:write` |
 | Muse | `https://scc-mcp.example.workers.dev/agent/mcp` | Existing Muse bearer or OAuth with those same scopes |
 | API integration | `/agent/tools/{canonical_tool_name}` | Same Muse/OAuth credential and canonical envelope |
-| OpenAPI discovery | `/agent/openapi.json` | Public generated schema, API 4.0.7 |
+| OpenAPI discovery | `/agent/openapi.json` | Public generated schema, API 4.0.8 |
 
 The existing `SCC_AGENT_READ_TOKEN` secret name remains to avoid credential
 rotation. A bearer matching that binding is assigned `sub: "MUSE"` and
