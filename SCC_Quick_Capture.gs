@@ -20,14 +20,13 @@ function submitQuickCapture(rawText, mutationId, accessKey, capturedAt) {
     throw new Error('Enter something to capture.');
   }
   if (rawText.length > 5000) throw new Error('Capture text must be 5,000 characters or fewer.');
-  mutationId = String(mutationId || '');
-  if (!/^[A-Za-z0-9_-]{8,160}$/.test(mutationId)) {
+  if (typeof mutationId !== 'string' || !/^[A-Za-z0-9_-]{8,160}$/.test(mutationId)) {
     throw new Error('The capture request ID is invalid. Refresh the page and try again.');
   }
 
   var properties = PropertiesService.getScriptProperties();
   var expectedAccessKey = properties.getProperty('SCC_QUICK_CAPTURE_ACCESS_KEY') || '';
-  if (!expectedAccessKey || !quickCaptureConstantTimeEqual_(String(accessKey || ''), expectedAccessKey)) {
+  if (!expectedAccessKey || typeof accessKey !== 'string' || !quickCaptureConstantTimeEqual_(accessKey, expectedAccessKey)) {
     throw new Error('The capture access key is incorrect.');
   }
   var url = String(properties.getProperty('SCC_QUICK_CAPTURE_URL') || '').trim();
@@ -43,8 +42,9 @@ function submitQuickCapture(rawText, mutationId, accessKey, capturedAt) {
     timezone: Session.getScriptTimeZone(),
     mutation_id: mutationId
   };
-  if (capturedAt !== undefined && capturedAt !== null && String(capturedAt).trim()) {
-    capturedAt = String(capturedAt).trim();
+  if (capturedAt != null && typeof capturedAt !== 'string') throw new Error('Capture rejected: invalid timestamp.');
+  if (capturedAt && capturedAt.trim()) {
+    capturedAt = capturedAt.trim();
     if (capturedAt.length > 80) throw new Error('Capture rejected: invalid timestamp.');
     payload.captured_at = capturedAt;
   }
@@ -53,6 +53,7 @@ function submitQuickCapture(rawText, mutationId, accessKey, capturedAt) {
     contentType: 'application/json; charset=utf-8',
     headers: {Authorization: 'Bearer ' + secret},
     payload: JSON.stringify(payload),
+    followRedirects: false,
     muteHttpExceptions: true
   });
   var code = response.getResponseCode();
@@ -76,9 +77,12 @@ function submitQuickCapture(rawText, mutationId, accessKey, capturedAt) {
     throw new Error('The capture was not accepted. Please retry.');
   }
   var accepted = parsed.task || {task_id: parsed.entry.id, created_at: parsed.entry.created_at};
+  if (typeof accepted.task_id !== 'string' || !accepted.task_id.trim()) {
+    throw new Error('The capture service returned an invalid response. Please retry.');
+  }
   var result = {
     ok: true,
-    id: String(accepted.task_id || ''),
+    id: accepted.task_id,
     created_at: String(accepted.created_at || ''),
     replay: parsed.replay === true
   };

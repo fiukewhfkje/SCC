@@ -26,6 +26,7 @@ const properties = {
 };
 let fetchRequest;
 let rejection;
+let acknowledgement;
 const server = loadQuickCapture({
   Session: {getScriptTimeZone: () => 'America/New_York'},
   PropertiesService: {getScriptProperties: () => ({getProperty: (key) => properties[key] || ''})},
@@ -38,7 +39,7 @@ const server = loadQuickCapture({
       };
       return {
         getResponseCode: () => 201,
-        getContentText: () => JSON.stringify({
+        getContentText: () => JSON.stringify(acknowledgement || {
           ok: true,
           task: {task_id: 'capture:stable-id', created_at: '2026-09-02T12:00:00.000Z'},
           replay: false,
@@ -96,6 +97,18 @@ for (const [status, error, message] of [
   assert.throws(() => server.submitQuickCapture(raw, 'capture_request_123', 'page-key'), message);
 }
 rejection = null;
+for (const body of [
+  {ok: true, task: {task_id: {}}},
+  {ok: true, legacy_processed: true, entry: {id: '   '}},
+]) {
+  acknowledgement = body;
+  assert.throws(() => server.submitQuickCapture(raw, 'capture_request_123', 'page-key'), /Please retry/);
+}
+acknowledgement = null;
+assert.strictEqual(fetchRequest.options.followRedirects, false);
+assert.throws(() => server.submitQuickCapture(raw, ['capture_request_123'], 'page-key'), /request ID/);
+assert.throws(() => server.submitQuickCapture(raw, 'capture_request_123', ['page-key']), /access key/);
+assert.throws(() => server.submitQuickCapture(raw, 'capture_request_123', 'page-key', []), /timestamp/);
 
 function element(initialValue = '') {
   return {

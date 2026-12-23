@@ -41,6 +41,7 @@ async function consumeBoundedUtf8(
 	maxChars: number,
 	collectBytes: boolean,
 	signal?: AbortSignal,
+	maxBytes = maxChars * 3 + 3,
 ): Promise<{ bytes: Uint8Array; text: string }> {
 	const decoder = new TextDecoder();
 	const parts: string[] = [];
@@ -54,7 +55,7 @@ async function consumeBoundedUtf8(
 	// UTF-8 uses at most three bytes per UTF-16 code unit, plus a possible BOM.
 	const totalBytes = await consumeBoundedBody(
 		response,
-		maxChars * 3 + 3,
+		maxBytes,
 		(chunk) => {
 			if (chunk.byteLength > (maxChars - length) * 3 + 3) throw new ResponseTooLargeError();
 			if (collectBytes) chunks.push(chunk);
@@ -98,8 +99,9 @@ export async function readBoundedText(
 	response: Response,
 	maxChars: number,
 	signal?: AbortSignal,
+	maxBytes?: number,
 ): Promise<string> {
-	return (await consumeBoundedUtf8(response, maxChars, false, signal)).text;
+	return (await consumeBoundedUtf8(response, maxChars, false, signal, maxBytes)).text;
 }
 
 export async function withRequestDeadline<T>(

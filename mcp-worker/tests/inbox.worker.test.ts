@@ -133,7 +133,7 @@ describe("direct capture modern-route validation", () => {
 			SCC_INBOX_CAPTURE_SECRET: "isolated-capture-fixture",
 		} as any;
 		const input = {
-			raw_text: "  原文\ncalc 1-10  ",
+			raw_text: "  原文\ncalc 1-10  ".padEnd(4998, "原") + "  ",
 			source: "CHROMEBOOK",
 			captured_at: "2026-09-15T12:00:00.000Z",
 			timezone: "America/New_York",
@@ -154,8 +154,27 @@ describe("direct capture modern-route validation", () => {
 		expect(
 			(await handleQuickCapture(request({ raw_text: "x".repeat(5001) }), captureEnv)).status,
 		).toBe(400);
-		// Both invalid requests used the same mutation ID; neither may consume it.
-		const first = await handleQuickCapture(request(), captureEnv);
+		for (const patch of [
+			{ source: false },
+			{ timezone: ["America/New_York"] },
+			{ due_at: ["2026-12-22T12:00:00Z"] },
+		]) {
+			expect((await handleQuickCapture(request(patch), captureEnv)).status).toBe(400);
+		}
+		expect(
+			(await handleQuickCapture(request({ extra: "原".repeat(6200) }), captureEnv)).status,
+		).toBe(413);
+		const escaped = request({
+			raw_text: "\u0001".repeat(4999) + "a",
+			mutation_id: crypto.randomUUID(),
+		});
+		expect((await handleQuickCapture(escaped, captureEnv)).status).toBe(201);
+		const initial = request();
+		initial.headers.set(
+			"content-length",
+			String((await initial.clone().arrayBuffer()).byteLength),
+		);
+		const first = await handleQuickCapture(initial, captureEnv);
 		expect(first.status).toBe(201);
 		const committed = (await first.json()) as any;
 		// Treat first response as lost; retry the identical immutable payload.

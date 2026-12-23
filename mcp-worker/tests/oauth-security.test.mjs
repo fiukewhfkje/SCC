@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {
+import worker, {
 	SccAuthState,
 	authenticateRequest,
 	safeErrorMessage,
@@ -33,6 +33,12 @@ test("OAuth authorization accepts only the intended client, redirect, resource, 
 	evilRedirect.set("redirect_uri", "https://attacker.example/connector_platform_oauth_redirect");
 	assert.match(validateAuthorizeParameters(evilRedirect, resource), /Unsupported redirect URI/);
 
+	for (const authority of ["chatgpt.com:8443", "user@chatgpt.com"]) {
+		const params = validAuthorizeParameters();
+		params.set("redirect_uri", `https://${authority}/connector_platform_oauth_redirect`);
+		assert.match(validateAuthorizeParameters(params, resource), /Unsupported redirect URI/);
+	}
+
 	const wrongResource = validAuthorizeParameters();
 	wrongResource.set("resource", "https://other.example/mcp");
 	assert.match(validateAuthorizeParameters(wrongResource, resource), /resource parameter/);
@@ -40,6 +46,18 @@ test("OAuth authorization accepts only the intended client, redirect, resource, 
 	const noPkce = validAuthorizeParameters();
 	noPkce.delete("code_challenge");
 	assert.match(validateAuthorizeParameters(noPkce, resource), /PKCE S256/);
+});
+
+test("authorization fails closed when the configured login secret is empty", async () => {
+	const response = await worker.fetch(
+		new Request("https://scc.example/oauth/authorize", {
+			method: "POST",
+			body: validAuthorizeParameters(),
+		}),
+		{ SCC_MCP_LOGIN_SECRET: "", SCC_OAUTH_SIGNING_SECRET: "fixture" },
+		{},
+	);
+	assert.equal(response.status, 401);
 });
 
 test("signed OAuth payloads reject tampering and the wrong secret", async () => {
@@ -68,6 +86,14 @@ test("expired and wrong-audience access tokens cannot authenticate", async () =>
 		"secret",
 	);
 	assert.equal((await authenticateRequest(requestWith(valid), env))?.sub, "CHATGPT:user");
+
+	for (const exp of [undefined, "invalid", "Infinity"]) {
+		const malformed = await signOAuthPayload(
+			{ typ: "access", aud: resource, scope: "scc:read", exp },
+			"secret",
+		);
+		assert.equal(await authenticateRequest(requestWith(malformed), env), null);
+	}
 
 	const expired = await signOAuthPayload(
 		{

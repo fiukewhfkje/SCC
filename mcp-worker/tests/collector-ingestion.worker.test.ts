@@ -283,6 +283,12 @@ describe("collector to canonical SQLite ingestion", () => {
 				updated_at: NOW,
 			});
 
+			const observed_at = "2026-09-31T12:00:00Z";
+			const invalid = { ...first, observed_at, health: { ...first.health, observed_at } };
+			expect(() => object.collectorIngestor.ingest(invalid)).toThrow(
+				"invalid_collector_result",
+			);
+
 			const exactReplay = await result([event()], NOW);
 			expect(object.collectorIngestor.ingest(exactReplay)).toMatchObject({
 				status: "STALE_REJECTED",

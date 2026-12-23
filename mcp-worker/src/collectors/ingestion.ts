@@ -1,3 +1,4 @@
+import { isExactTimestamp } from "../timestamp.ts";
 import {
 	createBlackboardScopeResolver,
 	trustedBlackboardWorks,
@@ -341,7 +342,7 @@ export class CollectorIngestor {
 
 	ingest(result: CollectorResult): CollectorIngestionResult {
 		if (result.schema_version !== 1) throw new Error("unsupported_collector_schema_version");
-		if (!result.source.source_id || !Number.isFinite(Date.parse(result.observed_at)))
+		if (!result.source.source_id || !isExactTimestamp(result.observed_at))
 			throw new Error("invalid_collector_result");
 		if (!this.writeBudget)
 			return this.storage.transactionSync(() => this.ingestTransaction(result));

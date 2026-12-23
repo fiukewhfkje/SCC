@@ -1,3 +1,4 @@
+import { isExactTimestamp } from "./timestamp.ts";
 import { payloadProfile } from "./performance.ts";
 import { buildPlanningResponse } from "./planning-selection.ts";
 import {
@@ -696,16 +697,8 @@ function isoTimestamp(value: string | null | undefined, field: string): string |
 
 function exactIsoTimestamp(value: unknown, field: string): string | null {
 	if (value === null) return null;
-	const text = String(value ?? "").trim();
-	if (
-		!/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?::[0-9]{2}(?:\.[0-9]{1,9})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})$/.test(
-			text,
-		) ||
-		!Number.isFinite(Date.parse(text)) ||
-		new Date(`${text.slice(0, 10)}T12:00:00Z`).toISOString().slice(0, 10) !==
-			text.slice(0, 10) ||
-		Number(text.slice(11, 13)) > 23
-	) {
+	const text = typeof value === "string" ? value.trim() : value;
+	if (!isExactTimestamp(text)) {
 		throw new Error(`${field} must be an exact ISO-8601 timestamp with a timezone`);
 	}
 	return new Date(text).toISOString();

@@ -41,6 +41,14 @@ function healthyInput(overrides = {}) {
 	};
 }
 
+test("observation times require a real calendar date and explicit time zone", async () => {
+	for (const observed_at of ["2026-02-29T12:00:00Z", "2026-11-01T01:30:00", "12/22/2026"]) {
+		const input = healthyInput({ observed_at });
+		input.health.observed_at = observed_at;
+		await assert.rejects(createCollectorResult(input), /observed_at_must_be_iso_date/);
+	}
+});
+
 test("normalizes item order and produces a stable semantic fingerprint", async () => {
 	const first = await createCollectorResult(healthyInput());
 	const second = await createCollectorResult(

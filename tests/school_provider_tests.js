@@ -33,6 +33,11 @@ const bridgeCollector = loadHooks(path.join(root, 'SCC_Lite_Bridge.gs'), 'SCC_LI
     }),
   },
 });
+for (const field of ['source_id', 'section_id', 'file_id', 'source_type']) {
+  const target = {source_id: 'school-source', section_id: 'physics-section', file_id: 'teacher-file', source_type: 'DOC'};
+  target[field] = [target[field]];
+  assert.throws(() => bridgeCollector.collectSource(target), /Invalid collect_source target/);
+}
 const bridgePayload = JSON.parse(JSON.stringify(bridgeCollector.collectSource({
   source_id: 'school-source',
   section_id: 'physics-section',

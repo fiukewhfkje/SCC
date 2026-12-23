@@ -1,3 +1,4 @@
+import { isExactTimestamp } from "../timestamp.ts";
 export const COLLECTOR_RESULT_SCHEMA_VERSION = 1 as const;
 
 export type CollectorProvider =
@@ -106,10 +107,6 @@ export async function semanticFingerprint(value: unknown): Promise<string> {
 	return bytesToHex(digest);
 }
 
-function assertIsoDate(value: string, label: string): void {
-	if (!value || Number.isNaN(Date.parse(value))) throw new Error(`${label}_must_be_iso_date`);
-}
-
 function validSourceOrder(value: unknown): value is number[] {
 	return (
 		Array.isArray(value) &&
@@ -151,7 +148,7 @@ function normalizeItems(items: CollectorItem[]): CollectorItem[] {
 }
 
 export async function createCollectorResult(input: CollectorResultInput): Promise<CollectorResult> {
-	assertIsoDate(input.observed_at, "observed_at");
+	if (!isExactTimestamp(input.observed_at)) throw new Error("observed_at_must_be_iso_date");
 	if (input.health.observed_at !== input.observed_at)
 		throw new Error("health_observation_mismatch");
 	if (!input.source.source_id || !input.source.scope_id || !input.source.source_type)

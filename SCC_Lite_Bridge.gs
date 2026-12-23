@@ -70,11 +70,11 @@ function doPost(e) {
 }
 
 function bridgeCollectSource_(target) {
-  var sourceId = String(target.source_id || '');
-  var sectionId = String(target.section_id || '');
-  var fileId = String(target.file_id || '');
-  var sourceType = String(target.source_type || '').toUpperCase();
-  if (!sourceId || !sectionId || !/^[A-Za-z0-9_-]{5,200}$/.test(fileId) ||
+  var fileId = target.file_id;
+  var sourceType = typeof target.source_type === 'string' ? target.source_type.toUpperCase() : '';
+  if (typeof target.source_id !== 'string' || !target.source_id.trim() ||
+      typeof target.section_id !== 'string' || !target.section_id.trim() ||
+      typeof fileId !== 'string' || !/^[A-Za-z0-9_-]{5,200}$/.test(fileId) ||
       ['DOC', 'SHEET'].indexOf(sourceType) === -1) {
     throw new Error('Invalid collect_source target.');
   }

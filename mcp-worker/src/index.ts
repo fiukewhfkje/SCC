@@ -687,7 +687,8 @@ export async function handleQuickCapture(request: Request, env: SccEnv): Promise
 	)
 		return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
 	const contentLength = Number(request.headers.get("content-length") || 0);
-	if (contentLength > 8_192)
+	const maxCaptureBytes = 32_768;
+	if (contentLength > maxCaptureBytes)
 		return Response.json({ ok: false, error: "Request body is too large" }, { status: 413 });
 	let body: {
 		raw_text?: unknown;
@@ -698,16 +699,21 @@ export async function handleQuickCapture(request: Request, env: SccEnv): Promise
 		due_at?: string;
 	};
 	try {
-		const bodyText = await request.text();
-		if (bodyText.length > 8_192)
+		const bodyText = await readBoundedText(
+			new Response(request.body),
+			maxCaptureBytes,
+			request.signal,
+			maxCaptureBytes,
+		);
+		const parsed = JSON.parse(bodyText);
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
+		body = parsed as typeof body;
+	} catch (error) {
+		if (error instanceof ResponseTooLargeError)
 			return Response.json(
 				{ ok: false, error: "Request body is too large" },
 				{ status: 413 },
 			);
-		const parsed = JSON.parse(bodyText);
-		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
-		body = parsed as typeof body;
-	} catch {
 		return Response.json(
 			{ ok: false, error: "A JSON request body is required" },
 			{ status: 400 },
@@ -725,7 +731,13 @@ export async function handleQuickCapture(request: Request, env: SccEnv): Promise
 		return Response.json({ ok: false, error: "captured_at is invalid" }, { status: 400 });
 	if (typeof body.captured_at === "string" && body.captured_at.length > 80)
 		return Response.json({ ok: false, error: "captured_at is invalid" }, { status: 400 });
-	const source = typeof body.source === "string" ? body.source.trim() : "school-capture";
+	if (body.timezone !== undefined && typeof body.timezone !== "string")
+		return Response.json({ ok: false, error: "timezone is invalid" }, { status: 400 });
+	if (body.due_at != null && typeof body.due_at !== "string")
+		return Response.json({ ok: false, error: "due_at is invalid" }, { status: 400 });
+	if (body.source !== undefined && typeof body.source !== "string")
+		return Response.json({ ok: false, error: "source is invalid" }, { status: 400 });
+	const source = body.source?.trim() ?? "school-capture";
 	if (!source || source.length > 80)
 		return Response.json({ ok: false, error: "source is invalid" }, { status: 400 });
 	const mutationId =
@@ -1218,36 +1230,28 @@ function authorizationServerMetadata(request: Request): Response {
 	});
 }
 
-function isAllowedClientId(clientId: string): boolean {
+function chatGptUrl(value: string): URL | null {
 	try {
-		const url = new URL(clientId);
-		return (
-			url.protocol === "https:" &&
-			(url.hostname === "chatgpt.com" ||
-				url.hostname.endsWith(".chatgpt.com") ||
-				url.hostname === "chat.openai.com")
-		);
-	} catch (_error) {
-		return false;
+		const url = new URL(value);
+		if (url.protocol !== "https:" || url.port || url.username || url.password || url.hash)
+			return null;
+		return url.hostname === "chatgpt.com" ||
+			url.hostname.endsWith(".chatgpt.com") ||
+			url.hostname === "chat.openai.com"
+			? url
+			: null;
+	} catch {
+		return null;
 	}
 }
 
 function isAllowedRedirectUri(redirectUri: string): boolean {
-	try {
-		const url = new URL(redirectUri);
-		if (url.protocol !== "https:") return false;
-		const chatHost =
-			url.hostname === "chatgpt.com" ||
-			url.hostname.endsWith(".chatgpt.com") ||
-			url.hostname === "chat.openai.com";
-		if (!chatHost) return false;
-		return (
-			url.pathname === "/connector_platform_oauth_redirect" ||
-			url.pathname.startsWith("/connector/oauth/")
-		);
-	} catch (_error) {
-		return false;
-	}
+	const url = chatGptUrl(redirectUri);
+	return (
+		!!url &&
+		(url.pathname === "/connector_platform_oauth_redirect" ||
+			url.pathname.startsWith("/connector/oauth/"))
+	);
 }
 
 function htmlEscape(value: string): string {
@@ -1291,7 +1295,7 @@ export function validateAuthorizeParameters(
 ): string | null {
 	const clientId = parameters.get("client_id") || "";
 	const redirectUri = parameters.get("redirect_uri") || "";
-	if (!isAllowedClientId(clientId)) return "Unsupported OAuth client.";
+	if (!chatGptUrl(clientId)) return "Unsupported OAuth client.";
 	if (!isAllowedRedirectUri(redirectUri)) return "Unsupported redirect URI.";
 	if (parameters.get("response_type") !== "code") return "response_type=code is required.";
 	if (parameters.get("code_challenge_method") !== "S256" || !parameters.get("code_challenge"))
@@ -1389,6 +1393,7 @@ async function handleAuthorize(
 	if (request.method === "GET") return renderAuthorizationForm(parameters, agent);
 
 	if (
+		!env.SCC_MCP_LOGIN_SECRET ||
 		!(await constantTimeStringEqual(
 			parameters.get("login_secret") || "",
 			env.SCC_MCP_LOGIN_SECRET,
@@ -1423,6 +1428,12 @@ async function handleAuthorize(
 	});
 }
 
+function validOAuthExpiry(exp: unknown): boolean {
+	return (
+		typeof exp === "number" && Number.isSafeInteger(exp) && exp > Math.floor(Date.now() / 1000)
+	);
+}
+
 async function handleToken(
 	request: Request,
 	env: SccEnv,
@@ -1441,7 +1452,7 @@ async function handleToken(
 		if (
 			!payload ||
 			payload.typ !== "refresh" ||
-			Number(payload.exp) <= Math.floor(Date.now() / 1000) ||
+			!validOAuthExpiry(payload.exp) ||
 			payload.aud !== resource
 		) {
 			return jsonResponse({ error: "invalid_grant" }, 400);
@@ -1452,7 +1463,7 @@ async function handleToken(
 	if (grantType !== "authorization_code") return badOAuthRequest("Unsupported grant_type.");
 	const code = parameters.get("code") || "";
 	const payload = await verifyOAuthPayload(code, env.SCC_OAUTH_SIGNING_SECRET);
-	if (!payload || payload.typ !== "code" || Number(payload.exp) <= Math.floor(Date.now() / 1000))
+	if (!payload || payload.typ !== "code" || !validOAuthExpiry(payload.exp))
 		return jsonResponse({ error: "invalid_grant" }, 400);
 	if (
 		payload.client_id !== parameters.get("client_id") ||
@@ -1517,7 +1528,7 @@ export async function authenticateRequest(
 	if (
 		!payload ||
 		payload.typ !== "access" ||
-		Number(payload.exp) <= Math.floor(Date.now() / 1000) ||
+		!validOAuthExpiry(payload.exp) ||
 		payload.aud !== resourceUrl(request, env)
 	)
 		return null;
