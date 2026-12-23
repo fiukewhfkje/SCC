@@ -173,7 +173,7 @@ test("bridge incomplete/truncated payload is never an authoritative success", as
 test("Apps Script rejects oversized extraction and retains actual link destinations", () => {
 	const context = vm.createContext({});
 	vm.runInContext(
-		readFileSync(new URL("../../SCC_Lite_Bridge.gs", import.meta.url), "utf8"),
+		readFileSync(new URL("../../SCC_Bridge.gs", import.meta.url), "utf8"),
 		context,
 	);
 	const target = {

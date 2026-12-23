@@ -1,4 +1,4 @@
-# SCC Lite SQLite Migration — Phase 4 Local Shadow Read
+# SCC SQLite Migration — Phase 4 Local Shadow Read
 
 ## Status and boundary
 

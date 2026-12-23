@@ -235,7 +235,7 @@ for (const name of Object.values(SCC_TOOL_NAMES)) {
 			assert.ok(outputSchemas[name].safeParse(result.structuredContent).success);
 			assert.throws(() => JSON.parse(result.content[0].text));
 			const failure = formatToolResult(name, {
-				error: "SCC Lite write permission is missing.",
+				error: "SCC write permission is missing.",
 			});
 			assert.equal(failure.structuredContent.issues[0].code, "PERMISSION_DENIED");
 			assert.ok(outputSchemas[name].safeParse(failure.structuredContent).success);

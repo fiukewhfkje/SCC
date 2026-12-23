@@ -320,7 +320,7 @@ export const CHECK_INTEGRITY_TOOL_DESCRIPTION =
 	"Run a bounded read-only integrity audit of the additive college LMS model, first-class manual tasks, and canonical teacher-source structure. It reports duplicate work/evidence IDs, duplicate candidates, orphaned manual state/evidence, invalid course references, unresolved reconciliation, unlinked ICS events, source conflicts, stale Blackboard ICS sources, malformed or orphaned manual-task state, and malformed dated or source-level document structure. Ordinary due-date disagreements are planning warnings and do not fail the audit. Healthy manual tasks do not require Evidence or Reconciliation. It never repairs or deletes rows.";
 
 export const DIAGNOSE_SYSTEM_TOOL_DESCRIPTION =
-	"DEBUGGING ONLY: ordinary homework/planning questions use the primary planning read, normally once. Use this for an actual SCC health problem, not to verify homework evidence. Run one comprehensive, bounded, read-only SCC Lite health diagnostic across canonical SQLite authority and integrity, read-path retirement boundaries, collectors, the SCHOOL bridge, scheduler/TTL/retries, write-budget breaker and alerting, reconciliation, safe auth metadata, deployment configuration, performance evidence, and write amplification. It never repairs, refreshes providers, mutates health or counters, emits alerts, changes alarms, runs migrations, or deploys anything.";
+	"DEBUGGING ONLY: ordinary homework/planning questions use the primary planning read, normally once. Use this for an actual SCC health problem, not to verify homework evidence. Run one comprehensive, bounded, read-only SCC health diagnostic across canonical SQLite authority and integrity, read-path retirement boundaries, collectors, the SCHOOL bridge, scheduler/TTL/retries, write-budget breaker and alerting, reconciliation, safe auth metadata, deployment configuration, performance evidence, and write amplification. It never repairs, refreshes providers, mutates health or counters, emits alerts, changes alarms, runs migrations, or deploys anything.";
 
 export const QUERY_DATABASE_READONLY_TOOL_DESCRIPTION =
 	"FORENSIC/DEBUGGING ACCESS: ordinary homework/planning questions use the primary planning read, normally once. Do not use SQL as a routine follow-up when required evidence is already present. Run one bounded, read-only SQL statement against the entire canonical SCC SQLite database for debugging. It can inspect every table or view, sqlite_schema, SELECT and WITH queries, EXPLAIN QUERY PLAN, and an explicit set of read-only PRAGMAs. Writes, transactions, writable PRAGMAs, and stacked statements are rejected before execution, and SQLite's compiled statement plan is checked for persistent-write opcodes.";
@@ -1097,7 +1097,7 @@ export async function getProductionContext(
 			status: "DEGRADED",
 			warnings: [
 				{
-					course_name: "SCC Lite",
+					course_name: "SCC",
 					section_id: "",
 					status: "UNAVAILABLE",
 					warning_code: "source_health_summary_unavailable",
@@ -1280,7 +1280,7 @@ function renderAuthorizationForm(parameters: URLSearchParams, agent = false): Re
 		)
 		.join("");
 	return new Response(
-		`<!doctype html><html><head><meta charset="utf-8"><title>SCC Lite sign in</title></head><body><main><h1>SCC Lite</h1><p>${agent ? "Authorize SCC planning and user-confirmed changes." : "Authorize ChatGPT to read your school context and update your completion overlay."}</p><form method="post" action="${agent ? "/agent/oauth/authorize" : "/oauth/authorize"}">${hidden}<label>Sign-in secret <input type="password" name="login_secret" autocomplete="current-password" required></label><button type="submit">Authorize</button></form></main></body></html>`,
+		`<!doctype html><html><head><meta charset="utf-8"><title>SCC sign in</title></head><body><main><h1>SCC</h1><p>${agent ? "Authorize SCC planning and user-confirmed changes." : "Authorize ChatGPT to read your school context and update your completion overlay."}</p><form method="post" action="${agent ? "/agent/oauth/authorize" : "/oauth/authorize"}">${hidden}<label>Sign-in secret <input type="password" name="login_secret" autocomplete="current-password" required></label><button type="submit">Authorize</button></form></main></body></html>`,
 		{ headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } },
 	);
 }
@@ -1399,7 +1399,7 @@ async function handleAuthorize(
 			env.SCC_MCP_LOGIN_SECRET,
 		))
 	) {
-		return new Response("SCC Lite authorization failed.", {
+		return new Response("SCC authorization failed.", {
 			status: 401,
 			headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
 		});
@@ -1649,19 +1649,19 @@ const toolAuthWrite = {
 
 export function createServer(env: SccEnv, principal: SccPrincipal) {
 	const server = new McpServer(
-		{ name: "SCC Lite MCP", version: SCC_CONTRACT_REVISION },
+		{ name: "SCC MCP", version: SCC_CONTRACT_REVISION },
 		{ instructions: contextInstructions() },
 	);
 	setToolExecutionPolicy(server, { caller: principal.sub, scheduled: principal.scheduled });
 	const manualTaskToolHandler =
 		(operation: ManualTaskMutationOperation) => async (input: Record<string, unknown>) => {
 			if (!hasScope(principal, WRITE_SCOPE))
-				return domainFailure("SCC Lite write permission is missing.");
+				return domainFailure("SCC write permission is missing.");
 			try {
 				const result = await runManualTaskMutation(env, operation, input, principal.sub);
 				return domainResult(result);
 			} catch (error) {
-				return domainFailure(`SCC Lite ${operation} failed: ${safeErrorMessage(error)}`);
+				return domainFailure(`SCC ${operation} failed: ${safeErrorMessage(error)}`);
 			}
 		};
 
@@ -1673,7 +1673,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 			description: DIAGNOSE_SYSTEM_TOOL_DESCRIPTION,
 			inputSchema: z.object({ view: z.enum(["summary", "detailed"]).default("summary") }),
 			annotations: {
-				title: "Diagnose SCC Lite System",
+				title: "Diagnose SCC System",
 				readOnlyHint: true,
 				destructiveHint: false,
 				idempotentHint: true,
@@ -1683,12 +1683,12 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 		}),
 		async ({ view }) => {
 			if (!hasScope(principal, READ_SCOPE))
-				return domainFailure("SCC Lite read permission is missing.");
+				return domainFailure("SCC read permission is missing.");
 			try {
 				const report = await getSystemDiagnostic(env);
 				return domainResult(view === "detailed" ? report : fastDiagnostic(report));
 			} catch (error) {
-				return domainFailure(`SCC Lite diagnose_system failed: ${safeErrorMessage(error)}`);
+				return domainFailure(`SCC diagnose_system failed: ${safeErrorMessage(error)}`);
 			}
 		},
 	);
@@ -1724,7 +1724,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 					.describe("Optional YYYY-MM-DD end of the nearby source-anchor window."),
 			}),
 			annotations: {
-				title: "SCC Lite Context",
+				title: "SCC Context",
 				readOnlyHint: true,
 				destructiveHint: false,
 				idempotentHint: true,
@@ -1734,7 +1734,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 		}),
 		async ({ from, to, include_history, view }) => {
 			if (!hasScope(principal, READ_SCOPE))
-				return domainFailure("SCC Lite read permission is missing.");
+				return domainFailure("SCC read permission is missing.");
 			try {
 				const context = await getProductionContext(
 					env,
@@ -1750,7 +1750,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 						: context,
 				);
 			} catch (error) {
-				return domainFailure(`SCC Lite context failed: ${safeErrorMessage(error)}`);
+				return domainFailure(`SCC context failed: ${safeErrorMessage(error)}`);
 			}
 		},
 	);
@@ -1776,13 +1776,13 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 		}),
 		async ({ sql, max_rows }) => {
 			if (!hasScope(principal, READ_SCOPE))
-				return domainFailure("SCC Lite read permission is missing.");
+				return domainFailure("SCC read permission is missing.");
 			try {
 				const result = await querySqliteDatabaseReadonly(env, sql, max_rows);
 				return domainResult(result);
 			} catch (error) {
 				return domainFailure(
-					`SCC Lite query_database_readonly failed: ${safeErrorMessage(error)}`,
+					`SCC query_database_readonly failed: ${safeErrorMessage(error)}`,
 				);
 			}
 		},
@@ -1853,7 +1853,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 		}),
 		async (input) => {
 			if (!hasScope(principal, WRITE_SCOPE))
-				return domainFailure("SCC Lite write permission is missing.");
+				return domainFailure("SCC write permission is missing.");
 			try {
 				const workerStartedAtMs = Date.now();
 				const request = await prepareManualDoneRequest(input);
@@ -1866,7 +1866,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 				);
 				return domainResult(result);
 			} catch (error) {
-				return domainFailure(`SCC Lite mark_done failed: ${safeErrorMessage(error)}`);
+				return domainFailure(`SCC mark_done failed: ${safeErrorMessage(error)}`);
 			}
 		},
 	);
@@ -1877,7 +1877,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 		() => ({
 			policy: { kind: "user_write", scheduled_allowed: false },
 			description:
-				"Undo SCC Lite manual completion by setting ManualDone false. With clear_equivalence, remove the mistaken equivalence and inherited completion while preserving direct completion; done may remain true. Use only for explicit user undo or equivalence correction. This does not undo a Schoology submission.",
+				"Undo SCC manual completion by setting ManualDone false. With clear_equivalence, remove the mistaken equivalence and inherited completion while preserving direct completion; done may remain true. Use only for explicit user undo or equivalence correction. This does not undo a Schoology submission.",
 			inputSchema: z.object({
 				clear_equivalence: z
 					.boolean()
@@ -1927,7 +1927,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 		}),
 		async (input) => {
 			if (!hasScope(principal, WRITE_SCOPE))
-				return domainFailure("SCC Lite write permission is missing.");
+				return domainFailure("SCC write permission is missing.");
 			try {
 				const result = await runAuthoritativeManualMutation(
 					env,
@@ -1938,7 +1938,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 				);
 				return domainResult(result);
 			} catch (error) {
-				return domainFailure(`SCC Lite unmark_done failed: ${safeErrorMessage(error)}`);
+				return domainFailure(`SCC unmark_done failed: ${safeErrorMessage(error)}`);
 			}
 		},
 	);
@@ -1998,7 +1998,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 		}),
 		async (input) => {
 			if (!hasScope(principal, WRITE_SCOPE))
-				return domainFailure("SCC Lite write permission is missing.");
+				return domainFailure("SCC write permission is missing.");
 			try {
 				const result = await runAuthoritativeManualMutation(
 					env,
@@ -2009,7 +2009,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 				);
 				return domainResult(result);
 			} catch (error) {
-				return domainFailure(`SCC Lite set_manual_note failed: ${safeErrorMessage(error)}`);
+				return domainFailure(`SCC set_manual_note failed: ${safeErrorMessage(error)}`);
 			}
 		},
 	);
@@ -2293,7 +2293,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 		}),
 		async (input) => {
 			if (!hasScope(principal, WRITE_SCOPE))
-				return domainFailure("SCC Lite write permission is missing.");
+				return domainFailure("SCC write permission is missing.");
 			try {
 				return domainResult(
 					await runCoursePlanImport(
@@ -2308,7 +2308,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 				);
 			} catch (error) {
 				return domainFailure(
-					`SCC Lite import_course_plan failed: ${safeErrorMessage(error)}`,
+					`SCC import_course_plan failed: ${safeErrorMessage(error)}`,
 				);
 			}
 		},
@@ -2354,7 +2354,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 		}),
 		async (input) => {
 			if (!hasScope(principal, WRITE_SCOPE))
-				return domainFailure("SCC Lite write permission is missing.");
+				return domainFailure("SCC write permission is missing.");
 			try {
 				const members = await Promise.all(
 					input.members.map(async (member) => {
@@ -2384,7 +2384,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 				);
 			} catch (error) {
 				return domainFailure(
-					`SCC Lite link_equivalence failed: ${safeErrorMessage(error)}`,
+					`SCC link_equivalence failed: ${safeErrorMessage(error)}`,
 				);
 			}
 		},
@@ -2444,7 +2444,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 		}),
 		async (input) => {
 			if (!hasScope(principal, WRITE_SCOPE))
-				return domainFailure("SCC Lite write permission is missing.");
+				return domainFailure("SCC write permission is missing.");
 			try {
 				const { item_key: _completionKey, ...request } = await prepareManualDoneRequest({
 					...input,
@@ -2460,7 +2460,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 					),
 				);
 			} catch (error) {
-				return domainFailure(`SCC Lite set_work_status failed: ${safeErrorMessage(error)}`);
+				return domainFailure(`SCC set_work_status failed: ${safeErrorMessage(error)}`);
 			}
 		},
 	);
@@ -2501,7 +2501,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 		}),
 		async (input) => {
 			if (!hasScope(principal, WRITE_SCOPE))
-				return domainFailure("SCC Lite write permission is missing.");
+				return domainFailure("SCC write permission is missing.");
 			try {
 				return domainResult(
 					await runAuthoritativeManualMutation(
@@ -2514,7 +2514,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 				);
 			} catch (error) {
 				return domainFailure(
-					`SCC Lite resolve_blackboard_due_conflict failed: ${safeErrorMessage(error)}`,
+					`SCC resolve_blackboard_due_conflict failed: ${safeErrorMessage(error)}`,
 				);
 			}
 		},
@@ -2544,12 +2544,12 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 		}),
 		async ({ course_id }) => {
 			if (!hasScope(principal, READ_SCOPE))
-				return domainFailure("SCC Lite read permission is missing.");
+				return domainFailure("SCC read permission is missing.");
 			try {
 				const integrity = await getSqliteIntegrity(env, course_id || "");
 				return domainResult(integrity);
 			} catch (error) {
-				return domainFailure(`SCC Lite check_integrity failed: ${safeErrorMessage(error)}`);
+				return domainFailure(`SCC check_integrity failed: ${safeErrorMessage(error)}`);
 			}
 		},
 	);
@@ -2573,12 +2573,12 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 		}),
 		async ({ force }) => {
 			if (!hasScope(principal, WRITE_SCOPE))
-				return domainFailure("SCC Lite write permission is missing.");
+				return domainFailure("SCC write permission is missing.");
 			try {
 				return domainResult(await refreshBlackboardIcs(env, force));
 			} catch (error) {
 				return domainFailure(
-					`SCC Lite refresh_blackboard_ics failed: ${safeErrorMessage(error)}`,
+					`SCC refresh_blackboard_ics failed: ${safeErrorMessage(error)}`,
 				);
 			}
 		},
@@ -2628,7 +2628,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 			}),
 			async (input) => {
 				if (!hasScope(principal, WRITE_SCOPE))
-					return domainFailure("SCC Lite write permission is missing.");
+					return domainFailure("SCC write permission is missing.");
 				try {
 					return domainResult(
 						await runAuthoritativeManualMutation(env, name, input, principal.sub),
@@ -2659,7 +2659,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 		async (input) =>
 			hasScope(principal, READ_SCOPE)
 				? domainResult(await changesSince(reader, env.SCC_OAUTH_SIGNING_SECRET, input))
-				: domainFailure("SCC Lite read permission is missing."),
+				: domainFailure("SCC read permission is missing."),
 	);
 	registerSccTool(
 		server,
@@ -2674,7 +2674,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 		async () =>
 			hasScope(principal, READ_SCOPE)
 				? domainResult(await agentHealth(reader))
-				: domainFailure("SCC Lite read permission is missing."),
+				: domainFailure("SCC read permission is missing."),
 	);
 	registerSccTool(
 		server,
@@ -2689,7 +2689,7 @@ export function createServer(env: SccEnv, principal: SccPrincipal) {
 		async () =>
 			hasScope(principal, READ_SCOPE)
 				? domainResult(await agentDiagnostics(reader, () => getSystemDiagnostic(env)))
-				: domainFailure("SCC Lite read permission is missing."),
+				: domainFailure("SCC read permission is missing."),
 	);
 
 	return server;
@@ -3485,7 +3485,7 @@ async function handleHomeGoogleAuthorizationCallback(
 		updated_at: new Date().toISOString(),
 	});
 	return new Response(
-		"SCC Lite HOME Google read-only authorization is complete. You may close this window.",
+		"SCC HOME Google read-only authorization is complete. You may close this window.",
 		{
 			headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
 		},

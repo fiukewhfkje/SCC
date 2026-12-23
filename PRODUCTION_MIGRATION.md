@@ -1,4 +1,4 @@
-# SCC Lite production migration handoff
+# SCC production migration handoff
 
 > Historical August 2026 migration record. Its Google storage architecture and deployment
 > instructions are retired. See [the current Worker guide](mcp-worker/README.md) and
@@ -6,8 +6,8 @@
 
 ## Production files
 
-- `SCC_Lite_Main.gs` is the HOME Apps Script. It owns recursive Schoology source discovery, current `SourceTargets`, `HomeSourceCache`, and the authenticated Apps Script API used by the Worker.
-- `SCC_Lite_Bridge.gs` is the SCHOOL Apps Script. It follows `SCHOOL`-owned `SourceTargets` and owns only `SchoolSourceCache`.
+- `SCC_Main.gs` is the HOME Apps Script. It owns recursive Schoology source discovery, current `SourceTargets`, `HomeSourceCache`, and the authenticated Apps Script API used by the Worker.
+- `SCC_Bridge.gs` is the SCHOOL Apps Script. It follows `SCHOOL`-owned `SourceTargets` and owns only `SchoolSourceCache`.
 - The production Worker is `/Users/developer/Documents/SCC-Lite/mcp-worker/src/index.ts`; its Wrangler project is `/Users/developer/Documents/SCC-Lite/mcp-worker`.
 
 The production Apps Script identities are existing projects and are updated in place: HOME `SCC Lite` is Script ID `HOME_APPS_SCRIPT_ID_PLACEHOLDER`; SCHOOL/Bridge `SCC Bridge V2` is Script ID `SCHOOL_BRIDGE_SCRIPT_ID_PLACEHOLDER`. Do not create a new Apps Script project or replace either deployment.

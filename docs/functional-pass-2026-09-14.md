@@ -1,4 +1,4 @@
-# SCC Lite assignment equivalence and future GENERAL todos
+# SCC assignment equivalence and future GENERAL todos
 
 These are separate features. ChatGPT owns semantic equivalence and natural-language timing. SQLite stores exact identities, explicit user state, and structured timestamps. There are no new provider calls, fuzzy title matching, embeddings, confidence scores, or capture heuristics.
 

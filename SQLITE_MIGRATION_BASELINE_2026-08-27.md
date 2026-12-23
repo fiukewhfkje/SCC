@@ -1,4 +1,4 @@
-# SCC Lite SQLite migration baseline — Phase 0 and Phase 1
+# SCC SQLite migration baseline — Phase 0 and Phase 1
 
 ## Scope and provenance
 

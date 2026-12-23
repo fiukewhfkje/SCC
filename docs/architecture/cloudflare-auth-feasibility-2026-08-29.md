@@ -1,8 +1,8 @@
 # Historical Cloudflare authentication feasibility spike
 
 > Historical certification artifact, completed August 29, 2026. It records an isolated experiment,
-> not a current SCC Lite deployment or operator runbook. The disposable Worker, Cron, grants, and
-> secrets were cleaned up. Final SCC Lite keeps the SCHOOL Apps Script read bridge; this document
+> not a current SCC deployment or operator runbook. The disposable Worker, Cron, grants, and
+> secrets were cleaned up. Final SCC keeps the SCHOOL Apps Script read bridge; this document
 > does not authorize moving providers or changing production authentication.
 
 ## Provenance and scope
@@ -74,7 +74,7 @@ not revoked during the recorded cleanup.
 
 The experiment classified the architecture as **partial: SCHOOL bridge required**. HOME Google and
 Schoology were viable Cloudflare-native inputs for the tested bounded paths; direct SCHOOL Google
-access remained blocked by institution policy. Final SCC Lite therefore correctly retained the
+access remained blocked by institution policy. Final SCC therefore correctly retained the
 authenticated SCHOOL Apps Script as a narrow read/permission boundary. Any future provider move is
 a separate product and security decision requiring fresh policy approval, scope review, quota
 qualification, and production certification.

@@ -484,7 +484,7 @@ test("MCP registration exposes exactly one comprehensive read-only diagnostic to
 	assert.equal(SCC_TOOL_NAMES.DIAGNOSE_SYSTEM, "diagnose_system");
 	const source = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
 	assert.match(source, /SCC_TOOL_NAMES\.DIAGNOSE_SYSTEM/);
-	assert.match(source, /title: "Diagnose SCC Lite System"[\s\S]*?readOnlyHint: true/);
+	assert.match(source, /title: "Diagnose SCC System"[\s\S]*?readOnlyHint: true/);
 	assert.match(
 		source,
 		/domainResult\(view === "detailed" \? report : fastDiagnostic\(report\)\)/,

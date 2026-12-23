@@ -1,4 +1,4 @@
-# SCC Lite SQLite migration — Phase 2 backfill and parity
+# SCC SQLite migration — Phase 2 backfill and parity
 
 ## Scope and production authority
 

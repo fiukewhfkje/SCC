@@ -1,4 +1,4 @@
-# SCC Lite endgame architecture audit — 2026-09-08
+# SCC endgame architecture audit — 2026-09-08
 
 Historical audit: the native Watch app and backend dictation service were retired
 in October 2026. Current Watch capture uses [Muse](remote-agents.md#muse-interactive-capture-from-whatsapp).

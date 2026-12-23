@@ -1,4 +1,4 @@
-# SCC Lite semantic reliability certification — 2026-09-09
+# SCC semantic reliability certification — 2026-09-09
 
 **Recommendation: FREEZE for the accepted bounded evaluation corpus.** All declared
 deterministic preservation obligations and structured Astra-session selections pass,
@@ -14,7 +14,7 @@ This is bounded certification, not a proof about every possible input or client.
 | First repair checkpoint | `c683860fc4ebfb6150170039120f3c9e38d889dd` |
 | Final validated implementation/corpus commit | `8f41ee2ce640fffad12e66ddc6714de914810184` |
 | Branch | `main`, pushed to origin |
-| Package version | `scc-lite-mcp` `0.0.0` |
+| Package version | `scc-mcp` `0.0.0` |
 | SQLite schema, before and after | 15; no migration |
 | MCP contract version | 2.0; additive evidence/linked-event metadata |
 | Baseline production Worker | `c037aa3f-36ff-4c32-9d70-ac53b181e229` |

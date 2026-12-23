@@ -1,4 +1,4 @@
-# SCC Lite collector refactor report
+# SCC collector refactor report
 
 Date: 2026-08-29
 

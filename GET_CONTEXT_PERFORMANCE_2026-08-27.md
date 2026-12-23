@@ -1,4 +1,4 @@
-# SCC Lite `get_context` performance and college retrieval
+# SCC `get_context` performance and college retrieval
 
 ## Regression reconstruction
 
@@ -26,7 +26,7 @@ The seven college table/system reads had median times totaling about 1.41 second
 
 - Removed the duplicate `sccEnsureLmsWorkbook_` schema pass from the read-only hot path. Each table read still validates its own exact header and fails closed.
 - Included enabled Schoology course configuration in the main context response, eliminating the normal second Apps Script HTTP request.
-- Started production Schoology reads speculatively with the known fallback configuration. The result is reused only when the authoritative configuration matches; otherwise SCC Lite refetches the exact configured courses. No cache or stale result is introduced.
+- Started production Schoology reads speculatively with the known fallback configuration. The result is reused only when the authoritative configuration matches; otherwise SCC refetches the exact configured courses. No cache or stale result is introduced.
 - Built the college evidence index once, filtered work once, and measured Apps Script, Worker merge, serialization, and payload stages.
 - Kept the legacy high-school date window unchanged. If an active college course has no work in the requested range, its next three unfinished due items are returned with `selection_mode: NEAREST_UPCOMING`.
 - Returned one authoritative evidence record for ordinary non-conflicting items, full evidence for conflicts, embedded manual state only for returned work, and only relevant unresolved reconciliation plus summary counts.

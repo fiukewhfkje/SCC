@@ -1,4 +1,4 @@
-# SCC Lite planning payload reduction — 2026-09-09
+# SCC planning payload reduction — 2026-09-09
 
 ## Result
 

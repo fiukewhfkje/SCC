@@ -30,7 +30,7 @@ This adds no Schoology request, Apps Script request, source read, discovery pass
 
 The identical 1,000-iteration mocked production-path benchmark after the change measured median 0.136 ms, p95 0.301 ms, and mean 0.190 ms. The small decrease is ordinary run-to-run noise; there is no measurable processing regression. On the representative fixture, the static semantics expanded the JSON payload from 1,269 to 2,021 bytes. A 100,000-iteration serialization comparison measured 0.000550 ms before versus 0.000636 ms after per response, a roughly 0.000086 ms (0.086 microsecond) increase. No new processing timing stage was introduced.
 
-The fixture test asserts the same five upstream calls. Live before/after production measurements were subsequently collected through the existing authenticated SCC Lite connection; see the deployment continuation below.
+The fixture test asserts the same five upstream calls. Live before/after production measurements were subsequently collected through the existing authenticated SCC connection; see the deployment continuation below.
 
 ## Benchmark authentication continuation — 2026-08-26
 

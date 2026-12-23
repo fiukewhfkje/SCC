@@ -1,4 +1,4 @@
-# SCC Lite import discovery and parsing certification
+# SCC import discovery and parsing certification
 
 ## Verdict
 
@@ -11,7 +11,7 @@ The failures are fidelity failures, not merely availability or formatting observ
 - Audit date: 2026-08-30, America/New_York.
 - Production Worker deployment: `dcc162df-3454-4b25-912e-4f8c313b4961`.
 - Deployment tag/message verified read-only with `wrangler deployments list`: `diagnostic-fix-b7e568b`, code candidate `b7e568b5adb75f8ad758fa03d09859c7bc5d8159`, deployed 2026-08-30T03:58:42Z.
-- Production MCP server: SCC Lite MCP `2.0.0`.
+- Production MCP server: SCC MCP `2.0.0`.
 - Canonical read authority: SQLite; canonical write authority: SQLite primary with Google outbox.
 - SQLite application schema: version 6, six migrations.
 - Production integrity snapshot: 211 canonical/active work items, 434 evidence rows, 249 active evidence rows, no orphan IDs, no unresolved reconciliation, and two resolved source conflicts.

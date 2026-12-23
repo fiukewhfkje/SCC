@@ -6,8 +6,8 @@ cd "$project_dir"
 
 ./benchmark --self-test
 node --test tests/*_tests.js
-node --check < SCC_Lite_Main.gs
-node --check < SCC_Lite_Bridge.gs
+node --check < SCC_Main.gs
+node --check < SCC_Bridge.gs
 node --check < SCC_Quick_Capture.gs
 
 cd mcp-worker

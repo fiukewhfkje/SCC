@@ -1,4 +1,4 @@
-# SCC Lite SQLite migration Phase 3
+# SCC SQLite migration Phase 3
 
 Phase 3 keeps every user-visible read and write Google-authoritative while continuously mirroring the normalized Google result into the existing `SccDurableObject`. It does not add a shadow `get_context`, a SQLite read cutover, or a SQLite-first write.
 

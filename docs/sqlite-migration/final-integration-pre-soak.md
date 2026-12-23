@@ -1,4 +1,4 @@
-# SCC Lite final-integration pre-soak report
+# SCC final-integration pre-soak report
 
 This report records the completed final integration and the new production soak baseline. Provider/source freshness is treated separately from structural canonical integrity. The pre-deploy Blackboard condition was source-degraded under the old PT4H policy; canonical SQLite was intact, so it was not a deployment blocker.
 

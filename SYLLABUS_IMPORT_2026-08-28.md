@@ -1,8 +1,8 @@
-# SCC Lite structured syllabus/course-plan import
+# SCC structured syllabus/course-plan import
 
 ## Boundary and workflow
 
-ChatGPT reads the uploaded PDF. It interprets tables, prose, headings, footnotes, inherited dates, and relationships; it must ask the user about any genuine semantic ambiguity before it constructs an import proposal. SCC Lite never receives the PDF bytes and contains no natural-language syllabus parser.
+ChatGPT reads the uploaded PDF. It interprets tables, prose, headings, footnotes, inherited dates, and relationships; it must ask the user about any genuine semantic ambiguity before it constructs an import proposal. SCC never receives the PDF bytes and contains no natural-language syllabus parser.
 
 The existing `import_course_plan` MCP tool now has two modes:
 

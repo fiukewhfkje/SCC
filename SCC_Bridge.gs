@@ -1,5 +1,5 @@
 /** SCHOOL-account read-only provider bridge. Cloudflare owns scheduling and SQLite ingestion. */
-var SCC_LITE_BRIDGE = Object.freeze({
+var SCC_BRIDGE = Object.freeze({
   TIMEZONE: 'America/New_York',
   MAX_ROWS: 2000,
   MAX_COLUMNS: 200,
@@ -86,14 +86,14 @@ function bridgeCollectSource_(target) {
   };
   var responseChars = JSON.stringify(result).length;
   function checkResponseSize() {
-    if (responseChars > SCC_LITE_BRIDGE.MAX_RESPONSE_CHARS) {
+    if (responseChars > SCC_BRIDGE.MAX_RESPONSE_CHARS) {
       throw new Error('Source response limit exceeded; incomplete extraction.');
     }
   }
   function addBlock(block, index) {
-    if (index >= SCC_LITE_BRIDGE.MAX_ROWS) throw new Error('Source block limit exceeded; incomplete extraction.');
+    if (index >= SCC_BRIDGE.MAX_ROWS) throw new Error('Source block limit exceeded; incomplete extraction.');
     var cells = Array.isArray(block.cells) ? block.cells : null;
-    if (cells && cells.length > SCC_LITE_BRIDGE.MAX_COLUMNS) throw new Error('Source cell limit exceeded; incomplete extraction.');
+    if (cells && cells.length > SCC_BRIDGE.MAX_COLUMNS) throw new Error('Source cell limit exceeded; incomplete extraction.');
     var content = cells ? {cells: cells} : {text: String(block.text || '')};
     if (cells ? !cells.length : !content.text) return;
     var item = {
@@ -189,11 +189,11 @@ function bridgeExtractSheet_(fileId, addBlock) {
     var lastColumn = sheet.getLastColumn();
     if (!lastRow || !lastColumn) return;
     scannedRows += lastRow;
-    if (scannedRows > SCC_LITE_BRIDGE.MAX_ROWS) throw new Error('Source row limit exceeded; incomplete extraction.');
-    if (lastColumn > SCC_LITE_BRIDGE.MAX_COLUMNS) throw new Error('Source cell limit exceeded; incomplete extraction.');
+    if (scannedRows > SCC_BRIDGE.MAX_ROWS) throw new Error('Source row limit exceeded; incomplete extraction.');
+    if (lastColumn > SCC_BRIDGE.MAX_COLUMNS) throw new Error('Source cell limit exceeded; incomplete extraction.');
     var sheetName = sheet.getName();
     var dateColumns = Math.min(lastColumn, 3);
-    var batchRows = Math.floor(SCC_LITE_BRIDGE.SHEET_BATCH_CELLS / lastColumn);
+    var batchRows = Math.floor(SCC_BRIDGE.SHEET_BATCH_CELLS / lastColumn);
     for (var firstRow = 1; firstRow <= lastRow; firstRow += batchRows) {
       var rowCount = Math.min(batchRows, lastRow - firstRow + 1);
       var range = sheet.getRange(firstRow, 1, rowCount, lastColumn);
@@ -220,7 +220,7 @@ function bridgeExtractSheet_(fileId, addBlock) {
 }
 
 function bridgeDateKeyFromValue_(value) {
-  if (Object.prototype.toString.call(value) === '[object Date]') return isNaN(value.getTime()) ? '' : Utilities.formatDate(value, SCC_LITE_BRIDGE.TIMEZONE, 'yyyy-MM-dd');
+  if (Object.prototype.toString.call(value) === '[object Date]') return isNaN(value.getTime()) ? '' : Utilities.formatDate(value, SCC_BRIDGE.TIMEZONE, 'yyyy-MM-dd');
   var text = String(value || '').trim();
   return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : '';
 }
@@ -230,4 +230,4 @@ function bridgeSanitizeError_(error) {
   return message.replace(/https?:\/\/\S+/gi, '[URL]').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').slice(0, 180);
 }
 
-var SCC_LITE_BRIDGE_TEST_HOOKS = {doPost: doPost, collectSource: bridgeCollectSource_};
+var SCC_BRIDGE_TEST_HOOKS = {doPost: doPost, collectSource: bridgeCollectSource_};

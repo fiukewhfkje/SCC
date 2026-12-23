@@ -1,4 +1,4 @@
-# SCC Lite maintenance freeze
+# SCC maintenance freeze
 
 Audit performed September 14, 2026 (final live verification September 15 UTC). **No production runtime change or deployment. No unexplained reliability failures remain.** Only the live checker, its new unit tests, and this report changed; frozen reliability fixtures are byte-for-byte unchanged.
 

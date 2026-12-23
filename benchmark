@@ -15,22 +15,22 @@ function localCredentials(credentialsPath = DEFAULT_CREDENTIALS_PATH) {
 		metadata = fs.lstatSync(credentialsPath);
 	} catch (error) {
 		if (error?.code === "ENOENT") return {};
-		throw new Error("Could not inspect the existing SCC Lite credential store");
+		throw new Error("Could not inspect the existing SCC credential store");
 	}
 	if (!metadata.isFile() || metadata.isSymbolicLink()) {
-		throw new Error("The existing SCC Lite credential store must be a regular file");
+		throw new Error("The existing SCC credential store must be a regular file");
 	}
 	if (process.platform !== "win32" && (metadata.mode & 0o077) !== 0) {
-		throw new Error("The existing SCC Lite credential store must not be accessible by group or other users");
+		throw new Error("The existing SCC credential store must not be accessible by group or other users");
 	}
 	let parsed;
 	try {
 		parsed = JSON.parse(fs.readFileSync(credentialsPath, "utf8"));
 	} catch {
-		throw new Error("The existing SCC Lite credential store is not valid JSON");
+		throw new Error("The existing SCC credential store is not valid JSON");
 	}
 	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-		throw new Error("The existing SCC Lite credential store must contain a JSON object");
+		throw new Error("The existing SCC credential store must contain a JSON object");
 	}
 	return parsed;
 }
@@ -214,7 +214,7 @@ function createMcpClient(endpoint, token, { versionOverride } = {}) {
 			const result = await post("initialize", {
 				protocolVersion: "2025-06-18",
 				capabilities: {},
-				clientInfo: { name: "scc-lite-benchmark", version: "1.0.0" },
+				clientInfo: { name: "scc-benchmark", version: "1.0.0" },
 			});
 			await post("notifications/initialized", {}, true);
 			return result;
@@ -382,7 +382,7 @@ function selfTest() {
 		() => benchmarkCredentials("https://alternate.invalid/mcp", {}, local),
 		/production Worker origin/,
 	);
-	console.log("SCC Lite benchmark self-test: PASS");
+	console.log("SCC benchmark self-test: PASS");
 }
 
 async function main() {
@@ -485,7 +485,7 @@ async function main() {
 		const secondContext = contextFromToolResult(await client.callTool("get_context", { view: "detailed", from, to }));
 		const readback = secondContext.source_context.find((row) => row.source_ref === noteRow.source_ref);
 		if (!readback?.manual_note?.includes(noteLine)) throw new Error("ManualNote context readback failed");
-		console.log("SCC Lite production verification: PASS");
+		console.log("SCC production verification: PASS");
 		console.log(`Tools: ${toolNames.size}; source rows with stable refs: ${firstContext.source_context.length}; Schoology courses: ${firstContext.schoology.courses.length}`);
 		console.log("Verified: get_context, mark_done, unmark_done, set_manual_note, ManualNote readback, Schoology retrieval");
 		return;
@@ -514,7 +514,7 @@ async function main() {
 		}
 	}
 
-	console.log("SCC Lite Benchmark");
+	console.log("SCC Benchmark");
 	console.log(`Timestamp: ${new Date().toISOString()}`);
 	console.log(`Worker: ${initialized?.serverInfo?.name || "unknown"} ${initialized?.serverInfo?.version || "unknown"}`);
 	console.log(`Endpoint: ${parsedEndpoint.origin}${parsedEndpoint.pathname}`);

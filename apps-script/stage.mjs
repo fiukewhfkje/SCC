@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const projects = { home: 'SCC_Lite_Main.gs', school: 'SCC_Lite_Bridge.gs', quick: 'SCC_Quick_Capture.gs' };
+const projects = { home: 'SCC_Main.gs', school: 'SCC_Bridge.gs', quick: 'SCC_Quick_Capture.gs' };
 const project = process.argv[2];
 if (!Object.hasOwn(projects, project)) throw Error('Specify home, school or quick');
 const directory = path.join(root, 'apps-script', project);

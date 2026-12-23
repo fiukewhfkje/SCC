@@ -1,4 +1,4 @@
-# SCC Lite write-path performance redesign
+# SCC write-path performance redesign
 
 ## Design
 

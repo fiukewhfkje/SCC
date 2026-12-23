@@ -17,7 +17,7 @@ function loadHooks(file, hookName, overrides = {}) {
 }
 
 const root=path.resolve(__dirname,'..');
-const bridgeCollector = loadHooks(path.join(root, 'SCC_Lite_Bridge.gs'), 'SCC_LITE_BRIDGE_TEST_HOOKS', {
+const bridgeCollector = loadHooks(path.join(root, 'SCC_Bridge.gs'), 'SCC_BRIDGE_TEST_HOOKS', {
   DocumentApp: {
     ElementType: {TABLE: 'TABLE', PARAGRAPH: 'PARAGRAPH', LIST_ITEM: 'LIST_ITEM'},
     openById: (fileId) => ({
@@ -56,7 +56,7 @@ assert.deepStrictEqual(bridgePayload, {
   }],
   provider_metadata: {file_id: 'teacher-file', title: 'Teacher plan teacher-file', source_type: 'DOC'},
 });
-const bridgeStructuredCollector = loadHooks(path.join(root, 'SCC_Lite_Bridge.gs'), 'SCC_LITE_BRIDGE_TEST_HOOKS', {
+const bridgeStructuredCollector = loadHooks(path.join(root, 'SCC_Bridge.gs'), 'SCC_BRIDGE_TEST_HOOKS', {
   DocumentApp: {
     ElementType: {TABLE: 'TABLE', PARAGRAPH: 'PARAGRAPH', LIST_ITEM: 'LIST_ITEM'},
     openById: () => {
@@ -110,7 +110,7 @@ let sheetRows = 2;
 let sheetColumns = 3;
 let largeCells = false;
 const rangeReads = [];
-const bridgeHttp = loadHooks(path.join(root, 'SCC_Lite_Bridge.gs'), 'SCC_LITE_BRIDGE_TEST_HOOKS', {
+const bridgeHttp = loadHooks(path.join(root, 'SCC_Bridge.gs'), 'SCC_BRIDGE_TEST_HOOKS', {
   PropertiesService: {
     getScriptProperties: () => ({
       getProperty: (key) => key === 'BRIDGE_SECRET' ? 'bridge-secret' : '',
