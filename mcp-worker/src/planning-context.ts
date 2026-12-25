@@ -1,3 +1,4 @@
+import { isIsoDateKey } from "./timestamp.ts";
 import { excerptLineLabel, sourceTaskFragments } from "./document-excerpts.ts";
 import { provisionalAssessment } from "./assessment-workflow.ts";
 import { assessmentLifecycle, trustedCourseAssessment } from "./assessment-policy.ts";
@@ -34,11 +35,7 @@ export function planningCalendarDate(value: unknown): string | null {
 		return `${parts.year}-${parts.month}-${parts.day}`;
 	}
 	const candidate = text(value).slice(0, 10);
-	if (!/^\d{4}-\d{2}-\d{2}$/.test(candidate)) return null;
-	const ms = Date.parse(`${candidate}T12:00:00Z`);
-	return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === candidate
-		? candidate
-		: null;
+	return isIsoDateKey(candidate) ? candidate : null;
 }
 // Explicit instants are rendered in Eastern time. Naive provider clocks stay
 // offset-free ISO local values: the source supplied no timezone to convert.

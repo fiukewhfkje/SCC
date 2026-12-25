@@ -4,6 +4,13 @@ export function bytesToBase64Url(bytes: Uint8Array): string {
 	return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 
+export function base64UrlToBytes(value: string): Uint8Array {
+	if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("invalid_base64url");
+	const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+	const binary = atob(normalized + "=".repeat((4 - (normalized.length % 4)) % 4));
+	return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+
 export async function hmacBase64Url(secret: string, value: string): Promise<string> {
 	const key = await crypto.subtle.importKey(
 		"raw",

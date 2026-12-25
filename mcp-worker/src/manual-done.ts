@@ -1,3 +1,6 @@
+import { bytesToBase64Url } from "./oauth-crypto.ts";
+import { isIsoDateKey } from "./timestamp.ts";
+
 export type SourceTaskReference = {
 	section_id: string;
 	title: string;
@@ -23,20 +26,10 @@ function normalizedSourceTitle(title: string): string {
 		.trim();
 }
 
-function bytesToBase64Url(bytes: Uint8Array): string {
-	let binary = "";
-	for (const byte of bytes) binary += String.fromCharCode(byte);
-	return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-}
-
 function normalizedDueDate(value: string | undefined): string {
 	if (value === undefined) return "undated";
 	const dueDate = value.trim();
-	if (!/^\d{4}-\d{2}-\d{2}$/.test(dueDate)) {
-		throw new Error("source_task due_date must be a valid YYYY-MM-DD date");
-	}
-	const parsed = new Date(`${dueDate}T12:00:00Z`);
-	if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== dueDate) {
+	if (!isIsoDateKey(dueDate)) {
 		throw new Error("source_task due_date must be a valid YYYY-MM-DD date");
 	}
 	return dueDate;

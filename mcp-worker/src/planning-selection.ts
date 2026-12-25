@@ -50,10 +50,11 @@ export function selectPlanningInput(input: Row): { input: Row; summary: Row } {
 		const late = planningCalendarDate(work.late_until);
 		return due < from && (due >= overdueFrom || Boolean(late && late >= today));
 	};
-	const unfinishedInScope = (work: Row) =>
-		work.actionability === "ACTIONABLE" &&
-		(!planningCalendarDate(work.due_at ?? work.due_date) ||
-			planningCalendarDate(work.due_at ?? work.due_date)! <= to);
+	const unfinishedInScope = (work: Row) => {
+		if (work.actionability !== "ACTIONABLE") return false;
+		const due = planningCalendarDate(work.due_at ?? work.due_date);
+		return !due || due <= to;
+	};
 	const teacher = [...rows(input.source_context), ...rows(input.historical_source_context)];
 	const latest = new Map<string, Row>();
 	// If a course has no nearby teacher row, keep its latest available anchor as
@@ -123,10 +124,11 @@ export function selectPlanningInput(input: Row): { input: Row; summary: Row } {
 				schoology_events: filtered(evidence.schoology_events, true),
 				school_work: rows(evidence.school_work).filter((work) => {
 					const canonical = schoolById.get(text(work.work_id)) ?? {};
+					const merged = { ...canonical, ...work };
 					// Canonical unfinished school work survives cache rotation and age.
 					const keep =
-						unfinishedInScope({ ...canonical, ...work }) ||
-						relevant({ ...canonical, ...work }, canonical.work_type === "EVENT");
+						unfinishedInScope(merged) ||
+						relevant(merged, canonical.work_type === "EVENT");
 					if (!keep) counts.imported_work++;
 					return keep;
 				}),

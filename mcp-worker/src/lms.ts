@@ -37,7 +37,6 @@ const COURSE_HINT_PROPERTIES = [
 
 function unescapeIcsText(value: string): string {
 	return value
-		.replace(/\\N/gi, "\n")
 		.replace(/\\n/gi, "\n")
 		.replace(/\\,/g, ",")
 		.replace(/\\;/g, ";")
@@ -294,6 +293,8 @@ export function parseBlackboardIcs(
 				: null;
 			const description = redactIcsText(unescapeIcsText(current.DESCRIPTION?.value || ""));
 			const location = redactIcsLocation(current.LOCATION?.value || "");
+			const uidFamily = inferUidFamily(uid);
+			const courseHints = extractCourseHints(current);
 			const event: BlackboardIcsEvent = {
 				uid,
 				...(current.STATUS?.value.trim().toUpperCase() === "CANCELLED"
@@ -305,15 +306,15 @@ export function parseBlackboardIcs(
 				description,
 				location,
 				source_anchor: JSON.stringify({
-					uid_family: inferUidFamily(uid),
-					course_hints: extractCourseHints(current),
+					uid_family: uidFamily,
+					course_hints: courseHints,
 					time_zone: start.timeZone,
 					all_day: start.allDay,
 					end_at: end?.value || "",
 				}),
-				uid_family: inferUidFamily(uid),
+				uid_family: uidFamily,
 				all_day: start.allDay,
-				course_hints: extractCourseHints(current),
+				course_hints: courseHints,
 			};
 			const duplicate = eventsByUid.get(uid);
 			if (duplicate) {

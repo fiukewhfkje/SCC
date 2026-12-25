@@ -115,39 +115,41 @@ export function flatPlanningContext(input: Row) {
 			teacher_rows: [
 				...rows(input.source_context),
 				...rows(input.historical_source_context),
-			].map((row) => ({
-				...pick(row, [
-					"source_ref",
-					"source_id",
-					"section_id",
-					"course_name",
-					"anchor_date",
-					"source_authority",
-					"text",
-					"manual_note",
-				]),
-				...(compactStructure(row.structure, row.text)
-					? { structure: compactStructure(row.structure, row.text) }
-					: {}),
-				completion_effects: completionEffects(row),
-			})),
-			teacher_document_context: rows(input.source_document_context).map((row) => ({
-				completion_effects: completionEffects(row),
-				...pick(row, [
-					"source_document_context_id",
-					"source_id",
-					"section_id",
-					"course_name",
-					"excerpt",
-					"omitted_lines",
-					"review_required",
-					"detail_access",
-					"text",
-				]),
-				...(compactStructure(row.structure, row.text)
-					? { structure: compactStructure(row.structure, row.text) }
-					: {}),
-			})),
+			].map((row) => {
+				const structure = compactStructure(row.structure, row.text);
+				return {
+					...pick(row, [
+						"source_ref",
+						"source_id",
+						"section_id",
+						"course_name",
+						"anchor_date",
+						"source_authority",
+						"text",
+						"manual_note",
+					]),
+					...(structure ? { structure } : {}),
+					completion_effects: completionEffects(row),
+				};
+			}),
+			teacher_document_context: rows(input.source_document_context).map((row) => {
+				const structure = compactStructure(row.structure, row.text);
+				return {
+					completion_effects: completionEffects(row),
+					...pick(row, [
+						"source_document_context_id",
+						"source_id",
+						"section_id",
+						"course_name",
+						"excerpt",
+						"omitted_lines",
+						"review_required",
+						"detail_access",
+						"text",
+					]),
+					...(structure ? { structure } : {}),
+				};
+			}),
 			college_work: college
 				.filter((work) => work.completion_state !== "DONE")
 				.map((work) =>
@@ -294,7 +296,6 @@ export function fastPlanningContext(input: Row) {
 		if (item.selection_mode === "REQUESTED_RANGE") delete item.selection_mode;
 		for (const key of ["manual_completion_state", "submission_state"])
 			if (item[key] === "UNKNOWN") delete item[key];
-		if (item.interpretation === "MODEL_OWNED") delete item.interpretation;
 		if (item.item_key) {
 			delete item.assignment_id;
 			delete item.event_id;

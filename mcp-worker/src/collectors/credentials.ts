@@ -1,3 +1,5 @@
+import { base64UrlToBytes, bytesToBase64Url } from "../oauth-crypto.ts";
+
 export type EncryptedGoogleGrant = {
 	encrypted_refresh_token: string;
 	account_email: string;
@@ -14,20 +16,6 @@ const textDecoder = new TextDecoder();
 
 function asArrayBuffer(value: Uint8Array): ArrayBuffer {
 	return value.slice().buffer as ArrayBuffer;
-}
-
-function bytesToBase64Url(value: Uint8Array | ArrayBuffer): string {
-	const bytes = value instanceof Uint8Array ? value : new Uint8Array(value);
-	let binary = "";
-	for (const byte of bytes) binary += String.fromCharCode(byte);
-	return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
-}
-
-function base64UrlToBytes(value: string): Uint8Array {
-	if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("invalid_base64url");
-	const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
-	const binary = atob(normalized + "=".repeat((4 - (normalized.length % 4)) % 4));
-	return Uint8Array.from(binary, (character) => character.charCodeAt(0));
 }
 
 async function importEncryptionKey(encodedKey: string): Promise<CryptoKey> {
@@ -47,7 +35,7 @@ export async function encryptCredential(plaintext: string, encodedKey: string): 
 		await importEncryptionKey(encodedKey),
 		asArrayBuffer(textEncoder.encode(plaintext)),
 	);
-	return `v1.${bytesToBase64Url(iv)}.${bytesToBase64Url(ciphertext)}`;
+	return `v1.${bytesToBase64Url(iv)}.${bytesToBase64Url(new Uint8Array(ciphertext))}`;
 }
 
 export async function decryptCredential(payload: string, encodedKey: string): Promise<string> {

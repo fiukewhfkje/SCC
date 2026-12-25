@@ -561,32 +561,22 @@ export async function collectHomeGoogle(input: HomeGoogleCollectorInput): Promis
 				tokens.accessToken,
 				fetchImpl,
 			);
-			if (
-				!Array.isArray(workbook.data.sheets) ||
-				workbook.data.sheets.some(
-					(candidate) =>
-						!isRecord(candidate) ||
-						!isRecord(candidate.properties) ||
-						!safeString(candidate.properties.title, 200),
-				)
-			)
+			if (!Array.isArray(workbook.data.sheets))
 				throw new GoogleCollectorError(200, "malformed_spreadsheet_metadata");
-			const tabs = Array.isArray(workbook.data.sheets)
-				? workbook.data.sheets
-						.map((candidate) =>
-							isRecord(candidate) && isRecord(candidate.properties)
-								? candidate.properties
-								: null,
-						)
-						.filter((properties): properties is JsonRecord =>
-							Boolean(
-								properties &&
-								properties.hidden !== true &&
-								(!properties.sheetType || properties.sheetType === "GRID") &&
-								safeString(properties.title, 200),
-							),
-						)
-				: [];
+			const sheets = workbook.data.sheets.map((candidate) => {
+				if (
+					!isRecord(candidate) ||
+					!isRecord(candidate.properties) ||
+					!safeString(candidate.properties.title, 200)
+				)
+					throw new GoogleCollectorError(200, "malformed_spreadsheet_metadata");
+				return candidate.properties;
+			});
+			const tabs = sheets.filter(
+				(properties) =>
+					properties.hidden !== true &&
+					(!properties.sheetType || properties.sheetType === "GRID"),
+			);
 			if (!tabs.length) throw new GoogleCollectorError(200, "malformed_spreadsheet_metadata");
 			const allItems: CollectorItem[] = [];
 			const ranges: string[] = [];

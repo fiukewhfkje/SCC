@@ -1,3 +1,4 @@
+import { isIsoDateKey } from "../timestamp.ts";
 import { schoologyGet, type SchoologyCredentials } from "./schoology.ts";
 
 type JsonRecord = Record<string, unknown>;
@@ -54,10 +55,7 @@ function googleReferences(
 
 function dateAt(year: number, month: number, day: number): string | null {
 	const value = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-	const parsed = new Date(`${value}T12:00:00.000Z`);
-	return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
-		? value
-		: null;
+	return isIsoDateKey(value) ? value : null;
 }
 
 export function sourceDateRange(value: unknown, now: Date): DateRange | null {

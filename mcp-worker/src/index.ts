@@ -21,7 +21,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 import { SCC_CONTRACT_REVISION } from "./contract-revision.ts";
-import { bytesToBase64Url, hmacBase64Url } from "./oauth-crypto.ts";
+import { base64UrlToBytes, bytesToBase64Url, hmacBase64Url } from "./oauth-crypto.ts";
 import { prepareManualDoneRequest } from "./manual-done.ts";
 import type { CoursePlanProposal } from "./course-plan-import.ts";
 import {
@@ -471,15 +471,6 @@ function primitiveId(value: unknown): string {
 	if (typeof value === "string") return value.trim();
 	if (typeof value === "number" && Number.isFinite(value)) return String(value);
 	return "";
-}
-
-function base64UrlToBytes(value: string): Uint8Array {
-	const padded =
-		value.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((value.length + 3) % 4);
-	const binary = atob(padded);
-	const bytes = new Uint8Array(binary.length);
-	for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-	return bytes;
 }
 
 function sqliteStub(env: Pick<SccEnv, "SCC_SQLITE">): DurableObjectStub {
@@ -1051,30 +1042,17 @@ export async function getProductionContext(
 	const context = sqlite.context;
 	const courses = normalizeConfiguredCourses(context.configured_courses);
 	const enabledSections = new Set(courses.map((course) => course.sectionId));
-	const cachedSourceContext = normalizeArray(context.source_context);
-	const cachedSourceDocumentContext = normalizeArray(context.source_document_context);
-	const cachedSourceHealth = normalizeArray(context.source_health);
-	const sourceContext = cachedSourceContext.filter(
-		(row) =>
-			row &&
-			typeof row === "object" &&
-			!Array.isArray(row) &&
-			enabledSections.has(primitiveId((row as Record<string, unknown>).section_id)),
-	);
-	const sourceHealth = cachedSourceHealth.filter(
-		(row) =>
-			row &&
-			typeof row === "object" &&
-			!Array.isArray(row) &&
-			enabledSections.has(primitiveId((row as Record<string, unknown>).section_id)),
-	);
-	const sourceDocumentContext = cachedSourceDocumentContext.filter(
-		(row) =>
-			row &&
-			typeof row === "object" &&
-			!Array.isArray(row) &&
-			enabledSections.has(primitiveId((row as Record<string, unknown>).section_id)),
-	);
+	const enabledSectionRows = (rows: unknown) =>
+		normalizeArray(rows).filter(
+			(row) =>
+				row &&
+				typeof row === "object" &&
+				!Array.isArray(row) &&
+				enabledSections.has(primitiveId((row as Record<string, unknown>).section_id)),
+		);
+	const sourceContext = enabledSectionRows(context.source_context);
+	const sourceHealth = enabledSectionRows(context.source_health);
+	const sourceDocumentContext = enabledSectionRows(context.source_document_context);
 	const mergeStarted = Date.now();
 	const schoology = context.schoology ?? {
 		window: { today, from: requestedFrom, to: requestedTo },
@@ -3635,9 +3613,9 @@ export class SccAuthState {
 		const flowCutoff = now - GOOGLE_FLOW_TTL_MS;
 		const entries = await this.state.storage.list<number>({ prefix: "used:" });
 		let nextAlarm: number | null = null;
-		const expiredUsed = [...entries].filter(([, usedAt]) => usedAt <= cutoff);
-		for (const [, usedAt] of entries) {
-			if (usedAt <= cutoff) continue;
+		const expiredUsed: string[] = [];
+		for (const [key, usedAt] of entries) {
+			if (usedAt <= cutoff) expiredUsed.push(key);
 			else
 				nextAlarm =
 					nextAlarm === null
@@ -3647,16 +3625,15 @@ export class SccAuthState {
 		const flows = await this.state.storage.list<{ created_at?: number }>({
 			prefix: "collector:google-flow:",
 		});
-		const expiredFlows = [...flows].filter(
-			([, flow]) => Number(flow.created_at || 0) <= flowCutoff,
-		);
-		for (const [, flow] of flows) {
-			if (Number(flow.created_at || 0) <= flowCutoff) continue;
+		const expiredFlows: string[] = [];
+		for (const [key, flow] of flows) {
+			const createdAt = Number(flow.created_at || 0);
+			if (createdAt <= flowCutoff) expiredFlows.push(key);
 			else
 				nextAlarm =
 					nextAlarm === null
-						? Number(flow.created_at) + GOOGLE_FLOW_TTL_MS
-						: Math.min(nextAlarm, Number(flow.created_at) + GOOGLE_FLOW_TTL_MS);
+						? createdAt + GOOGLE_FLOW_TTL_MS
+						: Math.min(nextAlarm, createdAt + GOOGLE_FLOW_TTL_MS);
 		}
 		const knownRows =
 			(expiredUsed.length + expiredFlows.length) * 2 + Number(nextAlarm !== null);
@@ -3667,8 +3644,8 @@ export class SccAuthState {
 				knownRows,
 				"BACKGROUND",
 			);
-			for (const [key] of expiredUsed) await this.state.storage.delete(key);
-			for (const [key] of expiredFlows) await this.state.storage.delete(key);
+			for (const key of expiredUsed) await this.state.storage.delete(key);
+			for (const key of expiredFlows) await this.state.storage.delete(key);
 			if (nextAlarm !== null) {
 				const deadline = nextAlarm;
 				await this.state.storage.transaction((txn) => scheduleAuthCleanup(txn, deadline));

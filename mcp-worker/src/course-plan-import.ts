@@ -1,3 +1,5 @@
+import { bytesToBase64Url } from "./oauth-crypto.ts";
+import { isIsoDateKey } from "./timestamp.ts";
 import { mechanicalWorkTitleKey } from "./work-identity.ts";
 
 type SqlValue = string | number | ArrayBuffer | null;
@@ -193,11 +195,8 @@ function isoTimestamp(value: unknown, field: string): string | null {
 function isoDate(value: unknown, field: string): string | null {
 	const result = text(value).trim();
 	if (!result) return null;
-	const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(result);
-	if (!match) throw new Error(`${field} must be YYYY-MM-DD`);
-	const date = new Date(`${result}T00:00:00.000Z`);
-	if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== result)
-		throw new Error(`${field} is not a real date`);
+	if (!/^\d{4}-\d{2}-\d{2}$/.test(result)) throw new Error(`${field} must be YYYY-MM-DD`);
+	if (!isIsoDateKey(result)) throw new Error(`${field} is not a real date`);
 	return result;
 }
 
@@ -213,18 +212,12 @@ function stableJson(value: unknown): string {
 	return JSON.stringify(value) ?? "null";
 }
 
-function base64Url(bytes: Uint8Array): string {
-	let binary = "";
-	for (const byte of bytes) binary += String.fromCharCode(byte);
-	return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
 export async function coursePlanProposalHash(proposal: CoursePlanProposal): Promise<string> {
 	const digest = await crypto.subtle.digest(
 		"SHA-256",
 		new TextEncoder().encode(stableJson(proposal)),
 	);
-	return base64Url(new Uint8Array(digest));
+	return bytesToBase64Url(new Uint8Array(digest));
 }
 
 function fnv1a(value: string): string {

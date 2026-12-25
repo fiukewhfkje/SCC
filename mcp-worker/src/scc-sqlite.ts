@@ -1,4 +1,4 @@
-import { isExactTimestamp } from "./timestamp.ts";
+import { isExactTimestamp, isIsoDateKey } from "./timestamp.ts";
 import { payloadProfile } from "./performance.ts";
 import { buildPlanningResponse } from "./planning-selection.ts";
 import {
@@ -4071,12 +4071,7 @@ export class SccRepository {
 							true,
 						)
 					: null;
-			if (
-				date &&
-				(!/^\d{4}-\d{2}-\d{2}$/.test(date) ||
-					new Date(`${date}T12:00:00Z`).toISOString().slice(0, 10) !== date)
-			)
-				throw new Error("Invalid assessment_date");
+			if (date && !isIsoDateKey(date)) throw new Error("Invalid assessment_date");
 			const changed =
 				classification === "UNCLASSIFIED"
 					? Boolean(

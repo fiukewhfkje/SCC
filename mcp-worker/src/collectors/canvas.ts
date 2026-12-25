@@ -110,8 +110,5 @@ export async function collectCanvasIcs(input: CanvasIcsInput): Promise<Collector
 export async function collectCanvas(input: CanvasCollectorInput): Promise<CollectorResult | null> {
 	const config = input.config ?? DEFAULT_CANVAS_COLLECTOR_CONFIG;
 	if (!config.enabled || config.mode === "NONE") return null;
-	if (!input.ics) {
-		return collectCanvasIcs({ ...input, ics: "" });
-	}
-	return collectCanvasIcs({ ...input, ics: input.ics });
+	return collectCanvasIcs({ ...input, ics: input.ics ?? "" });
 }

@@ -25,8 +25,7 @@ export function isExactTimestamp(text: unknown): text is string {
 			text,
 		) &&
 		Number.isFinite(Date.parse(text)) &&
-		new Date(`${text.slice(0, 10)}T12:00:00Z`).toISOString().slice(0, 10) ===
-			text.slice(0, 10) &&
+		isIsoDateKey(text.slice(0, 10)) &&
 		Number(text.slice(11, 13)) <= 23
 	);
 }

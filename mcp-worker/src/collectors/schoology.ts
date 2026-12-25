@@ -1,3 +1,4 @@
+import { bytesToBase64Url } from "../oauth-crypto.ts";
 import { readBoundedText, ResponseTooLargeError } from "./response-body.ts";
 import { retryAfterSeconds } from "./policy.ts";
 import {
@@ -69,10 +70,7 @@ function percentEncode(value: string): string {
 }
 
 function randomNonce(): string {
-	const bytes = crypto.getRandomValues(new Uint8Array(18));
-	let binary = "";
-	for (const byte of bytes) binary += String.fromCharCode(byte);
-	return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+	return bytesToBase64Url(crypto.getRandomValues(new Uint8Array(18)));
 }
 
 function base64(value: ArrayBuffer): string {

@@ -1,3 +1,4 @@
+import { isIsoDateKey } from "../timestamp.ts";
 import { compareCollectorItems, type CollectorItem } from "./result.ts";
 import type { SingularSourceStructure, SourceStructureCell } from "../source-structure.ts";
 
@@ -74,10 +75,7 @@ function academicYear(month: number, observedAt: string): number {
 
 function dateKey(year: number, month: number, day: number): string | null {
 	const value = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-	const parsed = new Date(`${value}T12:00:00.000Z`);
-	return Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value
-		? null
-		: value;
+	return isIsoDateKey(value) ? value : null;
 }
 
 const NAMED_DATE = new RegExp(

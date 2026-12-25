@@ -1,3 +1,5 @@
+import { isIsoDateKey } from "./timestamp.ts";
+
 /** Planning is bounded literal evidence. Full documents stay in SQLite/detailed.
  * Select explicit date mentions and one adjacent line; never inherit blank dates.
  * A document with no indexed date retains a small excerpt and a visible review warning.
@@ -27,12 +29,6 @@ export function planningDocumentExcerpts(doc: Row, from: string, to: string) {
 		"nov",
 		"dec",
 	];
-	const isRealDate = (date: string) => {
-		const timestamp = Date.parse(`${date}T12:00:00Z`);
-		return (
-			Number.isFinite(timestamp) && new Date(timestamp).toISOString().slice(0, 10) === date
-		);
-	};
 	const dates = (line: string) => {
 		const found = [...line.matchAll(/\b(20\d{2}-\d{2}-\d{2})\b/g)].map((m) => m[1]);
 		for (const m of line.matchAll(/\b(\d{1,2})\/(\d{1,2})(?:\/(20\d{2}))?\b/g))
@@ -49,7 +45,7 @@ export function planningDocumentExcerpts(doc: Row, from: string, to: string) {
 	};
 	const lineRawDates = lines.map(dates);
 	for (const [i, mentions] of lineRawDates.entries()) {
-		hasDates ||= mentions.some(isRealDate);
+		hasDates ||= mentions.some(isIsoDateKey);
 		if (mentions.some((date) => date >= from && date <= to)) {
 			selected.add(i);
 			// Adjacent undated instructions may be continuations; dated unrelated rows stay excluded.
