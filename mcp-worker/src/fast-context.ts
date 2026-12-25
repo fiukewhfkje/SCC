@@ -38,7 +38,7 @@ export function compactStructure(value: unknown, rawText: unknown): Row | undefi
 	}
 	return Object.keys(out).some((key) => key !== "kind") ? out : undefined;
 }
-export function flatPlanningContext(input: Row) {
+function flatPlanningContext(input: Row) {
 	const evidence = record(input.planning_evidence);
 	const manual = (value: unknown) =>
 		rows(value).map((task) =>

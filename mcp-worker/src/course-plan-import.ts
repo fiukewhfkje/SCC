@@ -212,7 +212,7 @@ function stableJson(value: unknown): string {
 	return JSON.stringify(value) ?? "null";
 }
 
-export async function coursePlanProposalHash(proposal: CoursePlanProposal): Promise<string> {
+async function coursePlanProposalHash(proposal: CoursePlanProposal): Promise<string> {
 	const digest = await crypto.subtle.digest(
 		"SHA-256",
 		new TextEncoder().encode(stableJson(proposal)),
