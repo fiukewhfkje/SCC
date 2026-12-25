@@ -1,3 +1,4 @@
+import { seedBudget } from "./helpers/write-budget.ts";
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
@@ -82,7 +83,7 @@ describe("fail-closed SCC write budget", () => {
 	});
 
 	it("enforces PAID_MIGRATION warning, degradation, hard stop, and UTC-month rollover", async () => {
-		await inObject("paid-thresholds", (object) => {
+		await inObject("paid-thresholds", (object, state) => {
 			const guard = object.writeBudget;
 			const period = PAID_PERIOD;
 			for (const [usage, mode] of [
@@ -91,7 +92,7 @@ describe("fail-closed SCC write budget", () => {
 				[10_000_000, "DEGRADED"],
 				[20_000_000, "HARD_STOP"],
 			] as const) {
-				guard.unsafeSetUsageForTest(period, usage);
+				seedBudget(state.storage, "PAID_MIGRATION", period, usage);
 				expect(guard.status(PAID_NOW)).toMatchObject({
 					profile: "PAID_MIGRATION",
 					period,
@@ -102,7 +103,7 @@ describe("fail-closed SCC write budget", () => {
 					hard_limit: WRITE_BUDGET_PROFILES.PAID_MIGRATION.hardStop,
 				});
 			}
-			guard.unsafeSetUsageForTest(PAID_PERIOD, 19_000_000);
+			seedBudget(state.storage, "PAID_MIGRATION", PAID_PERIOD, 19_000_000);
 			const nextMonth = nextUtcPeriod(PAID_NOW, "PAID_MIGRATION");
 			expect(guard.status(nextMonth)).toMatchObject({
 				period: nextMonth.toISOString().slice(0, 7),
@@ -125,7 +126,7 @@ describe("fail-closed SCC write budget", () => {
 				[65_000, "DEGRADED"],
 				[80_000, "HARD_STOP"],
 			] as const) {
-				guard.unsafeSetUsageForTest(FREE_PERIOD, usage);
+				seedBudget(state.storage, "FREE", FREE_PERIOD, usage);
 				expect(guard.status(FREE_NOW)).toMatchObject({
 					profile: "FREE",
 					used_rows: usage,
@@ -135,7 +136,7 @@ describe("fail-closed SCC write budget", () => {
 					hard_limit: WRITE_BUDGET_PROFILES.FREE.hardStop,
 				});
 			}
-			guard.unsafeSetUsageForTest(FREE_PERIOD, 79_000);
+			seedBudget(state.storage, "FREE", FREE_PERIOD, 79_000);
 			const nextDay = nextUtcPeriod(FREE_NOW, "FREE");
 			expect(guard.status(nextDay)).toMatchObject({
 				period: nextDay.toISOString().slice(0, 10),
@@ -164,8 +165,8 @@ describe("fail-closed SCC write budget", () => {
 	});
 
 	it("collectors and manual mutations cannot bypass hard stop", async () => {
-		await inObject("bypass", async (object) => {
-			object.writeBudget.unsafeSetUsageForTest(PAID_PERIOD, 20_000_000);
+		await inObject("bypass", async (object, state) => {
+			seedBudget(state.storage, "PAID_MIGRATION", PAID_PERIOD, 20_000_000);
 			const result = await collectorResult();
 			expect(() => object.collectorIngestor.ingest(result)).toThrow("WRITE_BUDGET_EXHAUSTED");
 			expect(() =>
@@ -188,21 +189,22 @@ describe("fail-closed SCC write budget", () => {
 			const guard = new WriteBudgetGuard(state.storage, "FREE");
 			const ingestor = new CollectorIngestor(guard.storage, guard);
 			const result = await collectorResult(currentTimestamp);
-			guard.unsafeSetUsageForTest(currentUtcDay, 65_000);
+			seedBudget(state.storage, "FREE", currentUtcDay, 65_000);
 			expect(() => ingestor.ingest(result)).toThrow("WRITE_BUDGET_DEGRADED");
-			guard.unsafeSetUsageForTest(currentUtcDay, 80_000);
+			seedBudget(state.storage, "FREE", currentUtcDay, 80_000);
 			expect(() => ingestor.ingest(result)).toThrow("WRITE_BUDGET_EXHAUSTED");
 		});
 	});
 
 	it("missing state fails closed and deliberate recovery repairs only the counter", async () => {
 		await inObject("corrupt-recovery", (object, state) => {
-			object.writeBudget.unsafeSetUsageForTest("2027-01", 0);
+			const future = nextUtcPeriod(PAID_NOW, "PAID_MIGRATION");
+			seedBudget(state.storage, "PAID_MIGRATION", future.toISOString().slice(0, 7), 0);
 			expect(() => object.writeBudget.status(PAID_NOW)).toThrow("WRITE_BUDGET_STATE_INVALID");
 			expect(() => new WriteBudgetGuard(state.storage, "FREE").status(PAID_NOW)).toThrow(
 				"WRITE_BUDGET_STATE_INVALID",
 			);
-			object.writeBudget.unsafeSetUsageForTest(PAID_PERIOD, 0);
+			seedBudget(state.storage, "PAID_MIGRATION", PAID_PERIOD, 0);
 			state.storage.sql.exec("DELETE FROM write_budget_state");
 			expect(() =>
 				object.repository.insertCourse({

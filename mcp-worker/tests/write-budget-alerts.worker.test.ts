@@ -1,3 +1,4 @@
+import { seedBudget } from "./helpers/write-budget.ts";
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
@@ -44,7 +45,7 @@ describe("out-of-band write-budget alerts", () => {
 			const guard = new WriteBudgetGuard(state.storage, "PAID_MIGRATION", transport);
 			const limits = WRITE_BUDGET_PROFILES.PAID_MIGRATION;
 
-			guard.unsafeSetUsageForTest(PERIOD, limits.warning - 3);
+			seedBudget(state.storage, "PAID_MIGRATION", PERIOD, limits.warning - 3);
 			guard.runSync(
 				{
 					category: "collector_ingestion",
@@ -73,7 +74,7 @@ describe("out-of-band write-budget alerts", () => {
 			expect(transport.events[0].accounted_usage).toBeGreaterThanOrEqual(limits.warning);
 			expect(Date.parse(transport.events[0].timestamp)).not.toBeNaN();
 
-			guard.unsafeSetUsageForTest(PERIOD, limits.degraded - 3);
+			seedBudget(state.storage, "PAID_MIGRATION", PERIOD, limits.degraded - 3);
 			guard.runSync(
 				{
 					category: "scheduled_refresh",
@@ -104,7 +105,7 @@ describe("out-of-band write-budget alerts", () => {
 			const transport = new RecordingTransport();
 			const guard = new WriteBudgetGuard(state.storage, "PAID_MIGRATION", transport);
 			const hardLimit = WRITE_BUDGET_PROFILES.PAID_MIGRATION.hardStop;
-			guard.unsafeSetUsageForTest(PERIOD, hardLimit);
+			seedBudget(state.storage, "PAID_MIGRATION", PERIOD, hardLimit);
 
 			expect(() =>
 				guard.runSync(
@@ -163,7 +164,7 @@ describe("out-of-band write-budget alerts", () => {
 			const guard = new WriteBudgetGuard(state.storage, "PAID_MIGRATION", transport);
 			const warning = WRITE_BUDGET_PROFILES.PAID_MIGRATION.warning;
 
-			guard.unsafeSetUsageForTest(PERIOD, warning);
+			seedBudget(state.storage, "PAID_MIGRATION", PERIOD, warning);
 			guard.status(NOW);
 			guard.status(NOW);
 			guard.repairState({
@@ -173,7 +174,7 @@ describe("out-of-band write-budget alerts", () => {
 				actor: "write-budget-alert-test",
 				now: new Date(NOW.getTime() + 60_000),
 			});
-			guard.unsafeSetUsageForTest(PERIOD, warning);
+			seedBudget(state.storage, "PAID_MIGRATION", PERIOD, warning);
 			guard.status(new Date(NOW.getTime() + 120_000));
 			guard.status(new Date(NOW.getTime() + 120_000));
 
@@ -195,7 +196,7 @@ describe("out-of-band write-budget alerts", () => {
 			};
 			const guard = new WriteBudgetGuard(state.storage, "PAID_MIGRATION", transport);
 			const hardLimit = WRITE_BUDGET_PROFILES.PAID_MIGRATION.hardStop;
-			guard.unsafeSetUsageForTest(PERIOD, hardLimit);
+			seedBudget(state.storage, "PAID_MIGRATION", PERIOD, hardLimit);
 
 			expect(() =>
 				guard.runSync(
@@ -224,7 +225,12 @@ describe("out-of-band write-budget alerts", () => {
 				},
 			};
 			guard = new WriteBudgetGuard(state.storage, "PAID_MIGRATION", transport);
-			guard.unsafeSetUsageForTest(PERIOD, WRITE_BUDGET_PROFILES.PAID_MIGRATION.warning);
+			seedBudget(
+				state.storage,
+				"PAID_MIGRATION",
+				PERIOD,
+				WRITE_BUDGET_PROFILES.PAID_MIGRATION.warning,
+			);
 			const usageBefore = guard.status(NOW).used_rows;
 			guard.status(NOW);
 

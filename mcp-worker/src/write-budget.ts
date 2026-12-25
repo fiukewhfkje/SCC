@@ -373,17 +373,6 @@ export class WriteBudgetGuard {
 		return status;
 	}
 
-	/** Test-only direct state injector; unreachable from fetch routes. */
-	unsafeSetUsageForTest(period: string, usedRows: number): void {
-		this.raw.sql.exec(
-			"UPDATE write_budget_state SET profile = ?, period = ?, used_rows = ?, updated_at = ? WHERE singleton = 1",
-			this.profile,
-			period,
-			usedRows,
-			new Date().toISOString(),
-		);
-	}
-
 	private readRow(): BudgetRow {
 		let rows: BudgetRow[];
 		try {

@@ -1,3 +1,4 @@
+import { seedBudget } from "./helpers/write-budget.ts";
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { expect, it } from "vitest";
@@ -82,7 +83,7 @@ it("keeps non-Latin letters and combining marks in work identity", () => {
 });
 
 it("replays an exact manual task receipt without accounting writes at hard stop", () =>
-	fixture("task-replay", ({ repository, writeBudget }) => {
+	fixture("task-replay", ({ repository, writeBudget }, storage) => {
 		const request = {
 			mutation_id: "audit-todo-replay",
 			operation: "create_todo" as const,
@@ -92,7 +93,7 @@ it("replays an exact manual task receipt without accounting writes at hard stop"
 		const now = new Date();
 		const period = now.toISOString().slice(0, 7);
 		const { hardStop } = WRITE_BUDGET_PROFILES.PAID_MIGRATION;
-		writeBudget.unsafeSetUsageForTest(period, hardStop);
+		seedBudget(storage, "PAID_MIGRATION", period, hardStop);
 		expect(repository.mutateManualTask(request)).toMatchObject({
 			replay: true,
 			task: first.task,
@@ -366,7 +367,7 @@ it("rejects an overflowing repair before writing and deduplicates alerts across 
 			WRITE_BUDGET_PROFILES.PAID_MIGRATION.warning,
 			WRITE_BUDGET_PROFILES.PAID_MIGRATION.hardStop,
 		]) {
-			guard.unsafeSetUsageForTest(period, usage);
+			seedBudget(storage, "PAID_MIGRATION", period, usage);
 			makeGuard().status(now);
 			storage.sql.exec(
 				"UPDATE write_budget_state SET used_rows = used_rows + 1, updated_at = ?",

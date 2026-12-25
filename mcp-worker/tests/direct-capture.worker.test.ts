@@ -1,3 +1,4 @@
+import { seedBudget } from "./helpers/write-budget.ts";
 import { env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
 import { expect, it } from "vitest";
@@ -174,7 +175,7 @@ it("schema 15 drains only pending legacy captures once, retaining the archive an
 it("exact capture retries remain read-only at the write-budget hard stop", async () => {
 	const stub = env.SCC_SQLITE.getByName("capture-replay-hard-stop");
 	await stub.fetch("https://test.invalid/init");
-	await runInDurableObject(stub, (object: SccDurableObject) => {
+	await runInDurableObject(stub, (object: SccDurableObject, state) => {
 		const request = {
 			mutation_id: "capture_budget_retry",
 			raw_text: "remember this",
@@ -183,7 +184,7 @@ it("exact capture retries remain read-only at the write-budget hard stop", async
 		object.repository.captureTodo(request);
 		const guard = object.writeBudget;
 		const before = guard.status();
-		guard.unsafeSetUsageForTest(before.period, before.hard_limit);
+		seedBudget(state.storage, before.profile, before.period, before.hard_limit);
 		expect(object.repository.captureTodo(request)).toMatchObject({
 			replay: true,
 			changed: false,
