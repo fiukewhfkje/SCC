@@ -1,3 +1,4 @@
+import { constantTimeStringEqual } from "./oauth-crypto.ts";
 import { isExactTimestamp, isIsoDateKey } from "./timestamp.ts";
 import { payloadProfile } from "./performance.ts";
 import { buildPlanningResponse } from "./planning-selection.ts";
@@ -4908,7 +4909,10 @@ export class SccDurableObject {
 			}
 			if (path === "/write-budget/recovery" && request.method === "POST") {
 				const authorization = request.headers.get("authorization") || "";
-				if (!this.recoverySecret || authorization !== `Bearer ${this.recoverySecret}`)
+				if (
+					!this.recoverySecret ||
+					!(await constantTimeStringEqual(authorization, `Bearer ${this.recoverySecret}`))
+				)
 					return new Response("Unauthorized", { status: 401 });
 				const body = await request.json<{
 					period?: string;

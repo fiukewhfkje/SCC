@@ -80,9 +80,29 @@ function parseContentLine(line: string): {
 	params: Record<string, string>;
 	value: string;
 } {
-	const colon = line.indexOf(":");
+	let inQuotes = false;
+	let colon = -1;
+	for (let index = 0; index < line.length; index += 1) {
+		const char = line[index];
+		if (char === '"') inQuotes = !inQuotes;
+		else if (char === ":" && !inQuotes) {
+			colon = index;
+			break;
+		}
+	}
 	if (colon <= 0) throw new Error("Blackboard ICS contains a malformed property line");
-	const left = line.slice(0, colon).split(";");
+	const left: string[] = [];
+	let partStart = 0;
+	inQuotes = false;
+	for (let index = 0; index < colon; index += 1) {
+		const char = line[index];
+		if (char === '"') inQuotes = !inQuotes;
+		else if (char === ";" && !inQuotes) {
+			left.push(line.slice(partStart, index));
+			partStart = index + 1;
+		}
+	}
+	left.push(line.slice(partStart, colon));
 	const name = left.shift()?.toUpperCase() || "";
 	if (!name) throw new Error("Blackboard ICS contains a property without a name");
 	const params: Record<string, string> = {};

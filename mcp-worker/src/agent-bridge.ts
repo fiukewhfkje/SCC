@@ -10,7 +10,7 @@ import {
 } from "./mcp-contract.ts";
 import { SCC_CONTRACT_REVISION } from "./contract-revision.ts";
 import { readBoundedText, ResponseTooLargeError } from "./collectors/response-body.ts";
-import { bytesToBase64Url, hmacBase64Url } from "./oauth-crypto.ts";
+import { base64UrlToBytes, bytesToBase64Url, hmacBase64Url } from "./oauth-crypto.ts";
 type Row = Record<string, unknown>;
 export type AgentEnvironment = {
 	SCC_AGENT_READ_TOKEN?: string;
@@ -89,13 +89,7 @@ async function decodeCursor(cursor: string | undefined, secret: string): Promise
 	)
 		return null;
 	try {
-		const parsed = JSON.parse(
-			new TextDecoder().decode(
-				Uint8Array.from(atob(body.replace(/-/g, "+").replace(/_/g, "/")), (c) =>
-					c.charCodeAt(0),
-				),
-			),
-		);
+		const parsed = JSON.parse(new TextDecoder().decode(base64UrlToBytes(body)));
 		return parsed.v === 1 &&
 			parsed.expires > Date.now() &&
 			Number.isSafeInteger(parsed.sequence) &&

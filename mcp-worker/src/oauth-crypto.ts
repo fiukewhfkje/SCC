@@ -22,3 +22,16 @@ export async function hmacBase64Url(secret: string, value: string): Promise<stri
 	const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(value));
 	return bytesToBase64Url(new Uint8Array(signature));
 }
+
+export async function constantTimeStringEqual(left: string, right: string): Promise<boolean> {
+	const [leftDigest, rightDigest] = await Promise.all([
+		crypto.subtle.digest("SHA-256", new TextEncoder().encode(left)),
+		crypto.subtle.digest("SHA-256", new TextEncoder().encode(right)),
+	]);
+	const leftBytes = new Uint8Array(leftDigest);
+	const rightBytes = new Uint8Array(rightDigest);
+	let difference = 0;
+	for (let index = 0; index < leftBytes.length; index += 1)
+		difference |= leftBytes[index] ^ rightBytes[index];
+	return difference === 0 && left === right;
+}

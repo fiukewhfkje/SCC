@@ -23,7 +23,7 @@ function doPost(e) {
   }
   var expected = PropertiesService.getScriptProperties().getProperty('BRIDGE_SECRET');
 
-  if (!expected || body.secret !== expected) {
+  if (!expected || typeof body.secret !== 'string' || !bridgeConstantTimeEqual_(body.secret, expected)) {
     return bridgeJsonOutput_({
       ok: false,
       contract_version: 1,
@@ -228,6 +228,17 @@ function bridgeDateKeyFromValue_(value) {
 function bridgeSanitizeError_(error) {
   var message = error && error.message ? error.message : String(error || 'Unknown error');
   return message.replace(/https?:\/\/\S+/gi, '[URL]').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').slice(0, 180);
+}
+
+function bridgeConstantTimeEqual_(left, right) {
+  left = String(left || '');
+  right = String(right || '');
+  if (left.length !== right.length) return false;
+  var difference = 0;
+  for (var index = 0; index < left.length; index += 1) {
+    difference |= left.charCodeAt(index) ^ right.charCodeAt(index);
+  }
+  return difference === 0;
 }
 
 var SCC_BRIDGE_TEST_HOOKS = {doPost: doPost, collectSource: bridgeCollectSource_};

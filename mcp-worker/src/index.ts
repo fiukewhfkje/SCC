@@ -21,7 +21,12 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { createMcpHandler } from "agents/mcp/server";
 import { z } from "zod";
 import { SCC_CONTRACT_REVISION } from "./contract-revision.ts";
-import { base64UrlToBytes, bytesToBase64Url, hmacBase64Url } from "./oauth-crypto.ts";
+import {
+	base64UrlToBytes,
+	bytesToBase64Url,
+	constantTimeStringEqual,
+	hmacBase64Url,
+} from "./oauth-crypto.ts";
 import { prepareManualDoneRequest } from "./manual-done.ts";
 import type { CoursePlanProposal } from "./course-plan-import.ts";
 import {
@@ -766,7 +771,13 @@ export async function handleQuickCapture(request: Request, env: SccEnv): Promise
 			{ status: result.replay === true ? 200 : 201 },
 		);
 	} catch (error) {
-		return Response.json({ ok: false, error: safeErrorMessage(error) }, { status: 400 });
+		const message = safeErrorMessage(error);
+		const status = /WRITE_BUDGET_/.test(message)
+			? 429
+			: /unavailable|timeout|malformed/i.test(message)
+				? 503
+				: 400;
+		return Response.json({ ok: false, error: message }, { status });
 	}
 }
 
@@ -1239,6 +1250,16 @@ function htmlEscape(value: string): string {
 }
 
 function renderAuthorizationForm(parameters: URLSearchParams, agent = false): Response {
+	const redirectOrigin = (() => {
+		try {
+			return new URL(parameters.get("redirect_uri") || "").origin;
+		} catch {
+			return "";
+		}
+	})();
+	const formAction = redirectOrigin && redirectOrigin !== "null"
+		? `form-action 'self' ${redirectOrigin}`
+		: "form-action 'self'";
 	const hidden = [
 		"client_id",
 		"redirect_uri",
@@ -1256,7 +1277,14 @@ function renderAuthorizationForm(parameters: URLSearchParams, agent = false): Re
 		.join("");
 	return new Response(
 		`<!doctype html><html><head><meta charset="utf-8"><title>SCC sign in</title></head><body><main><h1>SCC</h1><p>${agent ? "Authorize SCC planning and user-confirmed changes." : "Authorize ChatGPT to read your school context and update your completion overlay."}</p><form method="post" action="${agent ? "/agent/oauth/authorize" : "/oauth/authorize"}">${hidden}<label>Sign-in secret <input type="password" name="login_secret" autocomplete="current-password" required></label><button type="submit">Authorize</button></form></main></body></html>`,
-		{ headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } },
+		{
+			headers: {
+				"content-type": "text/html; charset=utf-8",
+				"cache-control": "no-store",
+				"x-frame-options": "DENY",
+				"content-security-policy": `default-src 'none'; ${formAction}; frame-ancestors 'none'; base-uri 'none'`,
+			},
+		},
 	);
 }
 
@@ -1277,6 +1305,12 @@ export function validateAuthorizeParameters(
 		return "PKCE S256 is required.";
 	if (parameters.get("resource") !== resource)
 		return "The resource parameter must match this MCP server.";
+	const rawScope = parameters.get("scope");
+	if (rawScope !== null && rawScope.trim() !== "") {
+		const scopes = rawScope.trim().split(/\s+/);
+		if (scopes.some((scope) => scope !== READ_SCOPE && scope !== WRITE_SCOPE))
+			return "Unsupported OAuth scope.";
+	}
 	return null;
 }
 
@@ -1302,19 +1336,6 @@ export async function verifyOAuthPayload(
 	} catch (_error) {
 		return null;
 	}
-}
-
-async function constantTimeStringEqual(left: string, right: string): Promise<boolean> {
-	const [leftDigest, rightDigest] = await Promise.all([
-		crypto.subtle.digest("SHA-256", new TextEncoder().encode(left)),
-		crypto.subtle.digest("SHA-256", new TextEncoder().encode(right)),
-	]);
-	const leftBytes = new Uint8Array(leftDigest);
-	const rightBytes = new Uint8Array(rightDigest);
-	let difference = 0;
-	for (let index = 0; index < leftBytes.length; index += 1)
-		difference |= leftBytes[index] ^ rightBytes[index];
-	return difference === 0 && left === right;
 }
 
 async function consumeAuthorizationCode(env: SccEnv, code: string): Promise<boolean> {
@@ -1381,6 +1402,10 @@ async function handleAuthorize(
 	}
 
 	const now = Math.floor(Date.now() / 1000);
+	const requestedScopes = (parameters.get("scope") || "").trim().split(/\s+/).filter(Boolean);
+	const scope = requestedScopes.length
+		? Array.from(new Set(requestedScopes)).join(" ")
+		: `${READ_SCOPE} ${WRITE_SCOPE}`;
 	const code = await signOAuthPayload(
 		{
 			typ: "code",
@@ -1388,7 +1413,7 @@ async function handleAuthorize(
 			redirect_uri: parameters.get("redirect_uri"),
 			resource: resourceUrl(request, env),
 			code_challenge: parameters.get("code_challenge"),
-			scope: parameters.get("scope") || `${READ_SCOPE} ${WRITE_SCOPE}`,
+			scope,
 			exp: now + CODE_SECONDS,
 			jti: crypto.randomUUID(),
 		},
