@@ -8,6 +8,7 @@ import {
 } from "../src/collectors/google-structure.ts";
 import {
 	discoverSchoologyGoogleSources,
+	selectInitialGoogleSource,
 	selectRotatingGoogleSource,
 	sourceDateRange,
 } from "../src/collectors/schoology-google-discovery.ts";
@@ -159,4 +160,40 @@ test("Schoology discovery follows bounded folder recursion and collection pagina
 	);
 	assert.ok(requested.some((path) => path.includes("/folder/folder-weekly")));
 	assert.ok(requested.some((path) => path.includes("/pages?start=1")));
+});
+
+test("weekly discovery respects explicit years through winter break", () => {
+	const now = new Date("2027-01-04T12:00:00Z");
+	const breakWeek = { start: "2026-12-28", end: "2027-01-01" };
+	for (const title of [
+		"12/28/26–1/1/27",
+		"12/28–1/1/2027",
+		"12/28/2026 through 1/1",
+		"12/28–1/1",
+	])
+		assert.deepEqual(sourceDateRange(title, now), breakWeek, title);
+	for (const title of ["12/28/26–1/1/26", "1/4/2027–1/8/2026", "1/4–1/8/20277", "2/29/27–3/1/27"])
+		assert.equal(sourceDateRange(title, now), null, title);
+	const old = { fileId: "old", title: "Weekly calendar 1/4–1/8/2026", path: "", order: 0 };
+	const current = { fileId: "current", title: "Week 1/4/2027–1/8/2027", path: "", order: 1 };
+	assert.equal(selectRotatingGoogleSource([old, current], old.fileId, now), current);
+	assert.equal(selectInitialGoogleSource([old], now), null);
+	assert.equal(sourceDateRange("1/4 - 1/8/2026", now)?.end, "2026-01-08");
+});
+
+test("discovery rejects a partial candidate list when a folder row is malformed", async () => {
+	await assert.rejects(
+		discoverSchoologyGoogleSources({
+			sectionId: "fixture-section",
+			credentials: { consumer_key: "fixture-key", consumer_secret: "fixture-secret" },
+			fetch_impl: async () =>
+				Response.json({
+					"folder-item": [
+						{ url: "https://docs.google.com/document/d/fixture/edit" },
+						null,
+					],
+				}),
+		}),
+		{ code: "malformed_collection" },
+	);
 });

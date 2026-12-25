@@ -1,4 +1,4 @@
-import { isIsoDateKey } from "../timestamp.ts";
+import { isoDateKey, parseSourceYear } from "../timestamp.ts";
 import { compareCollectorItems, type CollectorItem } from "./result.ts";
 import type { SingularSourceStructure, SourceStructureCell } from "../source-structure.ts";
 
@@ -73,11 +73,6 @@ function academicYear(month: number, observedAt: string): number {
 	return currentYear;
 }
 
-function dateKey(year: number, month: number, day: number): string | null {
-	const value = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-	return isIsoDateKey(value) ? value : null;
-}
-
 const NAMED_DATE = new RegExp(
 	`^(?:${WEEKDAY.source},?\\s+)?(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\\.?\\s+(\\d{1,2})(?!\\d)(?:,?\\s+(\\d{4,})(?!\\d))?`,
 	"i",
@@ -87,28 +82,26 @@ const NUMERIC_DATE = new RegExp(
 	"i",
 );
 const ISO_DATE = /^(20\d{2})[-/](\d{1,2})[-/](\d{1,2})(?!\d)/;
-const EXPLICIT_YEAR = /^(?:20\d{2}|\d{2})$/;
 
 export function parseStructuralDate(value: unknown, observedAt: string): string | null {
 	const text = clean(value).replace(/^(?:due|date)\s*:\s*/i, "");
 	const iso = ISO_DATE.exec(text);
-	if (iso) return dateKey(Number(iso[1]), Number(iso[2]), Number(iso[3]));
+	if (iso) return isoDateKey(Number(iso[1]), Number(iso[2]), Number(iso[3]));
 	const named = NAMED_DATE.exec(text);
 	if (named) {
-		if (named[3] && !EXPLICIT_YEAR.test(named[3])) return null;
 		const month = monthNumber(named[1]);
-		const year = named[3]
-			? Number(named[3]) + (named[3].length === 2 ? 2000 : 0)
-			: academicYear(month, observedAt);
-		return dateKey(year, month, Number(named[2]));
+		const year = parseSourceYear(named[3]);
+		return year === null
+			? null
+			: isoDateKey(year ?? academicYear(month, observedAt), month, Number(named[2]));
 	}
 	const numeric = NUMERIC_DATE.exec(text);
-	if (!numeric || (numeric[4] && !EXPLICIT_YEAR.test(numeric[4]))) return null;
+	if (!numeric) return null;
 	const month = Number(numeric[1]);
-	const year = numeric[4]
-		? Number(numeric[4]) + (numeric[4].length === 2 ? 2000 : 0)
-		: academicYear(month, observedAt);
-	return dateKey(year, month, Number(numeric[3]));
+	const year = parseSourceYear(numeric[4]);
+	return year === null
+		? null
+		: isoDateKey(year ?? academicYear(month, observedAt), month, Number(numeric[3]));
 }
 
 function parseMonthHeading(value: unknown): MonthContext | null {
@@ -174,11 +167,15 @@ function calendarToken(value: unknown): CalendarToken | null {
 		text,
 	);
 	if (numeric) {
-		if (numeric[4] && !EXPLICIT_YEAR.test(numeric[4])) return null;
-		let year = numeric[4] ? Number(numeric[4]) : null;
-		if (year !== null && year < 100) year += 2000;
+		const year = parseSourceYear(numeric[4]);
+		if (year === null) return null;
 		return Number(numeric[3]) <= 31
-			? { day: Number(numeric[3]), month: Number(numeric[1]), year, inline: numeric[5] }
+			? {
+					day: Number(numeric[3]),
+					month: Number(numeric[1]),
+					year: year ?? null,
+					inline: numeric[5],
+				}
 			: null;
 	}
 	const plain = /^(\d{1,2})(?:\s*[-–—]\s*(.*))?$/.exec(text);
@@ -239,7 +236,7 @@ function parseCalendarDateRow(
 			};
 		else if (index > 0 && rollover === -1 && resolved[index - 1].month !== context.month)
 			assigned = { month: resolved[index - 1].month, year: resolved[index - 1].year };
-		const date = dateKey(assigned.year, assigned.month, token.day);
+		const date = isoDateKey(assigned.year, assigned.month, token.day);
 		if (!date) return null;
 		resolved.push({ date, ...assigned });
 	}

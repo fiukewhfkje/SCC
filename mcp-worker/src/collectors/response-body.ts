@@ -1,3 +1,9 @@
+export type JsonRecord = Record<string, unknown>;
+
+export function isRecord(value: unknown): value is JsonRecord {
+	return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
 export class ResponseTooLargeError extends Error {
 	constructor() {
 		super("response_too_large");

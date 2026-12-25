@@ -1,5 +1,10 @@
 import { bytesToBase64Url } from "../oauth-crypto.ts";
-import { readBoundedText, ResponseTooLargeError } from "./response-body.ts";
+import {
+	isRecord,
+	type JsonRecord,
+	readBoundedText,
+	ResponseTooLargeError,
+} from "./response-body.ts";
 import { retryAfterSeconds } from "./policy.ts";
 import {
 	collectorError,
@@ -16,7 +21,6 @@ const MAX_ITEMS = 2_000;
 const textEncoder = new TextEncoder();
 
 type FetchLike = typeof fetch;
-type JsonRecord = Record<string, unknown>;
 
 export type SchoologyCredentials = {
 	consumer_key: string;
@@ -58,10 +62,6 @@ export class SchoologyCollectorError extends Error {
 		this.receivedAt = receivedAt;
 	}
 }
-function isRecord(value: unknown): value is JsonRecord {
-	return Boolean(value && typeof value === "object" && !Array.isArray(value));
-}
-
 function percentEncode(value: string): string {
 	return encodeURIComponent(value).replace(
 		/[!'()*]/g,
@@ -234,12 +234,19 @@ export async function schoologyGet(
 	return parseResponse(response);
 }
 
-function collection(payload: JsonRecord, key: string): JsonRecord[] {
+export function schoologyRows(payload: JsonRecord, key: string): JsonRecord[] {
 	const value = payload[key];
 	if (value === undefined || value === null) return [];
 	const rows = Array.isArray(value) ? value : [value];
 	if (!rows.every(isRecord)) throw new SchoologyCollectorError(200, "malformed_collection");
 	return rows;
+}
+
+export function schoologyNextPage(payload: JsonRecord): string | null {
+	const links = payload.links;
+	if (!isRecord(links)) return null;
+	if (typeof links.next === "string") return links.next;
+	return typeof links.next_page === "string" ? links.next_page : null;
 }
 
 async function getAll(
@@ -256,7 +263,7 @@ async function getAll(
 		if (visited.has(url.toString())) throw new SchoologyCollectorError(200, "pagination_loop");
 		visited.add(url.toString());
 		const payload = await schoologyGet(url.toString(), input, input);
-		const pageRows = collection(payload, key);
+		const pageRows = schoologyRows(payload, key);
 		const total = Number(payload.total ?? 0);
 		const siblingKeys =
 			key === "assignment" ? ["discussion", "assessment", "external_tool", "grade_item"] : [];
@@ -269,13 +276,7 @@ async function getAll(
 			throw new SchoologyCollectorError(200, "malformed_collection");
 		rows.push(...pageRows);
 		if (rows.length > MAX_ITEMS) throw new SchoologyCollectorError(200, "collection_too_large");
-		const links = isRecord(payload.links) ? payload.links : {};
-		const linkedNext =
-			typeof links.next === "string"
-				? links.next
-				: typeof links.next_page === "string"
-					? links.next_page
-					: null;
+		const linkedNext = schoologyNextPage(payload);
 		if (linkedNext) next = linkedNext;
 		else if (
 			key !== "assignment" &&

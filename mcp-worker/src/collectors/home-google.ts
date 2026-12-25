@@ -1,5 +1,11 @@
 import { decryptCredential, encryptCredential, type GoogleGrantStore } from "./credentials.ts";
-import { readBoundedText, ResponseTooLargeError, withRequestDeadline } from "./response-body.ts";
+import {
+	isRecord,
+	type JsonRecord,
+	readBoundedText,
+	ResponseTooLargeError,
+	withRequestDeadline,
+} from "./response-body.ts";
 import { retryAfterSeconds } from "./policy.ts";
 import {
 	collectorError,
@@ -33,7 +39,6 @@ export const HOME_GOOGLE_SCOPES = [
 ] as const;
 
 type FetchLike = typeof fetch;
-type JsonRecord = Record<string, unknown>;
 
 export type HomeGoogleTarget = {
 	source_id: string;
@@ -69,10 +74,6 @@ export class GoogleCollectorError extends Error {
 		this.retryAfterSeconds = retryAfterSeconds;
 	}
 }
-function isRecord(value: unknown): value is JsonRecord {
-	return Boolean(value && typeof value === "object" && !Array.isArray(value));
-}
-
 function safeString(value: unknown, maximum = 500): string | null {
 	return typeof value === "string" && value.length > 0 ? value.slice(0, maximum) : null;
 }

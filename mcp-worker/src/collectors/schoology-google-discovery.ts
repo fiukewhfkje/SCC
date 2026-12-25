@@ -1,7 +1,12 @@
-import { isIsoDateKey } from "../timestamp.ts";
-import { schoologyGet, type SchoologyCredentials } from "./schoology.ts";
+import { isRecord, type JsonRecord } from "./response-body.ts";
+import { isoDateKey, parseSourceYear } from "../timestamp.ts";
+import {
+	schoologyGet,
+	schoologyNextPage,
+	schoologyRows,
+	type SchoologyCredentials,
+} from "./schoology.ts";
 
-type JsonRecord = Record<string, unknown>;
 type FetchLike = typeof fetch;
 
 export type GoogleSourceCandidate = {
@@ -18,18 +23,6 @@ const MAX_DISCOVERY_REQUESTS = 50;
 const MAX_COLLECTION_PAGES = 10;
 const MAX_MATERIALS = 2_000;
 const MAX_CANDIDATES = 500;
-
-function record(value: unknown): JsonRecord | null {
-	return value && typeof value === "object" && !Array.isArray(value)
-		? (value as JsonRecord)
-		: null;
-}
-
-function rows(payload: JsonRecord, key: string): JsonRecord[] {
-	const value = payload[key];
-	const values = Array.isArray(value) ? value : value == null ? [] : [value];
-	return values.map(record).filter((value): value is JsonRecord => Boolean(value));
-}
 
 function googleReferences(
 	value: unknown,
@@ -53,41 +46,46 @@ function googleReferences(
 	return [...references.values()];
 }
 
-function dateAt(year: number, month: number, day: number): string | null {
-	const value = `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
-	return isIsoDateKey(value) ? value : null;
-}
-
 export function sourceDateRange(value: unknown, now: Date): DateRange | null {
 	return parseDateRange(value, now) ?? null;
 }
 
 // Undefined means no advertised period; null means the advertised period is invalid.
 function parseDateRange(value: unknown, now: Date): DateRange | null | undefined {
-	const source = String(value ?? "");
 	const match =
-		/\b(\d{1,2})\s*\/\s*(\d{1,2})\s*(?:-|–|—|to|through)\s*(\d{1,2})\s*\/\s*(\d{1,2})\b/i.exec(
-			source,
+		/\b(\d{1,2})\s*\/\s*(\d{1,2})(?:\s*\/\s*(\d+))?\s*(?:-|–|—|to|through)\s*(\d{1,2})\s*\/\s*(\d{1,2})(?:\/(\d+))?\b/i.exec(
+			String(value ?? ""),
 		);
 	if (!match) return undefined;
-	const [, startMonth, startDay, endMonth, endDay] = match.map(Number);
-	const crossesYear = startMonth >= 8 && endMonth <= 6;
-	let best: { range: DateRange; distance: number } | null = null;
-	for (const year of [now.getUTCFullYear() - 1, now.getUTCFullYear(), now.getUTCFullYear() + 1]) {
-		const start = dateAt(year, startMonth, startDay);
-		const endYear = crossesYear ? year + 1 : year;
-		const end = dateAt(endYear, endMonth, endDay);
-		if (!start || !end || end < start) continue;
-		const today = now.toISOString().slice(0, 10);
-		const distance =
-			today < start
-				? Date.parse(start) - Date.parse(today)
-				: today > end
-					? Date.parse(today) - Date.parse(end)
-					: 0;
-		if (!best || distance < best.distance) best = { range: { start, end }, distance };
+	const [, startMonth, startDay, , endMonth, endDay] = match.map(Number);
+	const rollover = startMonth >= 8 && endMonth <= 6 ? 1 : 0;
+	const startYear = parseSourceYear(match[3]);
+	const endYear = parseSourceYear(match[6]);
+	if (startYear === null || endYear === null) return null;
+	const rangeFor = (year: number): DateRange | null => {
+		const start = isoDateKey(year, startMonth, startDay);
+		const end = isoDateKey(year + rollover, endMonth, endDay);
+		return start && end && start <= end ? { start, end } : null;
+	};
+	if (startYear !== undefined) {
+		if (endYear !== undefined && endYear !== startYear + rollover) return null;
+		return rangeFor(startYear);
 	}
-	return best?.range ?? null;
+	if (endYear !== undefined) return rangeFor(endYear - rollover);
+	const today = now.toISOString().slice(0, 10);
+	const currentYear = now.getUTCFullYear();
+	let best: DateRange | null = null;
+	let distance = Infinity;
+	for (const year of [currentYear - 1, currentYear, currentYear + 1]) {
+		const range = rangeFor(year);
+		if (!range) continue;
+		const gap = dayDistance(today, range.start) + dayDistance(range.end, today);
+		if (gap < distance) {
+			best = range;
+			distance = gap;
+		}
+	}
+	return best;
 }
 
 function dayDistance(left: string, right: string): number {
@@ -196,19 +194,12 @@ export async function discoverSchoologyGoogleSources(input: {
 			if (requestCount > MAX_DISCOVERY_REQUESTS)
 				throw new Error("Schoology discovery request limit exceeded");
 			const payload = await schoologyGet(url.toString(), input.credentials, options);
-			const pageRows = rows(payload, key);
+			const pageRows = schoologyRows(payload, key);
 			found.push(...pageRows);
-			const pageSelf = record(payload.self);
-			if (pageSelf) self.push(pageSelf);
+			if (isRecord(payload.self)) self.push(payload.self);
 			if (found.length > MAX_MATERIALS)
 				throw new Error("Schoology discovery collection limit exceeded");
-			const links = record(payload.links) ?? {};
-			const linkedNext =
-				typeof links.next === "string"
-					? links.next
-					: typeof links.next_page === "string"
-						? links.next_page
-						: null;
+			const linkedNext = schoologyNextPage(payload);
 			const total = Number(payload.total);
 			if (linkedNext) next = linkedNext;
 			else if (Number.isFinite(total) && total > found.length) {

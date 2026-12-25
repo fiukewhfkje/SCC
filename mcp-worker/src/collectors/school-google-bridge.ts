@@ -1,4 +1,5 @@
 import {
+	isRecord,
 	readBoundedText,
 	readBoundedUtf8,
 	ResponseTooLargeError,
@@ -31,7 +32,6 @@ const SAFE_CORRELATION_HEADERS = [
 	"x-apps-script-execution-id",
 ] as const;
 type FetchLike = typeof fetch;
-type JsonRecord = Record<string, unknown>;
 type SchoolBridgeResponseKind = "JSON" | "HTML" | "NON_JSON" | "OVERSIZED" | null;
 type SchoolBridgeHtmlTitleCategory =
 	| "ERROR"
@@ -107,10 +107,6 @@ export type SchoolBridgeCollectorInput = {
 	fetch_impl?: FetchLike;
 	retry_sleep_impl?: (delayMilliseconds: number) => Promise<void>;
 };
-
-function isRecord(value: unknown): value is JsonRecord {
-	return Boolean(value && typeof value === "object" && !Array.isArray(value));
-}
 
 type SchoolBridgeResponseDiagnostic = {
 	attempt_at: string | null;
