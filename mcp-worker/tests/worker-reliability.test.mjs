@@ -1,4 +1,4 @@
-import { jsonResponse as json } from "./helpers/http.mjs";
+import { jsonResponse as json, withFetch } from "./helpers/http.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -17,16 +17,6 @@ const workerEnv = {
 	SCHOOLOGY_CONSUMER_KEY: "consumer-key",
 	SCHOOLOGY_CONSUMER_SECRET: "consumer-secret",
 };
-
-async function withFetch(mock, callback) {
-	const original = globalThis.fetch;
-	globalThis.fetch = mock;
-	try {
-		return await callback();
-	} finally {
-		globalThis.fetch = original;
-	}
-}
 
 function sqliteNamespace(handler) {
 	return {

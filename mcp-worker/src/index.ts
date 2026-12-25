@@ -1,3 +1,4 @@
+import { isIsoDateKey } from "./timestamp.ts";
 import { agentHealth, agentDiagnostics, DIAGNOSTICS_DESCRIPTION } from "./agent-diagnostics.ts";
 import {
 	contextInstructions,
@@ -443,11 +444,7 @@ export function addDays(isoDate: string, days: number): string {
 	return date.toISOString().slice(0, 10);
 }
 
-export function isIsoDateKey(value: string): boolean {
-	if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-	const date = new Date(`${value}T12:00:00Z`);
-	return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
-}
+export { isIsoDateKey };
 
 export function validateContextRange(
 	from: string,

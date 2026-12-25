@@ -1,3 +1,4 @@
+import { healthEvidenceTime } from "./timestamp.ts";
 import { currentness, rotatingPolicy } from "./collectors/rotating-source.ts";
 import { courseSourcePolicy, courseCoverage } from "./course-source-policy.ts";
 import type { WriteBudgetStatus } from "./write-budget.ts";
@@ -138,14 +139,6 @@ function ageSeconds(timestamp: string | null, now: Date): number | null {
 	return Number.isFinite(parsed)
 		? Math.max(0, Math.floor((now.getTime() - parsed) / 1_000))
 		: null;
-}
-
-function healthEvidenceTime(row: Json): number {
-	for (const value of [row.last_attempt_at, row.updated_at, row.last_success_at]) {
-		const parsed = Date.parse(text(value));
-		if (Number.isFinite(parsed)) return parsed;
-	}
-	return 0;
 }
 
 function statusFromHealth(status: string, stale: boolean, enabled: boolean) {

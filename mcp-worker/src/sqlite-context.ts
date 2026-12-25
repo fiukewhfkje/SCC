@@ -1,3 +1,4 @@
+import { healthEvidenceTime } from "./timestamp.ts";
 import { planningDocumentExcerpts } from "./document-excerpts.ts";
 import {
 	createBlackboardScopeResolver,
@@ -114,14 +115,6 @@ function json(value: unknown): Json {
 	} catch {
 		return {};
 	}
-}
-
-function healthEvidenceTime(row: Json): number {
-	for (const value of [row.last_attempt_at, row.updated_at, row.last_success_at]) {
-		const parsed = Date.parse(text(value));
-		if (Number.isFinite(parsed)) return parsed;
-	}
-	return 0;
 }
 
 function healthySourceStatus(status: string): boolean {
@@ -291,10 +284,6 @@ export function summarizeSourceHealth(
 		});
 	}
 	return { status: warnings.length ? "DEGRADED" : "HEALTHY", warnings };
-}
-
-function apiValue(value: unknown): string {
-	return text(value);
 }
 
 export function explicitlySyntheticEvidence(row: SqlRow): boolean {
@@ -1199,9 +1188,9 @@ export function buildSqliteContext(
 	const sourceContext = contextRows.map((row) => ({
 		source_ref: text(row.source_ref),
 		source_id: text(row.source_id) || null,
-		row_observed_at: apiValue(row.row_observed_at),
-		row_last_changed_at: apiValue(row.row_last_changed_at),
-		superseded_at: apiValue(row.superseded_at),
+		row_observed_at: text(row.row_observed_at),
+		row_last_changed_at: text(row.row_last_changed_at),
+		superseded_at: text(row.superseded_at),
 		section_id: text(row.section_id),
 		course_name: text(row.course_name),
 		date: text(row.context_date),
@@ -1210,7 +1199,7 @@ export function buildSqliteContext(
 		text: text(row.context_text),
 		structure: parseSourceStructureJson(row.structure_json).structure ?? emptySourceStructure(),
 		manual_note: "",
-		last_success_at: apiValue(row.last_success_at),
+		last_success_at: text(row.last_success_at),
 		source_authority: text(row.source_authority),
 	}));
 	const notes = new Map(noteRows.map((row) => [text(row.source_ref), text(row.note)]));
@@ -1227,7 +1216,7 @@ export function buildSqliteContext(
 		structure: planning
 			? undefined
 			: parseSourceDocumentStructureJson(row.structure_json).structure,
-		last_success_at: apiValue(row.last_success_at),
+		last_success_at: text(row.last_success_at),
 		source_authority: "CURRENT",
 	}));
 	const sourceHealthWithAuthority = healthRows
@@ -1256,8 +1245,8 @@ export function buildSqliteContext(
 						: "HISTORICAL_OR_DISCOVERY",
 				current_target: metadata.current_target ?? {},
 				cached_source: metadata.cached_source ?? {},
-				last_attempt_at: apiValue(row.last_attempt_at),
-				last_success_at: apiValue(row.last_success_at),
+				last_attempt_at: text(row.last_attempt_at),
+				last_success_at: text(row.last_success_at),
 				has_last_known_good: truthy(row.has_last_known_good),
 				ttl_seconds: Number(row.ttl_seconds) || null,
 			};
@@ -1302,7 +1291,7 @@ export function buildSqliteContext(
 	const manualDone = manualDoneRows.map((row) => ({
 		item_key: text(row.item_key),
 		done: truthy(row.done),
-		marked_at: apiValue(row.marked_at),
+		marked_at: text(row.marked_at),
 		note: text(row.note),
 		course_name: text(row.course_name),
 		title: text(row.title),
@@ -1471,8 +1460,8 @@ export function buildSqliteContext(
 				source_name: text(row.source_title),
 				source_locator: text(metadata.source_locator),
 				refresh_mode: text(row.refresh_mode),
-				imported_at: apiValue(row.last_imported_at),
-				last_checked_at: apiValue(row.last_checked_at),
+				imported_at: text(row.last_imported_at),
+				last_checked_at: text(row.last_checked_at),
 				active: truthy(row.active),
 				notes: text(metadata.notes),
 			};
@@ -1591,7 +1580,7 @@ export function buildSqliteContext(
 					...(planning
 						? planningEvidenceExcerpt(row.source_text)
 						: { source_text: text(row.source_text) }),
-					observed_at: apiValue(row.observed_at),
+					observed_at: text(row.observed_at),
 					active: true,
 				})),
 				notes: text(work.notes),
@@ -1669,7 +1658,7 @@ export function buildSqliteContext(
 		severity: text(issue.severity),
 		details: text(issue.details),
 		status: text(issue.status),
-		created_at: apiValue(issue.created_at),
+		created_at: text(issue.created_at),
 	}));
 	const icsHealth = healthRows
 		.filter(
@@ -1826,10 +1815,10 @@ export function buildSqliteContext(
 				status: text(
 					icsHealth?.status || system["google:blackboard_ics_status"] || "NOT_RUN",
 				),
-				last_attempt_at: apiValue(
+				last_attempt_at: text(
 					icsHealth?.last_attempt_at || system["google:blackboard_ics_last_attempt_at"],
 				),
-				last_success_at: apiValue(
+				last_success_at: text(
 					icsHealth?.last_success_at || system["google:blackboard_ics_last_success_at"],
 				),
 				last_error: text(

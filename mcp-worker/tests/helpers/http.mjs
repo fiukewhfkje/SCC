@@ -4,3 +4,13 @@ export function jsonResponse(value, status = 200, headers = {}) {
 		headers: { "Content-Type": "application/json", ...headers },
 	});
 }
+
+export async function withFetch(mock, callback) {
+	const original = globalThis.fetch;
+	globalThis.fetch = mock;
+	try {
+		return await callback();
+	} finally {
+		globalThis.fetch = original;
+	}
+}

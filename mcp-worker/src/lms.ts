@@ -1,3 +1,5 @@
+import { isIsoDateKey } from "./timestamp.ts";
+
 export type BlackboardIcsEvent = {
 	uid: string;
 	cancelled?: true;
@@ -95,12 +97,6 @@ function parseContentLine(line: string): {
 	return { name, params, value: line.slice(colon + 1) };
 }
 
-function isValidDateKey(value: string): boolean {
-	if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-	const date = new Date(`${value}T12:00:00Z`);
-	return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
-}
-
 // Formatters are immutable. Bound this cache because TZID is provider-controlled.
 const timezoneFormatters = new Map<string, Intl.DateTimeFormat>();
 function timezoneFormatter(timeZone: string): Intl.DateTimeFormat {
@@ -165,7 +161,7 @@ function parseIcsDateTime(
 		if (!/^\d{8}$/.test(raw))
 			throw new Error("Blackboard ICS contains an invalid all-day date");
 		const dateKey = `${raw.slice(0, 4)}-${raw.slice(4, 6)}-${raw.slice(6, 8)}`;
-		if (!isValidDateKey(dateKey))
+		if (!isIsoDateKey(dateKey))
 			throw new Error("Blackboard ICS contains an impossible all-day date");
 		return { value: dateKey, allDay: true, timeZone: params.TZID || defaultTimeZone };
 	}

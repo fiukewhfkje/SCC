@@ -95,10 +95,6 @@ function dueDate(value: unknown): string {
 	return iso(value)?.slice(0, 10) ?? "";
 }
 
-function normalizedTitle(value: unknown): string {
-	return exactNormalizedWorkTitle(value);
-}
-
 function deterministicId(prefix: string, ...parts: unknown[]): string {
 	return `${prefix}:${parts.map((part) => encodeURIComponent(text(part))).join(":")}`;
 }
@@ -190,10 +186,6 @@ function bridgeRequestHealthDiagnostic(
 	};
 }
 
-function dateKey(value: unknown, observedAt: string): string | null {
-	return parseStructuralDate(value, observedAt);
-}
-
 function contextUnits(item: CollectorItem, observedAt: string): ContextUnit[] {
 	if (item.kind === "GOOGLE_SOURCE_PARAGRAPHS") return [];
 	const content = record(item.content);
@@ -204,15 +196,15 @@ function contextUnits(item: CollectorItem, observedAt: string): ContextUnit[] {
 		normalizedStructure.kind !== "SOURCE_ITEMS"
 			? normalizedStructure
 			: undefined;
-	const explicitDate = dateKey(content.date, observedAt);
+	const explicitDate = parseStructuralDate(content.date, observedAt);
 	if (explicitDate) {
 		const explicitText = text(content.text || content.context_text);
 		return explicitText ? [{ date: explicitDate, text: explicitText, structure }] : [];
 	}
 	const cells = Array.isArray(content.cells) ? content.cells.map((cell) => text(cell)) : [];
 	if (cells.length) {
-		const dateIndex = cells.findIndex((cell) => Boolean(dateKey(cell, observedAt)));
-		const date = dateIndex >= 0 ? dateKey(cells[dateIndex], observedAt) : null;
+		const dateIndex = cells.findIndex((cell) => Boolean(parseStructuralDate(cell, observedAt)));
+		const date = dateIndex >= 0 ? parseStructuralDate(cells[dateIndex], observedAt) : null;
 		const unitText = cells.filter((cell, index) => index !== dateIndex && cell).join(" | ");
 		return date && unitText ? [{ date, text: unitText, structure }] : [];
 	}
@@ -225,7 +217,7 @@ function contextUnits(item: CollectorItem, observedAt: string): ContextUnit[] {
 		if (!line) continue;
 		const match =
 			/^(\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?)\b\s*[:\-–—]?\s*(.*)$/.exec(line);
-		const parsedDate = match ? dateKey(match[1], observedAt) : null;
+		const parsedDate = match ? parseStructuralDate(match[1], observedAt) : null;
 		if (parsedDate) {
 			if (current?.text) units.push(current);
 			current = { date: parsedDate, text: text(match?.[2]) };
@@ -1029,7 +1021,7 @@ export class CollectorIngestor {
 		const resolvedByWorkId = new Map<string, SqlRow[]>();
 		const aliasAndDue = (alias: string, due: string | null) => JSON.stringify([alias, due]);
 		const indexWork = (index: NonNullable<ReturnType<typeof workIndexes.get>>, row: SqlRow) => {
-			const title = normalizedTitle(row.title);
+			const title = exactNormalizedWorkTitle(row.title);
 			const alias = mechanicalWorkTitleKey(row.title);
 			if (title) appendToIndex(index.byNormalizedTitle, title, row);
 			if (alias) appendToIndex(index.byAliasAndDue, aliasAndDue(alias, iso(row.due_at)), row);
@@ -1133,7 +1125,7 @@ export class CollectorIngestor {
 			let workId =
 				linkedWork?.course_id === observation.courseId ? text(linkedWork.work_id) : "";
 			let ambiguity = false;
-			const title = normalizedTitle(observation.title);
+			const title = exactNormalizedWorkTitle(observation.title);
 			const alias = mechanicalWorkTitleKey(observation.title);
 			const oldFacts = workId ? json(existingEvidence?.source_text) : {};
 			let identityMatch =
@@ -1147,8 +1139,8 @@ export class CollectorIngestor {
 				if (aliasDueMatches.length === 1) {
 					workId = text(aliasDueMatches[0].work_id);
 					identityMatch =
-						normalizedTitle(aliasDueMatches[0].title) ===
-						normalizedTitle(observation.title)
+						exactNormalizedWorkTitle(aliasDueMatches[0].title) ===
+						exactNormalizedWorkTitle(observation.title)
 							? "EXACT_TITLE_AND_DUE"
 							: "MECHANICAL_ALIAS_AND_DUE";
 				} else if (aliasDueMatches.length > 1) ambiguity = true;
@@ -1225,7 +1217,7 @@ export class CollectorIngestor {
 						workId,
 					);
 					counters.application += 1;
-					const oldTitle = normalizedTitle(work.title);
+					const oldTitle = exactNormalizedWorkTitle(work.title);
 					const oldAlias = aliasAndDue(
 						mechanicalWorkTitleKey(work.title),
 						iso(work.due_at),
