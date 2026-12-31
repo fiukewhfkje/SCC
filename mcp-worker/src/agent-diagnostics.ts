@@ -1,4 +1,5 @@
 import { HOME_GOOGLE_SCOPE_FINDING } from "./diagnostics.ts";
+import { CALC_SECTION_ID } from "./instance-ids.ts";
 
 /** Allowlisted projection only: never serialize legacy diagnostic text or metadata. */
 type Row = Record<string, unknown>;
@@ -16,7 +17,7 @@ export const KNOWN_AGENT_ISSUES = {
 	GOOGLE_BRIDGE_SOURCE_CURRENTNESS_STALE: {
 		recognition: {
 			warning_code: "SOURCE_CURRENTNESS_STALE",
-			section_id: "1000000003",
+			section_id: CALC_SECTION_ID,
 			using_last_known_good: true,
 		},
 		affected_layer: "upstream_source",

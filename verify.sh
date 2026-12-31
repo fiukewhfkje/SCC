@@ -15,4 +15,8 @@ npm test
 npm run certify
 npm run type-check
 npx --no-install oxlint .
-npx --no-install wrangler deploy --dry-run
+wrangler_cfg="wrangler.example.jsonc"
+if [ -f wrangler.jsonc ]; then
+	wrangler_cfg="wrangler.jsonc"
+fi
+npx --no-install wrangler deploy --dry-run --config "$wrangler_cfg"

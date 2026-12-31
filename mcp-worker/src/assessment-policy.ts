@@ -1,11 +1,18 @@
+import {
+	BIO_ASSESSMENT_CATEGORY_ID,
+	BIO_SECTION_ID,
+	CALC_ASSESSMENT_CATEGORY_ID,
+	CALC_SECTION_ID,
+} from "./instance-ids.ts";
+
 /** Reviewed source configuration, not title classification. See the dated audit.
  * A category ID only has meaning in its exact section and reviewed school term.
  * Unknown/new categories and expired policies remain model-owned evidence.
  */
 export const assessmentSourcePolicies = [
 	{
-		section_id: "1000000003",
-		category_id: "40000001",
+		section_id: CALC_SECTION_ID,
+		category_id: CALC_ASSESSMENT_CATEGORY_ID,
 		valid_from: "2026-08-19",
 		valid_to: "2026-12-31",
 		reviewed_at: "2026-09-27",
@@ -13,8 +20,8 @@ export const assessmentSourcePolicies = [
 		confidence: "HIGH",
 	},
 	{
-		section_id: "1000000005",
-		category_id: "40000002",
+		section_id: BIO_SECTION_ID,
+		category_id: BIO_ASSESSMENT_CATEGORY_ID,
 		valid_from: "2026-08-19",
 		valid_to: "2026-12-31",
 		reviewed_at: "2026-09-27",

@@ -3,7 +3,7 @@
 // Runtime types generated with workerd@1.20260826.1 2026-07-02 global_fetch_strictly_public,nodejs_compat
 interface __BaseEnv_Env {
 	CF_VERSION_METADATA: WorkerVersionMetadata;
-	SCHOOL_BRIDGE_URL: "https://script.google.com/macros/s/SCHOOL_BRIDGE_DEPLOYMENT_ID_PLACEHOLDER/exec";
+	SCHOOL_BRIDGE_URL: string;
 	WRITE_BUDGET_PROFILE: "PAID_MIGRATION";
 	SCC_AUTH_STATE: DurableObjectNamespace<import("./src/index").SccAuthState>;
 	SCC_SQLITE: DurableObjectNamespace<import("./src/index").SccDurableObject>;

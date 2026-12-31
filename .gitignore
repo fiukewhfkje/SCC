@@ -22,6 +22,7 @@ credentials.json
 .clasprc.json
 .clasprc.*.json
 apps-script/*/src/
+mcp-worker/wrangler.jsonc
 
 # Local course-plan payloads may contain private academic content
 imports/

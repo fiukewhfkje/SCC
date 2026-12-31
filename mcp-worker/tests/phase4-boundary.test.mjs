@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 import { getProductionContext, readAuthorityMode } from "../src/index.ts";
@@ -169,12 +169,15 @@ test("Phase 8A authority configuration cannot restore Phase 4/5 modes", () => {
 		assert.equal(readAuthorityMode(value), "SQLITE_PRIMARY");
 
 	const worker = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
-	const wrangler = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
+	const wranglerUrl = existsSync(new URL("../wrangler.jsonc", import.meta.url))
+		? new URL("../wrangler.jsonc", import.meta.url)
+		: new URL("../wrangler.example.jsonc", import.meta.url);
+	const wrangler = readFileSync(wranglerUrl, "utf8");
 	assert.doesNotMatch(wrangler, /SCC_PHASE4_SHADOW|SCC_READ_AUTHORITY_MODE/);
 	assert.doesNotMatch(wrangler, /SCC_COLD_RECOVERY_ENABLED/);
 	assert.match(
 		wrangler,
-		/"SCHOOL_BRIDGE_RELAY_URL": "https:\/\/scc-mcp\.example\.workers\.dev\/internal\/school-collector-relay"/,
+		/"SCHOOL_BRIDGE_RELAY_URL": "https:\/\/scc-mcp\.(?:[a-z0-9-]+)\.workers\.dev\/internal\/school-collector-relay"/,
 	);
 	assert.match(worker, /return "SQLITE_PRIMARY"/);
 });

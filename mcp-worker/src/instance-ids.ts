@@ -1,0 +1,20 @@
+declare const SCC_DEFINE_CALC_SECTION_ID: string | undefined;
+declare const SCC_DEFINE_BIO_SECTION_ID: string | undefined;
+declare const SCC_DEFINE_STATS_SECTION_ID: string | undefined;
+declare const SCC_DEFINE_CALC_ASSESSMENT_CATEGORY_ID: string | undefined;
+declare const SCC_DEFINE_BIO_ASSESSMENT_CATEGORY_ID: string | undefined;
+
+export const CALC_SECTION_ID =
+	typeof SCC_DEFINE_CALC_SECTION_ID !== "undefined" ? SCC_DEFINE_CALC_SECTION_ID : "1000000003";
+export const BIO_SECTION_ID =
+	typeof SCC_DEFINE_BIO_SECTION_ID !== "undefined" ? SCC_DEFINE_BIO_SECTION_ID : "1000000005";
+export const STATS_SECTION_ID =
+	typeof SCC_DEFINE_STATS_SECTION_ID !== "undefined" ? SCC_DEFINE_STATS_SECTION_ID : "1000000004";
+export const CALC_ASSESSMENT_CATEGORY_ID =
+	typeof SCC_DEFINE_CALC_ASSESSMENT_CATEGORY_ID !== "undefined"
+		? SCC_DEFINE_CALC_ASSESSMENT_CATEGORY_ID
+		: "40000001";
+export const BIO_ASSESSMENT_CATEGORY_ID =
+	typeof SCC_DEFINE_BIO_ASSESSMENT_CATEGORY_ID !== "undefined"
+		? SCC_DEFINE_BIO_ASSESSMENT_CATEGORY_ID
+		: "40000002";

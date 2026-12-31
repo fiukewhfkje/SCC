@@ -6,7 +6,7 @@ export function workerTestConfig(include: string[]) {
 		plugins: [
 			cloudflareTest({
 				remoteBindings: false, // Tests must stay isolated from production resources.
-				wrangler: { configPath: "./wrangler.jsonc" },
+				wrangler: { configPath: "./wrangler.example.jsonc" },
 			}),
 		],
 		test: { include },

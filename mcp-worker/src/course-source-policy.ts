@@ -1,3 +1,5 @@
+import { STATS_SECTION_ID } from "./instance-ids.ts";
+
 type Row = Record<string, unknown>;
 export type CourseSourcePolicy = {
 	schoology: "REQUIRED";
@@ -7,7 +9,7 @@ export type CourseSourcePolicy = {
 // Deployment configuration keyed by stable Schoology section identity. Course metadata
 // may override the document expectation without changing collection or discovery.
 export const COURSE_SOURCE_POLICIES: Readonly<Record<string, CourseSourcePolicy>> = {
-	"1000000004": { schoology: "REQUIRED", teacher_document: "OPTIONAL", discovery: "ENABLED" },
+	[STATS_SECTION_ID]: { schoology: "REQUIRED", teacher_document: "OPTIONAL", discovery: "ENABLED" },
 };
 export function courseSourcePolicy(sectionId: string, metadata: Row = {}): CourseSourcePolicy {
 	const configured = metadata.source_policy as Row | undefined;
